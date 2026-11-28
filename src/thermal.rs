@@ -1246,8 +1246,12 @@ impl ThermalEngine {
         if storage_fresh {
             guard.last_storage = Some((Instant::now(), storage_temps.clone()));
         }
-        // Zero-.NET v2.0: only spawn optional legacy C# helper if staged AND pure-Rust SuperIO didn't detect a chip
-        let native_sio_active = native_sio.as_ref().ok().and_then(|o| o.as_ref()).is_some();
+        // Zero-.NET v2.0: only spawn optional legacy C# helper if staged AND pure-Rust SuperIO didn't report active telemetry
+        let native_sio_active = native_sio
+            .as_ref()
+            .ok()
+            .and_then(|o| o.as_ref())
+            .is_some_and(|sio| sio.fans.iter().any(|f| f.rpm > 0) || !sio.temperatures.is_empty());
         if !self.smoke_test && !native_sio_active {
             Self::ensure_session_and_poll(&mut guard);
         }

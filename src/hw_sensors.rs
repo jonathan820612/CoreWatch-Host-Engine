@@ -565,14 +565,21 @@ fn ite_chip_name(id: u16) -> Option<&'static str> {
         0x8688 => "ITE IT8688E",
         0x8686 => "ITE IT8686E",
         0x8689 => "ITE IT8689E",
+        0x8695 => "ITE IT87952E",
+        0x8696 => "ITE IT8696E",
         0x8655 => "ITE IT8655E",
         0x8665 => "ITE IT8665E",
         0x8628 => "ITE IT8628E",
+        0x8625 => "ITE IT8625E",
         0x8620 => "ITE IT8620E",
         0x8792 => "ITE IT8792E",
-        0x8795 => "ITE IT87952E",
+        0x8795 => "ITE IT8795E",
+        0x8733 => "ITE IT8733E",
+        0x8772 => "ITE IT8772E",
+        0x8771 => "ITE IT8771E",
         0x8728 => "ITE IT8728F",
         0x8721 => "ITE IT8721F",
+        0x8720 => "ITE IT8720F",
         0x8613 => "ITE IT8613E",
         _ => return None,
     })
@@ -661,10 +668,9 @@ impl SuperIoManager {
     }
 
     fn it87_exit(&self, slot: u64) {
-        if slot == 0 {
-            let _ = self.pio_outb(0x2E, 0x02);
-            let _ = self.pio_outb(0x2F, 0x02);
-        }
+        let port = if slot == 0 { 0x2Eu16 } else { 0x4Eu16 };
+        let _ = self.pio_outb(port, 0x02);
+        let _ = self.pio_outb(port + 1, 0x02);
     }
 
     fn nuvoton_enter(&self, slot: u64) -> Result<(), String> {
@@ -697,10 +703,16 @@ impl SuperIoManager {
                 let chip_id = mgr.superio_inw(0x20).unwrap_or(0xFFFF);
                 let mut base = 0u16;
                 if let Some(name) = ite_chip_name(chip_id) {
-                    if mgr.superio_outb(0x07, 0x04).is_ok()
-                        && (mgr.superio_inb(0x30).unwrap_or(0) & 1) != 0
-                    {
-                        base = mgr.superio_inw(0x60).unwrap_or(0) & 0xFFF8;
+                    if mgr.superio_outb(0x07, 0x04).is_ok() {
+                        let active = (mgr.superio_inb(0x30).unwrap_or(0) & 1) != 0;
+                        let candidate = mgr.superio_inw(0x60).unwrap_or(0) & 0xFFF8;
+                        // Secondary Gigabyte IT8792E/IT87952E chips sometimes leave reg 0x30 bit 0 clear even with a live EC BAR
+                        if (active || matches!(chip_id, 0x8792 | 0x8795 | 0x8695))
+                            && candidate >= 0x100
+                            && candidate != 0xFFF8
+                        {
+                            base = candidate;
+                        }
                     }
                     mgr.it87_exit(slot);
                     if base >= 0x100 && base != 0xFFF8 {
@@ -748,6 +760,11 @@ impl SuperIoManager {
         let _lock = IsaBusLock::acquire();
         let mut snap = NativeSuperIoSnapshot::default();
         for (chip_idx, chip) in self.chips.iter().enumerate() {
+            // CRITICAL: Re-select this chip's LPC slot & BARs before EC port I/O (LpcIO.bin validates port access against the active slot!)
+            if self.select_slot(chip.slot).is_err() {
+                continue;
+            }
+            self.find_bars();
             snap.chips.push(format!("{} @ 0x{:04X}", chip.name, chip.base));
             match chip.kind {
                 SuperIoKind::Ite(chip_id) => {
@@ -760,6 +777,11 @@ impl SuperIoManager {
                             (0x80, 0x81, Some(0x7B), Some(0x7F)),
                             (0x82, 0x83, Some(0xA3), Some(0xA7)),
                             (0x4C, 0x4D, None, None),
+                        ],
+                        0x8792 | 0x8795 | 0x8695 => &[
+                            (0x0D, 0x18, Some(0x63), Some(0x15)),
+                            (0x0E, 0x19, Some(0x6B), Some(0x16)),
+                            (0x0F, 0x1A, Some(0x73), Some(0x17)),
                         ],
                         _ => &[
                             (0x0D, 0x18, Some(0x63), Some(0x15)),
@@ -781,7 +803,7 @@ impl SuperIoManager {
                         let pwm = pwm_r
                             .and_then(|pr| self.read_ec(chip.base, pr).ok())
                             .map(|v| ((f64::from(v) / 255.0) * 100.0).round());
-                        let controllable = pwm_r.is_some() && mode_r.is_some();
+                        let controllable = pwm_r.is_some() && mode_r.is_some() && pwm.is_some();
                         if rpm > 0 || controllable {
                             let id = format!("native/sio/{chip_idx}/fan/{}", idx + 1);
                             let control_id = controllable
@@ -789,7 +811,11 @@ impl SuperIoManager {
                             snap.fans.push(NativeFanReading {
                                 id,
                                 control_id,
-                                name: format!("Fan #{}", idx + 1),
+                                name: if self.chips.len() > 1 {
+                                    format!("{} Fan #{}", chip.name.trim_start_matches("ITE "), idx + 1)
+                                } else {
+                                    format!("Fan #{}", idx + 1)
+                                },
                                 hardware: chip.name.into(),
                                 category: "motherboard".into(),
                                 rpm,
@@ -800,13 +826,14 @@ impl SuperIoManager {
                             });
                         }
                     }
-                    for idx in 0..6u8 {
+                    let temp_count = if matches!(chip_id, 0x8792 | 0x8795 | 0x8695) { 3u8 } else { 6u8 };
+                    for idx in 0..temp_count {
                         if let Ok(raw) = self.read_ec(chip.base, 0x29 + idx) {
                             let temp = raw as i8;
                             if (8..=118).contains(&temp) {
                                 snap.temperatures.push(ProviderTemp {
                                     id: format!("native/sio/{chip_idx}/temp/{}", idx + 1),
-                                    name: format!("Temperature #{}", idx + 1),
+                                    name: format!("Board Temp #{}", idx + 1),
                                     hardware: chip.name.into(),
                                     category: "motherboard".into(),
                                     value_c: f64::from(temp),
@@ -893,6 +920,8 @@ impl SuperIoManager {
             .clone();
         let duty = ((u16::from(percent.min(100)) * 255) / 100) as u8;
         let _lock = IsaBusLock::acquire();
+        self.select_slot(chip.slot)?;
+        self.find_bars();
         match chip.kind {
             SuperIoKind::Ite(_) => {
                 const PWM_DUTY: [u8; 5] = [0x63, 0x6B, 0x73, 0x7B, 0xA3];
@@ -954,6 +983,8 @@ impl SuperIoManager {
             return Ok(());
         };
         let _lock = IsaBusLock::acquire();
+        let _ = self.select_slot(chip.slot);
+        self.find_bars();
         match chip.kind {
             SuperIoKind::Ite(_) => {
                 const PWM_DUTY: [u8; 5] = [0x63, 0x6B, 0x73, 0x7B, 0xA3];
@@ -1116,13 +1147,15 @@ fn read_drive_model(handle: HANDLE, index: u32) -> String {
 }
 
 pub fn read_native_storage_temperatures() -> Vec<NativeDriveTemp> {
+    const GENERIC_READ: u32 = 0x8000_0000;
     let mut out = Vec::new();
     for idx in 0..16u32 {
         let path = crate::native::wide(&format!(r"\\.\PhysicalDrive{idx}"));
-        let handle = unsafe {
+        // StorageDeviceTemperatureProperty (14) requires GENERIC_READ on StorNVMe / StorAHCI; fall back to 0 if non-elevated.
+        let mut handle = unsafe {
             CreateFileW(
                 path.as_ptr(),
-                0, // Query metadata/temperature without requiring write access
+                GENERIC_READ,
                 FILE_SHARE_READ | FILE_SHARE_WRITE,
                 ptr::null(),
                 OPEN_EXISTING,
@@ -1130,6 +1163,19 @@ pub fn read_native_storage_temperatures() -> Vec<NativeDriveTemp> {
                 ptr::null_mut(),
             )
         };
+        if handle == INVALID_HANDLE_VALUE || handle.is_null() {
+            handle = unsafe {
+                CreateFileW(
+                    path.as_ptr(),
+                    0,
+                    FILE_SHARE_READ | FILE_SHARE_WRITE,
+                    ptr::null(),
+                    OPEN_EXISTING,
+                    0,
+                    ptr::null_mut(),
+                )
+            };
+        }
         if handle == INVALID_HANDLE_VALUE || handle.is_null() {
             continue;
         }

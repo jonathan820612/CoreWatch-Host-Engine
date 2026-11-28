@@ -1,6 +1,11 @@
-use crate::update_center::strip_ansi_and_progress;
+use crate::{dashboard_actions, installed_apps, update_center::strip_ansi_and_progress};
 use serde::{Deserialize, Serialize};
-use std::{os::windows::process::CommandExt, process::Command};
+use std::{
+    env,
+    os::windows::process::CommandExt,
+    path::{Path, PathBuf},
+    process::Command,
+};
 
 const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 
@@ -12,6 +17,9 @@ pub struct CatalogApp {
     pub category: &'static str,
     pub description: &'static str,
     pub essential: bool,
+    pub installed: bool,
+    pub installed_version: Option<String>,
+    pub launch_target: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -28,82 +36,309 @@ pub struct SearchResult {
 pub enum InstallerAction {
     Search { query: String },
     InstallBatch { ids: Vec<String> },
+    Launch { target: String },
+}
+
+struct CatalogSpec {
+    id: &'static str,
+    name: &'static str,
+    category: &'static str,
+    description: &'static str,
+    essential: bool,
+    match_names: &'static [&'static str],
+    launch_bins: &'static [&'static str],
+    known_paths: &'static [&'static str],
+}
+
+fn find_in_path(exe: &str, path_dirs: &[PathBuf]) -> Option<PathBuf> {
+    for dir in path_dirs {
+        let cand = dir.join(exe);
+        if cand.is_file() {
+            return Some(cand);
+        }
+    }
+    None
+}
+
+fn expand_known_path(template: &str) -> Option<PathBuf> {
+    let mut s = template.to_owned();
+    for (token, var) in [
+        ("%ProgramFiles%", "ProgramFiles"),
+        ("%ProgramFiles(x86)%", "ProgramFiles(x86)"),
+        ("%LOCALAPPDATA%", "LOCALAPPDATA"),
+        ("%APPDATA%", "APPDATA"),
+        ("%USERPROFILE%", "USERPROFILE"),
+    ] {
+        if s.contains(token) {
+            let val = env::var(var).ok()?;
+            s = s.replace(token, &val);
+        }
+    }
+    let p = PathBuf::from(s);
+    p.is_file().then_some(p)
+}
+
+fn find_exe_in_dir(dir: &str, bins: &[&str]) -> Option<PathBuf> {
+    if dir.trim().is_empty() || bins.is_empty() {
+        return None;
+    }
+    let base = Path::new(dir.trim());
+    if !base.is_dir() {
+        return None;
+    }
+    for bin in bins {
+        let direct = base.join(bin);
+        if direct.is_file() {
+            return Some(direct);
+        }
+        for sub in ["bin", "app", "Application", "current", "usr\\bin"] {
+            let nested = base.join(sub).join(bin);
+            if nested.is_file() {
+                return Some(nested);
+            }
+        }
+    }
+    None
 }
 
 pub fn catalog() -> Vec<CatalogApp> {
-    let a = |id, name, category, description, essential| CatalogApp {
-        id,
-        name,
-        category,
-        description,
-        essential,
+    let installed_list = installed_apps::list();
+    let path_dirs: Vec<PathBuf> = env::var_os("PATH")
+        .map(|p| env::split_paths(&p).filter(|d| d.is_dir()).collect())
+        .unwrap_or_default();
+
+    let spec = |id, name, category, description, essential, match_names, launch_bins, known_paths| {
+        CatalogSpec {
+            id,
+            name,
+            category,
+            description,
+            essential,
+            match_names,
+            launch_bins,
+            known_paths,
+        }
     };
-    vec![
+
+    let specs = vec![
         // Developer
-        a("Microsoft.VisualStudioCode", "Visual Studio Code", "Developer", "Lightweight extensible code editor", true),
-        a("Git.Git", "Git for Windows", "Developer", "Distributed version control CLI & Git Bash", true),
-        a("Microsoft.WindowsTerminal", "Windows Terminal", "Developer", "Modern tabbed terminal for PowerShell, CMD & WSL", true),
-        a("Microsoft.PowerShell", "PowerShell 7", "Developer", "Cross-platform modern PowerShell runtime", true),
-        a("GitHub.cli", "GitHub CLI (gh)", "Developer", "Official GitHub command-line workflow tool", false),
-        a("Docker.DockerDesktop", "Docker Desktop", "Developer", "Containers and Kubernetes for Windows", false),
-        a("Postman.Postman", "Postman", "Developer", "API testing and HTTP client workbench", false),
-        a("DBeaver.DBeaver.Community", "DBeaver Community", "Developer", "Universal SQL database client", false),
-        a("Neovim.Neovim", "Neovim", "Developer", "Hyperextensible Vim-based terminal editor", false),
-        a("BurntSushi.ripgrep.MSVC", "ripgrep (rg)", "Developer", "Blazing-fast recursive regex search CLI", false),
-        a("ajeetdsouza.zoxide", "zoxide", "Developer", "Smarter cd command for terminals", false),
+        spec("Microsoft.VisualStudioCode", "Visual Studio Code", "Developer", "Lightweight extensible code editor", true,
+            &["visual studio code"], &["Code.exe"],
+            &[r"%LOCALAPPDATA%\Programs\Microsoft VS Code\Code.exe", r"%ProgramFiles%\Microsoft VS Code\Code.exe"]),
+        spec("Git.Git", "Git for Windows", "Developer", "Distributed version control CLI & Git Bash", true,
+            &["git"], &["git-bash.exe"],
+            &[r"%ProgramFiles%\Git\git-bash.exe", r"%ProgramFiles(x86)%\Git\git-bash.exe"]),
+        spec("Microsoft.WindowsTerminal", "Windows Terminal", "Developer", "Modern tabbed terminal for PowerShell, CMD & WSL", true,
+            &["windows terminal"], &["wt.exe"],
+            &[r"%LOCALAPPDATA%\Microsoft\WindowsApps\wt.exe"]),
+        spec("Microsoft.PowerShell", "PowerShell 7", "Developer", "Cross-platform modern PowerShell runtime", true,
+            &["powershell 7", "powershell-7"], &["pwsh.exe"],
+            &[r"%ProgramFiles%\PowerShell\7\pwsh.exe"]),
+        spec("GitHub.cli", "GitHub CLI (gh)", "Developer", "Official GitHub command-line workflow tool", false,
+            &["github cli"], &[], &[]),
+        spec("Docker.DockerDesktop", "Docker Desktop", "Developer", "Containers and Kubernetes for Windows", false,
+            &["docker desktop"], &["Docker Desktop.exe"],
+            &[r"%ProgramFiles%\Docker\Docker\Docker Desktop.exe"]),
+        spec("Postman.Postman", "Postman", "Developer", "API testing and HTTP client workbench", false,
+            &["postman"], &["Postman.exe"],
+            &[r"%LOCALAPPDATA%\Postman\Postman.exe"]),
+        spec("DBeaver.DBeaver.Community", "DBeaver Community", "Developer", "Universal SQL database client", false,
+            &["dbeaver"], &["dbeaver.exe"],
+            &[r"%LOCALAPPDATA%\DBeaver\dbeaver.exe", r"%ProgramFiles%\DBeaver\dbeaver.exe"]),
+        spec("Neovim.Neovim", "Neovim", "Developer", "Hyperextensible Vim-based terminal editor", false,
+            &["neovim"], &["nvim-qt.exe"], &[]),
+        spec("BurntSushi.ripgrep.MSVC", "ripgrep (rg)", "Developer", "Blazing-fast recursive regex search CLI", false,
+            &["ripgrep"], &[], &[]),
+        spec("ajeetdsouza.zoxide", "zoxide", "Developer", "Smarter cd command for terminals", false,
+            &["zoxide"], &[], &[]),
         // Runtimes
-        a("Rustlang.Rustup", "Rustup (Rust Toolchain)", "Runtimes", "Official Rust compiler and Cargo installer", false),
-        a("OpenJS.NodeJS.LTS", "Node.js LTS", "Runtimes", "JavaScript runtime & npm package manager", false),
-        a("Python.Python.3.13", "Python 3.13", "Runtimes", "Latest Python interpreter & pip", false),
-        a("Python.Python.3.12", "Python 3.12", "Runtimes", "Python 3.12 LTS interpreter & pip", false),
-        a("EclipseAdoptium.Temurin.21.JDK", "Temurin JDK 21", "Runtimes", "OpenJDK 21 LTS distribution", false),
-        a("GoLang.Go", "Go (Golang)", "Runtimes", "Go programming language toolchain", false),
-        a("Microsoft.DotNet.SDK.9", ".NET 9 SDK", "Runtimes", "Microsoft .NET 9 runtime and SDK", false),
-        a("Microsoft.VCRedist.2015+.x64", "Visual C++ 2015–2022 (x64)", "Runtimes", "Essential C++ runtime libraries for apps & games", true),
-        a("Microsoft.VCRedist.2015+.x86", "Visual C++ 2015–2022 (x86)", "Runtimes", "32-bit Visual C++ runtime libraries", false),
+        spec("Rustlang.Rustup", "Rustup (Rust Toolchain)", "Runtimes", "Official Rust compiler and Cargo installer", false,
+            &["rustup"], &[], &[r"%USERPROFILE%\.cargo\bin\rustup.exe"]),
+        spec("OpenJS.NodeJS.LTS", "Node.js LTS", "Runtimes", "JavaScript runtime & npm package manager", false,
+            &["node.js"], &[], &[r"%ProgramFiles%\nodejs\node.exe"]),
+        spec("Python.Python.3.13", "Python 3.13", "Runtimes", "Latest Python interpreter & pip", false,
+            &["python 3.13"], &[], &[]),
+        spec("Python.Python.3.12", "Python 3.12", "Runtimes", "Python 3.12 LTS interpreter & pip", false,
+            &["python 3.12"], &[], &[]),
+        spec("EclipseAdoptium.Temurin.21.JDK", "Temurin JDK 21", "Runtimes", "OpenJDK 21 LTS distribution", false,
+            &["temurin jdk 21", "adoptium jdk 21"], &[], &[]),
+        spec("GoLang.Go", "Go (Golang)", "Runtimes", "Go programming language toolchain", false,
+            &["go programming language"], &[], &[r"%ProgramFiles%\Go\bin\go.exe"]),
+        spec("Microsoft.DotNet.SDK.9", ".NET 9 SDK", "Runtimes", "Microsoft .NET 9 runtime and SDK", false,
+            &[".net sdk 9", "microsoft .net sdk 9"], &[], &[]),
+        spec("Microsoft.VCRedist.2015+.x64", "Visual C++ 2015–2022 (x64)", "Runtimes", "Essential C++ runtime libraries for apps & games", true,
+            &["visual c++ 2015-2022 redistributable (x64)", "visual c++ v14 redistributable (x64)"], &[], &[]),
+        spec("Microsoft.VCRedist.2015+.x86", "Visual C++ 2015–2022 (x86)", "Runtimes", "32-bit Visual C++ runtime libraries", false,
+            &["visual c++ 2015-2022 redistributable (x86)", "visual c++ v14 redistributable (x86)"], &[], &[]),
         // Utilities & Hardware
-        a("7zip.7zip", "7-Zip", "Utilities", "High-compression open-source file archiver", true),
-        a("voidtools.Everything", "Everything Search", "Utilities", "Instant NTFS filename search engine", true),
-        a("AntibodySoftware.WizTree", "WizTree", "Utilities", "High-speed MFT disk space analyzer", false),
-        a("Microsoft.PowerToys", "Microsoft PowerToys", "Utilities", "FancyZones, Color Picker, Run & Windows power utilities", true),
-        a("Notepad++.Notepad++", "Notepad++", "Utilities", "Fast native source & text editor", false),
-        a("ShareX.ShareX", "ShareX", "Utilities", "Screen capture, recording & annotation suite", false),
-        a("Rufus.Rufus", "Rufus", "Utilities", "Create bootable USB flash drives (Windows/Linux ISOs)", false),
-        a("REALiX.HWiNFO", "HWiNFO64", "Utilities", "Deep hardware sensor & telemetry inspector", false),
-        a("CPUID.CPU-Z", "CPU-Z", "Utilities", "Detailed CPU, cache, motherboard & memory specs", false),
-        a("TechPowerUp.GPU-Z", "GPU-Z", "Utilities", "Graphics card BIOS, bus & sensor diagnostics", false),
-        a("CrystalDewWorld.CrystalDiskInfo", "CrystalDiskInfo", "Utilities", "SMART disk health and NVMe wear inspector", false),
-        a("OpenRGB.OpenRGB", "OpenRGB", "Utilities", "Optional external RGB SDK bridge (not required by RustCoreWatch)", false),
-        a("namazso.PawnIO", "PawnIO Driver", "Utilities", "Signed low-level sensor & SMBus hardware driver", false),
-        a("Microsoft.Sysinternals.ProcessExplorer", "Sysinternals Process Explorer", "Utilities", "Advanced handle, DLL & process inspector", false),
-        a("Bitwarden.Bitwarden", "Bitwarden", "Utilities", "Open-source cross-platform password manager", false),
-        a("KeePassXCTeam.KeePassXC", "KeePassXC", "Utilities", "Offline encrypted password vault", false),
+        spec("7zip.7zip", "7-Zip", "Utilities", "High-compression open-source file archiver", true,
+            &["7-zip"], &["7zFM.exe"], &[r"%ProgramFiles%\7-Zip\7zFM.exe"]),
+        spec("voidtools.Everything", "Everything Search", "Utilities", "Instant NTFS filename search engine", true,
+            &["everything"], &["Everything.exe"], &[r"%ProgramFiles%\Everything\Everything.exe"]),
+        spec("AntibodySoftware.WizTree", "WizTree", "Utilities", "High-speed MFT disk space analyzer", false,
+            &["wiztree"], &["WizTree64.exe", "WizTree.exe"], &[r"%ProgramFiles%\WizTree\WizTree64.exe"]),
+        spec("Microsoft.PowerToys", "Microsoft PowerToys", "Utilities", "FancyZones, Color Picker, Run & Windows power utilities", true,
+            &["powertoys"], &["PowerToys.exe"], &[r"%ProgramFiles%\PowerToys\PowerToys.exe", r"%LOCALAPPDATA%\PowerToys\PowerToys.exe"]),
+        spec("Notepad++.Notepad++", "Notepad++", "Utilities", "Fast native source & text editor", false,
+            &["notepad++"], &["notepad++.exe"], &[r"%ProgramFiles%\Notepad++\notepad++.exe", r"%ProgramFiles(x86)%\Notepad++\notepad++.exe"]),
+        spec("ShareX.ShareX", "ShareX", "Utilities", "Screen capture, recording & annotation suite", false,
+            &["sharex"], &["ShareX.exe"], &[r"%ProgramFiles%\ShareX\ShareX.exe"]),
+        spec("Rufus.Rufus", "Rufus", "Utilities", "Create bootable USB flash drives (Windows/Linux ISOs)", false,
+            &["rufus"], &["rufus.exe"], &[]),
+        spec("REALiX.HWiNFO", "HWiNFO64", "Utilities", "Deep hardware sensor & telemetry inspector", false,
+            &["hwinfo"], &["HWiNFO64.exe"], &[r"%ProgramFiles%\HWiNFO64\HWiNFO64.exe"]),
+        spec("CPUID.CPU-Z", "CPU-Z", "Utilities", "Detailed CPU, cache, motherboard & memory specs", false,
+            &["cpu-z", "cpuid cpu-z"], &["cpuz.exe"], &[r"%ProgramFiles%\CPUID\CPU-Z\cpuz.exe"]),
+        spec("TechPowerUp.GPU-Z", "GPU-Z", "Utilities", "Graphics card BIOS, bus & sensor diagnostics", false,
+            &["gpu-z"], &["GPU-Z.exe"], &[r"%ProgramFiles(x86)%\GPU-Z\GPU-Z.exe"]),
+        spec("CrystalDewWorld.CrystalDiskInfo", "CrystalDiskInfo", "Utilities", "SMART disk health and NVMe wear inspector", false,
+            &["crystaldiskinfo"], &["DiskInfo64.exe", "DiskInfoX64.exe"], &[r"%ProgramFiles%\CrystalDiskInfo\DiskInfo64.exe"]),
+        spec("OpenRGB.OpenRGB", "OpenRGB", "Utilities", "Optional external RGB SDK bridge (not required by RustCoreWatch)", false,
+            &["openrgb"], &["OpenRGB.exe"], &[r"%ProgramFiles%\OpenRGB\OpenRGB.exe"]),
+        spec("namazso.PawnIO", "PawnIO Driver", "Utilities", "Signed low-level sensor & SMBus hardware driver", false,
+            &["pawnio"], &[], &[r"%ProgramFiles%\PawnIO\PawnIOLib.dll"]),
+        spec("Microsoft.Sysinternals.ProcessExplorer", "Sysinternals Process Explorer", "Utilities", "Advanced handle, DLL & process inspector", false,
+            &["process explorer"], &["procexp64.exe", "procexp.exe"], &[]),
+        spec("Bitwarden.Bitwarden", "Bitwarden", "Utilities", "Open-source cross-platform password manager", false,
+            &["bitwarden"], &["Bitwarden.exe"], &[r"%LOCALAPPDATA%\Programs\Bitwarden\Bitwarden.exe", r"%ProgramFiles%\Bitwarden\Bitwarden.exe"]),
+        spec("KeePassXCTeam.KeePassXC", "KeePassXC", "Utilities", "Offline encrypted password vault", false,
+            &["keepassxc"], &["KeePassXC.exe"], &[r"%ProgramFiles%\KeePassXC\KeePassXC.exe"]),
         // Networking
-        a("Tailscale.Tailscale", "Tailscale", "Networking", "Zero-config WireGuard mesh VPN", false),
-        a("WireGuard.WireGuard", "WireGuard", "Networking", "Fast modern kernel-space VPN tunnel", false),
-        a("WiresharkFoundation.Wireshark", "Wireshark", "Networking", "Industry-standard network packet analyzer", false),
-        a("WinSCP.WinSCP", "WinSCP", "Networking", "SFTP, SCP, S3 and FTP file manager", false),
-        a("PuTTY.PuTTY", "PuTTY", "Networking", "Classic SSH, Telnet & serial console client", false),
+        spec("Tailscale.Tailscale", "Tailscale", "Networking", "Zero-config WireGuard mesh VPN", false,
+            &["tailscale"], &["tailscale-ipn.exe"], &[r"%ProgramFiles%\Tailscale\tailscale-ipn.exe"]),
+        spec("WireGuard.WireGuard", "WireGuard", "Networking", "Fast modern kernel-space VPN tunnel", false,
+            &["wireguard"], &["wireguard.exe"], &[r"%ProgramFiles%\WireGuard\wireguard.exe"]),
+        spec("WiresharkFoundation.Wireshark", "Wireshark", "Networking", "Industry-standard network packet analyzer", false,
+            &["wireshark"], &["Wireshark.exe"], &[r"%ProgramFiles%\Wireshark\Wireshark.exe"]),
+        spec("WinSCP.WinSCP", "WinSCP", "Networking", "SFTP, SCP, S3 and FTP file manager", false,
+            &["winscp"], &["WinSCP.exe"], &[r"%ProgramFiles(x86)%\WinSCP\WinSCP.exe", r"%LOCALAPPDATA%\Programs\WinSCP\WinSCP.exe"]),
+        spec("PuTTY.PuTTY", "PuTTY", "Networking", "Classic SSH, Telnet & serial console client", false,
+            &["putty"], &["putty.exe"], &[r"%ProgramFiles%\PuTTY\putty.exe"]),
         // Browsers
-        a("Mozilla.Firefox", "Mozilla Firefox", "Browsers", "Privacy-focused open-source web browser", false),
-        a("Brave.Brave", "Brave Browser", "Browsers", "Chromium browser with built-in ad & tracker blocking", false),
-        a("Google.Chrome", "Google Chrome", "Browsers", "Fast Chromium web browser", false),
-        a("Zen-Team.Zen-Browser", "Zen Browser", "Browsers", "Privacy-focused vertical-tabs Gecko browser", false),
+        spec("Mozilla.Firefox", "Mozilla Firefox", "Browsers", "Privacy-focused open-source web browser", false,
+            &["mozilla firefox"], &["firefox.exe"], &[r"%ProgramFiles%\Mozilla Firefox\firefox.exe"]),
+        spec("Brave.Brave", "Brave Browser", "Browsers", "Chromium browser with built-in ad & tracker blocking", false,
+            &["brave"], &["brave.exe"], &[r"%ProgramFiles%\BraveSoftware\Brave-Browser\Application\brave.exe", r"%LOCALAPPDATA%\BraveSoftware\Brave-Browser\Application\brave.exe"]),
+        spec("Google.Chrome", "Google Chrome", "Browsers", "Fast Chromium web browser", false,
+            &["google chrome"], &["chrome.exe"], &[r"%ProgramFiles%\Google\Chrome\Application\chrome.exe", r"%ProgramFiles(x86)%\Google\Chrome\Application\chrome.exe"]),
+        spec("Zen-Team.Zen-Browser", "Zen Browser", "Browsers", "Privacy-focused vertical-tabs Gecko browser", false,
+            &["zen browser"], &["zen.exe"], &[r"%ProgramFiles%\Zen Browser\zen.exe", r"%LOCALAPPDATA%\Programs\Zen Browser\zen.exe"]),
         // Media & Creative
-        a("VideoLAN.VLC", "VLC Media Player", "Media", "Universal audio & video player", true),
-        a("OBSProject.OBSStudio", "OBS Studio", "Media", "Open-source streaming & screen recording", false),
-        a("BlenderFoundation.Blender", "Blender", "Media", "Open-source 3D creation & rendering suite", false),
-        a("GIMP.GIMP", "GIMP", "Media", "GNU Image Manipulation Program", false),
-        a("Audacity.Audacity", "Audacity", "Media", "Multi-track audio editor and recorder", false),
-        a("HandBrake.HandBrake", "HandBrake", "Media", "Open-source video transcoder", false),
-        a("dotPDN.PaintDotNet", "Paint.NET", "Media", "Fast lightweight image & layer editor", false),
+        spec("VideoLAN.VLC", "VLC Media Player", "Media", "Universal audio & video player", true,
+            &["vlc media player"], &["vlc.exe"], &[r"%ProgramFiles%\VideoLAN\VLC\vlc.exe", r"%ProgramFiles(x86)%\VideoLAN\VLC\vlc.exe"]),
+        spec("OBSProject.OBSStudio", "OBS Studio", "Media", "Open-source streaming & screen recording", false,
+            &["obs studio"], &["obs64.exe"], &[r"%ProgramFiles%\obs-studio\bin\64bit\obs64.exe"]),
+        spec("BlenderFoundation.Blender", "Blender", "Media", "Open-source 3D creation & rendering suite", false,
+            &["blender"], &["blender.exe"], &[r"%ProgramFiles%\Blender Foundation\Blender\blender.exe"]),
+        spec("GIMP.GIMP", "GIMP", "Media", "GNU Image Manipulation Program", false,
+            &["gimp"], &["gimp-2.10.exe", "gimp-3.exe"], &[]),
+        spec("Audacity.Audacity", "Audacity", "Media", "Multi-track audio editor and recorder", false,
+            &["audacity"], &["Audacity.exe"], &[r"%ProgramFiles%\Audacity\Audacity.exe"]),
+        spec("HandBrake.HandBrake", "HandBrake", "Media", "Open-source video transcoder", false,
+            &["handbrake"], &["HandBrake.exe"], &[r"%ProgramFiles%\HandBrake\HandBrake.exe"]),
+        spec("dotPDN.PaintDotNet", "Paint.NET", "Media", "Fast lightweight image & layer editor", false,
+            &["paint.net"], &["paintdotnet.exe"], &[r"%ProgramFiles%\paint.net\paintdotnet.exe"]),
         // Communication & Gaming
-        a("Discord.Discord", "Discord", "Communication", "Voice, video & community chat", false),
-        a("SlackTechnologies.Slack", "Slack", "Communication", "Team messaging and workspace hub", false),
-        a("Valve.Steam", "Steam", "Gaming", "PC gaming store and library launcher", false),
-        a("EpicGames.EpicGamesLauncher", "Epic Games Launcher", "Gaming", "Epic Games store & Unreal Engine hub", false),
-        a("Playnite.Playnite", "Playnite", "Gaming", "Unified open-source game library manager", false),
-    ]
+        spec("Discord.Discord", "Discord", "Communication", "Voice, video & community chat", false,
+            &["discord"], &["Update.exe", "Discord.exe"], &[r"%LOCALAPPDATA%\Discord\Update.exe"]),
+        spec("SlackTechnologies.Slack", "Slack", "Communication", "Team messaging and workspace hub", false,
+            &["slack"], &["slack.exe"], &[r"%LOCALAPPDATA%\slack\slack.exe"]),
+        spec("Valve.Steam", "Steam", "Gaming", "PC gaming store and library launcher", false,
+            &["steam"], &["steam.exe"], &[r"%ProgramFiles(x86)%\Steam\steam.exe"]),
+        spec("EpicGames.EpicGamesLauncher", "Epic Games Launcher", "Gaming", "Epic Games store & Unreal Engine hub", false,
+            &["epic games launcher"], &["EpicGamesLauncher.exe"], &[r"%ProgramFiles(x86)%\Epic Games\Launcher\Portal\Binaries\Win64\EpicGamesLauncher.exe"]),
+        spec("Playnite.Playnite", "Playnite", "Gaming", "Unified open-source game library manager", false,
+            &["playnite"], &["Playnite.DesktopApp.exe"], &[r"%LOCALAPPDATA%\Playnite\Playnite.DesktopApp.exe"]),
+    ];
+
+    specs
+        .into_iter()
+        .map(|s| {
+            let matched = installed_list.iter().find(|inst| {
+                let low = inst.name.to_ascii_lowercase();
+                s.match_names.iter().any(|needle| {
+                    if *needle == "git" {
+                        low == "git" || low.starts_with("git ")
+                    } else {
+                        low.contains(needle)
+                    }
+                })
+            });
+
+            let known_hit = s.known_paths.iter().find_map(|tpl| expand_known_path(tpl));
+            let dir_hit = matched.and_then(|m| find_exe_in_dir(&m.install_location, s.launch_bins));
+            let path_hit = if !s.launch_bins.is_empty() {
+                s.launch_bins
+                    .iter()
+                    .find_map(|b| find_in_path(b, &path_dirs))
+            } else {
+                None
+            };
+
+            let installed = matched.is_some() || known_hit.is_some() || path_hit.is_some();
+            let installed_version = matched
+                .map(|m| m.version.clone())
+                .filter(|v| !v.is_empty());
+
+            // Only expose a launch target for launchable apps (not runtimes/drivers/CLI-only libs)
+            let launch_target = if !s.launch_bins.is_empty() {
+                dir_hit
+                    .or_else(|| {
+                        known_hit.filter(|p| {
+                            p.extension()
+                                .and_then(|e| e.to_str())
+                                .is_some_and(|e| e.eq_ignore_ascii_case("exe"))
+                        })
+                    })
+                    .or(path_hit)
+                    .map(|p| p.to_string_lossy().into_owned())
+            } else {
+                None
+            };
+
+            CatalogApp {
+                id: s.id,
+                name: s.name,
+                category: s.category,
+                description: s.description,
+                essential: s.essential,
+                installed,
+                installed_version,
+                launch_target,
+            }
+        })
+        .collect()
+}
+
+pub fn launch_app(target: &str) -> Result<String, String> {
+    let clean = target.trim();
+    if clean.is_empty() {
+        return Err("No executable path available for this application.".into());
+    }
+    let path = Path::new(clean);
+    if !path.is_file() {
+        return Err(format!("Executable not found: {clean}"));
+    }
+    // Discord's Update.exe needs --processStart Discord.exe
+    if path
+        .file_name()
+        .and_then(|n| n.to_str())
+        .is_some_and(|n| n.eq_ignore_ascii_case("Update.exe"))
+        && clean.to_ascii_lowercase().contains("discord")
+    {
+        Command::new(path)
+            .args(["--processStart", "Discord.exe"])
+            .creation_flags(CREATE_NO_WINDOW)
+            .spawn()
+            .map_err(|e| format!("Failed to launch Discord: {e}"))?;
+        return Ok("Launched Discord.".into());
+    }
+    dashboard_actions::shell_open(clean, None, false)?;
+    let label = path
+        .file_stem()
+        .and_then(|n| n.to_str())
+        .unwrap_or("application");
+    Ok(format!("Launched {label}."))
 }
 
 fn valid_pkg_id(id: &str) -> bool {

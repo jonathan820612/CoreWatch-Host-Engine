@@ -398,7 +398,18 @@ function createModulesHub(invoke, helpers) {
             acts.append(tog, open, rem);
 
             const nameTd = document.createElement("td");
-            nameTd.append(document.createTextNode(e.name + " "));
+            const nameWrap = element("span", "cw-name-with-icon");
+            if (e.iconPath) {
+                const ico = document.createElement("img");
+                ico.className = "cw-app-icon";
+                ico.loading = "lazy";
+                ico.alt = "";
+                ico.src = `http://corewatch-icon.localhost/?path=${encodeURIComponent(e.iconPath)}`;
+                ico.addEventListener("error", () => { ico.hidden = true; });
+                nameWrap.append(ico);
+            }
+            nameWrap.append(document.createTextNode(e.name + " "));
+            nameTd.append(nameWrap);
             if (e.requiresAdmin) nameTd.append(pill("ADMIN", "warn"));
             if (e.fileExists === false) nameTd.append(document.createTextNode(" "), pill("⚠ MISSING", "crit"));
 
@@ -1664,12 +1675,12 @@ function createModulesHub(invoke, helpers) {
             const head = element("div", "mod-card-head");
             const statusText = n.online == null ? "UNCHECKED" : n.online ? `ONLINE · ${n.latencyMs}ms` : "OFFLINE";
             const tone = n.online == null ? "neutral" : n.online ? "ok" : "crit";
+            const proto = (n.protocol || "").toLowerCase();
             const icon = proto === "agent" ? "🛰️" : "🌐";
             head.append(element("strong", "", `${icon} ${n.name}`), pill(statusText, tone));
             const acts = element("div", "panel-actions");
             const probeBtn = actionButton("Probe", () => void runHomelabAction({ kind: "probe_one", id: n.id }, probeBtn));
             acts.append(probeBtn);
-            const proto = (n.protocol || "").toLowerCase();
             if (proto === "ssh" || proto === "tcp") {
                 const sshBtn = actionButton("SSH", () => void runHomelabAction({ kind: "launch_ssh", id: n.id }, sshBtn));
                 sshBtn.className = "console-clear-btn btn-accent-action";

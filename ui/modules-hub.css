@@ -55,6 +55,9 @@
     flex-direction: column;
     gap: 6px;
     min-width: 0;
+    min-height: 48px;
+    overflow: auto;
+    resize: vertical;
 }
 .mod-card.is-active {
     border-color: var(--cw-accent-light);
@@ -112,8 +115,10 @@
     border-radius: 3px;
     font: calc(10.5px * var(--cw-font-scale, 1))/1.45 Consolas, monospace;
     color: var(--cw-text-secondary);
-    max-height: 220px;
+    min-height: 72px;
+    max-height: 260px;
     overflow: auto;
+    resize: vertical;
     white-space: pre-wrap;
     user-select: text;
 }
@@ -121,11 +126,31 @@
     display: none;
 }
 .mod-table-wrap {
-    flex: 0 0 auto;
+    flex: 1 1 380px;
+    min-height: 180px;
     overflow: auto;
-    max-height: min(460px, 52vh);
+    resize: vertical;
     border: 1px solid var(--cw-border);
     border-radius: 3px;
+}
+.tasks-scroll {
+    resize: vertical;
+    min-height: 180px;
+}
+.cw-app-icon {
+    width: 16px;
+    height: 16px;
+    border-radius: 3px;
+    object-fit: contain;
+    vertical-align: middle;
+    flex-shrink: 0;
+    margin-right: 6px;
+}
+.cw-name-with-icon {
+    display: inline-flex;
+    align-items: center;
+    gap: 2px;
+    min-width: 0;
 }
 .mod-collapsible {
     flex: 0 0 auto;

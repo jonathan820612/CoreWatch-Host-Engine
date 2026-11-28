@@ -130,7 +130,24 @@ function createTasksView(invoke) {
         const ramTd = element("td", "tasks-number" + (process.ram >= 4 * 1024 ** 3 ? " task-sev-crit" : process.ram >= 1024 ** 3 ? " task-sev-warn" : ""), ram);
         const hdlTd = element("td", "tasks-number" + ((process.handles ?? 0) >= 15000 ? " task-sev-crit" : (process.handles ?? 0) >= 5000 ? " task-sev-warn" : ""), process.handles != null ? locale.format(process.handles) : "—");
         const thrTd = element("td", "tasks-number", process.threads != null ? locale.format(process.threads) : "—");
-        row.append(line(process.name, process.path), element("td", "tasks-number", locale.format(process.pid)), cpuTd, ramTd, hdlTd, thrTd, actions);
+        const procCell = line(process.name, process.path);
+        if (process.path) {
+            const ico = document.createElement("img");
+            ico.className = "cw-app-icon";
+            ico.loading = "lazy";
+            ico.alt = "";
+            ico.src = `http://corewatch-icon.localhost/?path=${encodeURIComponent(process.path)}`;
+            ico.addEventListener("error", () => { ico.hidden = true; });
+            const titleEl = procCell.firstElementChild;
+            if (titleEl) {
+                const wrap = element("span", "cw-name-with-icon");
+                titleEl.before(wrap);
+                wrap.append(ico, titleEl);
+            } else {
+                procCell.prepend(ico);
+            }
+        }
+        row.append(procCell, element("td", "tasks-number", locale.format(process.pid)), cpuTd, ramTd, hdlTd, thrTd, actions);
         return row;
     }
 

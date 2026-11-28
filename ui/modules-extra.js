@@ -577,6 +577,7 @@ function createExtraModules(invoke) {
             (!cat || a.category === cat)
             && (!q || a.name.toLowerCase().includes(q) || a.description.toLowerCase().includes(q) || a.id.toLowerCase().includes(q) || a.category.toLowerCase().includes(q))
         );
+        const installedCount = appCatalog.filter((a) => a.installed).length;
         grid.replaceChildren();
         for (const app of matches) {
             const card = element("label", "mod-card" + (selectedPkgIds.has(app.id) ? " is-active" : ""));
@@ -592,25 +593,54 @@ function createExtraModules(invoke) {
                 updateBatchBtn();
             });
             const right = element("span", "panel-actions");
-            if (app.essential) right.append(pill("★", "ok"));
+            if (app.installed) {
+                const instPill = pill("✓ Installed", "ok");
+                if (app.installedVersion) instPill.title = `Installed version: ${app.installedVersion}`;
+                right.append(instPill);
+            } else if (app.essential) {
+                right.append(pill("★", "ok"));
+            }
             right.append(pill(app.category, "neutral"), cb);
             head.append(element("strong", "", app.name), right);
-            card.append(head, element("div", "mod-card-sub", app.description), element("div", "mod-card-sub mod-mono", app.id));
+            card.append(head, element("div", "mod-card-sub", app.description));
+            const foot = element("div", "mod-card-head");
+            foot.append(element("div", "mod-card-sub mod-mono", app.installedVersion ? `${app.id} · v${app.installedVersion}` : app.id));
+            if (app.launchTarget) {
+                const launchBtn = actionButton("▶ Launch", (ev) => {
+                    ev.preventDefault();
+                    ev.stopPropagation();
+                    invoke("app_installer_action", { action: { kind: "launch", target: app.launchTarget } })
+                        .then((msg) => {
+                            show("appstore-status", String(msg));
+                            toast(String(msg), "ok");
+                        })
+                        .catch((err) => {
+                            show("appstore-status", String(err));
+                            toast(String(err), "crit");
+                        });
+                });
+                launchBtn.className = "console-clear-btn btn-accent-action";
+                launchBtn.title = `Launch ${app.name} (${app.launchTarget})`;
+                foot.append(launchBtn);
+            }
+            card.append(foot);
             grid.append(card);
         }
-        show("appstore-status", `Showing ${matches.length} of ${appCatalog.length} curated WinGet packages · ${selectedPkgIds.size} selected.`);
+        show("appstore-status", `Showing ${matches.length} of ${appCatalog.length} curated WinGet packages · ${installedCount} installed · ${selectedPkgIds.size} selected.`);
         updateBatchBtn();
     }
 
-    async function loadAppStore() {
+    async function loadAppStore(forceReload = false) {
         try {
-            if (!appCatalog.length) {
+            if (!appCatalog.length || forceReload) {
                 appCatalog = await invoke("app_installer_catalog");
                 const sel = byId("appstore-cat-filter");
+                const prev = sel?.value || "";
                 sel.replaceChildren(new Option(`All Categories (${appCatalog.length})`, ""));
                 const counts = new Map();
                 for (const a of appCatalog) counts.set(a.category, (counts.get(a.category) || 0) + 1);
                 for (const [c, n] of counts) sel.append(new Option(`${c} (${n})`, c));
+                if (prev) sel.value = prev;
             }
             renderCatalog();
         } catch (err) {
@@ -621,7 +651,7 @@ function createExtraModules(invoke) {
     byId("appstore-cat-filter")?.addEventListener("change", renderCatalog);
     byId("appstore-local-filter")?.addEventListener("input", renderCatalog);
     byId("appstore-essentials-btn")?.addEventListener("click", () => {
-        for (const a of appCatalog) if (a.essential) selectedPkgIds.add(a.id);
+        for (const a of appCatalog) if (a.essential && !a.installed) selectedPkgIds.add(a.id);
         renderCatalog();
     });
     byId("appstore-clear-sel-btn")?.addEventListener("click", () => {
@@ -635,6 +665,8 @@ function createExtraModules(invoke) {
         try {
             const logOut = await invoke("app_installer_action", { action: { kind: "install_batch", ids } });
             byId("appstore-log-pre").textContent = logOut;
+            selectedPkgIds.clear();
+            await loadAppStore(true);
             show("appstore-status", "Batch install finished.");
             toast("WinGet batch install finished", "ok");
         } catch (err) {

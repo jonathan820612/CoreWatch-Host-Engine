@@ -31,6 +31,7 @@ pub struct StartupEntry {
     pub requires_admin: bool,
     pub location: String,
     pub file_exists: bool,
+    pub icon_path: Option<String>,
 }
 
 #[derive(Debug, Serialize)]
@@ -87,7 +88,11 @@ fn read_registry_entries(src: &RegStartupSource, out: &mut Vec<StartupEntry>) {
             .get(&name.to_ascii_lowercase())
             .copied()
             .unwrap_or(true);
-        let file_exists = extract_executable_path(&command).is_some_and(|p| p.exists());
+        let exe_path = extract_executable_path(&command);
+        let file_exists = exe_path.as_ref().is_some_and(|p| p.exists());
+        let icon_path = exe_path
+            .filter(|p| p.is_file())
+            .map(|p| p.to_string_lossy().into_owned());
         out.push(StartupEntry {
             id: format!(
                 "reg|{}|{}|{}|{name}",
@@ -101,6 +106,7 @@ fn read_registry_entries(src: &RegStartupSource, out: &mut Vec<StartupEntry>) {
             requires_admin: src.requires_admin,
             location: format!("{}\\{}", src.hive_tag, src.subkey),
             file_exists,
+            icon_path,
         });
     }
 }
@@ -146,6 +152,7 @@ fn read_folder_entries(
             requires_admin,
             location: folder.to_string_lossy().into_owned(),
             file_exists: path.exists(),
+            icon_path: path.is_file().then(|| path.to_string_lossy().into_owned()),
         });
     }
 }

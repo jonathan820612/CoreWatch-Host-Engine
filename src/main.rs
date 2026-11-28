@@ -1,6 +1,7 @@
 #![windows_subsystem = "windows"]
 
 mod aio_hid;
+mod app_icons;
 mod app_installer;
 mod app_settings;
 mod backup_sync;
@@ -1850,6 +1851,9 @@ async fn app_installer_action(
         app_installer::InstallerAction::InstallBatch { ids } => {
             serde_json::to_value(app_installer::install_batch(&ids)?).map_err(|e| e.to_string())
         }
+        app_installer::InstallerAction::Launch { target } => {
+            serde_json::to_value(app_installer::launch_app(&target)?).map_err(|e| e.to_string())
+        }
     })
     .await
     .map_err(|e| e.to_string())?
@@ -2726,6 +2730,15 @@ fn main() {
                 && let Some(store) = context.app_handle().try_state::<Arc<preferences::Store>>()
             {
                 return store.serve_wallpaper(&request);
+            }
+            tauri::http::Response::builder()
+                .status(404)
+                .body(Vec::new())
+                .unwrap()
+        })
+        .register_uri_scheme_protocol(app_icons::ICON_SCHEME, |context, request| {
+            if context.webview_label() == "main" {
+                return app_icons::serve_icon(&request);
             }
             tauri::http::Response::builder()
                 .status(404)
