@@ -838,7 +838,6 @@ function createThermalLab(invoke) {
                 const snap = await invoke("thermal_action", { action: { kind: "set_active", active: true } });
                 if (!visible) return;
                 render(snap);
-                void loadHistorian(historianRange);
             } catch (err) {
                 if (!visible) return;
                 show("thermal-banner-text", String(err));

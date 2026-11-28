@@ -292,8 +292,8 @@ if (-not (Test-Path -LiteralPath $ReleaseExe)) {
     throw "Release binary not found at $ReleaseExe"
 }
 
-# 5. Stage Clean Release Directory (Zero-.NET Pure-Rust v2.0 — no 4.8 MB C# helper needed!)
-Write-Host "[4/6] Staging Zero-.NET release directory: $StageDir" -ForegroundColor Gray
+# 5. Stage Release Directory (RustCoreWatch + corewatch-agent + proven LHM Hardware Sensor Helper)
+Write-Host "[4/6] Staging release directory: $StageDir" -ForegroundColor Gray
 if (Test-Path -LiteralPath $StageDir) {
     Remove-Item -LiteralPath $StageDir -Recurse -Force
 }
@@ -303,6 +303,20 @@ $HasAgent = $false
 if (Test-Path -LiteralPath $AgentExe) {
     Copy-Item -LiteralPath $AgentExe -Destination (Join-Path $StageDir "corewatch-agent.exe") -Force
     $HasAgent = $true
+}
+$HasSensors = $false
+$prepSensors = Join-Path $ProjectRoot "prepare-sensors.ps1"
+if (Test-Path -LiteralPath $prepSensors) {
+    try {
+        & $prepSensors -Release
+    } catch {
+        Write-Warning "prepare-sensors.ps1 reported: $_"
+    }
+}
+$sensorsSrc = Join-Path $ProjectRoot "target\release\sensors"
+if (Test-Path -LiteralPath $sensorsSrc) {
+    Copy-Item -LiteralPath $sensorsSrc -Destination (Join-Path $StageDir "sensors") -Recurse -Force
+    $HasSensors = $true
 }
 
 $buildInfo = [ordered]@{

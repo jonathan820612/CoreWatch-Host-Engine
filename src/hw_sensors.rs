@@ -101,6 +101,40 @@ impl Drop for IsaBusLock {
     }
 }
 
+/// Official inter-process PCI config space mutex (`Global\Access_PCI`) shared with
+/// HWiNFO64, LibreHardwareMonitor, CPU-Z, and FanControl to prevent Ring-0 0xCF8/0xCFC collisions.
+struct PciBusLock(HANDLE);
+
+impl PciBusLock {
+    fn acquire() -> Option<Self> {
+        let name = crate::native::wide(r"Global\Access_PCI");
+        unsafe {
+            let h = CreateMutexW(ptr::null(), 0, name.as_ptr());
+            if h.is_null() {
+                return None;
+            }
+            let wait = WaitForSingleObject(h, 150);
+            if wait == 0 || wait == 0x0000_0080 {
+                Some(Self(h))
+            } else {
+                CloseHandle(h);
+                None
+            }
+        }
+    }
+}
+
+impl Drop for PciBusLock {
+    fn drop(&mut self) {
+        unsafe {
+            if !self.0.is_null() {
+                ReleaseMutex(self.0);
+                CloseHandle(self.0);
+            }
+        }
+    }
+}
+
 struct PawnIoApi {
     _module: HMODULE,
     open: FnPawnioOpen,
@@ -375,6 +409,7 @@ struct CpuSession {
     module: PawnModule,
     energy_unit_j: f64,
     last_energy: Option<(Instant, u32)>,
+    last_reading: Option<(Instant, CpuReading)>,
 }
 
 static CPU_SESSION: OnceLock<Mutex<Option<CpuSession>>> = OnceLock::new();
@@ -425,9 +460,16 @@ pub fn read_native_cpu() -> Result<Option<CpuReading>, String> {
             module,
             energy_unit_j,
             last_energy: None,
+            last_reading: None,
         });
     }
     let sess = guard.as_mut().ok_or("CPU session unavailable")?;
+    // Rate-limit Ring-0 SMN/MSR polling to 1.5s so Dashboard + Thermal Lab + Micro-HUD share one safe read
+    if let Some((at, ref cached)) = sess.last_reading
+        && at.elapsed() < std::time::Duration::from_millis(1500)
+    {
+        return Ok(Some(cached.clone()));
+    }
     let mut reading = CpuReading {
         hardware: sess.ident.brand.clone(),
         ..Default::default()
@@ -435,6 +477,10 @@ pub fn read_native_cpu() -> Result<Option<CpuReading>, String> {
 
     match sess.ident.vendor {
         CpuVendor::Amd => {
+            // MANDATORY Global\Access_PCI mutex around AMD SMN PCI config-space reads (0xCF8/0xCFC)
+            let Some(_pci_lock) = PciBusLock::acquire() else {
+                return Ok(sess.last_reading.as_ref().map(|(_, r)| r.clone()));
+            };
             let offset = amd_tctl_offset(&sess.ident.brand);
             if let Some(raw) = read_smn_u32(&sess.module, 0x0005_9800) {
                 reading.package_temp_c = decode_amd_smn_tctl(raw, offset);
@@ -501,6 +547,7 @@ pub fn read_native_cpu() -> Result<Option<CpuReading>, String> {
         }
         CpuVendor::Other => return Ok(None),
     }
+    sess.last_reading = Some((Instant::now(), reading.clone()));
     Ok(Some(reading))
 }
 
@@ -691,7 +738,12 @@ impl SuperIoManager {
             chips: Vec::new(),
             saved_pwm: HashMap::new(),
         };
-        let _lock = IsaBusLock::acquire();
+        let Some(_pci_lock) = PciBusLock::acquire() else {
+            return Err("PCI bus mutex busy".into());
+        };
+        let Some(_isa_lock) = IsaBusLock::acquire() else {
+            return Err("ISA bus mutex busy".into());
+        };
         for slot in 0..2u64 {
             if mgr.select_slot(slot).is_err() {
                 continue;
@@ -757,14 +809,16 @@ impl SuperIoManager {
     }
 
     fn poll(&self) -> NativeSuperIoSnapshot {
-        let _lock = IsaBusLock::acquire();
         let mut snap = NativeSuperIoSnapshot::default();
+        // MANDATORY ISA bus mutex — never touch LPC/EC ports without holding Global\Access_ISABus
+        let Some(_lock) = IsaBusLock::acquire() else {
+            return snap;
+        };
         for (chip_idx, chip) in self.chips.iter().enumerate() {
-            // CRITICAL: Re-select this chip's LPC slot & BARs before EC port I/O (LpcIO.bin validates port access against the active slot!)
-            if self.select_slot(chip.slot).is_err() {
+            // Re-select slot only (NEVER call find_bars() inside a polling loop — find_bars scans PCI config space!)
+            if self.chips.len() > 1 && self.select_slot(chip.slot).is_err() {
                 continue;
             }
-            self.find_bars();
             snap.chips.push(format!("{} @ 0x{:04X}", chip.name, chip.base));
             match chip.kind {
                 SuperIoKind::Ite(chip_id) => {
@@ -919,9 +973,12 @@ impl SuperIoManager {
             .ok_or("SuperIO chip index out of range")?
             .clone();
         let duty = ((u16::from(percent.min(100)) * 255) / 100) as u8;
-        let _lock = IsaBusLock::acquire();
-        self.select_slot(chip.slot)?;
-        self.find_bars();
+        let Some(_lock) = IsaBusLock::acquire() else {
+            return Err("ISA bus busy — try again".into());
+        };
+        if self.chips.len() > 1 {
+            self.select_slot(chip.slot)?;
+        }
         match chip.kind {
             SuperIoKind::Ite(_) => {
                 const PWM_DUTY: [u8; 5] = [0x63, 0x6B, 0x73, 0x7B, 0xA3];
@@ -982,9 +1039,12 @@ impl SuperIoManager {
         let Some(chip) = self.chips.get(saved.chip_idx).cloned() else {
             return Ok(());
         };
-        let _lock = IsaBusLock::acquire();
-        let _ = self.select_slot(chip.slot);
-        self.find_bars();
+        let Some(_lock) = IsaBusLock::acquire() else {
+            return Ok(());
+        };
+        if self.chips.len() > 1 {
+            let _ = self.select_slot(chip.slot);
+        }
         match chip.kind {
             SuperIoKind::Ite(_) => {
                 const PWM_DUTY: [u8; 5] = [0x63, 0x6B, 0x73, 0x7B, 0xA3];

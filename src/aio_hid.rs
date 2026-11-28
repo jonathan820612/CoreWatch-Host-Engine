@@ -281,7 +281,17 @@ fn scan_aio_hid_devices() -> Vec<DiscoveredAioDevice> {
             while len < 512 && *path_ptr.add(len) != 0 {
                 len += 1;
             }
-            let mut path_wide = std::slice::from_raw_parts(path_ptr, len).to_vec();
+            let slice_w = std::slice::from_raw_parts(path_ptr, len);
+            let path_low = String::from_utf16_lossy(slice_w).to_ascii_lowercase();
+            // CRITICAL: Only open HID handles whose device path matches a supported AIO VID
+            // (NZXT 1E71, Aquacomputer 0C70, Corsair 1B1C) — never open mice/keyboards/headsets!
+            if !path_low.contains("vid_1e71")
+                && !path_low.contains("vid_0c70")
+                && !path_low.contains("vid_1b1c")
+            {
+                continue;
+            }
+            let mut path_wide = slice_w.to_vec();
             path_wide.push(0);
 
             let handle = CreateFileW(

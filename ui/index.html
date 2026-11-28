@@ -40,7 +40,7 @@
         <div class="header-left-group" data-tauri-drag-region>
             <button id="corewatch-project" class="icon-square-frame" type="button" aria-label="Open RustCoreWatch on GitHub" title="Open CoreWatch on GitHub (https://github.com/jonathan820612/CoreWatch-Host-Engine)"><img src="icon-64.png" class="header-corner-brand" alt="" draggable="false"></button>
             <span class="header-brand-title" data-tauri-drag-region>RUSTCOREWATCH</span>
-            <small id="header-version" class="rust-version" data-tauri-drag-region>v2.0.1</small>
+            <small id="header-version" class="rust-version" data-tauri-drag-region>v2.0.2</small>
             <button id="cmd-palette-toggle" class="tab-btn nav-cmdk-btn" type="button" title="Quick Command Palette (Ctrl+K)" aria-label="Quick Command Palette">⌘ <span class="nav-btn-label">Ctrl+K</span></button>
         </div>
         <nav class="modular-tabs" aria-label="RustCoreWatch views">
@@ -88,7 +88,7 @@
                     <button id="tabDevices" class="nav-menu-item" type="button" role="menuitem"><span class="nav-mi-icon">🧩</span><span class="nav-mi-body"><strong>Devices &amp; Drivers</strong><small>Signed hardware drivers, driver age &amp; error inspector</small></span></button>
                     <button id="tabOrganizer" class="nav-menu-item" type="button" role="menuitem"><span class="nav-mi-icon">🗂️</span><span class="nav-mi-body"><strong>File Organizer</strong><small>Automated rule-based file sorting with dry-run &amp; undo</small></span></button>
                     <button id="tabRgbStudio" class="nav-menu-item" type="button" role="menuitem"><span class="nav-mi-icon">🌈</span><span class="nav-mi-body"><strong>RGB Lighting Studio</strong><small>Standalone Native USB HID, GPU NVAPI, RAM SMBus &amp; Thermal Reactive</small></span></button>
-                    <button id="tabThermalLab" class="nav-menu-item" type="button" role="menuitem"><span class="nav-mi-icon">🌡️</span><span class="nav-mi-body"><strong>Thermal &amp; Cooling Lab</strong><small>Zero-.NET Pure-Rust temps, USB AIO HID, PWM/curve control &amp; 30d Historian</small></span></button>
+                    <button id="tabThermalLab" class="nav-menu-item" type="button" role="menuitem"><span class="nav-mi-icon">🌡️</span><span class="nav-mi-body"><strong>Thermal &amp; Cooling Lab</strong><small>System temps, AIO/pump, motherboard fan PWM/curve control &amp; bearing health</small></span></button>
                     <button id="tabPlugins" class="nav-menu-item" type="button" role="menuitem"><span class="nav-mi-icon">🧩</span><span class="nav-mi-body"><strong>Plugins &amp; Extension SDK</strong><small>Community modules, custom telemetry scripts &amp; starter generator</small></span></button>
                 </div>
             </div>
@@ -1379,21 +1379,6 @@
             <div id="thermal-temps-groups" class="thermal-temps-groups"></div>
         </div>
         <div id="thermal-powers-strip" class="panel-actions" hidden></div>
-        <div class="thermal-historian-card">
-            <div class="thermal-section-title">
-                <h3>📈 Long-Term Telemetry Historian &amp; Wear Trends</h3>
-                <div class="panel-actions">
-                    <button type="button" class="filter-pill active" data-historian-range="24h">24h</button>
-                    <button type="button" class="filter-pill" data-historian-range="7d">7d</button>
-                    <button type="button" class="filter-pill" data-historian-range="30d">30d</button>
-                    <button id="historian-export-csv" type="button" class="card-ctrl-btn">📥 Export CSV</button>
-                    <button id="historian-clear" type="button" class="card-ctrl-btn">🗑️ Clear</button>
-                </div>
-            </div>
-            <div id="historian-wear-note" class="dashboard-hint">Loading long-term telemetry historian…</div>
-            <div id="historian-chart-slot" class="thermal-historian-chart"></div>
-            <div id="historian-stats-strip" class="panel-actions"></div>
-        </div>
     </section>
 
     <!-- V2.0 PLUGINS & EXTENSION SDK PANEL -->

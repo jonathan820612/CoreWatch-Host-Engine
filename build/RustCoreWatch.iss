@@ -116,8 +116,9 @@ Name: "tabs\system\organizer"; Description: "File Organizer"; Types: full essent
 Name: "tabs\system\rgbstudio"; Description: "RGB Lighting Studio (Direct USB HID / NVAPI / SMBus)"; Types: full essentials gamer developer
 Name: "tabs\system\thermal"; Description: "Thermal & Cooling Lab (Temps, AIO/Pump, Fan Control & Health Diagnostics)"; Types: full essentials gamer developer itpro
 
-; Optional Companion Tools (Zero-.NET v2.0 — all CPU/GPU/SuperIO/NVMe/AIO sensors are 100% built-in Pure Rust!)
-Name: "extras"; Description: "Optional Companion Tools"; Types: full essentials gamer developer itpro
+; Optional Companion Tools & Hardware Sensor Helper
+Name: "extras"; Description: "Optional Hardware Sensors & Companion Tools"; Types: full essentials gamer developer itpro
+Name: "extras\sensors"; Description: "Full Hardware Sensor & Fan Control Helper (Motherboard SuperIO PWM, NVMe/SATA SMART Temps & AIO)"; Types: full essentials gamer developer itpro
 Name: "extras\agent"; Description: "CoreWatch Remote Fleet Companion Agent (corewatch-agent.exe for Homelab/LAN hosts)"; Types: full developer itpro
 
 [Tasks]
@@ -132,6 +133,7 @@ Source: "{#StageDir}\{#MyAppExeName}"; DestDir: "{app}"; Flags: ignoreversion; C
 Source: "{#StageDir}\build-info.json"; DestDir: "{app}"; Flags: ignoreversion skipifsourcedoesntexist; Components: core
 Source: "{#StageDir}\README.txt"; DestDir: "{app}"; Flags: ignoreversion skipifsourcedoesntexist; Components: core
 Source: "{#StageDir}\corewatch-agent.exe"; DestDir: "{app}"; Flags: ignoreversion skipifsourcedoesntexist; Components: extras\agent
+Source: "{#StageDir}\sensors\*"; DestDir: "{app}\sensors"; Flags: ignoreversion recursesubdirs createallsubdirs skipifsourcedoesntexist; Components: extras\sensors
 
 [Icons]
 Name: "{group}\{#MyAppName}"; Filename: "{app}\{#MyAppExeName}"; AppUserModelID: "com.corewatch.rust.dashboard"

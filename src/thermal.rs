@@ -1173,13 +1173,17 @@ impl ThermalEngine {
             ProviderStatus, read_acpi_thermal_zones, read_hwinfo_shared_memory, read_lhm_ohm_wmi,
         };
         let elevated = crate::native::elevated();
+        let helper_available = crate::sensors::helper_executable().is_some();
         let nvml_gpu = crate::sensors::nvml_gpu_thermal();
         let native_cpu = if self.smoke_test {
             Ok(None)
         } else {
             crate::hw_sensors::read_native_cpu()
         };
-        let native_sio = if self.smoke_test || !elevated {
+        // CRITICAL STABILITY: When the proven LHM helper (`sensors/CoreWatch.Sensors.exe`) is staged,
+        // use it for motherboard SuperIO fans, PWM control, and NVMe/SATA storage SMART temperatures —
+        // NEVER run our raw LpcIO SuperIO poller alongside LHM (avoids ISA/LPC bus contention!).
+        let native_sio = if self.smoke_test || !elevated || helper_available {
             Ok(None)
         } else {
             crate::hw_sensors::read_native_superio()
@@ -1223,7 +1227,7 @@ impl ThermalEngine {
         } else {
             (read_acpi_thermal_zones(), true)
         };
-        let (storage_temps, storage_fresh) = if self.smoke_test {
+        let (storage_temps, storage_fresh) = if self.smoke_test || helper_available {
             (Vec::new(), false)
         } else if let Some(cached) = cached_storage {
             (cached, false)
@@ -1246,25 +1250,20 @@ impl ThermalEngine {
         if storage_fresh {
             guard.last_storage = Some((Instant::now(), storage_temps.clone()));
         }
-        // Zero-.NET v2.0: only spawn optional legacy C# helper if staged AND pure-Rust SuperIO didn't report active telemetry
-        let native_sio_active = native_sio
-            .as_ref()
-            .ok()
-            .and_then(|o| o.as_ref())
-            .is_some_and(|sio| sio.fans.iter().any(|f| f.rpm > 0) || !sio.temperatures.is_empty());
-        if !self.smoke_test && !native_sio_active {
+        // Run the staged LHM helper when available (full motherboard SuperIO fan control + NVMe/SATA storage temps)
+        if !self.smoke_test && helper_available {
             Self::ensure_session_and_poll(&mut guard);
         }
 
-        let helper_available = crate::sensors::helper_executable().is_some();
         let pawn_io_srv = crate::sensors::pawn_io_state();
         let native_cpu_ok = native_cpu
             .as_ref()
             .ok()
             .and_then(|o| o.as_ref())
             .is_some_and(|c| c.package_temp_c.is_some());
+        let lhm_active = guard.session.is_some() && guard.last_frame.is_some();
 
-        // Track active v2.0 Pure-Rust + Hybrid providers (displayed as status pills at top of Thermal Lab)
+        // Track active Hybrid providers (displayed as status pills at top of Thermal Lab)
         let providers = vec![
             ProviderStatus {
                 id: "rust_cpu",
@@ -1280,7 +1279,7 @@ impl ThermalEngine {
                 },
                 detail: match &native_cpu {
                     Ok(Some(c)) if c.package_temp_c.is_some() => {
-                        format!("{} ({}) via PawnIO SMN/MSR — zero .NET", c.hardware, c.sensor_label)
+                        format!("{} ({}) via PawnIO SMN/MSR", c.hardware, c.sensor_label)
                     }
                     Ok(_) if !elevated => {
                         format!("Restart as Admin for native Ryzen/Intel CPU die temps & power (PawnIO: {pawn_io_srv})")
@@ -1291,26 +1290,37 @@ impl ThermalEngine {
             },
             ProviderStatus {
                 id: "pawnio_sio",
-                name: "Pure-Rust SuperIO",
-                state: match &native_sio {
-                    Ok(Some(_)) => "active",
-                    Ok(None) if !elevated => "admin_required",
-                    Ok(None) => "standby",
-                    Err(_) if !elevated => "admin_required",
-                    Err(_) => "unavailable",
-                },
-                detail: match &native_sio {
-                    Ok(Some(sio)) => format!(
-                        "{}: {} temps, {} fans (native PWM control active — zero .NET)",
-                        sio.chips.join(", "),
-                        sio.temperatures.len(),
-                        sio.fans.len()
-                    ),
-                    Ok(None) if !elevated => {
-                        format!("Restart as Admin for direct ITE/Nuvoton SuperIO fans & PWM control (PawnIO: {pawn_io_srv})")
+                name: if helper_available { "LHM SuperIO / Fans" } else { "Pure-Rust SuperIO" },
+                state: if lhm_active {
+                    "active"
+                } else {
+                    match &native_sio {
+                        Ok(Some(_)) => "active",
+                        Ok(None) if !elevated => "admin_required",
+                        Ok(None) => "standby",
+                        Err(_) if !elevated => "admin_required",
+                        Err(_) => "unavailable",
                     }
-                    Ok(None) => "No direct ITE/Nuvoton SuperIO chip reported on LPC slots".into(),
-                    Err(e) => e.clone(),
+                },
+                detail: if lhm_active {
+                    let f_cnt = guard.last_frame.as_ref().map_or(0, |f| f.fans.len());
+                    let c_cnt = guard.last_frame.as_ref().map_or(0, |f| f.controls.len());
+                    let t_cnt = guard.last_frame.as_ref().map_or(0, |f| f.temperatures.len());
+                    format!("LibreHardwareMonitor active: {t_cnt} temps, {f_cnt} fans, {c_cnt} PWM controls")
+                } else {
+                    match &native_sio {
+                        Ok(Some(sio)) => format!(
+                            "{}: {} temps, {} fans",
+                            sio.chips.join(", "),
+                            sio.temperatures.len(),
+                            sio.fans.len()
+                        ),
+                        Ok(None) if !elevated => {
+                            format!("Restart as Admin for motherboard SuperIO fans & PWM control (PawnIO: {pawn_io_srv})")
+                        }
+                        Ok(None) => "No direct ITE/Nuvoton SuperIO chip reported".into(),
+                        Err(e) => e.clone(),
+                    }
                 },
             },
             ProviderStatus {
