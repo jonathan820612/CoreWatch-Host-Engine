@@ -40,7 +40,7 @@
         <div class="header-left-group" data-tauri-drag-region>
             <button id="corewatch-project" class="icon-square-frame" type="button" aria-label="Open RustCoreWatch on GitHub" title="Open CoreWatch on GitHub (https://github.com/jonathan820612/CoreWatch-Host-Engine)"><img src="icon-64.png" class="header-corner-brand" alt="" draggable="false"></button>
             <span class="header-brand-title" data-tauri-drag-region>RUSTCOREWATCH</span>
-            <small id="header-version" class="rust-version" data-tauri-drag-region>v1.0 Beta 1</small>
+            <small id="header-version" class="rust-version" data-tauri-drag-region>v2.0.0</small>
             <button id="cmd-palette-toggle" class="tab-btn nav-cmdk-btn" type="button" title="Quick Command Palette (Ctrl+K)" aria-label="Quick Command Palette">⌘ <span class="nav-btn-label">Ctrl+K</span></button>
         </div>
         <nav class="modular-tabs" aria-label="RustCoreWatch views">
@@ -88,7 +88,8 @@
                     <button id="tabDevices" class="nav-menu-item" type="button" role="menuitem"><span class="nav-mi-icon">🧩</span><span class="nav-mi-body"><strong>Devices &amp; Drivers</strong><small>Signed hardware drivers, driver age &amp; error inspector</small></span></button>
                     <button id="tabOrganizer" class="nav-menu-item" type="button" role="menuitem"><span class="nav-mi-icon">🗂️</span><span class="nav-mi-body"><strong>File Organizer</strong><small>Automated rule-based file sorting with dry-run &amp; undo</small></span></button>
                     <button id="tabRgbStudio" class="nav-menu-item" type="button" role="menuitem"><span class="nav-mi-icon">🌈</span><span class="nav-mi-body"><strong>RGB Lighting Studio</strong><small>Standalone Native USB HID, GPU NVAPI, RAM SMBus &amp; Thermal Reactive</small></span></button>
-                    <button id="tabThermalLab" class="nav-menu-item" type="button" role="menuitem"><span class="nav-mi-icon">🌡️</span><span class="nav-mi-body"><strong>Thermal &amp; Cooling Lab</strong><small>System-wide temps, AIO/pump telemetry, PWM/curve control &amp; fan wear diagnostics</small></span></button>
+                    <button id="tabThermalLab" class="nav-menu-item" type="button" role="menuitem"><span class="nav-mi-icon">🌡️</span><span class="nav-mi-body"><strong>Thermal &amp; Cooling Lab</strong><small>Zero-.NET Pure-Rust temps, USB AIO HID, PWM/curve control &amp; 30d Historian</small></span></button>
+                    <button id="tabPlugins" class="nav-menu-item" type="button" role="menuitem"><span class="nav-mi-icon">🧩</span><span class="nav-mi-body"><strong>Plugins &amp; Extension SDK</strong><small>Community modules, custom telemetry scripts &amp; starter generator</small></span></button>
                 </div>
             </div>
         </nav>
@@ -102,6 +103,7 @@
                 <div class="nav-dropdown-menu nav-mode-menu" id="navModePillMenu" role="menu"></div>
             </div>
             <button id="btnHeaderAlertsBell" class="tab-btn nav-alert-btn" type="button" aria-label="Smart Alerts &amp; Watchdog Rules" title="Smart Alerts &amp; Watchdog Rules">🔔<span id="lblHeaderAlertsCount" class="nav-alert-count" hidden>0</span></button>
+            <button id="btnHeaderHud" class="tab-btn nav-util-btn" type="button" aria-label="Toggle Transparent Micro-HUD Overlay" aria-pressed="false" title="Toggle Always-On-Top Micro-HUD Overlay (right-click to unlock click-through)">🖥️<span class="nav-btn-label"> HUD</span></button>
             <button id="dock-toggle" class="tab-btn" type="button" aria-label="Toggle Telemetry Dock" aria-controls="dashboard-dock" aria-expanded="false" title="Telemetry dock" hidden>◫ <span id="dock-count"></span></button>
             <button id="layout-toggle" class="tab-btn nav-util-btn" type="button" aria-label="Dashboard layout" aria-controls="layout-panel" aria-expanded="false" title="Dashboard layout">✏️<span class="nav-btn-label"> Layout</span></button>
             <button id="appearance-toggle" class="tab-btn" type="button" aria-label="Appearance" aria-controls="appearance-panel" aria-expanded="false" title="Theme &amp; Appearance Studio">🎨</button>
@@ -622,14 +624,31 @@
     <!-- NEWLY TRANSLATED NATIVE RUST MODULE PANELS -->
     <section id="viewProfilesPanel" class="tab-view-panel mod-panel" hidden>
         <div class="mod-head">
-            <h2>⚡ SYSTEM PROFILES &amp; MODES</h2>
+            <h2>⚡ SYSTEM PROFILES &amp; AUTOMATION SCENES</h2>
             <div class="mod-toolbar">
+                <label class="settings-check"><input id="scenes-auto-toggle" type="checkbox" checked> Auto-Trigger by Process</label>
                 <button id="profiles-awake-btn" class="console-clear-btn" type="button">☕ Keep Awake: OFF</button>
                 <button id="profiles-revert-btn" class="console-clear-btn btn-danger" type="button" hidden>↩️ Revert Baseline</button>
             </div>
         </div>
-        <p id="profiles-status" class="mod-status" role="status">Choose a system profile to apply Power Plan, Do Not Disturb, Keep Awake, and Night Light in one click.</p>
+        <p id="profiles-status" class="mod-status" role="status">Unified Scenes orchestrate Power Plan, Thermal Lab Fan Curves, RGB Lighting, Micro-HUD &amp; Smart Alerts in one click — or automatically when games/apps launch.</p>
         <div class="mod-scroll">
+            <h3 class="mod-subhead">🎬 UNIFIED AUTOMATION SCENES (PROFILE ↔ THERMAL ↔ RGB ↔ MICRO-HUD)</h3>
+            <div id="scenes-grid" class="mod-grid"></div>
+            <details class="dashboard-option-group mod-collapsible">
+                <summary>+ Create Custom Automation Scene</summary>
+                <form id="scenes-add-form" class="mod-form">
+                    <label>Scene Name<input name="name" class="tab-search-input" placeholder="e.g. Render Studio" required></label>
+                    <label>Icon<input name="icon" class="tab-search-input" value="🎬" maxlength="4"></label>
+                    <label>System Profile<select name="systemProfile" class="tab-sort-select"><option value="">No Change</option><option value="normal">Normal</option><option value="gaming">Gaming</option><option value="work">Work</option><option value="quiet">Quiet</option></select></label>
+                    <label>Thermal Preset<select name="thermalPreset" class="tab-sort-select"><option value="">No Change</option><option value="auto">Auto (BIOS)</option><option value="silent">Silent</option><option value="balanced">Balanced</option><option value="performance">Performance</option><option value="max">Max 100%</option></select></label>
+                    <label>RGB Preset<select name="rgbPreset" class="tab-sort-select"><option value="">No Change</option><option value="theme-sync">Theme Sync</option><option value="gaming-crimson">Gaming Crimson</option><option value="thermal-cpu">Thermal CPU</option><option value="stealth-blackout">Stealth Blackout</option></select></label>
+                    <label>Micro-HUD<select name="hudVisible" class="tab-sort-select"><option value="">No Change</option><option value="true">Show HUD</option><option value="false">Hide HUD</option></select></label>
+                    <label>Auto-Trigger Exes (comma)<input name="triggers" class="tab-search-input" placeholder="blender.exe, obs64.exe"></label>
+                    <button class="console-clear-btn btn-accent-action" type="submit">+ Save Scene</button>
+                </form>
+            </details>
+            <h3 class="mod-subhead">⚡ STANDALONE SYSTEM PROFILES &amp; POWER MODES</h3>
             <div id="profiles-grid" class="mod-grid"></div>
             <details class="dashboard-option-group mod-collapsible">
                 <summary>+ Create Custom Mode</summary>
@@ -922,6 +941,8 @@
             <div class="mod-toolbar">
                 <button id="updates-scan-btn" class="console-clear-btn btn-accent-action" type="button">🔍 Scan Updates</button>
                 <button id="updates-upgrade-selected" class="console-clear-btn btn-accent-action" type="button" disabled>⬆️ Upgrade Selected (0)</button>
+                <button id="updates-goto-apps" class="console-clear-btn" type="button" title="Jump to Installed Apps inventory">📦 Installed Apps</button>
+                <button id="updates-goto-store" class="console-clear-btn" type="button" title="Jump to App Installer (WinGet)">⬇️ App Installer</button>
                 <button id="updates-winupdate-btn" class="console-clear-btn" type="button">🪟 Windows Update</button>
             </div>
         </div>
@@ -941,23 +962,25 @@
 
     <section id="viewHomelabPanel" class="tab-view-panel mod-panel" hidden>
         <div class="mod-head">
-            <h2>🌐 MULTI-PC / HOMELAB MONITOR</h2>
+            <h2>🌐 HOMELAB &amp; REMOTE FLEET MONITOR</h2>
             <div class="mod-toolbar">
                 <button id="homelab-probe-all" class="console-clear-btn btn-accent-action" type="button">📡 Probe All</button>
+                <button id="homelab-copy-agent" class="console-clear-btn" type="button" title="Copy corewatch-agent.exe startup command for remote PCs/servers">🛰️ Copy Agent Cmd</button>
                 <button id="homelab-import-ssh" class="console-clear-btn" type="button">📥 Import ~/.ssh/config</button>
             </div>
         </div>
-        <p id="homelab-status" class="mod-status" role="status">Monitor secondary desktops, servers, or NAS devices via fast parallel HTTP/HTTPS/ICMP/TCP probes.</p>
+        <p id="homelab-status" class="mod-status" role="status">Monitor secondary desktops, servers, or NAS devices via CoreWatch Fleet Agent (live CPU/RAM/Disks) or fast parallel HTTP/HTTPS/ICMP/TCP probes.</p>
         <div id="homelab-kpi" class="mod-kpi-strip"></div>
         <div class="mod-scroll">
             <details class="dashboard-option-group mod-collapsible">
-                <summary>+ Add Homelab Node</summary>
+                <summary>+ Add Homelab / Fleet Agent Node</summary>
                 <form id="homelab-add-form" class="mod-form">
-                    <label>Name<input name="name" class="tab-search-input" placeholder="TrueNAS" required></label>
+                    <label>Name<input name="name" class="tab-search-input" placeholder="TrueNAS / RenderNode" required></label>
                     <label>Host / IP<input name="host" class="tab-search-input" placeholder="192.168.1.20" required></label>
-                    <label>Protocol<select name="protocol" id="homelab-proto-select" class="tab-sort-select"><option value="ssh">SSH (22)</option><option value="http">HTTP (80)</option><option value="https">HTTPS (443)</option><option value="rdp">RDP (3389)</option><option value="icmp">ICMP Ping</option><option value="winrm">WinRM (5985)</option><option value="tcp">TCP</option></select></label>
-                    <label>Port<input name="port" id="homelab-port-input" type="number" class="tab-search-input" value="22"></label>
-                    <label>Role<input name="role" class="tab-search-input" placeholder="NAS / Server"></label>
+                    <label>Protocol<select name="protocol" id="homelab-proto-select" class="tab-sort-select"><option value="agent">🛰️ CoreWatch Agent (9177)</option><option value="ssh">SSH (22)</option><option value="http">HTTP (80)</option><option value="https">HTTPS (443)</option><option value="rdp">RDP (3389)</option><option value="icmp">ICMP Ping</option><option value="winrm">WinRM (5985)</option><option value="tcp">TCP</option></select></label>
+                    <label>Port<input name="port" id="homelab-port-input" type="number" class="tab-search-input" value="9177"></label>
+                    <label>Role<input name="role" class="tab-search-input" placeholder="NAS / Server / Fleet"></label>
+                    <label>Agent Bearer Token (optional)<input name="token" type="password" class="tab-search-input" placeholder="Only for CoreWatch Agent"></label>
                     <button class="console-clear-btn btn-accent-action" type="submit">+ Add Node</button>
                 </form>
             </details>
@@ -1356,6 +1379,37 @@
             <div id="thermal-temps-groups" class="thermal-temps-groups"></div>
         </div>
         <div id="thermal-powers-strip" class="panel-actions" hidden></div>
+        <div class="thermal-historian-card">
+            <div class="thermal-section-title">
+                <h3>📈 Long-Term Telemetry Historian &amp; Wear Trends</h3>
+                <div class="panel-actions">
+                    <button type="button" class="filter-pill active" data-historian-range="24h">24h</button>
+                    <button type="button" class="filter-pill" data-historian-range="7d">7d</button>
+                    <button type="button" class="filter-pill" data-historian-range="30d">30d</button>
+                    <button id="historian-export-csv" type="button" class="card-ctrl-btn">📥 Export CSV</button>
+                    <button id="historian-clear" type="button" class="card-ctrl-btn">🗑️ Clear</button>
+                </div>
+            </div>
+            <div id="historian-wear-note" class="dashboard-hint">Loading long-term telemetry historian…</div>
+            <div id="historian-chart-slot" class="thermal-historian-chart"></div>
+            <div id="historian-stats-strip" class="panel-actions"></div>
+        </div>
+    </section>
+
+    <!-- V2.0 PLUGINS & EXTENSION SDK PANEL -->
+    <section id="viewPluginsPanel" class="tab-view-panel mod-panel" hidden aria-labelledby="pluginsTitle">
+        <div class="mod-head">
+            <h2 id="pluginsTitle">🧩 PLUGINS &amp; EXTENSION SDK</h2>
+            <div class="mod-toolbar">
+                <button id="plugins-create-starter" class="console-clear-btn btn-accent-action" type="button">✨ Create Starter Plugin</button>
+                <button id="plugins-open-folder" class="console-clear-btn" type="button">📂 Open Plugins Folder</button>
+                <button id="plugins-refresh-btn" class="console-clear-btn" type="button">↻ Rescan</button>
+            </div>
+        </div>
+        <p id="plugins-status" class="mod-status" role="status">Drop community plugins with a plugin.json manifest into your Plugins folder, or click Create Starter Plugin to test the v2.0 SDK immediately.</p>
+        <div class="mod-scroll">
+            <div id="plugins-grid" class="mod-grid"></div>
+        </div>
     </section>
 
     <!-- FLOATING CUSTOM DISK PARTITIONER (Pauses Telemetry While Open) -->

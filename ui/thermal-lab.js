@@ -698,6 +698,94 @@ function createThermalLab(invoke) {
         showHiddenTemps = !showHiddenTemps;
         if (lastSnap) render(lastSnap);
     });
+
+    // Long-Term Telemetry Historian (24h / 7d / 30d Wear Trend Graphs + CSV Export)
+    let historianRange = "24h";
+    function renderHistorian(data) {
+        const noteEl = byId("historian-wear-note");
+        const chartSlot = byId("historian-chart-slot");
+        const statsStrip = byId("historian-stats-strip");
+        if (!data || !chartSlot) return;
+        const st = data.stats || {};
+        if (noteEl) noteEl.textContent = `${st.wearNote || "Ready."} (${st.sampleCount || 0} samples in ${data.range} window · ${data.totalStored || 0} total stored)`;
+        if (statsStrip) {
+            const tags = [];
+            if (st.avgCpuTemp != null) tags.push(element("span", "diag-pill diag-warn", `CPU Avg ${fmtTempShort(st.avgCpuTemp)} · Peak ${fmtTempShort(st.peakCpuTemp)}`));
+            if (st.avgGpuTemp != null) tags.push(element("span", "diag-pill diag-info", `GPU Avg ${fmtTempShort(st.avgGpuTemp)} · Peak ${fmtTempShort(st.peakGpuTemp)}`));
+            if (st.avgPumpRpm != null) tags.push(element("span", "diag-pill diag-ok", `Avg Pump ${st.avgPumpRpm} RPM`));
+            if (st.tempDriftC != null) tags.push(element("span", "diag-pill " + (st.tempDriftC >= 6 ? "diag-warn" : "diag-neutral"), `Temp Drift ${st.tempDriftC >= 0 ? "+" : ""}${st.tempDriftC}°C`));
+            tags.push(element("span", "diag-pill " + (st.minCoolingHealth < 80 ? "diag-warn" : "diag-ok"), `Min Cooling Health ${st.minCoolingHealth ?? 100}%`));
+            statsStrip.replaceChildren(...tags);
+        }
+        const pts = data.points || [];
+        if (pts.length < 2) {
+            chartSlot.replaceChildren(element("div", "dashboard-hint", "Collecting long-term samples (one point every 30s). Leave RustCoreWatch running to build 24h / 7d / 30d thermal & wear trend lines."));
+            return;
+        }
+        const w = 640, h = 102;
+        const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+        svg.setAttribute("viewBox", `0 0 ${w} ${h}`);
+        svg.setAttribute("class", "thermal-historian-svg");
+        for (const t of [30, 55, 80]) {
+            const y = h - 8 - ((t - 15) / 85) * (h - 16);
+            const grid = document.createElementNS("http://www.w3.org/2000/svg", "line");
+            grid.setAttribute("x1", "0"); grid.setAttribute("x2", String(w));
+            grid.setAttribute("y1", y.toFixed(1)); grid.setAttribute("y2", y.toFixed(1));
+            grid.setAttribute("stroke", "rgba(160,174,192,0.14)"); grid.setAttribute("stroke-width", "1");
+            svg.append(grid);
+        }
+        const drawSeries = (getter, color, minV, maxV) => {
+            const coords = [];
+            pts.forEach((p, idx) => {
+                const v = getter(p);
+                if (v == null || Number.isNaN(v)) return;
+                const x = (idx / Math.max(1, pts.length - 1)) * (w - 8) + 4;
+                const norm = Math.max(0, Math.min(1, (v - minV) / Math.max(1, maxV - minV)));
+                const y = h - 8 - norm * (h - 16);
+                coords.push(`${x.toFixed(1)},${y.toFixed(1)}`);
+            });
+            if (coords.length < 2) return;
+            const poly = document.createElementNS("http://www.w3.org/2000/svg", "polyline");
+            poly.setAttribute("fill", "none");
+            poly.setAttribute("stroke", color);
+            poly.setAttribute("stroke-width", "2");
+            poly.setAttribute("points", coords.join(" "));
+            svg.append(poly);
+        };
+        drawSeries((p) => p.cpuTempC, "#fc8181", 15, 100);
+        drawSeries((p) => p.gpuTempC, "#63b3ed", 15, 100);
+        drawSeries((p) => p.storageMaxC, "#ecc94b", 15, 100);
+        chartSlot.replaceChildren(svg);
+    }
+    async function loadHistorian(range = historianRange) {
+        historianRange = range;
+        for (const btn of panel.querySelectorAll("[data-historian-range]")) {
+            btn.classList.toggle("active", btn.dataset.historianRange === range);
+        }
+        try {
+            renderHistorian(await invoke("historian_query", { range }));
+        } catch (err) {
+            show("historian-wear-note", String(err));
+        }
+    }
+    for (const btn of panel.querySelectorAll("[data-historian-range]")) {
+        btn.addEventListener("click", () => void loadHistorian(btn.dataset.historianRange));
+    }
+    byId("historian-export-csv")?.addEventListener("click", async () => {
+        try {
+            const path = await invoke("historian_export_csv", { range: historianRange });
+            window.cwApp?.showToast?.(`Exported CSV to ${path}`, "ok", 4000);
+        } catch (err) {
+            window.cwApp?.showToast?.(String(err), "crit");
+        }
+    });
+    byId("historian-clear")?.addEventListener("click", async () => {
+        if (await confirmDashboardAction("Clear Telemetry Historian?", "Delete stored 24h / 7d / 30d thermal trend history?", "Clear")) {
+            await invoke("historian_clear").catch(() => {});
+            await loadHistorian(historianRange);
+            window.cwApp?.showToast?.("Telemetry historian cleared", "info");
+        }
+    });
     byId("thermal-banner-elevate")?.addEventListener("click", async () => {
         if (await askDashboard("Restart as Administrator", "Restart RustCoreWatch as Administrator to unlock CPU die, Motherboard SuperIO/VRM, Arctic/PWM AIO headers, and fan control?")) {
             await invoke("elevate").catch((e) => window.cwApp?.showToast?.(String(e), "warn"));
@@ -750,6 +838,7 @@ function createThermalLab(invoke) {
                 const snap = await invoke("thermal_action", { action: { kind: "set_active", active: true } });
                 if (!visible) return;
                 render(snap);
+                void loadHistorian(historianRange);
             } catch (err) {
                 if (!visible) return;
                 show("thermal-banner-text", String(err));

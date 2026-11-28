@@ -1,0 +1,6 @@
+# Created for RustCoreWatch v2.0.0 — Official WinGet Version Manifest
+PackageIdentifier: CoreWatch.RustCoreWatch
+PackageVersion: 2.0.0
+DefaultLocale: en-US
+ManifestType: version
+ManifestVersion: 1.6.0

@@ -183,8 +183,119 @@ function createModulesHub(invoke, helpers) {
         }
     }
 
+    let scenesData = null;
+    function renderScenesPanel() {
+        const grid = byId("scenes-grid");
+        if (!grid || !scenesData) return;
+        const autoToggle = byId("scenes-auto-toggle");
+        if (autoToggle) autoToggle.checked = Boolean(scenesData.autoTriggerEnabled);
+        grid.replaceChildren();
+        for (const sc of scenesData.scenes || []) {
+            const isActive = sc.id === scenesData.activeSceneId;
+            const isDefault = sc.id === scenesData.defaultSceneId;
+            const card = element("div", "mod-card" + (isActive ? " is-active" : ""));
+            const head = element("div", "mod-card-head");
+            const badgeText = isActive
+                ? (scenesData.autoTriggeredBy ? `AUTO (${scenesData.autoTriggeredBy})` : "ACTIVE SCENE")
+                : isDefault ? "DEFAULT" : sc.builtin ? "SCENE" : "CUSTOM";
+            head.append(element("strong", "", `${sc.icon} ${sc.name}`), pill(badgeText, isActive ? "ok" : isDefault ? "info" : "neutral"));
+            const chain = [
+                sc.systemProfile ? `Profile: ${sc.systemProfile}` : null,
+                sc.thermalPreset ? `Cooling: ${sc.thermalPreset}` : null,
+                sc.rgbPreset ? `RGB: ${sc.rgbPreset}` : null,
+                sc.hudVisible != null ? `HUD: ${sc.hudVisible ? "ON" : "OFF"}` : null,
+                sc.muteAlerts != null ? `Alerts: ${sc.muteAlerts ? "Muted" : "On"}` : null,
+                sc.triggerProcesses?.length ? `Auto: ${sc.triggerProcesses.slice(0, 3).join(", ")}` : null
+            ].filter(Boolean).join(" · ");
+            const acts = element("div", "panel-actions");
+            const actBtn = actionButton(isActive ? "Re-Apply Scene" : "▶ Activate Scene", async () => {
+                try {
+                    const [next, msg] = await invoke("scenes_action", { action: { kind: "activate", id: sc.id } });
+                    scenesData = next;
+                    renderScenesPanel();
+                    void loadProfiles();
+                    show("profiles-status", msg);
+                    toast(msg, "ok");
+                } catch (e) { show("profiles-status", String(e)); }
+            });
+            actBtn.className = "console-clear-btn btn-accent-action";
+            acts.append(actBtn);
+            if (!isDefault) {
+                acts.append(actionButton("Set Default", async () => {
+                    try {
+                        const [next, msg] = await invoke("scenes_action", { action: { kind: "set_default", id: sc.id } });
+                        scenesData = next;
+                        renderScenesPanel();
+                        show("profiles-status", msg);
+                    } catch (e) { show("profiles-status", String(e)); }
+                }));
+            }
+            if (!sc.builtin) {
+                const delBtn = actionButton("Delete", async () => {
+                    try {
+                        const [next, msg] = await invoke("scenes_action", { action: { kind: "delete_custom", id: sc.id } });
+                        scenesData = next;
+                        renderScenesPanel();
+                        show("profiles-status", msg);
+                    } catch (e) { show("profiles-status", String(e)); }
+                });
+                delBtn.className = "console-clear-btn btn-danger";
+                acts.append(delBtn);
+            }
+            card.append(head, element("div", "mod-card-sub", sc.description || ""), element("div", "mod-card-sub", chain), acts);
+            grid.append(card);
+        }
+    }
+
+    async function loadScenes() {
+        try {
+            scenesData = await invoke("scenes_state");
+            renderScenesPanel();
+        } catch { /* ignore */ }
+    }
+
+    byId("scenes-auto-toggle")?.addEventListener("change", async (ev) => {
+        try {
+            const [next, msg] = await invoke("scenes_action", { action: { kind: "set_auto_trigger", enabled: ev.currentTarget.checked } });
+            scenesData = next;
+            renderScenesPanel();
+            show("profiles-status", msg);
+        } catch (e) { show("profiles-status", String(e)); }
+    });
+    byId("scenes-add-form")?.addEventListener("submit", async (ev) => {
+        ev.preventDefault();
+        const f = ev.currentTarget;
+        const triggers = (f.triggers.value || "").split(",").map((s) => s.trim()).filter(Boolean);
+        try {
+            const [next, msg] = await invoke("scenes_action", {
+                action: {
+                    kind: "save_custom",
+                    scene: {
+                        id: "",
+                        name: f.name.value,
+                        icon: f.icon.value || "🎬",
+                        description: "Custom unified automation scene",
+                        builtin: false,
+                        systemProfile: f.systemProfile.value || null,
+                        thermalPreset: f.thermalPreset.value || null,
+                        rgbPreset: f.rgbPreset.value || null,
+                        hudVisible: f.hudVisible.value === "" ? null : f.hudVisible.value === "true",
+                        muteAlerts: null,
+                        triggerProcesses: triggers
+                    }
+                }
+            });
+            scenesData = next;
+            renderScenesPanel();
+            show("profiles-status", msg);
+            toast(msg, "ok");
+            f.reset();
+        } catch (e) { show("profiles-status", String(e)); }
+    });
+
     async function loadProfiles() {
         const seq = ++profilesSeq;
+        void loadScenes();
         try {
             const next = await invoke("profiles_state");
             if (seq !== profilesSeq) return;
@@ -1450,10 +1561,28 @@ function createModulesHub(invoke, helpers) {
                         : `Installed v${cw.current} · latest GitHub tag: ${cw.latest || "—"}`
                     : "Release status unavailable.";
                 const cwHead = element("div", "mod-card-head");
+                const cwBtns = element("div", "panel-actions");
+                if (cw?.updateAvailable && cw?.installerUrl) {
+                    const instBtn = actionButton("⬇️ Verify SHA-256 & Install", () => void withBusy("cw-update", instBtn, async () => {
+                        show("updates-status", "Downloading RustCoreWatch update & verifying SHA-256…");
+                        try {
+                            const res = await invoke("settings_action", { action: { kind: "install_update" } });
+                            const msg = res?.message || "Verified update installer launched.";
+                            show("updates-status", msg);
+                            toast(msg, "ok", 5000);
+                        } catch (e) {
+                            show("updates-status", String(e));
+                            toast(String(e), "crit", 5000);
+                        }
+                    }));
+                    instBtn.className = "console-clear-btn btn-accent-action";
+                    cwBtns.append(instBtn);
+                }
                 const relBtn = actionButton("Open Releases", () => {
                     invoke("settings_action", { action: { kind: "open_releases" } }).catch((e) => show("updates-status", String(e)));
                 });
-                cwHead.append(element("strong", "", "🛡️ RustCoreWatch Releases"), relBtn);
+                cwBtns.append(relBtn);
+                cwHead.append(element("strong", "", "🛡️ RustCoreWatch Auto-Updater"), cwBtns);
                 cwCard.append(cwHead, element("div", "mod-card-sub", cwText));
                 cards.append(psCard, cwCard);
 
@@ -1507,6 +1636,8 @@ function createModulesHub(invoke, helpers) {
     byId("updates-winupdate-btn")?.addEventListener("click", () => {
         invoke("update_center_action", { action: { kind: "open_windows_update" } }).catch((e) => show("updates-status", String(e)));
     });
+    byId("updates-goto-apps")?.addEventListener("click", () => void window.cwApp?.selectView?.("apps"));
+    byId("updates-goto-store")?.addEventListener("click", () => void window.cwApp?.selectView?.("appstore"));
 
     // =========================================================================
     // 12. MULTI-PC / HOMELAB MONITOR (Parallel Multi-Protocol + Launchers)
@@ -1533,7 +1664,8 @@ function createModulesHub(invoke, helpers) {
             const head = element("div", "mod-card-head");
             const statusText = n.online == null ? "UNCHECKED" : n.online ? `ONLINE · ${n.latencyMs}ms` : "OFFLINE";
             const tone = n.online == null ? "neutral" : n.online ? "ok" : "crit";
-            head.append(element("strong", "", `🌐 ${n.name}`), pill(statusText, tone));
+            const icon = proto === "agent" ? "🛰️" : "🌐";
+            head.append(element("strong", "", `${icon} ${n.name}`), pill(statusText, tone));
             const acts = element("div", "panel-actions");
             const probeBtn = actionButton("Probe", () => void runHomelabAction({ kind: "probe_one", id: n.id }, probeBtn));
             acts.append(probeBtn);
@@ -1562,9 +1694,19 @@ function createModulesHub(invoke, helpers) {
             card.append(
                 head,
                 element("div", "mod-card-sub", `${n.protocol.toUpperCase()} · ${n.host}${n.port ? ":" + n.port : ""}${n.role ? " · " + n.role : ""}`),
-                element("div", "mod-card-sub", n.detail || "Click Probe to check connectivity"),
-                acts
+                element("div", "mod-card-sub", n.detail || "Click Probe to check connectivity")
             );
+            if (n.agentTelemetry && typeof n.agentTelemetry === "object") {
+                const t = n.agentTelemetry;
+                const chips = element("div", "panel-actions");
+                if (t.cpuPct != null) chips.append(pill(`CPU ${Math.round(t.cpuPct)}%`, t.cpuPct >= 85 ? "crit" : "info"));
+                if (t.ramPct != null) chips.append(pill(`RAM ${Math.round(t.ramPct)}%`, t.ramPct >= 85 ? "warn" : "ok"));
+                if (Array.isArray(t.disks) && t.disks[0]) {
+                    chips.append(pill(`${t.disks[0].mount} ${Math.round(t.disks[0].pct)}%`, t.disks[0].pct >= 90 ? "warn" : "neutral"));
+                }
+                card.append(chips);
+            }
+            card.append(acts);
             grid.append(card);
         }
     }
@@ -1592,8 +1734,14 @@ function createModulesHub(invoke, helpers) {
     byId("homelab-proto-select")?.addEventListener("change", (ev) => {
         const portInput = byId("homelab-port-input");
         if (!portInput) return;
-        const defaults = { ssh: 22, http: 80, https: 443, rdp: 3389, winrm: 5985, icmp: 0, tcp: 22 };
-        portInput.value = String(defaults[ev.currentTarget.value] ?? 22);
+        const defaults = { agent: 9177, ssh: 22, http: 80, https: 443, rdp: 3389, winrm: 5985, icmp: 0, tcp: 22 };
+        portInput.value = String(defaults[ev.currentTarget.value] ?? 9177);
+    });
+    byId("homelab-copy-agent")?.addEventListener("click", () => {
+        const cmd = "corewatch-agent.exe --bind 0.0.0.0 --port 9177 --token YOUR_SECRET";
+        navigator.clipboard?.writeText(cmd)
+            .then(() => { show("homelab-status", `Copied agent command: ${cmd}`); toast("Copied corewatch-agent launch command", "ok"); })
+            .catch(() => show("homelab-status", cmd));
     });
     byId("homelab-probe-all")?.addEventListener("click", (ev) => void runHomelabAction({ kind: "probe_all" }, ev.currentTarget));
     byId("homelab-import-ssh")?.addEventListener("click", (ev) => void runHomelabAction({ kind: "import_ssh_config" }, ev.currentTarget));
@@ -1610,14 +1758,92 @@ function createModulesHub(invoke, helpers) {
                 port: numOr(f.port.value, 0),
                 protocol: f.protocol.value,
                 role: f.role.value,
+                token: f.token?.value?.trim() || null,
                 online: null,
                 latencyMs: null,
                 lastCheckedMs: null,
-                detail: null
+                detail: null,
+                agentTelemetry: null
             }
         }, submitBtn);
         if (ok) f.reset();
     });
+
+    // =========================================================================
+    // 13. PLUGINS & EXTENSION SDK (V2.0)
+    // =========================================================================
+    function renderPlugins(snap) {
+        const grid = byId("plugins-grid");
+        if (!grid || !snap) return;
+        grid.replaceChildren();
+        show("plugins-status", `${snap.plugins.length} plugin(s) discovered · Folder: ${snap.pluginsDir}`);
+        if (!snap.plugins.length) {
+            grid.append(element("div", "mod-card", "No plugins installed yet. Click \"✨ Create Starter Plugin\" above to generate a live example plugin and explore the v2.0 SDK!"));
+            return;
+        }
+        for (const p of snap.plugins) {
+            const m = p.manifest;
+            const card = element("div", "mod-card" + (p.enabled ? "" : " is-dim"));
+            const head = element("div", "mod-card-head");
+            head.append(
+                element("strong", "", `${m.icon || "🧩"} ${m.name} v${m.version}`),
+                pill(p.enabled ? "ENABLED" : "DISABLED", p.enabled ? "ok" : "neutral")
+            );
+            card.append(
+                head,
+                element("div", "mod-card-sub", `${m.description || "Community plugin"} · by ${m.author}`)
+            );
+            if (p.lastError) {
+                card.append(element("div", "mod-card-sub", `⚠️ ${p.lastError}`));
+            } else if (p.lastOutput) {
+                if (p.lastOutput.summary) card.append(element("div", "mod-card-sub", p.lastOutput.summary));
+                if (Array.isArray(p.lastOutput.metrics) && p.lastOutput.metrics.length) {
+                    const row = element("div", "panel-actions");
+                    for (const met of p.lastOutput.metrics) {
+                        row.append(pill(`${met.label}: ${met.value}`, met.tone || "info"));
+                    }
+                    card.append(row);
+                }
+            }
+            const acts = element("div", "panel-actions");
+            if (p.enabled) {
+                const runBtn = actionButton("▶ Run", () => void runPluginAction({ kind: "run", id: m.id, action_id: null }, runBtn));
+                runBtn.className = "console-clear-btn btn-accent-action";
+                acts.append(runBtn);
+                for (const act of m.actions || []) {
+                    const ab = actionButton(act.label, () => void runPluginAction({ kind: "run", id: m.id, action_id: act.id }, ab));
+                    acts.append(ab);
+                }
+            }
+            const togBtn = actionButton(p.enabled ? "Disable" : "Enable", () => void runPluginAction({ kind: "set_enabled", id: m.id, enabled: !p.enabled }, togBtn));
+            acts.append(togBtn);
+            card.append(acts);
+            grid.append(card);
+        }
+    }
+
+    async function runPluginAction(action, btn = null) {
+        return withBusy("plugins", btn, async () => {
+            try {
+                const [snap, msg] = await invoke("plugins_action", { action });
+                renderPlugins(snap);
+                show("plugins-status", msg);
+                toast(msg, "ok");
+            } catch (err) {
+                show("plugins-status", String(err));
+                toast(String(err), "crit");
+            }
+        });
+    }
+
+    async function loadPlugins() {
+        try { renderPlugins(await invoke("plugins_state")); }
+        catch (err) { show("plugins-status", String(err)); }
+    }
+
+    byId("plugins-create-starter")?.addEventListener("click", (ev) => void runPluginAction({ kind: "create_starter" }, ev.currentTarget));
+    byId("plugins-open-folder")?.addEventListener("click", (ev) => void runPluginAction({ kind: "open_folder" }, ev.currentTarget));
+    byId("plugins-refresh-btn")?.addEventListener("click", (ev) => void runPluginAction({ kind: "refresh" }, ev.currentTarget));
 
     const loaders = {
         profiles: loadProfiles,
@@ -1631,7 +1857,8 @@ function createModulesHub(invoke, helpers) {
         docker: loadDocker,
         apps: loadInstalledApps,
         updates: loadUpdates,
-        homelab: loadHomelab
+        homelab: loadHomelab,
+        plugins: loadPlugins
     };
 
     return {

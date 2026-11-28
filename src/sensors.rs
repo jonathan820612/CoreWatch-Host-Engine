@@ -154,6 +154,8 @@ mod nvml {
     type FnGetMemoryInfo = unsafe extern "C" fn(*mut c_void, *mut NvmlMemory) -> c_uint;
     type FnGetFanSpeed = unsafe extern "C" fn(*mut c_void, *mut c_uint) -> c_uint;
     type FnGetFanSpeedV2 = unsafe extern "C" fn(*mut c_void, c_uint, *mut c_uint) -> c_uint;
+    type FnSetFanSpeedV2 = unsafe extern "C" fn(*mut c_void, c_uint, c_uint) -> c_uint;
+    type FnSetDefaultFanSpeedV2 = unsafe extern "C" fn(*mut c_void, c_uint) -> c_uint;
     type FnGetNumFans = unsafe extern "C" fn(*mut c_void, *mut c_uint) -> c_uint;
     type FnGetThrottleReasons = unsafe extern "C" fn(*mut c_void, *mut u64) -> c_uint;
     type FnGetName = unsafe extern "C" fn(*mut c_void, *mut i8, c_uint) -> c_uint;
@@ -166,6 +168,8 @@ mod nvml {
         get_memory: Option<FnGetMemoryInfo>,
         get_fan: Option<FnGetFanSpeed>,
         get_fan_v2: Option<FnGetFanSpeedV2>,
+        set_fan_v2: Option<FnSetFanSpeedV2>,
+        set_default_fan_v2: Option<FnSetDefaultFanSpeedV2>,
         get_num_fans: Option<FnGetNumFans>,
         get_throttle: Option<FnGetThrottleReasons>,
         get_name: Option<FnGetName>,
@@ -225,6 +229,9 @@ mod nvml {
             let get_memory: Option<FnGetMemoryInfo> = sym(module, b"nvmlDeviceGetMemoryInfo\0");
             let get_fan: Option<FnGetFanSpeed> = sym(module, b"nvmlDeviceGetFanSpeed\0");
             let get_fan_v2: Option<FnGetFanSpeedV2> = sym(module, b"nvmlDeviceGetFanSpeed_v2\0");
+            let set_fan_v2: Option<FnSetFanSpeedV2> = sym(module, b"nvmlDeviceSetFanSpeed_v2\0");
+            let set_default_fan_v2: Option<FnSetDefaultFanSpeedV2> =
+                sym(module, b"nvmlDeviceSetDefaultFanSpeed_v2\0");
             let get_num_fans: Option<FnGetNumFans> = sym(module, b"nvmlDeviceGetNumFans\0");
             let get_throttle: Option<FnGetThrottleReasons> =
                 sym(module, b"nvmlDeviceGetCurrentClocksThrottleReasons\0");
@@ -237,6 +244,8 @@ mod nvml {
                 get_memory,
                 get_fan,
                 get_fan_v2,
+                set_fan_v2,
+                set_default_fan_v2,
                 get_num_fans,
                 get_throttle,
                 get_name,
@@ -386,6 +395,47 @@ mod nvml {
             })
         }
     }
+    pub fn set_gpu0_fan(fan_idx: u32, percent: u32) -> Result<(), String> {
+        let api = api().ok_or("NVML not available")?;
+        let set_fn = api
+            .set_fan_v2
+            .ok_or("NVML driver does not export nvmlDeviceSetFanSpeed_v2")?;
+        unsafe {
+            let mut dev: *mut c_void = std::ptr::null_mut();
+            if (api.get_handle)(0, &mut dev) != 0 || dev.is_null() {
+                return Err("Could not acquire NVIDIA GPU handle".into());
+            }
+            let rc = set_fn(dev, fan_idx, percent.min(100));
+            if rc == 0 {
+                Ok(())
+            } else {
+                Err(format!("NVML rejected fan speed command (code {rc})"))
+            }
+        }
+    }
+
+    pub fn reset_gpu0_fan(fan_idx: u32) -> Result<(), String> {
+        let api = api().ok_or("NVML not available")?;
+        let reset_fn = api
+            .set_default_fan_v2
+            .ok_or("NVML driver does not export nvmlDeviceSetDefaultFanSpeed_v2")?;
+        unsafe {
+            let mut dev: *mut c_void = std::ptr::null_mut();
+            if (api.get_handle)(0, &mut dev) != 0 || dev.is_null() {
+                return Err("Could not acquire NVIDIA GPU handle".into());
+            }
+            let rc = reset_fn(dev, fan_idx);
+            if rc == 0 {
+                Ok(())
+            } else {
+                Err(format!("NVML could not restore Auto fan policy (code {rc})"))
+            }
+        }
+    }
+
+    pub fn can_control_fans() -> bool {
+        api().is_some_and(|a| a.set_fan_v2.is_some())
+    }
 }
 
 pub use nvml::GpuThermalDetails;
@@ -398,7 +448,34 @@ pub fn nvml_available() -> bool {
     nvml::available()
 }
 
-fn merge_nvml(mut readings: Option<Readings>) -> Option<Readings> {
+pub fn nvml_can_control_fans() -> bool {
+    nvml::can_control_fans()
+}
+
+pub fn nvml_set_gpu_fan(fan_idx: u32, percent: u32) -> Result<(), String> {
+    nvml::set_gpu0_fan(fan_idx, percent)
+}
+
+pub fn nvml_reset_gpu_fan(fan_idx: u32) -> Result<(), String> {
+    nvml::reset_gpu0_fan(fan_idx)
+}
+
+pub fn nvml_reset_all_gpu_fans() {
+    for idx in 0..4u32 {
+        let _ = nvml::reset_gpu0_fan(idx);
+    }
+}
+
+fn merge_native_sensors(mut readings: Option<Readings>) -> Option<Readings> {
+    if let Ok(Some(cpu)) = crate::hw_sensors::read_native_cpu() {
+        let target = readings.get_or_insert_with(Readings::default);
+        if target.cpu_temp.is_none() {
+            target.cpu_temp = cpu.package_temp_c;
+        }
+        if target.sensor.is_none() && !cpu.sensor_label.is_empty() {
+            target.sensor = Some(cpu.sensor_label);
+        }
+    }
     if let Some(gpu) = nvml::sample_gpu0() {
         let target = readings.get_or_insert_with(Readings::default);
         if target.gpu_temp.is_none() {
@@ -420,14 +497,16 @@ fn merge_nvml(mut readings: Option<Readings>) -> Option<Readings> {
     readings
 }
 
-/// Fast one-shot sensor reading for CLI `--snapshot` (NVML instant + helper only when needed).
+/// Fast one-shot sensor reading for CLI `--snapshot` (Pure-Rust PawnIO CPU + NVML first, optional helper fallback).
 pub fn instant_readings() -> Option<Readings> {
-    let helper = if !crate::native::elevated() && nvml_available() {
-        None
-    } else {
-        helper_path().and_then(|path| Session::open(&path).and_then(|s| s.read(None)).ok())
-    };
-    merge_nvml(helper)
+    let native = merge_native_sensors(None);
+    if native.as_ref().is_some_and(|r| r.cpu_temp.is_some() || !crate::native::elevated())
+        && (native.as_ref().is_some_and(|r| r.gpu_temp.is_some()) || !nvml_available())
+    {
+        return native;
+    }
+    let helper = helper_path().and_then(|path| Session::open(&path).and_then(|s| s.read(None)).ok());
+    merge_native_sensors(helper)
 }
 
 #[derive(Default)]
@@ -450,12 +529,12 @@ impl SensorBridge {
         if slot.is_some() {
             return;
         }
-        // Standard User + native NVIDIA NVML: nvml.dll already reads GPU Temp/Power/Load/VRAM
-        // in <1ms with zero background process (~50 MB RAM saved), while CPU package temperature
-        // requires Administrator + PawnIO anyway. Skip spawning the .NET helper unless elevated
-        // or on non-NVIDIA hardware. Also skip spinning up a worker thread if the optional
-        // sensor helper was not installed.
-        if (!crate::native::elevated() && nvml_available()) || helper_path().is_none() {
+        // Pure-Rust v2.0 Engine: when PawnIO CPU sensors + NVML are available, zero .NET helper
+        // subprocess is needed (~50 MB RAM saved, <1ms native reads!). Only fall back to an
+        // optional staged helper if pure-Rust CPU/GPU sensors aren't available.
+        let pure_rust_cpu_ok =
+            !crate::native::elevated() || crate::hw_sensors::read_native_cpu().ok().flatten().is_some();
+        if (pure_rust_cpu_ok && nvml_available()) || helper_path().is_none() {
             return;
         }
         let readings = self.clone();
@@ -495,7 +574,7 @@ impl SensorBridge {
             .as_ref()
             .filter(|(time, _)| time.elapsed() <= Duration::from_secs(16))
             .map(|(_, readings)| readings.clone());
-        merge_nvml(from_helper)
+        merge_native_sensors(from_helper)
     }
 
     pub fn pause(&self, paused: bool) {
@@ -681,13 +760,13 @@ pub fn status(bridge: Option<&SensorBridge>) -> SensorStatus {
                 .clone(),
         ),
         (None, Some(path)) => match Session::open(path).and_then(|session| session.read(None)) {
-            Ok(reading) => (merge_nvml(Some(reading)), None),
-            Err(error) => (merge_nvml(None), Some(error)),
+            Ok(reading) => (merge_native_sensors(Some(reading)), None),
+            Err(error) => (merge_native_sensors(None), Some(error)),
         },
-        _ => (merge_nvml(None), None),
+        _ => (merge_native_sensors(None), None),
     };
     SensorStatus {
-        helper_available: helper.is_some(),
+        helper_available: helper.is_some() || crate::hw_sensors::pawnio_dll_installed(),
         elevated: crate::native::elevated(),
         pawn_io: pawn_io_status(),
         reading,

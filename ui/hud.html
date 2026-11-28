@@ -1,0 +1,28 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <title>RustCoreWatch Micro-HUD</title>
+    <link rel="stylesheet" href="hud.css">
+</head>
+<body>
+    <div id="hud-shell" class="hud-shell" data-tauri-drag-region>
+        <div class="hud-top" data-tauri-drag-region>
+            <span class="hud-brand" data-tauri-drag-region>⚡ COREWATCH HUD</span>
+            <div class="hud-actions">
+                <button id="hud-opacity-btn" type="button" title="Cycle HUD opacity">◐</button>
+                <button id="hud-layout-btn" type="button" title="Toggle compact strip / vertical card">⊞</button>
+                <button id="hud-lock-btn" type="button" title="Enable click-through overlay lock (unlock from main window)">🔓</button>
+                <button id="hud-close-btn" type="button" title="Close Micro-HUD">×</button>
+            </div>
+        </div>
+        <div class="hud-grid" data-tauri-drag-region>
+            <div class="hud-cell"><span class="hud-k">CPU</span><strong id="hud-cpu" class="hud-v">—</strong><small id="hud-cpu-sub" class="hud-s">—</small></div>
+            <div class="hud-cell"><span class="hud-k">GPU</span><strong id="hud-gpu" class="hud-v">—</strong><small id="hud-gpu-sub" class="hud-s">—</small></div>
+            <div class="hud-cell"><span class="hud-k">RAM</span><strong id="hud-ram" class="hud-v">—</strong><small id="hud-ram-sub" class="hud-s">—</small></div>
+            <div class="hud-cell"><span class="hud-k">NET</span><strong id="hud-net" class="hud-v">—</strong><small id="hud-net-sub" class="hud-s">—</small></div>
+        </div>
+    </div>
+    <script src="hud.js"></script>
+</body>
+</html>

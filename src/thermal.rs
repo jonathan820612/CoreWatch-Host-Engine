@@ -976,6 +976,7 @@ struct EngineInner {
     last_snapshot: Option<(Instant, ThermalSnapshot)>,
     wmi_miss_until: Option<Instant>,
     last_acpi: Option<(Instant, Vec<crate::thermal_providers::ProviderTemp>)>,
+    last_storage: Option<(Instant, Vec<crate::hw_sensors::NativeDriveTemp>)>,
     config: ThermalConfig,
     baselines: HashMap<String, ChannelBaseline>,
     temp_history: HashMap<String, VecDeque<f64>>,
@@ -1028,6 +1029,7 @@ impl ThermalEngine {
                 last_snapshot: None,
                 wmi_miss_until: None,
                 last_acpi: None,
+                last_storage: None,
                 config,
                 baselines,
                 temp_history: HashMap::new(),
@@ -1077,12 +1079,44 @@ impl ThermalEngine {
 
     pub fn stop(&self) {
         self.stopping.store(true, Ordering::Release);
+        crate::hw_sensors::reset_all_native_fans();
         let mut guard = self.inner.lock().unwrap_or_else(|e| e.into_inner());
         if let Some(ref mut session) = guard.session {
             session.reset_all();
         }
         guard.session = None;
         self.save_baselines_locked(&guard.baselines);
+    }
+
+    fn apply_control_channel(guard: &mut EngineInner, control_id: &str, pct: u8) -> Result<(), String> {
+        if control_id.starts_with("native/sio/") || control_id.starts_with("nvml/gpu/") {
+            return crate::hw_sensors::set_native_fan_pwm(control_id, pct);
+        }
+        if control_id.starts_with("aio/nzxt/") {
+            let ch = if control_id.contains("/pump") { 1 } else { 2 };
+            return crate::aio_hid::set_nzxt_kraken_duty(ch, pct);
+        }
+        if let Some(ref mut sess) = guard.session {
+            return sess.set_fan(control_id, pct);
+        }
+        Err("Fan control channel is not active (requires Admin + PawnIO).".into())
+    }
+
+    fn reset_control_channel(guard: &mut EngineInner, control_id: &str) {
+        if control_id.starts_with("native/sio/") || control_id.starts_with("nvml/gpu/") {
+            let _ = crate::hw_sensors::reset_native_fan_auto(control_id);
+            return;
+        }
+        if let Some(ref mut sess) = guard.session {
+            let _ = sess.auto_fan(control_id);
+        }
+    }
+
+    fn reset_all_controls(guard: &mut EngineInner) {
+        crate::hw_sensors::reset_all_native_fans();
+        if let Some(ref mut sess) = guard.session {
+            sess.reset_all();
+        }
     }
 
     fn save_config_locked(&self, cfg: &ThermalConfig) {
@@ -1137,16 +1171,30 @@ impl ThermalEngine {
     fn tick_once(&self) -> ThermalSnapshot {
         use crate::thermal_providers::{
             ProviderStatus, read_acpi_thermal_zones, read_hwinfo_shared_memory, read_lhm_ohm_wmi,
-            read_pawnio_superio,
         };
         let elevated = crate::native::elevated();
         let nvml_gpu = crate::sensors::nvml_gpu_thermal();
+        let native_cpu = if self.smoke_test {
+            Ok(None)
+        } else {
+            crate::hw_sensors::read_native_cpu()
+        };
+        let native_sio = if self.smoke_test || !elevated {
+            Ok(None)
+        } else {
+            crate::hw_sensors::read_native_superio()
+        };
+        let aio_hid = if self.smoke_test {
+            None
+        } else {
+            crate::aio_hid::poll_usb_aio_devices()
+        };
         let hwinfo_frame = if self.smoke_test {
             None
         } else {
             read_hwinfo_shared_memory()
         };
-        let (should_probe_wmi, cached_acpi) = {
+        let (should_probe_wmi, cached_acpi, cached_storage) = {
             let guard = self.inner.lock().unwrap_or_else(|e| e.into_inner());
             let probe_wmi = guard
                 .wmi_miss_until
@@ -1156,7 +1204,12 @@ impl ThermalEngine {
                 .as_ref()
                 .filter(|(at, _)| at.elapsed() < Duration::from_secs(15))
                 .map(|(_, v)| v.clone());
-            (probe_wmi, acpi)
+            let storage = guard
+                .last_storage
+                .as_ref()
+                .filter(|(at, _)| at.elapsed() < Duration::from_secs(10))
+                .map(|(_, v)| v.clone());
+            (probe_wmi, acpi, storage)
         };
         let wmi_frame = if self.smoke_test || !should_probe_wmi {
             None
@@ -1169,6 +1222,13 @@ impl ThermalEngine {
             (cached, false)
         } else {
             (read_acpi_thermal_zones(), true)
+        };
+        let (storage_temps, storage_fresh) = if self.smoke_test {
+            (Vec::new(), false)
+        } else if let Some(cached) = cached_storage {
+            (cached, false)
+        } else {
+            (crate::hw_sensors::read_native_storage_temperatures(), true)
         };
 
         let mut guard = self.inner.lock().unwrap_or_else(|e| e.into_inner());
@@ -1183,30 +1243,72 @@ impl ThermalEngine {
         if acpi_fresh {
             guard.last_acpi = Some((Instant::now(), acpi_temps.clone()));
         }
-        if !self.smoke_test {
+        if storage_fresh {
+            guard.last_storage = Some((Instant::now(), storage_temps.clone()));
+        }
+        // Zero-.NET v2.0: only spawn optional legacy C# helper if staged AND pure-Rust SuperIO didn't detect a chip
+        let native_sio_active = native_sio.as_ref().ok().and_then(|o| o.as_ref()).is_some();
+        if !self.smoke_test && !native_sio_active {
             Self::ensure_session_and_poll(&mut guard);
         }
 
-        // Only query direct native Rust PawnIO SuperIO when elevated AND LHM Helper didn't
-        // already read motherboard fans/temps (prevents dual LPC I/O contention!).
         let helper_available = crate::sensors::helper_executable().is_some();
         let pawn_io_srv = crate::sensors::pawn_io_state();
-        let helper_mobo_count = guard
-            .last_frame
+        let native_cpu_ok = native_cpu
             .as_ref()
-            .map_or(0, |f| {
-                f.fans.iter().filter(|x| x.category != "gpu").count()
-                    + f.controls.iter().filter(|x| x.category != "gpu").count()
-            });
-        let helper_owns_superio = guard.session.is_some() && elevated && helper_mobo_count > 0;
-        let pawnio_sio = if self.smoke_test || !elevated || helper_owns_superio {
-            Ok(None)
-        } else {
-            read_pawnio_superio()
-        };
+            .ok()
+            .and_then(|o| o.as_ref())
+            .is_some_and(|c| c.package_temp_c.is_some());
 
-        // Track active hybrid providers (displayed as status pills at top of Thermal Lab)
-        let mut providers = vec![
+        // Track active v2.0 Pure-Rust + Hybrid providers (displayed as status pills at top of Thermal Lab)
+        let providers = vec![
+            ProviderStatus {
+                id: "rust_cpu",
+                name: "Pure-Rust CPU",
+                state: if native_cpu_ok {
+                    "active"
+                } else if !elevated {
+                    "admin_required"
+                } else if native_cpu.is_err() {
+                    "unavailable"
+                } else {
+                    "standby"
+                },
+                detail: match &native_cpu {
+                    Ok(Some(c)) if c.package_temp_c.is_some() => {
+                        format!("{} ({}) via PawnIO SMN/MSR — zero .NET", c.hardware, c.sensor_label)
+                    }
+                    Ok(_) if !elevated => {
+                        format!("Restart as Admin for native Ryzen/Intel CPU die temps & power (PawnIO: {pawn_io_srv})")
+                    }
+                    Ok(_) => "CPU MSR/SMN reader standby".into(),
+                    Err(e) => e.clone(),
+                },
+            },
+            ProviderStatus {
+                id: "pawnio_sio",
+                name: "Pure-Rust SuperIO",
+                state: match &native_sio {
+                    Ok(Some(_)) => "active",
+                    Ok(None) if !elevated => "admin_required",
+                    Ok(None) => "standby",
+                    Err(_) if !elevated => "admin_required",
+                    Err(_) => "unavailable",
+                },
+                detail: match &native_sio {
+                    Ok(Some(sio)) => format!(
+                        "{}: {} temps, {} fans (native PWM control active — zero .NET)",
+                        sio.chips.join(", "),
+                        sio.temperatures.len(),
+                        sio.fans.len()
+                    ),
+                    Ok(None) if !elevated => {
+                        format!("Restart as Admin for direct ITE/Nuvoton SuperIO fans & PWM control (PawnIO: {pawn_io_srv})")
+                    }
+                    Ok(None) => "No direct ITE/Nuvoton SuperIO chip reported on LPC slots".into(),
+                    Err(e) => e.clone(),
+                },
+            },
             ProviderStatus {
                 id: "nvml",
                 name: "NVML (GPU)",
@@ -1216,85 +1318,45 @@ impl ThermalEngine {
                     .map_or_else(|| "No NVIDIA NVML GPU detected".into(), |g| g.name.clone()),
             },
             ProviderStatus {
-                id: "pawnio_sio",
-                name: "PawnIO SuperIO",
-                state: if helper_owns_superio {
-                    "active"
-                } else {
-                    match &pawnio_sio {
-                        Ok(Some(_)) => "active",
-                        Ok(None) if !elevated => "admin_required",
-                        Ok(None) => "standby",
-                        Err(_) if !elevated => "admin_required",
-                        Err(_) => "unavailable",
-                    }
-                },
-                detail: if helper_owns_superio {
-                    format!("Active via LHM Helper + PawnIO kernel driver ({pawn_io_srv}) — full SuperIO & PWM control unlocked")
-                } else {
-                    match &pawnio_sio {
-                        Ok(Some(fr)) => fr.detail.clone(),
-                        Ok(None) if !elevated => {
-                            format!("Restart as Admin to read motherboard SuperIO & AIO headers (PawnIO: {pawn_io_srv})")
-                        }
-                        Ok(None) => "No direct ITE SuperIO chip reported on LPC slots".into(),
-                        Err(e) => e.clone(),
-                    }
-                },
+                id: "aio_hid",
+                name: "USB AIO HID",
+                state: if aio_hid.is_some() { "active" } else { "standby" },
+                detail: aio_hid.as_ref().map_or_else(
+                    || "Standby — auto-detects NZXT Kraken, Aquacomputer & Corsair USB liquid coolers".into(),
+                    |a| a.frame.detail.clone(),
+                ),
             },
             ProviderStatus {
-                id: "lhm_helper",
-                name: "LHM Helper",
-                state: if !helper_available {
-                    "unavailable"
-                } else if guard.session.is_some() && (elevated || helper_mobo_count > 0) {
+                id: "smart_acpi",
+                name: "NVMe / SMART",
+                state: if !storage_temps.is_empty() || !acpi_temps.is_empty() {
                     "active"
-                } else if guard.session.is_some() {
-                    "admin_required"
                 } else {
                     "standby"
                 },
-                detail: if !helper_available {
-                    "Optional CoreWatchSensorHelper.exe not staged".into()
-                } else if !elevated {
-                    "GPU sensors active; Admin required for CPU die, Motherboard EC, AIO & PWM control".into()
-                } else {
-                    "Full CPU, GPU, Motherboard SuperIO/EC, AIO & PWM control active".into()
-                },
+                detail: format!(
+                    "{} native IOCTL drive sensor(s), {} ACPI zone(s)",
+                    storage_temps.len(),
+                    acpi_temps.len()
+                ),
             },
             ProviderStatus {
                 id: "hwinfo",
-                name: "HWiNFO64 SM2",
-                state: if hwinfo_frame.is_some() { "active" } else { "standby" },
-                detail: hwinfo_frame.as_ref().map_or_else(
-                    || "Standby — enable Shared Memory in HWiNFO64 to stream sensors in Standard User mode".into(),
-                    |f| f.detail.clone(),
-                ),
-            },
-            ProviderStatus {
-                id: "wmi_hw",
-                name: "LHM / OHM WMI",
-                state: if wmi_frame.is_some() { "active" } else { "standby" },
-                detail: wmi_frame.as_ref().map_or_else(
-                    || "Standby — auto-connects when LibreHardwareMonitor or OpenHardwareMonitor WMI is running".into(),
-                    |(_, f)| f.detail.clone(),
-                ),
+                name: "HWiNFO / WMI",
+                state: if hwinfo_frame.is_some() || wmi_frame.is_some() {
+                    "active"
+                } else {
+                    "standby"
+                },
+                detail: if let Some(ref hw) = hwinfo_frame {
+                    hw.detail.clone()
+                } else if let Some((_, ref wf)) = wmi_frame {
+                    wf.detail.clone()
+                } else {
+                    "Standby — optional Standard User bridge for HWiNFO64 SM2 or LHM/OHM WMI".into()
+                },
             },
         ];
-        let storage_temp_count = guard
-            .last_frame
-            .as_ref()
-            .map_or(0, |f| f.temperatures.iter().filter(|t| t.category == "storage" && !is_non_live_temp_sensor(&t.name)).count());
-        providers.push(ProviderStatus {
-            id: "smart_acpi",
-            name: "SMART / ACPI",
-            state: if storage_temp_count > 0 || !acpi_temps.is_empty() {
-                "active"
-            } else {
-                "standby"
-            },
-            detail: format!("{storage_temp_count} drive temp(s), {} ACPI zone(s)", acpi_temps.len()),
-        });
 
         struct TempCandidate {
             name: String,
@@ -1304,10 +1366,85 @@ impl ThermalEngine {
             min: Option<f64>,
             max: Option<f64>,
         }
-        // Build temperature list from LHM Helper + HWiNFO64 SM2 + LHM/OHM WMI + PawnIO SuperIO + NVML + SMART + ACPI
-        // Extract static NVMe/hardware firmware Warning/Critical limits as real thresholds rather than fake live readings!
+        // Build temperature list from Pure-Rust CPU + SuperIO + USB AIO HID + NVMe IOCTL + NVML + External Bridges + ACPI
         let mut temp_map: HashMap<String, TempCandidate> = HashMap::new();
         let mut hw_limits: HashMap<String, (Option<f64>, Option<f64>)> = HashMap::new();
+
+        // 1. Pure-Rust CPU (AMD Ryzen SMN / Intel MSR)
+        if let Ok(Some(ref cpu)) = native_cpu {
+            let frame = crate::hw_sensors::cpu_provider_frame(cpu);
+            for t in &frame.temperatures {
+                temp_map.insert(
+                    t.id.clone(),
+                    TempCandidate {
+                        name: t.name.clone(),
+                        hardware: t.hardware.clone(),
+                        category: t.category.clone(),
+                        value: t.value_c,
+                        min: None,
+                        max: None,
+                    },
+                );
+            }
+        }
+        // 2. Pure-Rust SuperIO (ITE / Nuvoton)
+        if let Ok(Some(ref sio)) = native_sio {
+            for t in &sio.temperatures {
+                if !is_bogus_temp_reading(&t.category, &t.name, t.value_c) {
+                    temp_map.insert(
+                        t.id.clone(),
+                        TempCandidate {
+                            name: t.name.clone(),
+                            hardware: t.hardware.clone(),
+                            category: t.category.clone(),
+                            value: t.value_c,
+                            min: None,
+                            max: None,
+                        },
+                    );
+                }
+            }
+        }
+        // 3. Pure-Rust USB AIO HID (Kraken / Aquacomputer / Corsair)
+        if let Some(ref aio) = aio_hid {
+            for t in &aio.frame.temperatures {
+                temp_map.insert(
+                    t.id.clone(),
+                    TempCandidate {
+                        name: t.name.clone(),
+                        hardware: t.hardware.clone(),
+                        category: t.category.clone(),
+                        value: t.value_c,
+                        min: None,
+                        max: None,
+                    },
+                );
+            }
+        }
+        // 4. Pure-Rust Win32 NVMe / SATA Storage Temperature IOCTL (with real firmware thresholds!)
+        for dt in &storage_temps {
+            if dt.warn_c.is_some() || dt.crit_c.is_some() {
+                let entry = hw_limits.entry(dt.hardware.clone()).or_default();
+                if dt.warn_c.is_some() {
+                    entry.0 = dt.warn_c;
+                }
+                if dt.crit_c.is_some() {
+                    entry.1 = dt.crit_c;
+                }
+            }
+            temp_map.insert(
+                dt.id.clone(),
+                TempCandidate {
+                    name: dt.name.clone(),
+                    hardware: dt.hardware.clone(),
+                    category: "storage".into(),
+                    value: dt.value_c,
+                    min: None,
+                    max: None,
+                },
+            );
+        }
+        // 5. Optional legacy helper fallback (only if present)
         if let Some(ref frame) = guard.last_frame {
             for t in &frame.temperatures {
                 if is_non_live_temp_sensor(&t.name) {
@@ -1323,17 +1460,22 @@ impl ThermalEngine {
                     continue;
                 }
                 if !is_bogus_temp_reading(&t.category, &t.name, t.value) {
-                    temp_map.insert(
-                        t.id.clone(),
-                        TempCandidate {
-                            name: t.name.clone(),
-                            hardware: t.hardware.clone(),
-                            category: t.category.clone(),
-                            value: t.value,
-                            min: t.min.filter(|&v| v > 1.0 && v < 145.0),
-                            max: t.max.filter(|&v| v > 1.0 && v < 145.0),
-                        },
-                    );
+                    let dup = temp_map.values().any(|e| {
+                        e.category == t.category && e.name.eq_ignore_ascii_case(&t.name)
+                    });
+                    if !dup {
+                        temp_map.insert(
+                            t.id.clone(),
+                            TempCandidate {
+                                name: t.name.clone(),
+                                hardware: t.hardware.clone(),
+                                category: t.category.clone(),
+                                value: t.value,
+                                min: t.min.filter(|&v| v > 1.0 && v < 145.0),
+                                max: t.max.filter(|&v| v > 1.0 && v < 145.0),
+                            },
+                        );
+                    }
                 }
             }
         }
@@ -1370,11 +1512,6 @@ impl ThermalEngine {
         }
         if let Some((_, ref wf)) = wmi_frame {
             merge_external_temps(&mut temp_map, &wf.temperatures);
-        }
-        if let Ok(Some(ref pio)) = pawnio_sio
-            && !temp_map.values().any(|t| t.category == "motherboard")
-        {
-            merge_external_temps(&mut temp_map, &pio.temperatures);
         }
         merge_external_temps(&mut temp_map, &acpi_temps);
         if let Some(ref gpu) = nvml_gpu
@@ -1568,23 +1705,70 @@ impl ThermalEngine {
                 }
             }
         }
+        if let Ok(Some(ref sio)) = native_sio {
+            for (idx, f) in sio.fans.iter().enumerate() {
+                raw_fans.push((
+                    f.id.clone(),
+                    f.name.clone(),
+                    f.hardware.clone(),
+                    f.category.clone(),
+                    idx as i32,
+                    Some(f.rpm),
+                ));
+                if let Some(ref cid) = f.control_id {
+                    raw_controls.push(ControlCandidate {
+                        id: cid.clone(),
+                        name: f.name.clone(),
+                        hardware: f.hardware.clone(),
+                        category: f.category.clone(),
+                        index: idx as i32,
+                        percent: f.pwm_pct,
+                        controllable: f.controllable,
+                        min_pct: f.min_pct,
+                        max_pct: f.max_pct,
+                    });
+                }
+            }
+        }
+        if let Some(ref aio) = aio_hid {
+            for (idx, f) in aio.frame.fans.iter().enumerate() {
+                let is_nzxt = f.id.starts_with("aio/nzxt/");
+                raw_fans.push((
+                    f.id.clone(),
+                    f.name.clone(),
+                    f.hardware.clone(),
+                    f.category.clone(),
+                    idx as i32,
+                    Some(f.rpm),
+                ));
+                if f.pwm_pct.is_some() || is_nzxt {
+                    raw_controls.push(ControlCandidate {
+                        id: f.id.clone(),
+                        name: f.name.clone(),
+                        hardware: f.hardware.clone(),
+                        category: f.category.clone(),
+                        index: idx as i32,
+                        percent: f.pwm_pct,
+                        controllable: is_nzxt,
+                        min_pct: if f.id.contains("/pump") { 35 } else { 0 },
+                        max_pct: 100,
+                    });
+                }
+            }
+        }
         if let Some(ref hw) = hwinfo_frame {
             append_ext_fans(&mut raw_fans, &mut raw_controls, &hw.fans);
         }
         if let Some((_, ref wf)) = wmi_frame {
             append_ext_fans(&mut raw_fans, &mut raw_controls, &wf.fans);
         }
-        if let Ok(Some(ref pio)) = pawnio_sio
-            && !raw_fans.iter().any(|f| f.3 == "motherboard")
-        {
-            append_ext_fans(&mut raw_fans, &mut raw_controls, &pio.fans);
-        }
 
-        // Fallback to native NVML fan percentages if helper didn't report GPU fans
+        // Native NVIDIA NVML GPU fans (with direct NVML fan speed control when driver permits!)
         if let Some(ref gpu) = nvml_gpu
             && !raw_fans.iter().any(|f| f.3 == "gpu")
             && !raw_controls.iter().any(|c| c.category == "gpu")
         {
+            let nvml_ctrl = crate::sensors::nvml_can_control_fans();
             for (idx, &pct) in gpu.fan_percents.iter().enumerate() {
                 raw_controls.push(ControlCandidate {
                     id: format!("nvml/gpu/0/control/{idx}"),
@@ -1593,8 +1777,8 @@ impl ThermalEngine {
                     category: "gpu".into(),
                     index: idx as i32,
                     percent: Some(f64::from(pct)),
-                    controllable: false,
-                    min_pct: 0,
+                    controllable: nvml_ctrl,
+                    min_pct: 30,
                     max_pct: 100,
                 });
             }
@@ -1888,11 +2072,9 @@ impl ThermalEngine {
             rank(a).cmp(&rank(b)).then_with(|| a.name.cmp(&b.name))
         });
 
-        // Apply any curve-computed PWM updates to the helper
-        if let Some(ref mut sess) = guard.session {
-            for (cid, pct) in commands_to_apply {
-                let _ = sess.set_fan(&cid, pct);
-            }
+        // Apply any curve/manual PWM updates via Pure-Rust SuperIO/NVML/AIO HID or optional helper
+        for (cid, pct) in commands_to_apply {
+            let _ = Self::apply_control_channel(&mut guard, &cid, pct);
         }
         if baselines_dirty {
             self.save_baselines_locked(&guard.baselines);
@@ -1920,7 +2102,7 @@ impl ThermalEngine {
             }
         }
 
-        let flows: Vec<FlowSensor> = guard
+        let mut flows: Vec<FlowSensor> = guard
             .last_frame
             .as_ref()
             .map(|f| {
@@ -1935,24 +2117,45 @@ impl ThermalEngine {
                     .collect()
             })
             .unwrap_or_default();
+        if let Some(ref aio) = aio_hid {
+            for fl in &aio.flows {
+                flows.push(FlowSensor {
+                    id: fl.id.clone(),
+                    name: fl.name.clone(),
+                    hardware: fl.hardware.clone(),
+                    lph: fl.lph,
+                });
+            }
+        }
 
-        let mut powers: Vec<PowerSensor> = guard
-            .last_frame
-            .as_ref()
-            .map(|f| {
-                f.powers
+        let mut powers: Vec<PowerSensor> = Vec::new();
+        if let Ok(Some(ref cpu)) = native_cpu
+            && let Some(w) = cpu.package_power_w
+        {
+            powers.push(PowerSensor {
+                id: "native/cpu/0/power".into(),
+                name: "CPU Package".into(),
+                hardware: cpu.hardware.clone(),
+                category: "cpu".into(),
+                watts: w,
+            });
+        }
+        if let Some(ref f) = guard.last_frame {
+            for p in f.powers.iter().filter(|p| p.watts > 0.1) {
+                if !powers
                     .iter()
-                    .filter(|p| p.watts > 0.1)
-                    .map(|p| PowerSensor {
+                    .any(|e| e.category == p.category && e.name.eq_ignore_ascii_case(&p.name))
+                {
+                    powers.push(PowerSensor {
                         id: p.id.clone(),
                         name: p.name.clone(),
                         hardware: p.hardware.clone(),
                         category: p.category.clone(),
                         watts: p.watts,
-                    })
-                    .collect()
-            })
-            .unwrap_or_default();
+                    });
+                }
+            }
+        }
         for ext_powers in [
             hwinfo_frame.as_ref().map(|h| h.powers.as_slice()),
             wmi_frame.as_ref().map(|(_, w)| w.powers.as_slice()),
@@ -2118,9 +2321,7 @@ impl ThermalEngine {
         let note = if let Some(ref err) = guard.last_error {
             Some(err.clone())
         } else if !elevated && !has_mobo_fans {
-            Some("Standard User mode: GPU thermals & fans are live, but Windows blocks direct motherboard SuperIO & Arctic/PWM AIO headers without elevation. Click Restart as Administrator (PawnIO is ready), OR enable Shared Memory in HWiNFO64 / WMI in LibreHardwareMonitor to read them in Standard User mode.".into())
-        } else if !helper_available && pawnio_sio.as_ref().ok().and_then(|o| o.as_ref()).is_none() && hwinfo_frame.is_none() && wmi_frame.is_none() {
-            Some("Optional Hardware Sensor Helper is not installed — showing native NVIDIA NVML, SMART & ACPI sensors.".into())
+            Some("Standard User mode: GPU, NVMe SMART & USB AIO sensors are live, but Windows blocks direct CPU SMN/MSR and motherboard SuperIO headers without elevation. Click Restart as Administrator (PawnIO is ready), OR enable Shared Memory in HWiNFO64 / WMI in LibreHardwareMonitor.".into())
         } else {
             None
         };
@@ -2190,31 +2391,19 @@ impl ThermalEngine {
                     return Ok(self.tick_once());
                 }
                 let mut guard = self.inner.lock().unwrap_or_else(|e| e.into_inner());
-                Self::ensure_session_and_poll(&mut guard);
                 let (role, current_rpm, channel_id) = guard
-                    .last_frame
+                    .last_snapshot
                     .as_ref()
-                    .and_then(|f| {
-                        let ctrl = f.controls.iter().find(|c| c.id == control_id)?;
-                        let role = classify_fan_role(&ctrl.name, &ctrl.hardware, &ctrl.category);
-                        let fan = f.fans.iter().find(|fnx| {
-                            fnx.hardware == ctrl.hardware
-                                && (fnx.index == ctrl.index
-                                    || fnx.name.eq_ignore_ascii_case(&ctrl.name))
-                        });
-                        Some((
-                            role,
-                            fan.map(|x| x.rpm.round().max(0.0) as u32),
-                            fan.map_or_else(|| ctrl.id.clone(), |x| x.id.clone()),
-                        ))
+                    .and_then(|(_, snap)| {
+                        let fan = snap
+                            .fans
+                            .iter()
+                            .find(|f| f.control_id.as_deref() == Some(control_id.as_str()))?;
+                        Some((fan.role, fan.rpm, fan.id.clone()))
                     })
                     .unwrap_or(("chassis", None, control_id.clone()));
                 let safe_pct = enforce_pump_floor(role, percent);
-                if let Some(ref mut sess) = guard.session {
-                    sess.set_fan(&control_id, safe_pct)?;
-                } else {
-                    return Err("Hardware sensor helper is not active.".into());
-                }
+                Self::apply_control_channel(&mut guard, &control_id, safe_pct)?;
                 if let Some(rpm_now) = current_rpm {
                     let tr = guard.trackers.entry(channel_id).or_default();
                     tr.pending_cmd = Some((safe_pct, rpm_now, 0));
@@ -2234,9 +2423,7 @@ impl ThermalEngine {
                     return Ok(self.tick_once());
                 }
                 let mut guard = self.inner.lock().unwrap_or_else(|e| e.into_inner());
-                if let Some(ref mut sess) = guard.session {
-                    let _ = sess.auto_fan(&control_id);
-                }
+                Self::reset_control_channel(&mut guard, &control_id);
                 guard.config.channels.remove(&control_id);
                 if guard.config.channels.is_empty() {
                     guard.config.active_preset = "auto".into();
@@ -2367,9 +2554,7 @@ impl ThermalEngine {
                 guard.config.active_preset = preset.clone();
                 if preset == "auto" {
                     guard.config.channels.clear();
-                    if let Some(ref mut sess) = guard.session {
-                        sess.reset_all();
-                    }
+                    Self::reset_all_controls(&mut guard);
                 } else {
                     let default_cpu_sensor = snap
                         .temperatures
@@ -2428,9 +2613,7 @@ impl ThermalEngine {
                                 ],
                             }),
                             "max" => {
-                                if let Some(ref mut sess) = guard.session {
-                                    let _ = sess.set_fan(cid, 100);
-                                }
+                                let _ = Self::apply_control_channel(&mut guard, cid, 100);
                                 ControlMode::Manual { percent: 100 }
                             }
                             _ => ControlMode::Auto,
@@ -2496,11 +2679,9 @@ impl ThermalEngine {
                 // Step 1: 45% (pumps stay >= 65% safety)
                 {
                     let mut guard = self.inner.lock().unwrap_or_else(|e| e.into_inner());
-                    if let Some(ref mut sess) = guard.session {
-                        for (_, cid, role, min_p) in &controllable {
-                            let low = if *role == "pump" { 65 } else { 45u8.max(*min_p) };
-                            let _ = sess.set_fan(cid, low);
-                        }
+                    for (_, cid, role, min_p) in &controllable {
+                        let low = if *role == "pump" { 65 } else { 45u8.max(*min_p) };
+                        let _ = Self::apply_control_channel(&mut guard, cid, low);
                     }
                 }
                 thread::sleep(Duration::from_millis(2400));
@@ -2509,11 +2690,9 @@ impl ThermalEngine {
                 // Step 2: 75% (pumps >= 85%)
                 {
                     let mut guard = self.inner.lock().unwrap_or_else(|e| e.into_inner());
-                    if let Some(ref mut sess) = guard.session {
-                        for (_, cid, role, _) in &controllable {
-                            let high = if *role == "pump" { 85 } else { 75 };
-                            let _ = sess.set_fan(cid, high);
-                        }
+                    for (_, cid, role, _) in &controllable {
+                        let high = if *role == "pump" { 85 } else { 75 };
+                        let _ = Self::apply_control_channel(&mut guard, cid, high);
                     }
                 }
                 thread::sleep(Duration::from_millis(2400));
@@ -2523,12 +2702,10 @@ impl ThermalEngine {
                 {
                     let mut guard = self.inner.lock().unwrap_or_else(|e| e.into_inner());
                     let saved_channels = guard.config.channels.clone();
-                    if let Some(ref mut sess) = guard.session {
-                        sess.reset_all();
-                        for (cid, mode) in saved_channels {
-                            if let ControlMode::Manual { percent } = mode {
-                                let _ = sess.set_fan(&cid, percent);
-                            }
+                    Self::reset_all_controls(&mut guard);
+                    for (cid, mode) in saved_channels {
+                        if let ControlMode::Manual { percent } = mode {
+                            let _ = Self::apply_control_channel(&mut guard, &cid, percent);
                         }
                     }
                     // Compare low vs high RPM response and record fresh baselines

@@ -206,11 +206,11 @@ function New-WizardSideBanner {
         $fFeat = New-Object System.Drawing.Font("Segoe UI", 10, [System.Drawing.FontStyle]::Regular)
         $bSub  = New-Object System.Drawing.SolidBrush($fgSub)
         $feats = @(
-            "Native Rust + Win32 Telemetry",
-            "25 Modular Tabs & Suites",
-            "Thermal Lab & Fan Health Engine",
-            "Standalone Native RGB Engine",
-            "Zero Background Console Window"
+            "Zero-.NET Pure-Rust Telemetry Engine",
+            "Thermal Lab, Historian & USB AIO HID",
+            "Unified Automation Scenes & Micro-HUD",
+            "Remote Fleet Agent & Plugin SDK",
+            "Standalone Native Hardware RGB"
         )
         $y = 376
         foreach ($line in $feats) {
@@ -274,11 +274,11 @@ try {
         Write-Host "[2/6] Skipping clippy & unit tests (-SkipTests)." -ForegroundColor Yellow
     }
 
-    # 4. Build optimized Release binary
+    # 4. Build optimized Release binaries (RustCoreWatch + corewatch-agent)
     if (-not $SkipBuild) {
-        Write-Host "[3/6] Building optimized Release binary (cargo build --locked --release)..." -ForegroundColor Gray
-        & cargo build --locked --release
-        if ($LASTEXITCODE -ne 0) { throw "cargo build --release failed with exit code $LASTEXITCODE" }
+        Write-Host "[3/6] Building optimized Release binaries (RustCoreWatch + corewatch-agent)..." -ForegroundColor Gray
+        & cargo build --locked --release --bins
+        if ($LASTEXITCODE -ne 0) { throw "cargo build --release --bins failed with exit code $LASTEXITCODE" }
     } else {
         Write-Host "[3/6] Skipping cargo build --release (-SkipBuild)." -ForegroundColor Yellow
     }
@@ -287,33 +287,22 @@ try {
 }
 
 $ReleaseExe = Join-Path $ProjectRoot "target\release\RustCoreWatch.exe"
+$AgentExe   = Join-Path $ProjectRoot "target\release\corewatch-agent.exe"
 if (-not (Test-Path -LiteralPath $ReleaseExe)) {
     throw "Release binary not found at $ReleaseExe"
 }
 
-# Stage sensor helper beside release binary if available
-$PrepareSensors = Join-Path $ProjectRoot "prepare-sensors.ps1"
-if (Test-Path -LiteralPath $PrepareSensors) {
-    try {
-        & $PrepareSensors -Release | Out-Null
-    } catch {
-        Write-Warning "Sensor helper staging skipped: $_"
-    }
-}
-
-# 5. Stage Clean Release Directory
-Write-Host "[4/6] Staging release directory: $StageDir" -ForegroundColor Gray
+# 5. Stage Clean Release Directory (Zero-.NET Pure-Rust v2.0 — no 4.8 MB C# helper needed!)
+Write-Host "[4/6] Staging Zero-.NET release directory: $StageDir" -ForegroundColor Gray
 if (Test-Path -LiteralPath $StageDir) {
     Remove-Item -LiteralPath $StageDir -Recurse -Force
 }
 $null = New-Item -ItemType Directory -Path $StageDir -Force
 Copy-Item -LiteralPath $ReleaseExe -Destination (Join-Path $StageDir "RustCoreWatch.exe") -Force
-
-$SensorSrc = Join-Path $ProjectRoot "target\release\sensors"
-$HasSensors = $false
-if (Test-Path -LiteralPath (Join-Path $SensorSrc "CoreWatchSensorHelper.exe")) {
-    Copy-Item -LiteralPath $SensorSrc -Destination (Join-Path $StageDir "sensors") -Recurse -Force
-    $HasSensors = $true
+$HasAgent = $false
+if (Test-Path -LiteralPath $AgentExe) {
+    Copy-Item -LiteralPath $AgentExe -Destination (Join-Path $StageDir "corewatch-agent.exe") -Force
+    $HasAgent = $true
 }
 
 $buildInfo = [ordered]@{
@@ -323,7 +312,8 @@ $buildInfo = [ordered]@{
     gitSha      = $gitSha
     gitDirty    = $gitDirty
     builtUtc    = (Get-Date).ToUniversalTime().ToString("yyyy-MM-ddTHH:mm:ssZ")
-    sensors     = $HasSensors
+    pureRust    = $true
+    agent       = $HasAgent
     arch        = "x64"
 }
 ($buildInfo | ConvertTo-Json -Depth 3) + "`n" | Set-Content -LiteralPath (Join-Path $StageDir "build-info.json") -Encoding UTF8
@@ -382,15 +372,25 @@ if (-not $SkipInstaller) {
     $artifacts.Add($SetupExePath)
 }
 
-# 7. Write SHA-256 Checksums
+# 7. Write SHA-256 Checksums & sync WinGet manifests
 $sumLines = New-Object System.Collections.Generic.List[string]
+$setupSha256 = $null
 foreach ($file in $artifacts) {
     $hash = (Get-FileHash -LiteralPath $file -Algorithm SHA256).Hash.ToLowerInvariant()
     $name = Split-Path -Leaf $file
     $sumLines.Add("$hash  $name")
+    if ($file -eq $SetupExePath) { $setupSha256 = $hash.ToUpperInvariant() }
 }
 if ($sumLines.Count -gt 0) {
     $sumLines | Set-Content -LiteralPath $ChecksumsPath -Encoding ASCII
+}
+$wingetInst = Join-Path $ProjectRoot "manifests\winget\CoreWatch.RustCoreWatch.installer.yaml"
+if ($setupSha256 -and (Test-Path -LiteralPath $wingetInst)) {
+    $wg = Get-Content -LiteralPath $wingetInst -Raw
+    $wg = [regex]::Replace($wg, '(?m)^PackageVersion:\s*.*$', "PackageVersion: $AppVersion")
+    $wg = [regex]::Replace($wg, '(?m)^(\s*InstallerUrl:\s*).*$', "`${1}https://github.com/jonathan820612/CoreWatch-Host-Engine/releases/download/v$AppVersion/RustCoreWatch-$AppVersion-Setup.exe")
+    $wg = [regex]::Replace($wg, '(?m)^(\s*InstallerSha256:\s*).*$', "`${1}$setupSha256")
+    [System.IO.File]::WriteAllText($wingetInst, $wg, [System.Text.UTF8Encoding]::new($false))
 }
 
 Write-Host "`n=================================================================" -ForegroundColor Green

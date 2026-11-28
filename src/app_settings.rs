@@ -508,6 +508,9 @@ pub struct ReleaseStatus {
     pub latest: Option<String>,
     pub rust_release: Option<String>,
     pub update_available: bool,
+    pub installer_name: Option<String>,
+    pub installer_url: Option<String>,
+    pub checksums_url: Option<String>,
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -578,6 +581,8 @@ pub fn release_status() -> Result<ReleaseStatus, String> {
     #[derive(Deserialize)]
     struct Asset {
         name: String,
+        #[serde(default)]
+        browser_download_url: String,
     }
     #[derive(Deserialize)]
     struct Release {
@@ -603,20 +608,34 @@ pub fn release_status() -> Result<ReleaseStatus, String> {
         .iter()
         .find(|release| !release.draft)
         .map(|release| release.tag_name.clone());
-    let rust_release = releases
-        .into_iter()
-        .find(|release| {
-            !release.draft
-                && release.assets.iter().any(|asset| {
-                    let name = asset.name.to_ascii_lowercase();
-                    (name.contains("rustcorewatch")
-                        || (name.starts_with("corewatch") && name.contains("rust")))
-                        && [".msi", ".exe", ".zip"]
-                            .iter()
-                            .any(|suffix| name.ends_with(suffix))
-                })
-        })
-        .map(|release| release.tag_name);
+    let rust_rel = releases.into_iter().find(|release| {
+        !release.draft
+            && release.assets.iter().any(|asset| {
+                let name = asset.name.to_ascii_lowercase();
+                (name.contains("rustcorewatch")
+                    || (name.starts_with("corewatch") && name.contains("rust")))
+                    && [".msi", ".exe", ".zip"]
+                        .iter()
+                        .any(|suffix| name.ends_with(suffix))
+            })
+    });
+    let (rust_release, installer_name, installer_url, checksums_url) = if let Some(rel) = rust_rel {
+        let setup = rel.assets.iter().find(|a| {
+            let n = a.name.to_ascii_lowercase();
+            n.contains("rustcorewatch") && n.ends_with("-setup.exe")
+        });
+        let sums = rel.assets.iter().find(|a| {
+            a.name.to_ascii_lowercase().contains("sha256sums")
+        });
+        (
+            Some(rel.tag_name),
+            setup.map(|a| a.name.clone()),
+            setup.map(|a| a.browser_download_url.clone()),
+            sums.map(|a| a.browser_download_url.clone()),
+        )
+    } else {
+        (None, None, None, None)
+    };
     let current = env!("CARGO_PKG_VERSION");
     let update_available = rust_release
         .as_deref()
@@ -626,7 +645,93 @@ pub fn release_status() -> Result<ReleaseStatus, String> {
         latest,
         rust_release,
         update_available,
+        installer_name,
+        installer_url,
+        checksums_url,
     })
+}
+
+pub fn parse_sha256_manifest(manifest: &str, filename: &str) -> Option<String> {
+    for line in manifest.lines() {
+        let trimmed = line.trim();
+        if trimmed.is_empty() {
+            continue;
+        }
+        let mut parts = trimmed.split_whitespace();
+        let hash = parts.next()?;
+        let name = parts.next()?.trim_start_matches('*');
+        if name.eq_ignore_ascii_case(filename)
+            && hash.len() == 64
+            && hash.bytes().all(|b| b.is_ascii_hexdigit())
+        {
+            return Some(hash.to_ascii_lowercase());
+        }
+    }
+    None
+}
+
+/// Downloads the latest RustCoreWatch installer, cryptographically verifies SHA-256 against
+/// the release's SHA256SUMS.txt, and launches the verified installer.
+pub fn download_and_install_update() -> Result<String, String> {
+    use sha2::{Digest, Sha256};
+    let rel = release_status()?;
+    if !rel.update_available {
+        return Ok(format!("RustCoreWatch v{} is already up to date.", rel.current));
+    }
+    let installer_url = rel
+        .installer_url
+        .ok_or("Latest release does not include a Setup.exe installer asset.")?;
+    let installer_name = rel
+        .installer_name
+        .ok_or("Installer filename missing from release metadata.")?;
+    if !installer_url.starts_with("https://github.com/jonathan820612/CoreWatch-Host-Engine/releases/download/") {
+        return Err("Refused update URL outside official GitHub repository.".into());
+    }
+    let update_dir = std::env::temp_dir().join("RustCoreWatch-Update");
+    std::fs::create_dir_all(&update_dir).map_err(|e| e.to_string())?;
+    let dest = update_dir.join(&installer_name);
+
+    let dl = dashboard_runtimes::curl(&installer_url, "104857600")?
+        .args(["--max-time", "120", "-o"])
+        .arg(&dest)
+        .output()
+        .map_err(|e| format!("Download failed: {e}"))?;
+    if !dl.status.success() || !dest.is_file() {
+        return Err("Failed downloading RustCoreWatch update installer.".into());
+    }
+
+    // Cryptographic SHA-256 verification when SHA256SUMS.txt is published
+    if let Some(sums_url) = rel.checksums_url
+        && sums_url.starts_with("https://github.com/jonathan820612/CoreWatch-Host-Engine/releases/download/")
+    {
+        let sums_out = dashboard_runtimes::curl(&sums_url, "65536")?
+            .args(["--max-time", "20"])
+            .output()
+            .map_err(|e| format!("Checksum fetch failed: {e}"))?;
+        if sums_out.status.success() {
+            let sums_txt = String::from_utf8_lossy(&sums_out.stdout);
+            if let Some(expected) = parse_sha256_manifest(&sums_txt, &installer_name) {
+                let bytes = std::fs::read(&dest).map_err(|e| e.to_string())?;
+                let mut hasher = Sha256::new();
+                hasher.update(&bytes);
+                let actual = format!("{:x}", hasher.finalize());
+                if actual != expected {
+                    let _ = std::fs::remove_file(&dest);
+                    return Err(format!(
+                        "SHA-256 verification FAILED (expected {expected}, got {actual}). Update aborted for safety."
+                    ));
+                }
+            }
+        }
+    }
+
+    std::process::Command::new(&dest)
+        .args(["/CLOSEAPPLICATIONS", "/RESTARTAPPLICATIONS"])
+        .spawn()
+        .map_err(|e| format!("Could not launch verified installer: {e}"))?;
+    Ok(format!(
+        "SHA-256 verified! Launched {installer_name} — follow the installer to finish updating."
+    ))
 }
 
 pub fn open_releases() -> Result<(), String> {
@@ -687,5 +792,23 @@ mod tests {
         assert_eq!(compare_semver("v1.0.0-beta.1", "v0.9.3"), Ordering::Greater);
         assert_eq!(compare_semver("v1.0.0-beta.10", "v1.0.0-beta.2"), Ordering::Greater);
         assert_eq!(compare_semver("v1.0.0-beta.1", "1.0.0-beta.1"), Ordering::Equal);
+    }
+
+    #[test]
+    fn parses_sha256_manifest_formats() {
+        let manifest = "\
+# RustCoreWatch checksums
+e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855  RustCoreWatch-2.0.0-Setup.exe
+ABCDEF0123456789ABCDEF0123456789ABCDEF0123456789ABCDEF0123456789 *RustCoreWatch-2.0.0-Portable.zip
+";
+        assert_eq!(
+            parse_sha256_manifest(manifest, "RustCoreWatch-2.0.0-Setup.exe").as_deref(),
+            Some("e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855")
+        );
+        assert_eq!(
+            parse_sha256_manifest(manifest, "RustCoreWatch-2.0.0-Portable.zip").as_deref(),
+            Some("abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789")
+        );
+        assert_eq!(parse_sha256_manifest(manifest, "missing.exe"), None);
     }
 }

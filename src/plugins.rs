@@ -1,0 +1,463 @@
+//! RustCoreWatch Plugin / Extension SDK (v2.0)
+//!
+//! Discovers declarative community plugins from `%LOCALAPPDATA%\CoreWatch\plugins\<id>\plugin.json`
+//! (and `<exe-dir>\plugins\<id>\plugin.json`), executes them safely with a strict 10-second timeout,
+//! passes live telemetry context JSON over stdin, and renders structured metric cards safely.
+
+use serde::{Deserialize, Serialize};
+use std::{
+    collections::HashMap,
+    fs,
+    io::{Read, Write},
+    os::windows::process::CommandExt,
+    path::{Path, PathBuf},
+    process::{Command, Stdio},
+    sync::Mutex,
+    time::{Duration, Instant},
+};
+
+const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+const STATE_FILE: &str = "plugins-state.json";
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PluginActionDef {
+    pub id: String,
+    pub label: String,
+    #[serde(default)]
+    pub args: Vec<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PluginManifest {
+    pub id: String,
+    pub name: String,
+    #[serde(default = "default_version")]
+    pub version: String,
+    #[serde(default = "default_author")]
+    pub author: String,
+    #[serde(default)]
+    pub description: String,
+    #[serde(default = "default_icon")]
+    pub icon: String,
+    pub entry_command: String,
+    #[serde(default)]
+    pub args: Vec<String>,
+    #[serde(default = "default_timeout")]
+    pub timeout_sec: u64,
+    #[serde(default)]
+    pub permissions: Vec<String>,
+    #[serde(default)]
+    pub actions: Vec<PluginActionDef>,
+}
+
+fn default_version() -> String {
+    "1.0.0".into()
+}
+fn default_author() -> String {
+    "Community".into()
+}
+fn default_icon() -> String {
+    "🧩".into()
+}
+fn default_timeout() -> u64 {
+    10
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+#[serde(default, rename_all = "camelCase")]
+pub struct PluginMetric {
+    pub label: String,
+    pub value: String,
+    pub tone: Option<String>, // "ok" | "warn" | "crit" | "info"
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+#[serde(default, rename_all = "camelCase")]
+pub struct PluginRunOutput {
+    pub title: Option<String>,
+    pub status: Option<String>,
+    pub summary: Option<String>,
+    pub metrics: Vec<PluginMetric>,
+    pub log: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PluginInfo {
+    pub manifest: PluginManifest,
+    pub dir: String,
+    pub enabled: bool,
+    pub last_output: Option<PluginRunOutput>,
+    pub last_error: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PluginsSnapshot {
+    pub plugins_dir: String,
+    pub plugins: Vec<PluginInfo>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum PluginAction {
+    Refresh,
+    SetEnabled { id: String, enabled: bool },
+    Run { id: String, action_id: Option<String> },
+    CreateStarter,
+    OpenFolder,
+}
+
+#[derive(Debug, Serialize, Deserialize, Default)]
+#[serde(default)]
+struct PluginsState {
+    disabled: Vec<String>,
+}
+
+type PluginRunCache = HashMap<String, (Option<PluginRunOutput>, Option<String>)>;
+
+pub struct PluginsEngine {
+    plugins_dir: PathBuf,
+    state_file: PathBuf,
+    state: Mutex<PluginsState>,
+    outputs: Mutex<PluginRunCache>,
+}
+
+fn sanitize_id(id: &str) -> bool {
+    !id.is_empty()
+        && id.len() <= 48
+        && id
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.'))
+}
+
+impl PluginsEngine {
+    pub fn open(data_dir: Option<&Path>) -> Self {
+        let base = data_dir
+            .map(Path::to_path_buf)
+            .unwrap_or_else(|| PathBuf::from("."));
+        let plugins_dir = base.join("plugins");
+        let state_file = base.join(STATE_FILE);
+        let state = fs::read(&state_file)
+            .ok()
+            .and_then(|b| serde_json::from_slice::<PluginsState>(&b).ok())
+            .unwrap_or_default();
+        Self {
+            plugins_dir,
+            state_file,
+            state: Mutex::new(state),
+            outputs: Mutex::new(HashMap::new()),
+        }
+    }
+
+    fn save_state(&self, st: &PluginsState) {
+        if let Some(parent) = self.state_file.parent() {
+            let _ = fs::create_dir_all(parent);
+        }
+        if let Ok(bytes) = serde_json::to_vec_pretty(st) {
+            let _ = fs::write(&self.state_file, bytes);
+        }
+    }
+
+    fn scan_roots(&self) -> Vec<PathBuf> {
+        let mut roots = vec![self.plugins_dir.clone()];
+        if let Ok(exe) = std::env::current_exe()
+            && let Some(dir) = exe.parent()
+        {
+            let bundled = dir.join("plugins");
+            if bundled != self.plugins_dir {
+                roots.push(bundled);
+            }
+        }
+        roots
+    }
+
+    fn discover(&self) -> Vec<(PluginManifest, PathBuf)> {
+        let mut found = Vec::new();
+        let mut seen = std::collections::HashSet::new();
+        for root in self.scan_roots() {
+            let Ok(entries) = fs::read_dir(&root) else {
+                continue;
+            };
+            for entry in entries.flatten() {
+                let dir = entry.path();
+                if !dir.is_dir() {
+                    continue;
+                }
+                let manifest_path = dir.join("plugin.json");
+                let Ok(raw) = fs::read_to_string(&manifest_path) else {
+                    continue;
+                };
+                if let Ok(manifest) = serde_json::from_str::<PluginManifest>(&raw)
+                    && sanitize_id(&manifest.id)
+                    && seen.insert(manifest.id.clone())
+                {
+                    found.push((manifest, dir));
+                }
+            }
+        }
+        found.sort_by(|a, b| a.0.name.cmp(&b.0.name));
+        found
+    }
+
+    pub fn snapshot(&self) -> PluginsSnapshot {
+        let st = self.state.lock().unwrap_or_else(|e| e.into_inner());
+        let outs = self.outputs.lock().unwrap_or_else(|e| e.into_inner());
+        let plugins = self
+            .discover()
+            .into_iter()
+            .map(|(manifest, dir)| {
+                let enabled = !st.disabled.iter().any(|d| d == &manifest.id);
+                let (last_output, last_error) = outs
+                    .get(&manifest.id)
+                    .cloned()
+                    .unwrap_or((None, None));
+                PluginInfo {
+                    manifest,
+                    dir: dir.to_string_lossy().into_owned(),
+                    enabled,
+                    last_output,
+                    last_error,
+                }
+            })
+            .collect();
+        PluginsSnapshot {
+            plugins_dir: self.plugins_dir.to_string_lossy().into_owned(),
+            plugins,
+        }
+    }
+
+    pub fn execute(
+        &self,
+        action: PluginAction,
+        context_json: &str,
+        smoke_test: bool,
+    ) -> Result<(PluginsSnapshot, String), String> {
+        match action {
+            PluginAction::Refresh => Ok((self.snapshot(), "Plugin catalog rescanned.".into())),
+            PluginAction::SetEnabled { id, enabled } => {
+                let mut st = self.state.lock().unwrap_or_else(|e| e.into_inner());
+                if enabled {
+                    st.disabled.retain(|d| d != &id);
+                } else if !st.disabled.iter().any(|d| d == &id) {
+                    st.disabled.push(id.clone());
+                }
+                self.save_state(&st);
+                drop(st);
+                Ok((
+                    self.snapshot(),
+                    format!("Plugin '{id}' {}.", if enabled { "enabled" } else { "disabled" }),
+                ))
+            }
+            PluginAction::OpenFolder => {
+                let _ = fs::create_dir_all(&self.plugins_dir);
+                if !smoke_test {
+                    let _ = Command::new("explorer.exe")
+                        .arg(&self.plugins_dir)
+                        .creation_flags(CREATE_NO_WINDOW)
+                        .spawn();
+                }
+                Ok((self.snapshot(), format!("Opened {}", self.plugins_dir.display())))
+            }
+            PluginAction::CreateStarter => {
+                let starter_dir = self.plugins_dir.join("hello-corewatch");
+                fs::create_dir_all(&starter_dir).map_err(|e| e.to_string())?;
+                let manifest = PluginManifest {
+                    id: "hello-corewatch".into(),
+                    name: "Starter Telemetry Plugin".into(),
+                    version: "1.0.0".into(),
+                    author: "RustCoreWatch SDK".into(),
+                    description: "Example community plugin that reads live CoreWatch stdin context and outputs structured metric cards.".into(),
+                    icon: "🚀".into(),
+                    entry_command: "powershell.exe".into(),
+                    args: vec![
+                        "-NoProfile".into(),
+                        "-ExecutionPolicy".into(),
+                        "Bypass".into(),
+                        "-File".into(),
+                        "run.ps1".into(),
+                    ],
+                    timeout_sec: 10,
+                    permissions: vec!["telemetry_read".into()],
+                    actions: vec![PluginActionDef {
+                        id: "ping".into(),
+                        label: "Run Sample Check".into(),
+                        args: vec!["-Mode".into(), "ping".into()],
+                    }],
+                };
+                let manifest_bytes =
+                    serde_json::to_vec_pretty(&manifest).map_err(|e| e.to_string())?;
+                fs::write(starter_dir.join("plugin.json"), manifest_bytes)
+                    .map_err(|e| e.to_string())?;
+                let script = r#"param([string]$Mode = "default")
+$ctxRaw = [Console]::In.ReadToEnd()
+$ctx = if ($ctxRaw) { $ctxRaw | ConvertFrom-Json -ErrorAction SilentlyContinue } else { $null }
+$cpu = if ($ctx -and $null -ne $ctx.cpuPct) { "$([math]::Round($ctx.cpuPct,1))%" } else { "N/A" }
+$ram = if ($ctx -and $null -ne $ctx.ramPct) { "$([math]::Round($ctx.ramPct,1))%" } else { "N/A" }
+$out = [ordered]@{
+  title   = "Starter Telemetry Plugin ($Mode)"
+  status  = "OK"
+  summary = "Successfully received live telemetry JSON from RustCoreWatch v2.0 SDK."
+  metrics = @(
+    @{ label = "Host"; value = $env:COMPUTERNAME; tone = "info" },
+    @{ label = "CPU Load"; value = $cpu; tone = "ok" },
+    @{ label = "RAM Load"; value = $ram; tone = "ok" },
+    @{ label = "Timestamp"; value = (Get-Date -Format "HH:mm:ss"); tone = "info" }
+  )
+  log     = "Plugin executed cleanly in $($PSScriptRoot)"
+}
+$out | ConvertTo-Json -Depth 4 -Compress
+"#;
+                fs::write(starter_dir.join("run.ps1"), script).map_err(|e| e.to_string())?;
+                Ok((
+                    self.snapshot(),
+                    format!("Created starter plugin at {}", starter_dir.display()),
+                ))
+            }
+            PluginAction::Run { id, action_id } => {
+                if smoke_test {
+                    return Ok((self.snapshot(), "Plugin execution skipped in smoke test.".into()));
+                }
+                let (manifest, dir) = self
+                    .discover()
+                    .into_iter()
+                    .find(|(m, _)| m.id == id)
+                    .ok_or_else(|| format!("Plugin '{id}' not found."))?;
+                let mut args = manifest.args.clone();
+                if let Some(aid) = action_id
+                    && let Some(act) = manifest.actions.iter().find(|a| a.id == aid)
+                {
+                    args.extend(act.args.clone());
+                }
+                let timeout = Duration::from_secs(manifest.timeout_sec.clamp(2, 20));
+                match run_plugin_process(&manifest.entry_command, &args, &dir, context_json, timeout) {
+                    Ok(out) => {
+                        let summary = out
+                            .summary
+                            .clone()
+                            .unwrap_or_else(|| format!("Plugin '{}' completed.", manifest.name));
+                        self.outputs
+                            .lock()
+                            .unwrap_or_else(|e| e.into_inner())
+                            .insert(id, (Some(out), None));
+                        Ok((self.snapshot(), summary))
+                    }
+                    Err(err) => {
+                        self.outputs
+                            .lock()
+                            .unwrap_or_else(|e| e.into_inner())
+                            .insert(id, (None, Some(err.clone())));
+                        Ok((self.snapshot(), format!("Plugin error: {err}")))
+                    }
+                }
+            }
+        }
+    }
+}
+
+fn run_plugin_process(
+    cmd: &str,
+    args: &[String],
+    cwd: &Path,
+    stdin_json: &str,
+    timeout: Duration,
+) -> Result<PluginRunOutput, String> {
+    let mut child = Command::new(cmd)
+        .args(args)
+        .current_dir(cwd)
+        .creation_flags(CREATE_NO_WINDOW)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .map_err(|e| format!("Could not start '{cmd}': {e}"))?;
+
+    if let Some(mut stdin) = child.stdin.take() {
+        let _ = stdin.write_all(stdin_json.as_bytes());
+    }
+    let out_pipe = child.stdout.take();
+    let err_pipe = child.stderr.take();
+    let out_t = std::thread::spawn(move || {
+        let mut buf = Vec::new();
+        if let Some(mut r) = out_pipe {
+            let _ = r.read_to_end(&mut buf);
+        }
+        buf
+    });
+    let err_t = std::thread::spawn(move || {
+        let mut buf = Vec::new();
+        if let Some(mut r) = err_pipe {
+            let _ = r.read_to_end(&mut buf);
+        }
+        buf
+    });
+    let deadline = Instant::now() + timeout;
+    loop {
+        if let Ok(Some(status)) = child.try_wait() {
+            let stdout = String::from_utf8_lossy(&out_t.join().unwrap_or_default())
+                .trim()
+                .to_owned();
+            let stderr = String::from_utf8_lossy(&err_t.join().unwrap_or_default())
+                .trim()
+                .to_owned();
+            if !status.success() && stdout.is_empty() {
+                return Err(if stderr.is_empty() {
+                    format!("Exited with status {status}")
+                } else {
+                    stderr
+                });
+            }
+            if let Ok(parsed) = serde_json::from_str::<PluginRunOutput>(&stdout) {
+                return Ok(parsed);
+            }
+            return Ok(PluginRunOutput {
+                title: None,
+                status: Some(if status.success() { "OK".into() } else { "ERR".into() }),
+                summary: Some(if stdout.is_empty() {
+                    "Completed with no output.".into()
+                } else {
+                    stdout.lines().next().unwrap_or("").chars().take(160).collect()
+                }),
+                metrics: Vec::new(),
+                log: Some(if stderr.is_empty() { stdout } else { format!("{stdout}\n{stderr}") }),
+            });
+        }
+        if Instant::now() >= deadline {
+            let _ = child.kill();
+            let _ = child.wait();
+            let _ = out_t.join();
+            let _ = err_t.join();
+            return Err(format!("Timed out after {}s.", timeout.as_secs()));
+        }
+        std::thread::sleep(Duration::from_millis(30));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn starter_plugin_creates_valid_manifest_and_discovers() {
+        let dir = tempfile::tempdir().unwrap();
+        let eng = PluginsEngine::open(Some(dir.path()));
+        let (snap, _) = eng.execute(PluginAction::CreateStarter, "{}", true).unwrap();
+        assert_eq!(snap.plugins.len(), 1);
+        assert_eq!(snap.plugins[0].manifest.id, "hello-corewatch");
+        assert!(snap.plugins[0].enabled);
+
+        let (snap2, _) = eng
+            .execute(
+                PluginAction::SetEnabled {
+                    id: "hello-corewatch".into(),
+                    enabled: false,
+                },
+                "{}",
+                true,
+            )
+            .unwrap();
+        assert!(!snap2.plugins[0].enabled);
+    }
+}

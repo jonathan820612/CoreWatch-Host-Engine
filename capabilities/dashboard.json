@@ -1,6 +1,6 @@
 {
   "identifier": "dashboard",
-  "windows": ["main"],
+  "windows": ["main", "micro-hud"],
   "permissions": [
     "core:event:allow-listen",
     "core:event:allow-unlisten",

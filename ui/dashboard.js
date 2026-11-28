@@ -920,7 +920,8 @@ async function start() {
         ["devices", "tabDevices", "viewSystemDevicesPanel", "devices", "tabSystemMenu"],
         ["organizer", "tabOrganizer", "viewFileOrganizerPanel", "organizer", "tabSystemMenu"],
         ["rgbstudio", "tabRgbStudio", "viewRgbStudioPanel", "rgbstudio", "tabSystemMenu"],
-        ["thermal", "tabThermalLab", "viewThermalLabPanel", "thermal", "tabSystemMenu"]
+        ["thermal", "tabThermalLab", "viewThermalLabPanel", "thermal", "tabSystemMenu"],
+        ["plugins", "tabPlugins", "viewPluginsPanel", null, "tabSystemMenu"]
     ];
 
     const dropdownPairs = [
@@ -1093,7 +1094,7 @@ async function start() {
         github: "🐙 GitHub", jira: "📋 Jira", wsl: "🐧 WSL", docker: "🐳 Docker", sshcerts: "🔐 SSH", homelab: "🌐 Homelab",
         alerts: "🔔 Alerts", updates: "🔄 Updates", snapshots: "📸 Snapshots", backupsync: "💾 Backup", battery: "🔋 Battery", security: "🛡️ Security",
         profiles: "⚡ Profiles", startup: "🚀 Startup", sharing: "📂 Sharing", apps: "📦 Apps", appstore: "⬇️ Installer",
-        diskmap: "🗺️ Disk Map", devices: "🧩 Devices", organizer: "🗂️ Organizer", rgbstudio: "🌈 RGB Studio", thermal: "🌡️ Thermal Lab"
+        diskmap: "🗺️ Disk Map", devices: "🧩 Devices", organizer: "🗂️ Organizer", rgbstudio: "🌈 RGB Studio", thermal: "🌡️ Thermal Lab", plugins: "🧩 Plugins"
     };
 
     let viewSeq = 0;
@@ -1221,6 +1222,12 @@ async function start() {
         { cat: "RGB", label: "🌡️ RGB Preset: Thermal GPU Guard", hint: "Color hardware by live GPU temperature", hidden: () => hiddenModules.includes("rgbstudio"), run: () => void rgbStudio.applyPreset?.("thermal-gpu").then((ok) => showToast(ok ? "RGB: Thermal GPU Guard" : "RGB preset failed", ok ? "ok" : "crit")) },
         { cat: "RGB", label: "🌈 RGB Preset: Rainbow Wave", hint: "Smooth 15 Hz spectrum wave", hidden: () => hiddenModules.includes("rgbstudio"), run: () => void rgbStudio.applyPreset?.("rainbow-wave").then((ok) => showToast(ok ? "RGB: Rainbow Wave" : "RGB preset failed", ok ? "ok" : "crit")) },
         // Actions & Tools
+        { cat: "Scene", label: "🎮 Scene: Gaming Overdrive", hint: "High Power + Performance Cooling + Crimson RGB + Micro-HUD ON", run: () => void invoke("scenes_action", { action: { kind: "activate", id: "gaming-overdrive" } }).then(([, m]) => showToast(m, "ok")).catch((e) => showToast(String(e), "crit")) },
+        { cat: "Scene", label: "🌙 Scene: Silent Night / Stealth", hint: "Quiet Power + Silent Cooling + RGB Blackout + Micro-HUD OFF", run: () => void invoke("scenes_action", { action: { kind: "activate", id: "silent-night" } }).then(([, m]) => showToast(m, "ok")).catch((e) => showToast(String(e), "crit")) },
+        { cat: "Scene", label: "💼 Scene: Focus Workstation", hint: "Balanced Power + Balanced Cooling + Theme-Sync RGB", run: () => void invoke("scenes_action", { action: { kind: "activate", id: "focus-workstation" } }).then(([, m]) => showToast(m, "ok")).catch((e) => showToast(String(e), "crit")) },
+        { cat: "Window", label: "🖥️ Toggle Transparent Micro-HUD", hint: "Always-on-top compact gaming/sensor overlay", run: () => byId("btnHeaderHud")?.click() },
+        { cat: "Window", label: "🔓 Unlock Micro-HUD Click-Through", hint: "Restore mouse interaction on Micro-HUD", run: () => void invoke("hud_action", { action: { kind: "set_click_through", enabled: false } }).then(() => showToast("Micro-HUD click-through unlocked", "info")).catch(() => {}) },
+        { cat: "Action", label: "🧩 Open Plugins & Extension SDK", hint: "Manage community plugins & starter generator", run: () => void selectView("plugins") },
         { cat: "Action", label: "🌡️ Thermal & Cooling Lab", hint: "All temps, AIO/pump, PWM curves & fan health", hidden: () => hiddenModules.includes("thermal"), run: () => void selectView("thermal") },
         { cat: "Action", label: "🩺 Run Fan & Pump Health Check", hint: "Verify PWM response & detect worn fan bearings", hidden: () => hiddenModules.includes("thermal"), run: () => { void selectView("thermal").then(() => byId("thermal-run-check")?.click()); } },
         { cat: "Action", label: "↩ Reset All Fans to Hardware Auto", hint: "Restore BIOS/firmware fan curves immediately", hidden: () => hiddenModules.includes("thermal"), run: () => void invoke("thermal_action", { action: { kind: "reset_all_auto" } }).then(() => showToast("All fans restored to Auto", "ok")).catch((e) => showToast(String(e), "crit")) },
@@ -1458,6 +1465,28 @@ async function start() {
         } catch { /* ignore */ }
     };
     byId("minimize").title = "Minimize window";
+    const hudBtn = byId("btnHeaderHud");
+    if (hudBtn) {
+        const syncHudBtn = (st) => {
+            hudBtn.classList.toggle("active", Boolean(st?.open));
+            hudBtn.setAttribute("aria-pressed", String(Boolean(st?.open)));
+        };
+        hudBtn.addEventListener("click", async () => {
+            try {
+                const st = await invoke("hud_action", { action: { kind: "toggle" } });
+                syncHudBtn(st);
+                showToast(st.open ? "Micro-HUD overlay opened" : "Micro-HUD overlay closed", "info", 1800);
+            } catch (err) { showToast(String(err), "crit"); }
+        });
+        hudBtn.addEventListener("contextmenu", async (ev) => {
+            ev.preventDefault();
+            try {
+                const st = await invoke("hud_action", { action: { kind: "set_click_through", enabled: false } });
+                syncHudBtn(st);
+                showToast("Micro-HUD click-through unlocked", "info", 1800);
+            } catch { /* ignore */ }
+        });
+    }
     void syncMaxGlyph();
     let maxGlyphTimer = 0;
     window.addEventListener("resize", () => {

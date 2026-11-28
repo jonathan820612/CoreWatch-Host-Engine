@@ -19,18 +19,22 @@ pub struct HomelabNode {
     pub name: String,
     pub host: String,
     pub port: u16,
-    pub protocol: String, // tcp | ssh | http | https | rdp | icmp | winrm
+    pub protocol: String, // agent | tcp | ssh | http | https | rdp | icmp | winrm
     pub role: String,
+    #[serde(default)]
+    pub token: Option<String>,
     pub online: Option<bool>,
     pub latency_ms: Option<u64>,
     pub last_checked_ms: Option<u64>,
     pub detail: Option<String>,
+    #[serde(default)]
+    pub agent_telemetry: Option<serde_json::Value>,
 }
 
 #[derive(Debug, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum HomelabAction {
-    SaveNode { node: HomelabNode },
+    SaveNode { node: Box<HomelabNode> },
     DeleteNode { id: String },
     ProbeAll,
     ProbeOne { id: String },
@@ -39,6 +43,8 @@ pub enum HomelabAction {
     LaunchRdp { id: String },
     OpenWeb { id: String },
 }
+
+type ProbeOutcome = (String, bool, Option<u64>, String, Option<serde_json::Value>);
 
 pub struct HomelabManager {
     file: Option<PathBuf>,
@@ -87,6 +93,7 @@ impl HomelabManager {
                 node.protocol = node.protocol.trim().to_ascii_lowercase();
                 if node.port == 0 {
                     node.port = match node.protocol.as_str() {
+                        "agent" => 9177,
                         "http" => 80,
                         "https" => 443,
                         "rdp" => 3389,
@@ -96,13 +103,14 @@ impl HomelabManager {
                     };
                 }
                 let mut guard = self.lock();
-                if let Some(existing) = guard.iter_mut().find(|n| n.id == node.id) {
-                    *existing = node.clone();
+                let saved_node = (*node).clone();
+                if let Some(existing) = guard.iter_mut().find(|n| n.id == saved_node.id) {
+                    *existing = saved_node.clone();
                 } else {
-                    guard.push(node.clone());
+                    guard.push(saved_node.clone());
                 }
                 self.persist(&guard);
-                Ok((guard.clone(), format!("Saved homelab node '{}'.", node.name)))
+                Ok((guard.clone(), format!("Saved homelab node '{}'.", saved_node.name)))
             }
             HomelabAction::DeleteNode { id } => {
                 let mut guard = self.lock();
@@ -132,10 +140,12 @@ impl HomelabManager {
                         port: h.port,
                         protocol: "ssh".into(),
                         role: "SSH Host".into(),
+                        token: None,
                         online: None,
                         latency_ms: None,
                         last_checked_ms: None,
                         detail: None,
+                        agent_telemetry: None,
                     });
                     added += 1;
                 }
@@ -152,7 +162,7 @@ impl HomelabManager {
                     .find(|n| n.id == id)
                     .cloned()
                     .ok_or("Node not found.")?;
-                let (online, latency_ms, detail) = probe_node(&target);
+                let (online, latency_ms, detail, agent_tel) = probe_node(&target);
                 let ts = now_ms();
                 let mut guard = self.lock();
                 if let Some(n) = guard.iter_mut().find(|n| n.id == id) {
@@ -160,38 +170,41 @@ impl HomelabManager {
                     n.latency_ms = latency_ms;
                     n.last_checked_ms = Some(ts);
                     n.detail = Some(detail.clone());
+                    n.agent_telemetry = agent_tel;
                 }
                 self.persist(&guard);
                 Ok((guard.clone(), format!("{}: {detail}", target.name)))
             }
             HomelabAction::ProbeAll => {
                 let snapshot = self.list();
-                // Parallel concurrent probing across all homelab nodes!
-                let results: Vec<(String, bool, Option<u64>, String)> = thread::scope(|s| {
-                    let handles: Vec<_> = snapshot
-                        .into_iter()
-                        .map(|n| {
-                            s.spawn(move || {
-                                let (ok, ms, msg) = probe_node(&n);
-                                (n.id, ok, ms, msg)
+                // Parallel concurrent probing across all homelab & fleet agent nodes!
+                let results: Vec<ProbeOutcome> =
+                    thread::scope(|s| {
+                        let handles: Vec<_> = snapshot
+                            .into_iter()
+                            .map(|n| {
+                                s.spawn(move || {
+                                    let (ok, ms, msg, tel) = probe_node(&n);
+                                    (n.id, ok, ms, msg, tel)
+                                })
                             })
-                        })
-                        .collect();
-                    handles
-                        .into_iter()
-                        .filter_map(|h| h.join().ok())
-                        .collect()
-                });
+                            .collect();
+                        handles
+                            .into_iter()
+                            .filter_map(|h| h.join().ok())
+                            .collect()
+                    });
                 let ts = now_ms();
                 let online_count = results.iter().filter(|r| r.1).count();
                 let total = results.len();
                 let mut guard = self.lock();
-                for (id, ok, ms, msg) in results {
+                for (id, ok, ms, msg, tel) in results {
                     if let Some(n) = guard.iter_mut().find(|n| n.id == id) {
                         n.online = Some(ok);
                         n.latency_ms = ms;
                         n.last_checked_ms = Some(ts);
                         n.detail = Some(msg);
+                        n.agent_telemetry = tel;
                     }
                 }
                 self.persist(&guard);
@@ -281,8 +294,41 @@ fn validate_host(host: &str) -> Result<&str, String> {
     Ok(h)
 }
 
-fn probe_node(node: &HomelabNode) -> (bool, Option<u64>, String) {
+fn probe_node(node: &HomelabNode) -> (bool, Option<u64>, String, Option<serde_json::Value>) {
     match node.protocol.as_str() {
+        "agent" => {
+            let port = if node.port > 0 { node.port } else { 9177 };
+            let url = format!("http://{}:{port}/telemetry", node.host);
+            let mut hdrs: Vec<(String, String)> = Vec::new();
+            if let Some(ref tok) = node.token
+                && !tok.trim().is_empty()
+            {
+                hdrs.push(("Authorization".into(), format!("Bearer {}", tok.trim())));
+            }
+            let hdr_refs: Vec<(&str, &str)> = hdrs
+                .iter()
+                .map(|(k, v)| (k.as_str(), v.as_str()))
+                .collect();
+            match secrets::http_request("GET", &url, &hdr_refs, None, 3500, true, 64 * 1024) {
+                Ok(resp) if resp.status == 200 => {
+                    let ms = resp.elapsed_ms;
+                    if let Ok(json) = serde_json::from_slice::<serde_json::Value>(&resp.body) {
+                        let cpu = json.get("cpuPct").and_then(|v| v.as_f64()).unwrap_or(0.0);
+                        let ram = json.get("ramPct").and_then(|v| v.as_f64()).unwrap_or(0.0);
+                        let os = json.get("os").and_then(|v| v.as_str()).unwrap_or("Host");
+                        let up_h = json.get("uptimeSec").and_then(|v| v.as_u64()).unwrap_or(0) / 3600;
+                        let summary = format!(
+                            "Agent OK ({ms} ms) · CPU {cpu:.0}% · RAM {ram:.0}% · {os} · Up {up_h}h"
+                        );
+                        (true, Some(ms), summary, Some(json))
+                    } else {
+                        (true, Some(ms), format!("Agent HTTP 200 ({ms} ms)"), None)
+                    }
+                }
+                Ok(resp) => (false, Some(resp.elapsed_ms), format!("Agent HTTP {}", resp.status), None),
+                Err(e) => (false, None, format!("Agent unreachable ({e})"), None),
+            }
+        }
         "http" | "https" => {
             let port = if node.port > 0 {
                 node.port
@@ -296,35 +342,36 @@ fn probe_node(node: &HomelabNode) -> (bool, Option<u64>, String) {
                 Ok(resp) => {
                     let ms = resp.elapsed_ms;
                     let ok = resp.status < 500;
-                    (ok, Some(ms), format!("HTTP {} ({ms} ms)", resp.status))
+                    (ok, Some(ms), format!("HTTP {} ({ms} ms)", resp.status), None)
                 }
-                Err(e) => (false, None, format!("HTTP error ({e})")),
+                Err(e) => (false, None, format!("HTTP error ({e})"), None),
             }
         }
         "icmp" => {
             let Ok(addrs) = (node.host.as_str(), 0u16).to_socket_addrs() else {
-                return (false, None, "DNS lookup failed".into());
+                return (false, None, "DNS lookup failed".into(), None);
             };
             let Some(ipv4) = addrs.into_iter().find_map(|a| match a.ip() {
                 IpAddr::V4(ip) => Some(ip),
                 IpAddr::V6(_) => None,
             }) else {
-                return (false, None, "No IPv4 address for ICMP".into());
+                return (false, None, "No IPv4 address for ICMP".into(), None);
             };
             match network::ping(ipv4, 2) {
                 Ok(replies) => {
                     if let Some(ms) = replies.iter().find_map(|r| (r.status == 0).then_some(r.ms).flatten()) {
-                        (true, Some(u64::from(ms)), format!("ICMP Reply ({ms} ms)"))
+                        (true, Some(u64::from(ms)), format!("ICMP Reply ({ms} ms)"), None)
                     } else {
-                        (false, None, "ICMP Timeout".into())
+                        (false, None, "ICMP Timeout".into(), None)
                     }
                 }
-                Err(e) => (false, None, format!("ICMP error: {e}")),
+                Err(e) => (false, None, format!("ICMP error: {e}"), None),
             }
         }
         _ => {
             let port = if node.port > 0 { node.port } else { 22 };
-            probe_tcp(&node.host, port)
+            let (ok, ms, msg) = probe_tcp(&node.host, port);
+            (ok, ms, msg, None)
         }
     }
 }

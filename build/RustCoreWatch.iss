@@ -6,16 +6,16 @@
   #define MyAppName "RustCoreWatch"
 #endif
 #ifndef MyAppVersion
-  #define MyAppVersion "1.0.0-beta.1"
+  #define MyAppVersion "2.0.0"
 #endif
 #ifndef MyVersionInfo
-  #define MyVersionInfo "1.0.0.1"
+  #define MyVersionInfo "2.0.0.0"
 #endif
 #ifndef MyAppExeName
   #define MyAppExeName "RustCoreWatch.exe"
 #endif
 #ifndef StageDir
-  #define StageDir "..\dist\RustCoreWatch-1.0.0-beta.1"
+  #define StageDir "..\dist\RustCoreWatch-2.0.0"
 #endif
 
 [Setup]
@@ -116,9 +116,9 @@ Name: "tabs\system\organizer"; Description: "File Organizer"; Types: full essent
 Name: "tabs\system\rgbstudio"; Description: "RGB Lighting Studio (Direct USB HID / NVAPI / SMBus)"; Types: full essentials gamer developer
 Name: "tabs\system\thermal"; Description: "Thermal & Cooling Lab (Temps, AIO/Pump, Fan Control & Health Diagnostics)"; Types: full essentials gamer developer itpro
 
-; Optional Runtime Components (physically omitted when unchecked)
-Name: "extras"; Description: "Optional Hardware Components"; Types: full essentials gamer developer itpro
-Name: "extras\sensors"; Description: "Hardware CPU Sensor Helper (LibreHardwareMonitor bridge for CPU die temps)"; Types: full essentials gamer developer itpro
+; Optional Companion Tools (Zero-.NET v2.0 — all CPU/GPU/SuperIO/NVMe/AIO sensors are 100% built-in Pure Rust!)
+Name: "extras"; Description: "Optional Companion Tools"; Types: full essentials gamer developer itpro
+Name: "extras\agent"; Description: "CoreWatch Remote Fleet Companion Agent (corewatch-agent.exe for Homelab/LAN hosts)"; Types: full developer itpro
 
 [Tasks]
 Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; GroupDescription: "Shortcuts:"
@@ -131,7 +131,7 @@ Name: "installpawnio"; Description: "Install PawnIO signed kernel driver via Win
 Source: "{#StageDir}\{#MyAppExeName}"; DestDir: "{app}"; Flags: ignoreversion; Components: core
 Source: "{#StageDir}\build-info.json"; DestDir: "{app}"; Flags: ignoreversion skipifsourcedoesntexist; Components: core
 Source: "{#StageDir}\README.txt"; DestDir: "{app}"; Flags: ignoreversion skipifsourcedoesntexist; Components: core
-Source: "{#StageDir}\sensors\*"; DestDir: "{app}\sensors"; Flags: ignoreversion recursesubdirs createallsubdirs skipifsourcedoesntexist; Components: extras\sensors
+Source: "{#StageDir}\corewatch-agent.exe"; DestDir: "{app}"; Flags: ignoreversion skipifsourcedoesntexist; Components: extras\agent
 
 [Icons]
 Name: "{group}\{#MyAppName}"; Filename: "{app}\{#MyAppExeName}"; AppUserModelID: "com.corewatch.rust.dashboard"

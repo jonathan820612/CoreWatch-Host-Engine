@@ -293,6 +293,25 @@ function createAppSettings(core, save, modulesChanged, status, onOpenWizard) {
                     ? `Installed v${result.current} · no newer RustCoreWatch package published yet (latest tag: ${result.latest}).`
                     : "No CoreWatch releases found.";
             show("settings-update-status", message);
+            const oldInst = byId("settings-install-update-btn");
+            if (oldInst) oldInst.remove();
+            if (updateAvailable && result.installerUrl) {
+                const instBtn = action("⬇️ Download, Verify SHA-256 & Install", async (ev) => {
+                    const b = ev.currentTarget;
+                    b.disabled = true;
+                    show("settings-update-status", "Downloading update & verifying SHA-256 checksum…");
+                    try {
+                        const res = await invoke({ kind: "install_update" });
+                        show("settings-update-status", res?.message || "Verified installer launched.");
+                    } catch (e) {
+                        show("settings-update-status", String(e));
+                        b.disabled = false;
+                    }
+                });
+                instBtn.id = "settings-install-update-btn";
+                instBtn.classList.add("btn-accent-action");
+                byId("settings-check-update")?.insertAdjacentElement("afterend", instBtn);
+            }
             if (!interactive && updateAvailable) log(message);
         } catch (error) { show("settings-update-status", String(error)); }
         finally { button.disabled = false; }

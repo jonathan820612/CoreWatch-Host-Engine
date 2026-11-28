@@ -1,5 +1,6 @@
 #![windows_subsystem = "windows"]
 
+mod aio_hid;
 mod app_installer;
 mod app_settings;
 mod backup_sync;
@@ -18,7 +19,9 @@ mod event_log;
 mod fast;
 mod file_organizer;
 mod github;
+mod historian;
 mod homelab;
+mod hw_sensors;
 mod installed_apps;
 mod jira;
 mod native;
@@ -26,12 +29,14 @@ mod network;
 mod network_test;
 mod night_light;
 mod pdh;
+mod plugins;
 mod preferences;
 mod profiles;
 mod rgb_hid;
 mod rgb_nvapi;
 mod rgb_smbus;
 mod rgb_studio;
+mod scenes;
 mod secrets;
 mod security_repair;
 mod sensors;
@@ -536,6 +541,7 @@ enum SettingsAction {
     Detect { editor: app_settings::Editor },
     OpenData,
     CheckUpdates,
+    InstallUpdate,
     OpenReleases,
     OpenProject,
     ThemeImport,
@@ -604,6 +610,10 @@ async fn settings_action(
                 Ok(serde_json::Value::Null)
             }
             SettingsAction::CheckUpdates => serde_json::to_value(app_settings::release_status()?).map_err(json),
+            SettingsAction::InstallUpdate => {
+                let msg = app_settings::download_and_install_update()?;
+                Ok(serde_json::json!({ "ok": true, "message": msg }))
+            }
             SettingsAction::OpenReleases => { app_settings::open_releases()?; Ok(serde_json::Value::Null) }
             SettingsAction::OpenProject => {
                 dashboard_actions::shell_open("https://github.com/jonathan820612/CoreWatch-Host-Engine", None, false)?;
@@ -1248,6 +1258,300 @@ async fn thermal_action(
         .map_err(|e| e.to_string())?
 }
 
+// =========================================================================
+// V2.0 COMMANDS: HISTORIAN, PLUGINS SDK, UNIFIED SCENES & MICRO-HUD
+// =========================================================================
+
+#[tauri::command]
+async fn historian_query(
+    engine: State<'_, Arc<historian::HistorianEngine>>,
+    range: String,
+) -> Result<historian::HistorianQuery, String> {
+    let engine = engine.inner().clone();
+    tauri::async_runtime::spawn_blocking(move || engine.query(&range))
+        .await
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+async fn historian_export_csv(
+    engine: State<'_, Arc<historian::HistorianEngine>>,
+    store: State<'_, Arc<preferences::Store>>,
+    range: String,
+) -> Result<String, String> {
+    let engine = engine.inner().clone();
+    let exports_root = store.state().settings.directories.exports_root;
+    tauri::async_runtime::spawn_blocking(move || {
+        let csv = engine.export_csv(&range);
+        let dir = if exports_root.trim().is_empty() {
+            std::env::temp_dir()
+        } else {
+            std::path::PathBuf::from(&exports_root)
+        };
+        let _ = std::fs::create_dir_all(&dir);
+        let ts = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(0, |d| d.as_secs());
+        let file = dir.join(format!("corewatch-historian-{range}-{ts}.csv"));
+        std::fs::write(&file, csv).map_err(|e| e.to_string())?;
+        Ok(file.to_string_lossy().into_owned())
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+async fn historian_clear(
+    engine: State<'_, Arc<historian::HistorianEngine>>,
+) -> Result<(), String> {
+    let engine = engine.inner().clone();
+    tauri::async_runtime::spawn_blocking(move || engine.clear())
+        .await
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+async fn plugins_state(
+    engine: State<'_, Arc<plugins::PluginsEngine>>,
+) -> Result<plugins::PluginsSnapshot, String> {
+    let engine = engine.inner().clone();
+    tauri::async_runtime::spawn_blocking(move || engine.snapshot())
+        .await
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+async fn plugins_action(
+    engine: State<'_, Arc<plugins::PluginsEngine>>,
+    dashboard: State<'_, Arc<Dashboard>>,
+    action: plugins::PluginAction,
+) -> Result<(plugins::PluginsSnapshot, String), String> {
+    let engine = engine.inner().clone();
+    let smoke = dashboard.smoke_test;
+    let fast = lock_or_recover(&dashboard.fast).clone();
+    let sensor = dashboard.sensors.latest();
+    let ram_pct = fast
+        .as_ref()
+        .and_then(|f| f.ram.as_ref())
+        .filter(|r| r.total > 0)
+        .map(|r| (r.used as f64 / r.total as f64) * 100.0);
+    let ctx = serde_json::json!({
+        "cpuPct": fast.as_ref().and_then(|f| f.cpu_percent),
+        "ramPct": ram_pct,
+        "cpuTemp": sensor.as_ref().and_then(|s| s.cpu_temp),
+        "gpuTemp": sensor.as_ref().and_then(|s| s.gpu_temp),
+        "version": env!("CARGO_PKG_VERSION"),
+    })
+    .to_string();
+    tauri::async_runtime::spawn_blocking(move || engine.execute(action, &ctx, smoke))
+        .await
+        .map_err(|e| e.to_string())?
+}
+
+#[derive(serde::Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+enum HudAction {
+    Status,
+    Toggle,
+    Open,
+    Close,
+    SetClickThrough { enabled: bool },
+    SetLayout { vertical: bool },
+}
+
+#[derive(serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+struct HudStatus {
+    open: bool,
+    click_through: bool,
+}
+
+static HUD_CLICK_THROUGH: AtomicBool = AtomicBool::new(false);
+
+fn set_hud_visible(app: &tauri::AppHandle, open: bool) -> Result<HudStatus, String> {
+    if open {
+        if let Some(w) = app.get_webview_window("micro-hud") {
+            let _ = w.show();
+            let _ = w.set_focus();
+        } else {
+            let builder = tauri::WebviewWindowBuilder::new(
+                app,
+                "micro-hud",
+                tauri::WebviewUrl::App("hud.html".into()),
+            )
+            .title("RustCoreWatch Micro-HUD")
+            .inner_size(370.0, 108.0)
+            .position(24.0, 24.0)
+            .decorations(false)
+            .transparent(true)
+            .always_on_top(true)
+            .skip_taskbar(true)
+            .resizable(false);
+            let win = builder.build().map_err(|e| e.to_string())?;
+            HUD_CLICK_THROUGH.store(false, Ordering::Release);
+            let _ = win.set_ignore_cursor_events(false);
+        }
+        Ok(HudStatus {
+            open: true,
+            click_through: HUD_CLICK_THROUGH.load(Ordering::Acquire),
+        })
+    } else {
+        if let Some(w) = app.get_webview_window("micro-hud") {
+            let _ = w.close();
+        }
+        HUD_CLICK_THROUGH.store(false, Ordering::Release);
+        Ok(HudStatus {
+            open: false,
+            click_through: false,
+        })
+    }
+}
+
+#[tauri::command]
+fn hud_action(app: tauri::AppHandle, dashboard: State<'_, Arc<Dashboard>>, action: HudAction) -> Result<HudStatus, String> {
+    if dashboard.smoke_test {
+        return Ok(HudStatus {
+            open: false,
+            click_through: false,
+        });
+    }
+    match action {
+        HudAction::Status => Ok(HudStatus {
+            open: app.get_webview_window("micro-hud").is_some(),
+            click_through: HUD_CLICK_THROUGH.load(Ordering::Acquire),
+        }),
+        HudAction::Toggle => {
+            let is_open = app.get_webview_window("micro-hud").is_some();
+            set_hud_visible(&app, !is_open)
+        }
+        HudAction::Open => set_hud_visible(&app, true),
+        HudAction::Close => set_hud_visible(&app, false),
+        HudAction::SetClickThrough { enabled } => {
+            HUD_CLICK_THROUGH.store(enabled, Ordering::Release);
+            if let Some(w) = app.get_webview_window("micro-hud") {
+                let _ = w.set_ignore_cursor_events(enabled);
+            }
+            Ok(HudStatus {
+                open: app.get_webview_window("micro-hud").is_some(),
+                click_through: enabled,
+            })
+        }
+        HudAction::SetLayout { vertical } => {
+            if let Some(w) = app.get_webview_window("micro-hud") {
+                let sz = if vertical {
+                    tauri::LogicalSize::new(225.0, 178.0)
+                } else {
+                    tauri::LogicalSize::new(370.0, 108.0)
+                };
+                let _ = w.set_size(sz);
+            }
+            Ok(HudStatus {
+                open: app.get_webview_window("micro-hud").is_some(),
+                click_through: HUD_CLICK_THROUGH.load(Ordering::Acquire),
+            })
+        }
+    }
+}
+
+fn apply_scene_orchestration(
+    app: &tauri::AppHandle,
+    scene: &scenes::AutomationScene,
+    smoke: bool,
+) -> Vec<String> {
+    let mut log = Vec::new();
+    if smoke {
+        return log;
+    }
+    if let Some(ref prof_id) = scene.system_profile
+        && let Some(mgr) = app.try_state::<Arc<profiles::ProfileManager>>()
+    {
+        let _ = mgr.execute(profiles::ProfileAction::Activate { id: prof_id.clone() });
+        log.push(format!("Profile:{prof_id}"));
+    }
+    if let Some(ref preset) = scene.thermal_preset
+        && let Some(th) = app.try_state::<Arc<thermal::ThermalEngine>>()
+    {
+        let _ = th.execute(thermal::ThermalAction::ApplyPreset {
+            preset: preset.clone(),
+        });
+        log.push(format!("Cooling:{preset}"));
+    }
+    if let Some(ref rgb_id) = scene.rgb_preset
+        && let Some(rgb) = app.try_state::<Arc<rgb_studio::RgbEngine>>()
+    {
+        let _ = rgb.execute(rgb_studio::RgbAction::ApplyPreset { id: rgb_id.clone() });
+        log.push(format!("RGB:{rgb_id}"));
+    }
+    if let Some(hud_on) = scene.hud_visible {
+        let _ = set_hud_visible(app, hud_on);
+        log.push(format!("HUD:{}", if hud_on { "ON" } else { "OFF" }));
+    }
+    if let Some(muted) = scene.mute_alerts
+        && let Some(al) = app.try_state::<Arc<smart_alerts::AlertsEngine>>()
+    {
+        let _ = al.execute(smart_alerts::AlertAction::SetMuted { muted });
+        log.push(format!("Alerts:{}", if muted { "Muted" } else { "Active" }));
+    }
+    log
+}
+
+#[tauri::command]
+fn scenes_state(engine: State<'_, Arc<scenes::ScenesEngine>>) -> scenes::ScenesSnapshot {
+    engine.snapshot()
+}
+
+#[tauri::command]
+async fn scenes_action(
+    app: tauri::AppHandle,
+    engine: State<'_, Arc<scenes::ScenesEngine>>,
+    dashboard: State<'_, Arc<Dashboard>>,
+    action: scenes::SceneAction,
+) -> Result<(scenes::ScenesSnapshot, String), String> {
+    let engine = engine.inner().clone();
+    let smoke = dashboard.smoke_test;
+    let dash = dashboard.inner().clone();
+    tauri::async_runtime::spawn_blocking(move || match action {
+        scenes::SceneAction::Activate { id } => {
+            let scene = engine.find_scene(&id).ok_or("Scene not found.")?;
+            let steps = apply_scene_orchestration(&app, &scene, smoke);
+            let snap = engine.mark_active(&id, None);
+            dash.wake();
+            let detail = if steps.is_empty() {
+                format!("Activated Scene '{}'.", scene.name)
+            } else {
+                format!("Scene '{}' active ({})", scene.name, steps.join(" · "))
+            };
+            Ok((snap, detail))
+        }
+        scenes::SceneAction::SetDefault { id } => {
+            let snap = engine.set_default(&id)?;
+            Ok((snap, "Updated default desktop return scene.".into()))
+        }
+        scenes::SceneAction::SetAutoTrigger { enabled } => {
+            let snap = engine.set_auto_trigger(enabled);
+            Ok((
+                snap,
+                if enabled {
+                    "Automatic process-triggered Scenes enabled.".into()
+                } else {
+                    "Automatic process-triggered Scenes paused.".into()
+                },
+            ))
+        }
+        scenes::SceneAction::SaveCustom { scene } => {
+            let name = scene.name.clone();
+            let snap = engine.save_custom(scene)?;
+            Ok((snap, format!("Saved custom Scene '{name}'.")))
+        }
+        scenes::SceneAction::DeleteCustom { id } => {
+            let snap = engine.delete_custom(&id)?;
+            Ok((snap, "Deleted custom Scene.".into()))
+        }
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
 #[tauri::command]
 async fn live_system_logs(
     tailer: State<'_, Arc<system_log::SystemLogTailer>>,
@@ -1695,9 +1999,12 @@ fn start_fast_worker(state: Arc<Dashboard>) {
 }
 
 fn start_details_worker(
+    app: tauri::AppHandle,
     state: Arc<Dashboard>,
     alerts: Arc<smart_alerts::AlertsEngine>,
     rgb: Arc<rgb_studio::RgbEngine>,
+    historian: Arc<historian::HistorianEngine>,
+    scenes: Arc<scenes::ScenesEngine>,
 ) {
     thread::spawn(move || {
         let _com = devices::ComApartment::enter();
@@ -1705,6 +2012,8 @@ fn start_details_worker(
         let mut next = Instant::now();
         let mut handled = Schedule::default();
         let mut revision = 0;
+        let mut last_scene_check = Instant::now();
+        let mut proc_sys = sysinfo::System::new();
         loop {
             let bg_watchdog = !state.smoke_test
                 && (alerts.has_enabled_rules() || rgb.needs_thermal_telemetry());
@@ -1768,6 +2077,53 @@ fn start_details_worker(
                 });
                 if fired_any {
                     rgb.trigger_alert_flash();
+                }
+                // Feed Long-Term Telemetry Historian (auto-throttled to 30s buckets)
+                let gpu_power_w = details.field("gpuPower").and_then(|s| s.parse::<f32>().ok());
+                let (pump_rpm, top_fan_rpm, cooling_health, storage_max_c) = app
+                    .try_state::<Arc<thermal::ThermalEngine>>()
+                    .map(|th| {
+                        let ts = th.snapshot();
+                        let pump = ts.aio_summary.max_pump_rpm;
+                        let fan = ts.fans.iter().filter(|f| !f.hidden).filter_map(|f| f.rpm).max();
+                        let s_max = ts
+                            .temperatures
+                            .iter()
+                            .filter(|t| !t.hidden && t.category == "storage")
+                            .map(|t| t.value_c as f32)
+                            .reduce(f32::max);
+                        (pump, fan, ts.overall_health_score, s_max)
+                    })
+                    .unwrap_or((None, None, 100, None));
+                historian.maybe_record(historian::HistorianPoint {
+                    ts_ms: 0,
+                    cpu_pct: cpu_load.unwrap_or(0.0) as f32,
+                    ram_pct: ram_pct.unwrap_or(0.0) as f32,
+                    cpu_temp_c: cpu_temp.map(|v| v as f32),
+                    gpu_temp_c: gpu_temp.map(|v| v as f32),
+                    gpu_power_w,
+                    storage_max_c,
+                    pump_rpm,
+                    top_fan_rpm,
+                    cooling_health,
+                });
+                // Evaluate process-triggered Automation Scenes every 6s
+                if last_scene_check.elapsed() >= Duration::from_secs(6) {
+                    last_scene_check = Instant::now();
+                    proc_sys.refresh_processes_specifics(
+                        sysinfo::ProcessesToUpdate::All,
+                        true,
+                        sysinfo::ProcessRefreshKind::nothing(),
+                    );
+                    let names: Vec<String> = proc_sys
+                        .processes()
+                        .values()
+                        .map(|p| p.name().to_string_lossy().to_ascii_lowercase())
+                        .collect();
+                    if let Some((scene, trig)) = scenes.evaluate_process_triggers(&names) {
+                        let _ = apply_scene_orchestration(&app, &scene, false);
+                        let _ = scenes.mark_active(&scene.id, trig);
+                    }
                 }
             }
             revision += 1;
@@ -2284,6 +2640,14 @@ fn main() {
             rgb_action,
             thermal_state,
             thermal_action,
+            historian_query,
+            historian_export_csv,
+            historian_clear,
+            plugins_state,
+            plugins_action,
+            hud_action,
+            scenes_state,
+            scenes_action,
             live_system_logs,
             live_system_logs_reset,
             alerts_state,
@@ -2454,6 +2818,9 @@ fn main() {
             let profiles_mgr = Arc::new(profiles::ProfileManager::open(data_dir.as_deref()));
             let rgb_engine = rgb_studio::RgbEngine::open(data_dir.as_deref(), state.smoke_test);
             let thermal_engine = thermal::ThermalEngine::open(data_dir.as_deref(), state.smoke_test);
+            let historian_engine = Arc::new(historian::HistorianEngine::open(data_dir.as_deref()));
+            let plugins_engine = Arc::new(plugins::PluginsEngine::open(data_dir.as_deref()));
+            let scenes_engine = Arc::new(scenes::ScenesEngine::open(data_dir.as_deref()));
             let log_tailer = Arc::new(system_log::SystemLogTailer::default());
             let alerts_engine = Arc::new(smart_alerts::AlertsEngine::open(data_dir.as_deref()));
             let backup_mgr = Arc::new(backup_sync::BackupManager::open(data_dir.as_deref()));
@@ -2467,6 +2834,9 @@ fn main() {
             app.manage(profiles_mgr);
             app.manage(rgb_engine.clone());
             app.manage(thermal_engine);
+            app.manage(historian_engine.clone());
+            app.manage(plugins_engine);
+            app.manage(scenes_engine.clone());
             app.manage(log_tailer);
             app.manage(alerts_engine.clone());
             app.manage(backup_mgr);
@@ -2525,7 +2895,14 @@ fn main() {
                 }
             }
             start_fast_worker(state.clone());
-            start_details_worker(state.clone(), alerts_engine, rgb_engine);
+            start_details_worker(
+                app.handle().clone(),
+                state.clone(),
+                alerts_engine,
+                rgb_engine,
+                historian_engine,
+                scenes_engine,
+            );
             if state.smoke_test {
                 let app = app.handle().clone();
                 thread::spawn(move || {
@@ -2545,6 +2922,8 @@ fn main() {
         .expect("launch CoreWatch dashboard")
         .run(|app, event| {
             if matches!(event, tauri::RunEvent::Exit) {
+                let _ = set_hud_visible(app, false);
+                app.state::<Arc<historian::HistorianEngine>>().flush();
                 app.state::<Arc<Dashboard>>().sensors.stop();
                 app.state::<Arc<thermal::ThermalEngine>>().stop();
                 app.state::<Arc<rgb_studio::RgbEngine>>().stop();
