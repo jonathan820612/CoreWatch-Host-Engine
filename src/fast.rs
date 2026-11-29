@@ -88,6 +88,12 @@ pub struct Traffic {
     tx: f64,
 }
 
+impl Traffic {
+    pub fn rx_tx(&self) -> (f64, f64) {
+        (self.rx, self.tx)
+    }
+}
+
 type Counters = HashMap<u64, (u64, u64)>;
 
 pub struct Collector {

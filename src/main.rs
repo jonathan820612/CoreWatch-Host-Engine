@@ -22,6 +22,7 @@ mod file_organizer;
 mod github;
 mod historian;
 mod homelab;
+mod hud_win32;
 mod hw_sensors;
 mod installed_apps;
 mod jira;
@@ -1361,125 +1362,31 @@ enum HudAction {
     SetOpacity { percent: u8 },
 }
 
-#[derive(serde::Serialize)]
-#[serde(rename_all = "camelCase")]
-struct HudStatus {
-    open: bool,
-    click_through: bool,
-}
-
-static HUD_CLICK_THROUGH: AtomicBool = AtomicBool::new(false);
-
-fn hud_is_visible(app: &tauri::AppHandle) -> bool {
-    app.get_webview_window("micro-hud")
-        .and_then(|w| w.is_visible().ok())
-        .unwrap_or(false)
-}
-
-fn set_hud_visible(app: &tauri::AppHandle, open: bool) -> Result<HudStatus, String> {
-    if open {
-        if let Some(w) = app.get_webview_window("micro-hud") {
-            let _ = w.show();
-            let _ = w.set_always_on_top(true);
-        } else {
-            // Build secondary WebView2 window off the main STA thread (async command) and avoid
-            // .transparent(true) which creates blank DirectComposition surfaces on Windows (especially
-            // in Low-Memory mode). Use Win32 WS_EX_LAYERED opacity via app_settings::set_opacity instead.
-            let builder = tauri::WebviewWindowBuilder::new(
-                app,
-                "micro-hud",
-                tauri::WebviewUrl::App("hud.html".into()),
-            )
-            .title("RustCoreWatch Micro-HUD")
-            .inner_size(386.0, 108.0)
-            .position(24.0, 24.0)
-            .decorations(false)
-            .transparent(false)
-            .always_on_top(true)
-            .skip_taskbar(true)
-            .resizable(false);
-            let win = builder.build().map_err(|e| e.to_string())?;
-            HUD_CLICK_THROUGH.store(false, Ordering::Release);
-            let _ = win.set_ignore_cursor_events(false);
-            let _ = app_settings::set_opacity(&win, 92);
-        }
-        Ok(HudStatus {
-            open: true,
-            click_through: HUD_CLICK_THROUGH.load(Ordering::Acquire),
-        })
-    } else {
-        // Hide instead of destroying the WebView2 instance mid-session (prevents WebView2/DWM teardown hangs)
-        if let Some(w) = app.get_webview_window("micro-hud") {
-            let _ = w.set_ignore_cursor_events(false);
-            let _ = w.hide();
-        }
-        HUD_CLICK_THROUGH.store(false, Ordering::Release);
-        Ok(HudStatus {
-            open: false,
-            click_through: false,
-        })
-    }
+fn set_hud_visible(_app: &tauri::AppHandle, open: bool) -> Result<hud_win32::HudStatus, String> {
+    hud_win32::set_visible(open)
 }
 
 #[tauri::command]
-async fn hud_action(
-    app: tauri::AppHandle,
+fn hud_action(
     dashboard: State<'_, Arc<Dashboard>>,
     action: HudAction,
-) -> Result<HudStatus, String> {
+) -> Result<hud_win32::HudStatus, String> {
     if dashboard.smoke_test {
-        return Ok(HudStatus {
+        return Ok(hud_win32::HudStatus {
             open: false,
             click_through: false,
         });
     }
-    tauri::async_runtime::spawn_blocking(move || match action {
-        HudAction::Status => Ok(HudStatus {
-            open: hud_is_visible(&app),
-            click_through: HUD_CLICK_THROUGH.load(Ordering::Acquire),
-        }),
-        HudAction::Toggle => {
-            let is_open = hud_is_visible(&app);
-            set_hud_visible(&app, !is_open)
-        }
-        HudAction::Open => set_hud_visible(&app, true),
-        HudAction::Close => set_hud_visible(&app, false),
-        HudAction::SetClickThrough { enabled } => {
-            HUD_CLICK_THROUGH.store(enabled, Ordering::Release);
-            if let Some(w) = app.get_webview_window("micro-hud") {
-                let _ = w.set_ignore_cursor_events(enabled);
-            }
-            Ok(HudStatus {
-                open: hud_is_visible(&app),
-                click_through: enabled,
-            })
-        }
-        HudAction::SetLayout { vertical } => {
-            if let Some(w) = app.get_webview_window("micro-hud") {
-                let sz = if vertical {
-                    tauri::LogicalSize::new(230.0, 182.0)
-                } else {
-                    tauri::LogicalSize::new(386.0, 108.0)
-                };
-                let _ = w.set_size(sz);
-            }
-            Ok(HudStatus {
-                open: hud_is_visible(&app),
-                click_through: HUD_CLICK_THROUGH.load(Ordering::Acquire),
-            })
-        }
-        HudAction::SetOpacity { percent } => {
-            if let Some(w) = app.get_webview_window("micro-hud") {
-                let _ = app_settings::set_opacity(&w, percent.clamp(50, 100));
-            }
-            Ok(HudStatus {
-                open: hud_is_visible(&app),
-                click_through: HUD_CLICK_THROUGH.load(Ordering::Acquire),
-            })
-        }
-    })
-    .await
-    .map_err(|e| e.to_string())?
+    hud_win32::init(dashboard.inner().clone());
+    match action {
+        HudAction::Status => Ok(hud_win32::status()),
+        HudAction::Toggle => hud_win32::toggle(),
+        HudAction::Open => hud_win32::set_visible(true),
+        HudAction::Close => hud_win32::set_visible(false),
+        HudAction::SetClickThrough { enabled } => hud_win32::set_click_through(enabled),
+        HudAction::SetLayout { vertical } => hud_win32::set_layout(vertical),
+        HudAction::SetOpacity { percent } => hud_win32::set_opacity(percent),
+    }
 }
 
 fn apply_scene_orchestration(
@@ -2774,15 +2681,6 @@ fn main() {
                 .unwrap()
         })
         .on_window_event(|window, event| {
-            if window.label() == "micro-hud" {
-                if let WindowEvent::CloseRequested { api, .. } = event {
-                    api.prevent_close();
-                    HUD_CLICK_THROUGH.store(false, Ordering::Release);
-                    let _ = window.set_ignore_cursor_events(false);
-                    let _ = window.hide();
-                }
-                return;
-            }
             if window.label() != "main" {
                 return;
             }
@@ -2944,6 +2842,7 @@ fn main() {
                     window.show()?;
                 }
             }
+            hud_win32::init(state.clone());
             start_fast_worker(state.clone());
             start_details_worker(
                 app.handle().clone(),
@@ -2972,7 +2871,7 @@ fn main() {
         .expect("launch CoreWatch dashboard")
         .run(|app, event| {
             if matches!(event, tauri::RunEvent::Exit) {
-                let _ = set_hud_visible(app, false);
+                hud_win32::shutdown();
                 app.state::<Arc<historian::HistorianEngine>>().flush();
                 app.state::<Arc<Dashboard>>().sensors.stop();
                 app.state::<Arc<thermal::ThermalEngine>>().stop();

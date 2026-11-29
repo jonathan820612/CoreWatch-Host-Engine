@@ -1,6 +1,6 @@
 {
   "productName": "RustCoreWatch",
-  "version": "2.0.3",
+  "version": "2.0.4",
   "identifier": "com.corewatch.rust.dashboard",
   "build": { "frontendDist": "ui" },
   "app": {
