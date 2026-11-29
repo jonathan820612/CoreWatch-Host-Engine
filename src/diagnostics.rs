@@ -233,9 +233,33 @@ fn classify(record: Record) -> Event {
         ),
         ("microsoft-windows-tpm-wmi", 1796 | 1801) => (
             "System Security",
-            "Secure Boot DBX / TPM attestation update warning.",
-            "Ensure BIOS firmware is up to date and TPM 2.0 is enabled in UEFI.",
-            false,
+            "Windows 11 Secure Boot DBX certificate update pending (common informational warning on 24H2/25H2).",
+            "Generally benign; install latest Windows Updates and BIOS firmware to apply the updated Secure Boot DBX.",
+            true,
+        ),
+        ("microsoft-windows-userdeviceregistration", 360) => (
+            "System Security",
+            "Windows Hello for Business provisioning skipped (normal on home/non-domain PCs).",
+            "Benign OS message; safe to ignore on personal workstations.",
+            true,
+        ),
+        ("microsoft-windows-kernel-eventtracing", 2 | 3) => (
+            "Windows Update & Services",
+            "Routine ETW diagnostic trace session buffer warning.",
+            "Benign background Windows telemetry trace event; safe to ignore.",
+            true,
+        ),
+        ("microsoft-windows-time-service" | "time-service", _) if record.level == 3 => (
+            "Network & DNS",
+            "Transient Windows NTP time synchronization poll warning.",
+            "Benign unless system clock drifts noticeably; Windows retries automatically.",
+            true,
+        ),
+        (_, _) if (provider.contains("appmodel") || provider.contains("appxdeployment")) && record.level == 3 => (
+            "Windows Update & Services",
+            "Background Store / MSIX / WinGet package broker warning.",
+            "Generally benign background Windows package check; safe to ignore unless an app fails to launch.",
+            true,
         ),
         ("application error", 1000) => (
             "Applications & Crashes",
@@ -326,6 +350,12 @@ fn classify(record: Record) -> Event {
             "Windows Update reported a download, staging, or install issue.",
             "Run Security & Repair → DISM RestoreHealth & SFC /scannow, or reset the Windows Update cache.",
             false,
+        ),
+        (_, _) if provider.contains("wlan") && record.level == 3 => (
+            "Network & DNS",
+            "Routine Wi-Fi background roaming or BSS scan warning.",
+            "Generally benign unless experiencing active Wi-Fi disconnects.",
+            true,
         ),
         (_, _) if provider.contains("wlan") || provider.contains("dhcp") || provider.contains("tcpip") || provider.contains("dns") => (
             "Network & DNS",

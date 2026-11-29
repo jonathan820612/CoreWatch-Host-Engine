@@ -40,7 +40,7 @@
         <div class="header-left-group" data-tauri-drag-region>
             <button id="corewatch-project" class="icon-square-frame" type="button" aria-label="Open RustCoreWatch on GitHub" title="Open CoreWatch on GitHub (https://github.com/jonathan820612/CoreWatch-Host-Engine)"><img src="icon-64.png" class="header-corner-brand" alt="" draggable="false"></button>
             <span class="header-brand-title" data-tauri-drag-region>RUSTCOREWATCH</span>
-            <small id="header-version" class="rust-version" data-tauri-drag-region>v2.0.4</small>
+            <small id="header-version" class="rust-version" data-tauri-drag-region>v2.0.5</small>
             <button id="cmd-palette-toggle" class="tab-btn nav-cmdk-btn" type="button" title="Quick Command Palette (Ctrl+K)" aria-label="Quick Command Palette">⌘ <span class="nav-btn-label">Ctrl+K</span></button>
         </div>
         <nav class="modular-tabs" aria-label="RustCoreWatch views">
@@ -532,7 +532,7 @@
         <div class="diag-controls">
             <label>Window <select id="diag-hours" class="tab-sort-select"><option value="1">Last hour</option><option value="24" selected>Last 24 hours</option><option value="168">Last 7 days</option><option value="720">Last 30 days</option></select></label>
             <label><input type="checkbox" id="diag-warnings" checked> Include warnings</label>
-            <label><input type="checkbox" id="diag-benign"> Hide known benign events</label>
+            <label><input type="checkbox" id="diag-benign" checked> Hide known benign events</label>
             <label><input type="checkbox" id="diag-solved"> Show solved</label>
             <button type="button" id="diag-restore-all" class="console-clear-btn" hidden>↩ Restore All Solved</button>
             <button type="button" id="diag-nearby-chip" class="filter-pill active" hidden title="Clear ±5 min correlation window"></button>

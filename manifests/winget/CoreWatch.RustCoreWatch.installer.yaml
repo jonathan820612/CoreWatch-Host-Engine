@@ -1,6 +1,6 @@
 # Created for RustCoreWatch v2.0.0 — Official WinGet Installer Manifest
 PackageIdentifier: CoreWatch.RustCoreWatch
-PackageVersion: 2.0.4
+PackageVersion: 2.0.5
 InstallerLocale: en-US
 Platform:
   - Windows.Desktop
@@ -17,7 +17,7 @@ InstallerSwitches:
   SilentWithProgress: /SILENT /SUPPRESSMSGBOXES /NORESTART
 Installers:
   - Architecture: x64
-    InstallerUrl: https://github.com/jonathan820612/CoreWatch-Host-Engine/releases/download/v2.0.4/RustCoreWatch-2.0.4-Setup.exe
-    InstallerSha256: 521C7500E3F9DC593B6783CA1FE1037C5697939418E24D35E118283C24333133
+    InstallerUrl: https://github.com/jonathan820612/CoreWatch-Host-Engine/releases/download/v2.0.5/RustCoreWatch-2.0.5-Setup.exe
+    InstallerSha256: 009ACCDF68370950D3182C617F6F63C62BA3057EFFC42CD38E4DC01F3D975485
 ManifestType: installer
 ManifestVersion: 1.6.0

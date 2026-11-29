@@ -450,6 +450,8 @@ pub fn install_batch(ids: &[String]) -> Result<String, String> {
                 "--id",
                 clean,
                 "--exact",
+                "--source",
+                "winget",
                 "--accept-package-agreements",
                 "--accept-source-agreements",
                 "--disable-interactivity",

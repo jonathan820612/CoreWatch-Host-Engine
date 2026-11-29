@@ -65,6 +65,13 @@ const DIB_RGB_COLORS: u32 = 0;
 
 #[link(name = "shell32")]
 unsafe extern "system" {
+    fn ExtractIconExW(
+        lpsz_file: *const u16,
+        n_icon_index: i32,
+        phicon_large: *mut *mut c_void,
+        phicon_small: *mut *mut c_void,
+        n_icons: u32,
+    ) -> u32;
     fn SHGetFileInfoW(
         psz_path: *const u16,
         dw_file_attributes: u32,
@@ -72,6 +79,12 @@ unsafe extern "system" {
         cb_file_info: u32,
         u_flags: u32,
     ) -> usize;
+}
+
+#[link(name = "ole32")]
+unsafe extern "system" {
+    fn CoInitializeEx(reserved: *mut c_void, coinit: u32) -> i32;
+    fn CoUninitialize();
 }
 
 #[link(name = "user32")]
@@ -105,24 +118,44 @@ pub fn extract_icon_ico(path: &Path) -> Option<Vec<u8>> {
     }
     let wide = crate::native::wide(&path.to_string_lossy());
     unsafe {
-        let mut sfi = ShFileInfoW {
-            hicon: ptr::null_mut(),
-            i_icon: 0,
-            dw_attributes: 0,
-            sz_display_name: [0; 260],
-            sz_type_name: [0; 80],
-        };
-        let res = SHGetFileInfoW(
-            wide.as_ptr(),
-            0,
-            &mut sfi,
-            std::mem::size_of::<ShFileInfoW>() as u32,
-            SHGFI_ICON | SHGFI_SMALLICON,
-        );
-        if res == 0 || sfi.hicon.is_null() {
-            return None;
+        // Fast, zero-COM PE resource extraction first (avoids Windows Shell / DCOM / AV hooks on .exe files)
+        let mut hicon: *mut c_void = ptr::null_mut();
+        let is_exe_or_dll = path
+            .extension()
+            .and_then(|e| e.to_str())
+            .is_some_and(|e| e.eq_ignore_ascii_case("exe") || e.eq_ignore_ascii_case("dll"));
+        if is_exe_or_dll {
+            let mut small: *mut c_void = ptr::null_mut();
+            if ExtractIconExW(wide.as_ptr(), 0, ptr::null_mut(), &mut small, 1) > 0 && !small.is_null() {
+                hicon = small;
+            }
         }
-        let hicon = sfi.hicon;
+        // Fallback to SHGetFileInfoW (for .lnk shortcuts or .ico) with proper STA COM initialization
+        if hicon.is_null() {
+            const COINIT_APARTMENTTHREADED: u32 = 0x2;
+            let com_hr = CoInitializeEx(ptr::null_mut(), COINIT_APARTMENTTHREADED);
+            let mut sfi = ShFileInfoW {
+                hicon: ptr::null_mut(),
+                i_icon: 0,
+                dw_attributes: 0,
+                sz_display_name: [0; 260],
+                sz_type_name: [0; 80],
+            };
+            let res = SHGetFileInfoW(
+                wide.as_ptr(),
+                0,
+                &mut sfi,
+                std::mem::size_of::<ShFileInfoW>() as u32,
+                SHGFI_ICON | SHGFI_SMALLICON,
+            );
+            if com_hr == 0 || com_hr == 1 {
+                CoUninitialize();
+            }
+            if res == 0 || sfi.hicon.is_null() {
+                return None;
+            }
+            hicon = sfi.hicon;
+        }
 
         let mut ii = IconInfo {
             f_icon: 0,

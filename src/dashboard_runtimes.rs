@@ -395,22 +395,29 @@ pub fn powershell() -> Result<PowerShellInstall, String> {
             arch,
         });
     }
-    let _com = ComApartment::enter();
-    if let Some(package) = package(POWERSHELL_MSIX).map_err(|error| {
-        format!("Could not check the current user's PowerShell packages. {error}")
-    })? {
-        let version = package
-            .Id()
-            .and_then(|id| id.Version())
-            .map_err(|error| error.to_string())?;
-        return Ok(PowerShellInstall {
-            channel: PowerShellChannel::Msix,
-            version: Some(format!(
-                "{}.{}.{}",
-                version.Major, version.Minor, version.Build
-            )),
-            arch: native_arch,
-        });
+    // Avoid triggering elevated WinRT PackageManager / DistributedCOM 10016 activations
+    // unless a WindowsApps pwsh.exe alias actually exists for this user.
+    let has_windowsapps_pwsh = std::env::var_os("LOCALAPPDATA")
+        .map(|d| PathBuf::from(d).join(r"Microsoft\WindowsApps\pwsh.exe").is_file())
+        .unwrap_or(false);
+    if has_windowsapps_pwsh {
+        let _com = ComApartment::enter();
+        if let Some(package) = package(POWERSHELL_MSIX).map_err(|error| {
+            format!("Could not check the current user's PowerShell packages. {error}")
+        })? {
+            let version = package
+                .Id()
+                .and_then(|id| id.Version())
+                .map_err(|error| error.to_string())?;
+            return Ok(PowerShellInstall {
+                channel: PowerShellChannel::Msix,
+                version: Some(format!(
+                    "{}.{}.{}",
+                    version.Major, version.Minor, version.Build
+                )),
+                arch: native_arch,
+            });
+        }
     }
     let path = std::env::var_os("PATH").unwrap_or_default();
     let portable = std::env::split_paths(&path)

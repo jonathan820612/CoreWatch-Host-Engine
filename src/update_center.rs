@@ -122,6 +122,10 @@ pub fn parse_winget_table(stdout: &str, ignored: &HashSet<String>) -> Vec<Winget
             if !valid_winget_id(&id) {
                 continue;
             }
+            // Filter out WinGet's classic false-positive "Unknown" installed-version entries
+            if cols[2].eq_ignore_ascii_case("unknown") || cols[3].eq_ignore_ascii_case("unknown") {
+                continue;
+            }
             upgrades.push(WingetUpgrade {
                 name: cols[0].clone(),
                 ignored: ignored.contains(&id),
@@ -214,9 +218,13 @@ pub fn scan(dir: Option<&Path>) -> UpdateScan {
     // Run WinGet upgrade scan, PowerShell 7 GitHub check, and CoreWatch release check in parallel!
     let ((winget_available, winget_error, upgrades), powershell, corewatch) = thread::scope(|s| {
         let h_wg = s.spawn(|| {
+            // Query --source winget explicitly to avoid activating the msstore COM/WinRT broker
+            // (which triggers DistributedCOM 10016 warnings and store errors, especially when elevated).
             match Command::new("winget.exe")
                 .args([
                     "upgrade",
+                    "--source",
+                    "winget",
                     "--accept-source-agreements",
                     "--disable-interactivity",
                 ])
@@ -283,6 +291,8 @@ fn upgrade_one(clean: &str) -> Result<String, String> {
             "--id",
             clean,
             "--exact",
+            "--source",
+            "winget",
             "--accept-package-agreements",
             "--accept-source-agreements",
             "--disable-interactivity",
