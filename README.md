@@ -30,6 +30,8 @@ The app is designed to be very modular and you can pick with modules you want or
 Whoever decides to give this app a try please be brutally honest and report anything that is broken, I will fix it ASAP. 
 I want a lot of feedback so I can refine my app for any user type out there. 
 
+NOTE: There is an easy to use exe installer as well!
+
 ## Quick Start & Building RustCoreWatch
 
 ### Prerequisites
