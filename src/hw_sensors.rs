@@ -26,10 +26,30 @@ use windows_sys::Win32::{
     System::LibraryLoader::{GetProcAddress, LoadLibraryW},
 };
 
-// Official signed PawnIO modules (LGPL-2.1, namazso/PawnIO.Modules)
-static PAWNIO_AMD17: &[u8] = include_bytes!("../assets/pawnio/AMDFamily17.bin");
-static PAWNIO_INTEL_MSR: &[u8] = include_bytes!("../assets/pawnio/IntelMSR.bin");
-static PAWNIO_LPC_IO: &[u8] = include_bytes!("../assets/pawnio/LpcIO.bin");
+/// Loads a signed LGPL-2.1 PawnIO kernel module from disk (`pawnio/<name>` beside the executable
+/// or `assets/pawnio/<name>` in development) instead of embedding binary ELF blobs inside the `.exe`.
+pub fn load_pawnio_blob(filename: &str) -> Result<Vec<u8>, String> {
+    let mut candidates: Vec<PathBuf> = Vec::new();
+    if let Ok(exe) = std::env::current_exe()
+        && let Some(dir) = exe.parent()
+    {
+        candidates.push(dir.join("pawnio").join(filename));
+        candidates.push(dir.join("assets").join("pawnio").join(filename));
+        if let Some(parent2) = dir.parent().and_then(|p| p.parent()) {
+            candidates.push(parent2.join("assets").join("pawnio").join(filename));
+        }
+    }
+    candidates.push(PathBuf::from("pawnio").join(filename));
+    candidates.push(PathBuf::from("assets").join("pawnio").join(filename));
+
+    for path in candidates {
+        if path.is_file() {
+            return std::fs::read(&path)
+                .map_err(|e| format!("Failed reading PawnIO module {}: {e}", path.display()));
+        }
+    }
+    Err(format!("PawnIO module '{filename}' not found in pawnio/ directory"))
+}
 
 type FnPawnioOpen = unsafe extern "system" fn(*mut HANDLE) -> i32;
 type FnPawnioLoad = unsafe extern "system" fn(HANDLE, *const u8, usize) -> i32;
@@ -440,14 +460,16 @@ pub fn read_native_cpu() -> Result<Option<CpuReading>, String> {
         let ident = detect_cpu_identity();
         let (module, energy_unit_j) = match ident.vendor {
             CpuVendor::Amd if ident.family >= 0x17 => {
-                let m = PawnModule::open(PAWNIO_AMD17)?;
+                let blob = load_pawnio_blob("AMDFamily17.bin")?;
+                let m = PawnModule::open(&blob)?;
                 let unit_bits = read_msr_u64(&m, 0xC001_0299)
                     .map(|v| ((v >> 8) & 0x1F) as i32)
                     .unwrap_or(16);
                 (m, 0.5_f64.powi(unit_bits))
             }
             CpuVendor::Intel => {
-                let m = PawnModule::open(PAWNIO_INTEL_MSR)?;
+                let blob = load_pawnio_blob("IntelMSR.bin")?;
+                let m = PawnModule::open(&blob)?;
                 let unit_bits = read_msr_u64(&m, 0x606)
                     .map(|v| ((v >> 8) & 0x1F) as i32)
                     .unwrap_or(14);
@@ -732,7 +754,8 @@ impl SuperIoManager {
     }
 
     fn open_and_detect() -> Result<Self, String> {
-        let lpc = PawnModule::open(PAWNIO_LPC_IO)?;
+        let blob = load_pawnio_blob("LpcIO.bin")?;
+        let lpc = PawnModule::open(&blob)?;
         let mut mgr = Self {
             lpc,
             chips: Vec::new(),

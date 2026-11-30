@@ -1,6 +1,6 @@
 # Created for RustCoreWatch — Official WinGet Locale Manifest
 PackageIdentifier: CoreWatch.RustCoreWatch
-PackageVersion: 2.0.5
+PackageVersion: 2.0.6
 PackageLocale: en-US
 Publisher: RustCoreWatch
 PublisherUrl: https://github.com/jonathan820612/CoreWatch-Host-Engine

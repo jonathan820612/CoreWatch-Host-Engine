@@ -134,6 +134,7 @@ Source: "{#StageDir}\build-info.json"; DestDir: "{app}"; Flags: ignoreversion sk
 Source: "{#StageDir}\README.txt"; DestDir: "{app}"; Flags: ignoreversion skipifsourcedoesntexist; Components: core
 Source: "{#StageDir}\corewatch-agent.exe"; DestDir: "{app}"; Flags: ignoreversion skipifsourcedoesntexist; Components: extras\agent
 Source: "{#StageDir}\sensors\*"; DestDir: "{app}\sensors"; Flags: ignoreversion recursesubdirs createallsubdirs skipifsourcedoesntexist; Components: extras\sensors
+Source: "{#StageDir}\pawnio\*"; DestDir: "{app}\pawnio"; Flags: ignoreversion recursesubdirs createallsubdirs skipifsourcedoesntexist; Components: core
 
 [Icons]
 Name: "{group}\{#MyAppName}"; Filename: "{app}\{#MyAppExeName}"; AppUserModelID: "com.corewatch.rust.dashboard"

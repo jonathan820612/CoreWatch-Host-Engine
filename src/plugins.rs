@@ -295,8 +295,6 @@ impl PluginsEngine {
                     entry_command: "powershell.exe".into(),
                     args: vec![
                         "-NoProfile".into(),
-                        "-ExecutionPolicy".into(),
-                        "Bypass".into(),
                         "-File".into(),
                         "run.ps1".into(),
                     ],

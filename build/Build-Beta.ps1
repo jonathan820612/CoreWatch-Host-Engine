@@ -318,6 +318,10 @@ if (Test-Path -LiteralPath $sensorsSrc) {
     Copy-Item -LiteralPath $sensorsSrc -Destination (Join-Path $StageDir "sensors") -Recurse -Force
     $HasSensors = $true
 }
+$pawnioSrc = Join-Path $ProjectRoot "assets\pawnio"
+if (Test-Path -LiteralPath $pawnioSrc) {
+    Copy-Item -LiteralPath $pawnioSrc -Destination (Join-Path $StageDir "pawnio") -Recurse -Force
+}
 
 $buildInfo = [ordered]@{
     product     = "RustCoreWatch"

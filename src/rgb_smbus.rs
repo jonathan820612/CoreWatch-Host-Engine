@@ -17,9 +17,7 @@ use windows_sys::Win32::{
     },
 };
 
-// Official signed PawnIO SMBus modules (LGPL-2.1, from namazso/PawnIO.Modules v0.2.12)
-static PAWNIO_SMBUS_PIIX4: &[u8] = include_bytes!("../assets/pawnio/SmbusPIIX4.bin");
-static PAWNIO_SMBUS_I801: &[u8] = include_bytes!("../assets/pawnio/SmbusI801.bin");
+// Official signed PawnIO SMBus modules (LGPL-2.1, loaded externally from pawnio/*.bin)
 
 const E_ACCESSDENIED: i32 = 0x8007_0005u32 as i32;
 
@@ -925,18 +923,22 @@ pub fn scan_smbus_dram() -> SmbusScanResult {
     let mut saw_access_denied = false;
 
     // 1. Try Intel i801 SMBus
-    match PawnIoSmbusBus::open_blob(lib.clone(), PAWNIO_SMBUS_I801, "Intel i801", None) {
-        Ok(b) => buses.push(b),
-        Err(hr) if hr == E_ACCESSDENIED => saw_access_denied = true,
-        Err(_) => {}
+    if let Ok(i801_blob) = crate::hw_sensors::load_pawnio_blob("SmbusI801.bin") {
+        match PawnIoSmbusBus::open_blob(lib.clone(), &i801_blob, "Intel i801", None) {
+            Ok(b) => buses.push(b),
+            Err(hr) if hr == E_ACCESSDENIED => saw_access_denied = true,
+            Err(_) => {}
+        }
     }
 
     // 2. Try AMD PIIX4 SMBus (Port 0 = main DRAM/SPD bus, Port 1 = auxiliary)
-    if !saw_access_denied {
+    if !saw_access_denied
+        && let Ok(piix4_blob) = crate::hw_sensors::load_pawnio_blob("SmbusPIIX4.bin")
+    {
         for port in [0u64, 1u64] {
             match PawnIoSmbusBus::open_blob(
                 lib.clone(),
-                PAWNIO_SMBUS_PIIX4,
+                &piix4_blob,
                 if port == 0 { "AMD PIIX4 Port 0" } else { "AMD PIIX4 Port 1" },
                 Some(port),
             ) {
