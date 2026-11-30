@@ -1,15 +1,15 @@
-# Created for RustCoreWatch v2.0.0 — Official WinGet Locale Manifest
+# Created for RustCoreWatch — Official WinGet Locale Manifest
 PackageIdentifier: CoreWatch.RustCoreWatch
-PackageVersion: 2.0.0
+PackageVersion: 2.0.5
 PackageLocale: en-US
-Publisher: CoreWatch Project
+Publisher: RustCoreWatch
 PublisherUrl: https://github.com/jonathan820612/CoreWatch-Host-Engine
 PublisherSupportUrl: https://github.com/jonathan820612/CoreWatch-Host-Engine/issues
 PackageName: RustCoreWatch
 PackageUrl: https://github.com/jonathan820612/CoreWatch-Host-Engine
 License: MIT
 ShortDescription: Native Rust + Win32 + WebView2 System Telemetry, Thermal Lab, Hardware RGB & Operations Suite.
-Description: RustCoreWatch v2.0 is a zero-.NET pure-Rust Windows telemetry, cooling & fan control, hardware RGB lighting, diagnostics, fleet monitoring, and automation workbench.
+Description: RustCoreWatch is a native Windows telemetry, thermal & fan control, standalone hardware RGB lighting, diagnostics, fleet monitoring, Micro-HUD, plugin SDK, and automation workbench.
 Moniker: rustcorewatch
 Tags:
   - telemetry
