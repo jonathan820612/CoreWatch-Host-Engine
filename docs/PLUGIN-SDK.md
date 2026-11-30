@@ -42,3 +42,41 @@ RustCoreWatch v2.0 discovers declarative community plugins automatically from:
 ```
 
 Click **✨ Create Starter Plugin** in **System → 🧩 Plugins & SDK** inside RustCoreWatch to generate a working starter plugin immediately.
+
+---
+
+## Native Rust (`.rs` & Precompiled `.exe`) Plugins
+
+RustCoreWatch natively supports **both single-file `.rs` source plugins** (auto-compiled and cached on first run!) and **precompiled Cargo `.exe` binaries**.
+
+### Option A: Single-File Auto-Compiled `.rs` Plugin
+Set `"entryCommand": "main.rs"` in `plugin.json` (or click **🦀 Create Rust (.rs) Starter** inside `🧩 Plugins & SDK`):
+
+```json
+{
+  "id": "hello-rust-plugin",
+  "name": "Starter Rust (.rs) Plugin",
+  "version": "1.0.0",
+  "author": "You",
+  "description": "Native single-file Rust plugin.",
+  "icon": "🦀",
+  "entryCommand": "main.rs",
+  "args": [],
+  "timeoutSec": 15,
+  "permissions": ["telemetry_read"],
+  "actions": [
+    { "id": "bench", "label": "Run Native Check", "args": ["--mode", "native"] }
+  ]
+}
+```
+
+On first run (and whenever `main.rs` is edited), RustCoreWatch automatically compiles `main.rs` with `rustc -O --edition=2021` into `.cache/main.exe` inside the plugin folder. Every subsequent run executes the cached native binary directly in `< 5 ms`. *(Requires `rustc` in `PATH` via `winget install Rustlang.Rustup`.)*
+
+### Option B: Precompiled Cargo `.exe` Plugin (Zero `rustc` Required on User PCs)
+If your plugin uses external crates (`serde`, `reqwest`, `windows-sys`, etc.) or you want to share it with users who don't have Rust installed, build it with `cargo build --release`, drop `my-plugin.exe` next to `plugin.json`, and set:
+
+```json
+{
+  "entryCommand": "my-plugin.exe"
+}
+```

@@ -107,6 +107,7 @@ pub enum PluginAction {
     SetEnabled { id: String, enabled: bool },
     Run { id: String, action_id: Option<String> },
     CreateStarter,
+    CreateRustStarter,
     OpenFolder,
 }
 
@@ -316,6 +317,67 @@ $out | ConvertTo-Json -Depth 4 -Compress
                     format!("Created starter plugin at {}", starter_dir.display()),
                 ))
             }
+            PluginAction::CreateRustStarter => {
+                let starter_dir = self.plugins_dir.join("hello-rust-plugin");
+                fs::create_dir_all(&starter_dir).map_err(|e| e.to_string())?;
+                let manifest = PluginManifest {
+                    id: "hello-rust-plugin".into(),
+                    name: "Starter Rust (.rs) Plugin".into(),
+                    version: "1.0.0".into(),
+                    author: "RustCoreWatch SDK".into(),
+                    description: "Native single-file Rust (.rs) plugin — auto-compiled & cached by RustCoreWatch on first run.".into(),
+                    icon: "🦀".into(),
+                    entry_command: "main.rs".into(),
+                    args: Vec::new(),
+                    timeout_sec: 15,
+                    permissions: vec!["telemetry_read".into()],
+                    actions: vec![PluginActionDef {
+                        id: "bench".into(),
+                        label: "Run Native Check".into(),
+                        args: vec!["--mode".into(), "native".into()],
+                    }],
+                };
+                let manifest_bytes =
+                    serde_json::to_vec_pretty(&manifest).map_err(|e| e.to_string())?;
+                fs::write(starter_dir.join("plugin.json"), manifest_bytes)
+                    .map_err(|e| e.to_string())?;
+                let rust_src = r#"use std::io::{self, Read};
+
+fn extract_num(json: &str, key: &str) -> String {
+    let needle = format!("\"{}\":", key);
+    if let Some(pos) = json.find(&needle) {
+        let rest = json[pos + needle.len()..].trim_start();
+        let end = rest
+            .find(|c: char| !c.is_ascii_digit() && c != '.' && c != '-')
+            .unwrap_or(rest.len());
+        let val = &rest[..end];
+        if !val.is_empty() {
+            return format!("{val}%");
+        }
+    }
+    "N/A".to_string()
+}
+
+fn main() {
+    let mut stdin_buf = String::new();
+    let _ = io::stdin().read_to_string(&mut stdin_buf);
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    let mode = args.windows(2).find(|w| w[0] == "--mode").map(|w| w[1].as_str()).unwrap_or("default");
+    let host = std::env::var("COMPUTERNAME").unwrap_or_else(|_| "Windows".into());
+    let cpu = extract_num(&stdin_buf, "cpuPct");
+    let ram = extract_num(&stdin_buf, "ramPct");
+
+    println!(
+        "{{\"title\":\"Rust Native Plugin ({mode})\",\"status\":\"OK\",\"summary\":\"Compiled & executed natively from main.rs via RustCoreWatch SDK.\",\"metrics\":[{{\"label\":\"Runtime\",\"value\":\"Native Rust\",\"tone\":\"ok\"}},{{\"label\":\"Host\",\"value\":\"{host}\",\"tone\":\"info\"}},{{\"label\":\"CPU Load\",\"value\":\"{cpu}\",\"tone\":\"ok\"}},{{\"label\":\"RAM Load\",\"value\":\"{ram}\",\"tone\":\"ok\"}}],\"log\":\"Zero-dependency .rs plugin ran cleanly.\"}}"
+    );
+}
+"#;
+                fs::write(starter_dir.join("main.rs"), rust_src).map_err(|e| e.to_string())?;
+                Ok((
+                    self.snapshot(),
+                    format!("Created Rust (.rs) starter plugin at {}", starter_dir.display()),
+                ))
+            }
             PluginAction::Run { id, action_id } => {
                 if smoke_test {
                     return Ok((self.snapshot(), "Plugin execution skipped in smoke test.".into()));
@@ -357,6 +419,67 @@ $out | ConvertTo-Json -Depth 4 -Compress
     }
 }
 
+/// Resolves a plugin's `entryCommand`:
+/// - Single-file `.rs` sources are automatically compiled with `rustc -O` into `<plugin>/.cache/<stem>.exe`
+///   and recompiled only when the `.rs` source is modified.
+/// - Local executables inside the plugin folder (e.g. precompiled Cargo `.exe`) resolve directly to `<plugin>/<cmd>`.
+/// - System commands (`powershell.exe`, `python.exe`, `node.exe`, etc.) pass through unchanged.
+fn resolve_and_prepare_entry(cmd: &str, cwd: &Path) -> Result<PathBuf, String> {
+    let trimmed = cmd.trim();
+    if trimmed.is_empty() || trimmed.contains("..") {
+        return Err("Invalid plugin entryCommand.".into());
+    }
+    if trimmed.to_ascii_lowercase().ends_with(".rs") {
+        let src_path = cwd.join(trimmed);
+        if !src_path.is_file() {
+            return Err(format!("Rust plugin source not found: {}", src_path.display()));
+        }
+        let stem = src_path
+            .file_stem()
+            .and_then(|s| s.to_str())
+            .filter(|s| sanitize_id(s))
+            .unwrap_or("plugin");
+        let cache_dir = cwd.join(".cache");
+        fs::create_dir_all(&cache_dir).map_err(|e| e.to_string())?;
+        let exe_path = cache_dir.join(format!("{stem}.exe"));
+
+        let needs_build = match (fs::metadata(&src_path), fs::metadata(&exe_path)) {
+            (Ok(sm), Ok(em)) => match (sm.modified(), em.modified()) {
+                (Ok(st), Ok(et)) => st > et,
+                _ => true,
+            },
+            _ => true,
+        };
+
+        if needs_build {
+            let output = Command::new("rustc")
+                .args(["-O", "--edition=2021"])
+                .arg(&src_path)
+                .arg("-o")
+                .arg(&exe_path)
+                .current_dir(cwd)
+                .creation_flags(CREATE_NO_WINDOW)
+                .output()
+                .map_err(|e| {
+                    format!(
+                        "Could not run rustc to compile '{trimmed}' ({e}). Install Rust via 'winget install Rustlang.Rustup' or ship a precompiled .exe."
+                    )
+                })?;
+            if !output.status.success() {
+                let stderr = String::from_utf8_lossy(&output.stderr).trim().to_owned();
+                return Err(format!("rustc failed compiling '{trimmed}':\n{stderr}"));
+            }
+        }
+        return Ok(exe_path);
+    }
+
+    let local = cwd.join(trimmed);
+    if local.is_file() {
+        return Ok(local);
+    }
+    Ok(PathBuf::from(trimmed))
+}
+
 fn run_plugin_process(
     cmd: &str,
     args: &[String],
@@ -364,7 +487,8 @@ fn run_plugin_process(
     stdin_json: &str,
     timeout: Duration,
 ) -> Result<PluginRunOutput, String> {
-    let mut child = Command::new(cmd)
+    let resolved = resolve_and_prepare_entry(cmd, cwd)?;
+    let mut child = Command::new(&resolved)
         .args(args)
         .current_dir(cwd)
         .creation_flags(CREATE_NO_WINDOW)
@@ -372,7 +496,7 @@ fn run_plugin_process(
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .spawn()
-        .map_err(|e| format!("Could not start '{cmd}': {e}"))?;
+        .map_err(|e| format!("Could not start '{}': {e}", resolved.display()))?;
 
     if let Some(mut stdin) = child.stdin.take() {
         let _ = stdin.write_all(stdin_json.as_bytes());
@@ -459,5 +583,9 @@ mod tests {
             )
             .unwrap();
         assert!(!snap2.plugins[0].enabled);
+
+        let (snap3, _) = eng.execute(PluginAction::CreateRustStarter, "{}", true).unwrap();
+        assert_eq!(snap3.plugins.len(), 2);
+        assert!(snap3.plugins.iter().any(|p| p.manifest.id == "hello-rust-plugin" && p.manifest.entry_command == "main.rs"));
     }
 }

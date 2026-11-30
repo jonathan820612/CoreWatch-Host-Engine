@@ -1853,6 +1853,7 @@ function createModulesHub(invoke, helpers) {
     }
 
     byId("plugins-create-starter")?.addEventListener("click", (ev) => void runPluginAction({ kind: "create_starter" }, ev.currentTarget));
+    byId("plugins-create-rust-starter")?.addEventListener("click", (ev) => void runPluginAction({ kind: "create_rust_starter" }, ev.currentTarget));
     byId("plugins-open-folder")?.addEventListener("click", (ev) => void runPluginAction({ kind: "open_folder" }, ev.currentTarget));
     byId("plugins-refresh-btn")?.addEventListener("click", (ev) => void runPluginAction({ kind: "refresh" }, ev.currentTarget));
 
