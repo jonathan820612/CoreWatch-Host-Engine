@@ -8,7 +8,7 @@ use serde::{Deserialize, Serialize};
 use std::{
     collections::HashMap,
     fs,
-    io::{Read, Write},
+    io::{ErrorKind, Read, Write},
     os::windows::process::CommandExt,
     path::{Path, PathBuf},
     process::{Command, Stdio},
@@ -132,6 +132,27 @@ fn sanitize_id(id: &str) -> bool {
         && id
             .chars()
             .all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.'))
+}
+
+fn create_starter_files(dir: &Path, files: &[(&str, &[u8])]) -> Result<bool, String> {
+    let parent = dir.parent().ok_or("Starter folder has no parent")?;
+    fs::create_dir_all(parent).map_err(|e| format!("{}: {e}", parent.display()))?;
+    match fs::create_dir(dir) {
+        Ok(()) => {}
+        Err(e) if e.kind() == ErrorKind::AlreadyExists && dir.is_dir() => return Ok(false),
+        Err(e) => return Err(format!("{}: {e}", dir.display())),
+    }
+
+    for &(name, contents) in files {
+        let path = dir.join(name);
+        fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&path)
+            .and_then(|mut file| file.write_all(contents))
+            .map_err(|e| format!("{}: {e}", path.display()))?;
+    }
+    Ok(true)
 }
 
 impl PluginsEngine {
@@ -264,7 +285,6 @@ impl PluginsEngine {
             }
             PluginAction::CreateStarter => {
                 let starter_dir = self.plugins_dir.join("hello-corewatch");
-                fs::create_dir_all(&starter_dir).map_err(|e| e.to_string())?;
                 let manifest = PluginManifest {
                     id: "hello-corewatch".into(),
                     name: "Starter Telemetry Plugin".into(),
@@ -290,8 +310,6 @@ impl PluginsEngine {
                 };
                 let manifest_bytes =
                     serde_json::to_vec_pretty(&manifest).map_err(|e| e.to_string())?;
-                fs::write(starter_dir.join("plugin.json"), manifest_bytes)
-                    .map_err(|e| e.to_string())?;
                 let script = r#"param([string]$Mode = "default")
 $ctxRaw = [Console]::In.ReadToEnd()
 $ctx = if ($ctxRaw) { $ctxRaw | ConvertFrom-Json -ErrorAction SilentlyContinue } else { $null }
@@ -311,15 +329,10 @@ $out = [ordered]@{
 }
 $out | ConvertTo-Json -Depth 4 -Compress
 "#;
-                fs::write(starter_dir.join("run.ps1"), script).map_err(|e| e.to_string())?;
-                Ok((
-                    self.snapshot(),
-                    format!("Created starter plugin at {}", starter_dir.display()),
-                ))
+                self.finish_starter(&starter_dir, "run.ps1", script, &manifest_bytes)
             }
             PluginAction::CreateRustStarter => {
                 let starter_dir = self.plugins_dir.join("hello-rust-plugin");
-                fs::create_dir_all(&starter_dir).map_err(|e| e.to_string())?;
                 let manifest = PluginManifest {
                     id: "hello-rust-plugin".into(),
                     name: "Starter Rust (.rs) Plugin".into(),
@@ -339,8 +352,6 @@ $out | ConvertTo-Json -Depth 4 -Compress
                 };
                 let manifest_bytes =
                     serde_json::to_vec_pretty(&manifest).map_err(|e| e.to_string())?;
-                fs::write(starter_dir.join("plugin.json"), manifest_bytes)
-                    .map_err(|e| e.to_string())?;
                 let rust_src = r#"use std::io::{self, Read};
 
 fn extract_num(json: &str, key: &str) -> String {
@@ -372,11 +383,7 @@ fn main() {
     );
 }
 "#;
-                fs::write(starter_dir.join("main.rs"), rust_src).map_err(|e| e.to_string())?;
-                Ok((
-                    self.snapshot(),
-                    format!("Created Rust (.rs) starter plugin at {}", starter_dir.display()),
-                ))
+                self.finish_starter(&starter_dir, "main.rs", rust_src, &manifest_bytes)
             }
             PluginAction::Run { id, action_id } => {
                 if smoke_test {
@@ -416,6 +423,28 @@ fn main() {
                 }
             }
         }
+    }
+
+    fn finish_starter(
+        &self,
+        dir: &Path,
+        source_name: &str,
+        source: &str,
+        manifest: &[u8],
+    ) -> Result<(PluginsSnapshot, String), String> {
+        let created = create_starter_files(
+            dir,
+            &[(source_name, source.as_bytes()), ("plugin.json", manifest)],
+        )?;
+        let message = if created {
+            format!("Created starter plugin at {}", dir.display())
+        } else {
+            format!(
+                "Starter folder already exists at {}. No files were changed.",
+                dir.display()
+            )
+        };
+        Ok((self.snapshot(), message))
     }
 }
 
@@ -562,6 +591,38 @@ fn run_plugin_process(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn creating_either_starter_again_preserves_custom_manifest_and_source() {
+        let temp = tempfile::tempdir().unwrap();
+        let engine = PluginsEngine::open(Some(temp.path()));
+        for (kind, id, source_name) in [
+            ("create_starter", "hello-corewatch", "run.ps1"),
+            ("create_rust_starter", "hello-rust-plugin", "main.rs"),
+        ] {
+            let action = || serde_json::from_value(serde_json::json!({"kind": kind})).unwrap();
+            engine.execute(action(), "{}", false).unwrap();
+            let dir = temp.path().join("plugins").join(id);
+            let manifest_path = dir.join("plugin.json");
+            let source_path = dir.join(source_name);
+            let mut manifest: serde_json::Value =
+                serde_json::from_slice(&fs::read(&manifest_path).unwrap()).unwrap();
+            manifest["name"] = "My customized plugin".into();
+            let custom_manifest = serde_json::to_vec_pretty(&manifest).unwrap();
+            let custom_source = b"custom starter source\r\n";
+            fs::write(&manifest_path, &custom_manifest).unwrap();
+            fs::write(&source_path, custom_source).unwrap();
+
+            let (snapshot, message) = engine.execute(action(), "{}", false).unwrap();
+
+            assert_eq!(fs::read(manifest_path).unwrap(), custom_manifest);
+            assert_eq!(fs::read(source_path).unwrap(), custom_source.as_slice());
+            assert!(message.contains("already exists"));
+            assert!(message.contains(dir.to_str().unwrap()));
+            assert!(snapshot.plugins.iter().any(|p|
+                p.manifest.id == id && p.manifest.name == "My customized plugin"));
+        }
+    }
 
     #[test]
     fn starter_plugin_creates_valid_manifest_and_discovers() {
