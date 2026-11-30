@@ -1,0 +1,5 @@
+blank_issues_enabled: true
+contact_links:
+  - name: GitHub Discussions (Feedback, Ideas & Q&A)
+    url: https://github.com/jonathan820612/CoreWatch-Host-Engine/discussions
+    about: Share feedback, showcase custom plugins, or ask questions about RustCoreWatch.

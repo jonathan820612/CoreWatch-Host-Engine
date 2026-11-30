@@ -31,6 +31,25 @@ If you give RustCoreWatch a try, please be brutally honest and report anything t
 
 ---
 
+## Download & Install
+
+- **Windows 10 / 11 Installer (Recommended)**: Download the latest `RustCoreWatch-*-Setup.exe` from [**GitHub Releases**](https://github.com/jonathan820612/CoreWatch-Host-Engine/releases/latest) (modular dark/light Windows 11 installer — pick only the modules you want).
+- **Portable ZIP**: Download `RustCoreWatch-*-Portable.zip` from [**GitHub Releases**](https://github.com/jonathan820612/CoreWatch-Host-Engine/releases/latest) — unzip and run `RustCoreWatch.exe` directly.
+- **WinGet** *(pending `microsoft/winget-pkgs` PR merge; also works locally with `winget install --manifest .\manifests\winget\`)*:
+  ```powershell
+  winget install rustcorewatch
+  ```
+
+### Security, Windows SmartScreen & Verification
+RustCoreWatch is **100% open source** and built directly from this repository. Because community open-source releases do not yet carry a paid EV code-signing certificate, Windows SmartScreen may show *"Windows protected your PC"* on first run (click **More info → Run anyway**).
+
+Every release publishes a `SHA256SUMS.txt` file and a direct **VirusTotal** scan link so you can verify your download before running it:
+```powershell
+Get-FileHash .\RustCoreWatch-2.0.5-Setup.exe -Algorithm SHA256
+```
+
+---
+
 ## Highlights in RustCoreWatch v2.0
 
 - **Hybrid Native Hardware Sensor & Thermal Engine**: Direct Rust AMD Ryzen SMN (`Tctl/Tdie`, CCD, RAPL) and Intel Core MSR/RAPL CPU telemetry (synchronized with `Global\Access_PCI`), direct NVML GPU telemetry & fan control, native Win32 USB HID AIO drivers (**NZXT Kraken**, **Aquacomputer**, **Corsair**), and the proven optional **LibreHardwareMonitor** helper for full motherboard SuperIO fan header PWM control and NVMe/SATA SMART drive temperatures.

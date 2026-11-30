@@ -1,0 +1,52 @@
+name: Bug Report
+description: Report a crash, telemetry glitch, UI bug, or hardware compatibility issue in RustCoreWatch
+title: "[Bug]: "
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: Thanks for helping improve RustCoreWatch! Please fill in the details below so we can reproduce and fix the issue quickly.
+  - type: input
+    id: version
+    attributes:
+      label: RustCoreWatch Version
+      description: Shown in the top-left header bar (e.g., v2.0.5)
+      placeholder: v2.0.5
+    validations:
+      required: true
+  - type: dropdown
+    id: privilege
+    attributes:
+      label: Launch Mode
+      options:
+        - Administrator Mode
+        - Standard User Mode
+        - Portable ZIP
+    validations:
+      required: true
+  - type: textarea
+    id: hardware
+    attributes:
+      label: System Hardware & Windows Build
+      description: CPU, GPU, Motherboard, AIO/RGB controller (if relevant), and Windows 10/11 build
+      placeholder: "e.g., Windows 11 25H2, Ryzen 7 5800X3D, RTX 4070 Ti, Gigabyte B550 AORUS MASTER"
+  - type: textarea
+    id: description
+    attributes:
+      label: What happened?
+      description: Clear description of the bug and what you expected to happen.
+    validations:
+      required: true
+  - type: textarea
+    id: repro
+    attributes:
+      label: Steps to Reproduce
+      placeholder: |
+        1. Open RustCoreWatch
+        2. Click '...'
+        3. Observe error
+  - type: textarea
+    id: screenshots
+    attributes:
+      label: Screenshots or Logs
+      description: Drag and drop screenshots or paste any relevant Log Profile Console / Event Log text.

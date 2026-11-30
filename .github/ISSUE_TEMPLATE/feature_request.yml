@@ -1,0 +1,17 @@
+name: Feature Request
+description: Suggest a new module, hardware integration, RGB/AIO device, or UX improvement for RustCoreWatch
+title: "[Feature]: "
+labels: ["enhancement"]
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: What would you like RustCoreWatch to do?
+      description: Describe the feature, hardware support (e.g., motherboard, AIO, RGB device), or workflow improvement.
+    validations:
+      required: true
+  - type: textarea
+    id: details
+    attributes:
+      label: Additional Context or Examples
+      description: Include device VID/PID, screenshots, or mockups if applicable.
