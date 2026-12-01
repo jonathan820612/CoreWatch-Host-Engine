@@ -102,6 +102,15 @@ NOTE: There is an easy to use exe installer as well!
 .\build\Build-Beta.ps1 -Bump patch   # Bump version (beta|patch|minor|major) across Cargo.toml, Cargo.lock & tauri.conf.json
 ```
 
+Unsigned local builds write to `dist/dev`. For a signed release, configure Windows SDK SignTool with `RUSTCOREWATCH_SIGNTOOL` and either a public certificate thumbprint (`RUSTCOREWATCH_SIGNING_THUMBPRINT`) or Artifact Signing (`RUSTCOREWATCH_SIGNING_DLIB` and `RUSTCOREWATCH_SIGNING_METADATA`). The expected certificate publisher is Jonathan Harvey.
+
+```powershell
+.\build\Sign-ReleaseFile.ps1 -CheckConfiguration
+.\build\Build-Beta.ps1 -SignRelease
+```
+
+Add `-UpdateWinGet` to update the local manifests from the signed installer and its checksum.
+
 ### Build & Launch Optimized Release (`RustCoreWatch.exe` & `corewatch-agent.exe`)
 
 ```powershell
@@ -188,7 +197,7 @@ CoreWatch-Host-Engine/
 ├── ui/                          # Modular HTML, CSS, Micro-HUD overlay, Canvas treemap & ES frontend
 ├── assets/pawnio/               # Signed PawnIO SMN/MSR/LpcIO/SMBus kernel blobs + LGPL license
 ├── capabilities/                # Tauri v2 security capabilities (main + micro-hud)
-├── manifests/winget/            # WinGet 1.6 package manifests (auto-synced by Build-Beta.ps1)
+├── manifests/winget/            # WinGet 1.6 package manifests (sync with -UpdateWinGet)
 ├── docs/                        # Architecture specs, module catalog & PLUGIN-SDK.md
 ├── icons/                       # Multi-resolution Windows app icon
 ├── images/                      # Showcase cover & branding assets

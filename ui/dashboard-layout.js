@@ -57,7 +57,7 @@ const dashboardMetricLabels = {
     "net-bandwidth": "Live throughput"
 };
 
-function createDashboardLayout(save) {
+function createDashboardLayout(save, panels) {
     const grid = byId("viewDashboardGrid");
     const list = byId("layout-cards");
     const presetBar = byId("layout-presets");
@@ -85,7 +85,15 @@ function createDashboardLayout(save) {
         void change({ ...layout, [key]: values });
     }
 
-    function place(id, location) {
+    async function place(id, location) {
+        if (isPopped(id)) {
+            try {
+                await panels.close("card-" + id);
+            } catch (error) {
+                window.showToast?.(String(error), "warn");
+                return;
+            }
+        }
         const hidden = layout.hidden.filter((other) => other !== id);
         const docked = layout.docked.filter((other) => other !== id);
         if (location === "hide") hidden.push(id);
@@ -159,16 +167,19 @@ function createDashboardLayout(save) {
         });
     }
 
+    const isPopped = (id) => panels.targets.has("card-" + id);
+    const dockCount = () => layout.docked.filter((id) => !isPopped(id)).length;
+
     function syncPullTab() {
         if (!sidePullTab) return;
         const dockOpen = dockPanel.matches(":popover-open");
-        sidePullTab.hidden = !layout.docked.length || dockOpen;
-        show("sideDockPullCount", layout.docked.length);
+        sidePullTab.hidden = !dockCount() || dockOpen;
+        show("sideDockPullCount", dockCount());
         if (!sidePullTab.hidden) applySavedPullTabY();
     }
 
     function showDock(showIt) {
-        if (showIt && !layout.docked.length) return;
+        if (showIt && !dockCount()) return;
         if (showIt) window.dispatchEvent(new CustomEvent("cw-close-overlays", { detail: { except: "dashboard-dock" } }));
         if (showIt && !dockPanel.matches(":popover-open")) {
             dockPanel.showPopover();
@@ -249,24 +260,24 @@ function createDashboardLayout(save) {
             heights: next.heights ? { ...next.heights } : {}
         };
         for (const [id, card] of cards) {
-            const visible = !layout.hidden.includes(id);
-            const wide = layout.wide.includes(id);
-            const collapsed = layout.collapsed.includes(id);
-            const inDock = layout.docked.includes(id);
+            const visible = panels.card ? panels.card === id : !layout.hidden.includes(id) && !isPopped(id);
+            const wide = panels.card === id || layout.wide.includes(id);
+            const collapsed = !panels.card && layout.collapsed.includes(id);
+            const inDock = !panels.card && layout.docked.includes(id);
             const control = controls.get(id);
             const index = layout.order.indexOf(id);
             card.hidden = !visible;
             card.classList.toggle("card-wide", wide);
             card.classList.toggle("card-half", !wide);
             card.classList.toggle("card-collapsed", collapsed);
-            if (!collapsed && !inDock) applyCardHeight(card, id, layout.heights);
+            if (!collapsed && !inDock && !panels.card) applyCardHeight(card, id, layout.heights);
             else {
                 card.classList.remove("has-custom-height");
                 card.style.minHeight = "";
                 card.style.height = "";
             }
             for (const [placement, button] of control.placements) {
-                const selected = placement === (!visible ? "hide" : inDock ? "dock" : "grid");
+                const selected = placement === (isPopped(id) ? "popout" : !visible ? "hide" : inDock ? "dock" : "grid");
                 button.classList.toggle("active", selected);
                 button.setAttribute("aria-pressed", String(selected));
             }
@@ -290,7 +301,7 @@ function createDashboardLayout(save) {
             for (const id of layout.order) {
                 const card = cards.get(id);
                 if (!card) continue;
-                if (layout.docked.includes(id)) dock.append(card);
+                if (!panels.card && layout.docked.includes(id)) dock.append(card);
                 else grid.insertBefore(card, empty);
                 list.append(controls.get(id).row);
             }
@@ -309,12 +320,12 @@ function createDashboardLayout(save) {
             button.classList.toggle("active", active);
             button.setAttribute("aria-pressed", String(active));
         }
-        const gridEmpty = layout.hidden.length + layout.docked.length === cards.size;
-        empty.hidden = !gridEmpty;
-        empty.querySelector("p").textContent = layout.docked.length ? "No frames are assigned to the grid." : "All dashboard cards are hidden.";
-        dockToggle.hidden = !layout.docked.length;
-        show("dock-count", layout.docked.length);
-        if (!layout.docked.length) showDock(false);
+        const gridEmpty = ![...cards.values()].some((card) => !card.hidden && card.parentElement === grid);
+        empty.hidden = panels.card || !gridEmpty;
+        empty.querySelector("p").textContent = dockCount() || panels.targets.size ? "No frames are assigned to the grid." : "All dashboard cards are hidden.";
+        dockToggle.hidden = !dockCount();
+        show("dock-count", dockCount());
+        if (!dockCount()) showDock(false);
         else syncPullTab();
     }
 
@@ -363,12 +374,48 @@ function createDashboardLayout(save) {
         const width = controlButton("↔", "Widen " + title, () => toggle("wide", id));
         const hide = controlButton("×", "Hide " + title, () => place(id, "hide"), "ctrl-hide");
         const sendToDock = controlButton("◫", "Dock " + title, () => place(id, "dock"));
-        edits.append(grip, collapse, width, sendToDock, hide);
+        const popOut = () => panels.open("card-" + id, title);
+        edits.append(grip, collapse, width, sendToDock, controlButton("↗", "Pop out " + title, popOut), hide);
         const dockCtrls = element("div", "dock-card-controls");
         const dockReturn = controlButton("↩ Grid", "Return " + title + " to grid", () => place(id, "grid"));
         const dockCollapse = controlButton("−", "Collapse " + title, () => toggle("collapsed", id));
-        dockCtrls.append(dockReturn, dockCollapse);
+        dockCtrls.append(dockReturn, controlButton("↗", "Pop out " + title, popOut), dockCollapse);
         header.append(dockCtrls, edits);
+
+        function resetHeight() {
+            const nextHeights = { ...layout.heights };
+            delete nextHeights[id];
+            void change({ ...layout, heights: nextHeights });
+            window.showToast?.(`${title} height reset to auto-fit`, "info", 1800);
+        }
+
+        const heading = header.querySelector("h2");
+        heading.tabIndex = 0;
+        bindContextMenu(heading, title + " actions", () => {
+            const items = [];
+            if (panels.card) {
+                items.push({ id: "return", name: "Return to dashboard", run: () => byId("popout-return").click() });
+            } else {
+                const docked = layout.docked.includes(id);
+                items.push(
+                    { id: "popout", name: "Pop out card", run: popOut },
+                    docked ? { id: "grid", name: "Return to grid", run: () => place(id, "grid") }
+                        : { id: "dock", name: "Dock card", run: () => place(id, "dock") },
+                    { id: "collapse", name: layout.collapsed.includes(id) ? "Expand card" : "Collapse card", run: () => toggle("collapsed", id) }
+                );
+                if (!docked && id in layout.heights) {
+                    items.push({ id: "reset-height", name: "Reset card height", run: resetHeight });
+                }
+            }
+            if (id === "console" && (panels.card || !layout.collapsed.includes(id))) {
+                const box = byId("console-box");
+                items.push(
+                    { id: "copy-logs", name: "Copy displayed logs", run: () => byId("copy-logs").click() },
+                    { id: "latest-log", name: "Jump to newest log", run: () => { box.scrollTop = box.scrollHeight; } }
+                );
+            }
+            return items;
+        }, header);
 
         // Vertical-only resize handle at bottom of each frame (zero scrollbars, double-click resets to auto-fit)
         const resizeHandle = element("div", "card-resize-handle");
@@ -435,10 +482,7 @@ function createDashboardLayout(save) {
         resizeHandle.addEventListener("dblclick", (ev) => {
             ev.stopPropagation();
             if (!layout.heights || !(id in layout.heights)) return;
-            const nextHeights = { ...layout.heights };
-            delete nextHeights[id];
-            void change({ ...layout, heights: nextHeights });
-            window.showToast?.(`${title} height reset to auto-fit`, "info", 1800);
+            resetHeight();
         });
         card.append(resizeHandle);
         const startDrag = (event) => {
@@ -494,8 +538,9 @@ function createDashboardLayout(save) {
 
         const row = element("li", "layout-card-row");
         row.dataset.layoutCard = id;
-        const placements = ["Grid", "Dock", "Hide"].map((name) => [name.toLowerCase(),
-            controlButton(name, name + " " + title, () => place(id, name.toLowerCase()), "frame-location")]);
+        const placements = [["grid", "Grid"], ["dock", "Dock"], ["popout", "Pop out"], ["hide", "Hide"]]
+            .map(([location, label]) => [location,
+                controlButton(label, label + " " + title, location === "popout" ? popOut : () => place(id, location), "frame-location")]);
         const rowWidth = controlButton("Half", "Toggle width for " + title, () => toggle("wide", id));
         const up = controlButton("▲", "Move " + title + " up", () => move(id, -1));
         const down = controlButton("▼", "Move " + title + " down", () => move(id, 1));
@@ -525,6 +570,7 @@ function createDashboardLayout(save) {
     apply(fullDashboardLayout);
     return {
         apply,
+        syncPopouts: () => apply(layout),
         toggleDock: () => showDock(!dockPanel.matches(":popover-open")),
         editing: (editing) => {
             isEditing = editing;

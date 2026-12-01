@@ -26,13 +26,16 @@ mod hud_win32;
 mod hw_sensors;
 mod installed_apps;
 mod jira;
+mod module_access;
 mod native;
 mod network;
 mod network_test;
 mod night_light;
 mod pdh;
 mod plugins;
+mod popouts;
 mod preferences;
+mod publisher;
 mod profiles;
 mod rgb_hid;
 mod rgb_nvapi;
@@ -54,6 +57,7 @@ mod tasks;
 mod thermal;
 mod thermal_providers;
 mod update_center;
+mod window_menu;
 mod wsl;
 
 use preferences::PollingProfile;
@@ -112,6 +116,7 @@ struct Dashboard {
     rendered: AtomicBool,
     testing_network: AtomicBool,
     window_shown: AtomicBool,
+    hardware_modules: module_access::HardwareModules,
     sensors: sensors::SensorBridge,
     disk_scan: Arc<disk_map::State>,
     diagnostics_report: Mutex<Option<Arc<diagnostics::Report>>>,
@@ -307,14 +312,16 @@ impl Dashboard {
         lock_or_recover(&self.schedule.0).paused
     }
 
-    fn observe_window(&self, window: &tauri::Window, background_watchdog: bool) {
-        if let (Ok(minimized), Ok(visible)) = (window.is_minimized(), window.is_visible()) {
-            if visible && !minimized {
-                self.window_shown.store(true, Ordering::Release);
-            }
-            if self.window_shown.load(Ordering::Acquire) {
-                self.minimize(minimized || !visible, background_watchdog);
-            }
+    fn observe_windows(&self, app: &tauri::AppHandle, background_watchdog: bool, exclude: Option<&str>) {
+        let main_visible = app.get_webview_window("main").is_some_and(|window| {
+            window.is_visible().unwrap_or(false) && !window.is_minimized().unwrap_or(true)
+        });
+        let visible = main_visible || popouts::visible(app, exclude);
+        if visible {
+            self.window_shown.store(true, Ordering::Release);
+        }
+        if self.window_shown.load(Ordering::Acquire) {
+            self.minimize(!visible, background_watchdog);
         }
     }
 
@@ -479,7 +486,7 @@ fn dashboard_preferences(
     if window.label() == "main" {
         let bg_active = !dashboard.smoke_test
             && (alerts.has_enabled_rules() || rgb.needs_thermal_telemetry());
-        dashboard.observe_window(&window, bg_active);
+        dashboard.observe_windows(window.app_handle(), bg_active, None);
     }
     store.state()
 }
@@ -526,6 +533,22 @@ async fn save_dashboard_preferences(
                 );
             }
             app_settings::set_opacity(&window, previous.opacity)?;
+        }
+        if let Ok(next) = &result {
+            let app = window.app_handle();
+            if next.modules != previous.modules {
+                dashboard.hardware_modules.stop_removed(app, &next.modules);
+                dashboard.wake();
+                for (label, popout) in app.webview_windows() {
+                    if popouts::tab_access_removed(&label, &next.modules) {
+                        let _ = popout.close();
+                    }
+                }
+            }
+            if next.privacy != previous.privacy {
+                app.state::<Arc<historian::HistorianEngine>>().configure(next.privacy);
+            }
+            popouts::presentation_changed(app);
         }
         result
     })
@@ -1953,9 +1976,12 @@ fn start_details_worker(
         let mut revision = 0;
         let mut last_scene_check = Instant::now();
         let mut proc_sys = sysinfo::System::new();
+        let store = app.state::<Arc<preferences::Store>>();
         loop {
+            let alerts_active = store.module_available("alerts");
+            let rgb_active = store.module_available("rgbstudio") && state.hardware_modules.usable("rgbstudio");
             let bg_watchdog = !state.smoke_test
-                && (alerts.has_enabled_rules() || rgb.needs_thermal_telemetry());
+                && ((alerts_active && alerts.has_enabled_rules()) || (rgb_active && rgb.needs_thermal_telemetry()));
             let (schedule, background_tick) = state.wait_details(next, handled, bg_watchdog);
             if background_tick {
                 // Lightweight tray tick: feed sensors & RAM/CPU to Smart Alerts + RGB Thermal
@@ -1963,11 +1989,13 @@ fn start_details_worker(
                 let sensor = state.sensors.latest();
                 let cpu_temp = sensor.as_ref().and_then(|s| s.cpu_temp);
                 let gpu_temp = sensor.as_ref().and_then(|s| s.gpu_temp);
-                rgb.update_telemetry(cpu_temp, gpu_temp);
+                if rgb_active {
+                    rgb.update_telemetry(cpu_temp, gpu_temp);
+                }
                 let ram_pct = native::memory_usage()
                     .filter(|&(_, total)| total > 0)
                     .map(|(used, total)| (used as f64 / total as f64) * 100.0);
-                let fired_any = alerts.evaluate(&smart_alerts::LiveTelemetryInput {
+                let fired_any = alerts_active && alerts.evaluate(&smart_alerts::LiveTelemetryInput {
                     cpu_temp,
                     gpu_temp,
                     ram_pct,
@@ -1975,7 +2003,7 @@ fn start_details_worker(
                     min_drive_free_pct: None,
                     has_default_route: true,
                 });
-                if fired_any {
+                if fired_any && rgb_active {
                     rgb.trigger_alert_flash();
                 }
                 continue;
@@ -1988,7 +2016,9 @@ fn start_details_worker(
             if !state.smoke_test {
                 let cpu_temp = details.field("cpuTemp").and_then(|s| s.parse().ok());
                 let gpu_temp = details.field("gpuTemp").and_then(|s| s.parse().ok());
-                rgb.update_telemetry(cpu_temp, gpu_temp);
+                if rgb_active {
+                    rgb.update_telemetry(cpu_temp, gpu_temp);
+                }
                 let fast_snap = lock_or_recover(&state.fast).clone();
                 let ram_pct = fast_snap
                     .as_ref()
@@ -2006,7 +2036,7 @@ fn start_details_worker(
                         (v.mount.clone(), free_pct)
                     })
                     .min_by(|a, b| a.1.total_cmp(&b.1));
-                let fired_any = alerts.evaluate(&smart_alerts::LiveTelemetryInput {
+                let fired_any = alerts_active && alerts.evaluate(&smart_alerts::LiveTelemetryInput {
                     cpu_temp,
                     gpu_temp,
                     ram_pct,
@@ -2014,13 +2044,14 @@ fn start_details_worker(
                     min_drive_free_pct,
                     has_default_route: details.dns_uplink.is_some(),
                 });
-                if fired_any {
+                if fired_any && rgb_active {
                     rgb.trigger_alert_flash();
                 }
                 // Feed Long-Term Telemetry Historian (auto-throttled to 30s buckets)
                 let gpu_power_w = details.field("gpuPower").and_then(|s| s.parse::<f32>().ok());
                 let (pump_rpm, top_fan_rpm, cooling_health, storage_max_c) = app
                     .try_state::<Arc<thermal::ThermalEngine>>()
+                    .filter(|_| store.module_available("thermal") && state.hardware_modules.usable("thermal"))
                     .map(|th| {
                         let ts = th.snapshot();
                         let pump = ts.aio_summary.max_pump_rpm;
@@ -2047,7 +2078,7 @@ fn start_details_worker(
                     cooling_health,
                 });
                 // Evaluate process-triggered Automation Scenes every 6s
-                if last_scene_check.elapsed() >= Duration::from_secs(6) {
+                if store.module_available("profiles") && last_scene_check.elapsed() >= Duration::from_secs(6) {
                     last_scene_check = Instant::now();
                     proc_sys.refresh_processes_specifics(
                         sysinfo::ProcessesToUpdate::All,
@@ -2314,7 +2345,10 @@ fn run_configure_install(args: &[String]) -> Result<(), String> {
             .filter(|&&id| !enabled.iter().any(|e| e.eq_ignore_ascii_case(id)))
             .map(|&id| id.to_owned())
             .collect();
-        changes.modules = Some(preferences::Modules { disabled });
+        changes.modules = Some(preferences::Modules {
+            disabled: existing.modules.disabled,
+            uninstalled: Some(disabled),
+        });
     }
     if let Some(flag) = low_memory {
         changes.low_memory_mode = Some(flag);
@@ -2544,13 +2578,20 @@ fn main() {
     });
     tauri::Builder::default()
         .manage(state.clone())
-        .invoke_handler(tauri::generate_handler![
+        .invoke_handler(module_access::guard(tauri::generate_handler![
             snapshot,
             refresh,
             set_telemetry_paused,
             set_window_lock_mode,
             dashboard_preferences,
             save_dashboard_preferences,
+            popouts::dashboard_popouts,
+            popouts::open_dashboard_popout,
+            popouts::close_dashboard_popout,
+            popouts::dashboard_popout_ready,
+            popouts::navigate_main_dashboard,
+            window_menu::window_menu_state,
+            window_menu::window_menu_action,
             settings_action,
             diagnostics_scan,
             diagnostics_event,
@@ -2659,7 +2700,7 @@ fn main() {
             power_plans,
             set_power_plan,
             finish_dashboard_smoke
-        ])
+        ]))
         .register_uri_scheme_protocol(preferences::WALLPAPER_SCHEME, |context, request| {
             if context.webview_label() == "main"
                 && let Some(store) = context.app_handle().try_state::<Arc<preferences::Store>>()
@@ -2672,7 +2713,7 @@ fn main() {
                 .unwrap()
         })
         .register_uri_scheme_protocol(app_icons::ICON_SCHEME, |context, request| {
-            if context.webview_label() == "main" {
+            if context.webview_label() == "main" || popouts::is_popout(context.webview_label()) {
                 return app_icons::serve_icon(&request);
             }
             tauri::http::Response::builder()
@@ -2681,6 +2722,15 @@ fn main() {
                 .unwrap()
         })
         .on_window_event(|window, event| {
+            if popouts::is_popout(window.label()) {
+                if matches!(event, WindowEvent::Destroyed) {
+                    popouts::publish(window.app_handle(), Some(window.label()));
+                    popouts::refresh_schedule(window.app_handle(), Some(window.label()));
+                } else if matches!(event, WindowEvent::Resized(_) | WindowEvent::Focused(_)) {
+                    popouts::refresh_schedule(window.app_handle(), None);
+                }
+                return;
+            }
             if window.label() != "main" {
                 return;
             }
@@ -2737,8 +2787,10 @@ fn main() {
                                 || window
                                     .state::<Arc<rgb_studio::RgbEngine>>()
                                     .needs_thermal_telemetry());
-                        state.minimize(true, bg_active);
+                        state.observe_windows(window.app_handle(), bg_active, None);
                     }
+                } else {
+                    popouts::close_all(window.app_handle());
                 }
             }
             if matches!(event, WindowEvent::Resized(_) | WindowEvent::Focused(_)) {
@@ -2749,7 +2801,7 @@ fn main() {
                         || window
                             .state::<Arc<rgb_studio::RgbEngine>>()
                             .needs_thermal_telemetry());
-                state.observe_window(window, bg_active);
+                state.observe_windows(window.app_handle(), bg_active, None);
             }
         })
         .setup(move |app| {
@@ -2762,11 +2814,26 @@ fn main() {
                 )
             };
             let store = Arc::new(preferences::Store::open(directory, legacy_directory));
+            if !state.smoke_test && store.state().settings.modules.uninstalled.is_none()
+                && let Some(enabled) = read_installed_modules_manifest()
+            {
+                let modules = preferences::Modules {
+                    disabled: store.state().settings.modules.disabled,
+                    uninstalled: Some(preferences::INSTALLED_MODULES.iter()
+                        .filter(|id| !enabled.iter().any(|module| module == **id))
+                        .map(|id| (*id).to_owned()).collect()),
+                };
+                let mut changes = preferences::Changes::default();
+                changes.modules = Some(modules);
+                store.update(changes, |_| ())?;
+            }
+            state.hardware_modules.initialize(&store.state().settings.modules);
             let data_dir = store.directory().map(std::path::Path::to_path_buf);
             let profiles_mgr = Arc::new(profiles::ProfileManager::open(data_dir.as_deref()));
-            let rgb_engine = rgb_studio::RgbEngine::open(data_dir.as_deref(), state.smoke_test);
-            let thermal_engine = thermal::ThermalEngine::open(data_dir.as_deref(), state.smoke_test);
+            let rgb_engine = rgb_studio::RgbEngine::open(data_dir.as_deref(), state.smoke_test || !state.hardware_modules.usable("rgbstudio"));
+            let thermal_engine = thermal::ThermalEngine::open(data_dir.as_deref(), state.smoke_test || !state.hardware_modules.usable("thermal"));
             let historian_engine = Arc::new(historian::HistorianEngine::open(data_dir.as_deref()));
+            historian_engine.configure(store.privacy());
             let plugins_engine = Arc::new(plugins::PluginsEngine::open(data_dir.as_deref()));
             let scenes_engine = Arc::new(scenes::ScenesEngine::open(data_dir.as_deref()));
             let log_tailer = Arc::new(system_log::SystemLogTailer::default());
@@ -2791,6 +2858,9 @@ fn main() {
             app.manage(homelab_mgr);
             app.manage(organizer_mgr);
             app.manage(jira_mgr);
+            if let Some(window) = app.get_webview_window("main") {
+                window_menu::install(&window)?;
+            }
             let tray_ready = app_settings::tray(app.handle())
                 .map_err(|error| eprintln!("CoreWatch tray: {error}"))
                 .is_ok();

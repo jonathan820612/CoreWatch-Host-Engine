@@ -14,7 +14,7 @@ const WALLPAPER_FILE: &str = "dashboard-wallpaper";
 pub const WALLPAPER_SCHEME: &str = "corewatch-wallpaper";
 pub const MAX_IMAGE_BYTES: usize = 12 * 1024 * 1024;
 const MAX_SETTINGS_BYTES: usize = 1024 * 1024;
-const CARDS: &[&str] = &[
+pub const CARDS: &[&str] = &[
     "hardware", "identity", "storage", "infra", "network", "console",
 ];
 const METRICS: &[&str] = &[
@@ -127,8 +127,7 @@ impl Layout {
         retain_unique(&mut self.hidden_metrics, METRICS);
         retain_unique(&mut self.docked, CARDS);
         self.docked.retain(|id| !self.hidden.contains(id));
-        self.heights
-            .retain(|id, _| CARDS.contains(&id.as_str()));
+        self.heights.retain(|id, _| CARDS.contains(&id.as_str()));
         for h in self.heights.values_mut() {
             *h = (*h).clamp(110, 1400);
         }
@@ -345,6 +344,7 @@ pub struct Settings {
     pub general: General,
     pub directories: Directories,
     pub modules: Modules,
+    pub privacy: Privacy,
     pub diagx_dismissed: Vec<crate::event_log::Key>,
 }
 
@@ -361,6 +361,7 @@ impl Default for Settings {
             general: General::default(),
             directories: Directories::default(),
             modules: Modules::default(),
+            privacy: Privacy::default(),
             diagx_dismissed: Vec::new(),
         }
     }
@@ -404,7 +405,12 @@ pub fn read_startup_flags(directory: &Path) -> (bool, bool) {
     read_json::<Settings>(&directory.join(SETTINGS_FILE))
         .ok()
         .flatten()
-        .map(|settings| (settings.general.low_memory_mode, settings.general.run_as_admin))
+        .map(|settings| {
+            (
+                settings.general.low_memory_mode,
+                settings.general.run_as_admin,
+            )
+        })
         .unwrap_or((false, false))
 }
 
@@ -446,6 +452,34 @@ impl Default for Directories {
 #[serde(default)]
 pub struct Modules {
     pub disabled: Vec<String>,
+    pub uninstalled: Option<Vec<String>>,
+}
+
+impl Modules {
+    pub fn available(&self, id: &str) -> bool {
+        !self
+            .uninstalled
+            .as_ref()
+            .is_some_and(|modules| modules.iter().any(|module| module == id))
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+pub struct Privacy {
+    pub auto_public_ip: bool,
+    pub record_history: bool,
+    pub history_days: u8,
+}
+
+impl Default for Privacy {
+    fn default() -> Self {
+        Self {
+            auto_public_ip: false,
+            record_history: true,
+            history_days: 30,
+        }
+    }
 }
 
 impl Settings {
@@ -454,10 +488,16 @@ impl Settings {
         self.theme.normalize();
         self.opacity = self.opacity.clamp(50, 100);
         if let Some(bounds) = self.window_bounds.as_mut() {
-            bounds.width = bounds.width.clamp(480, 3840);
-            bounds.height = bounds.height.clamp(480, 3840);
+            bounds.width = bounds.width.max(480);
+            bounds.height = bounds.height.max(480);
         }
         retain_unique(&mut self.modules.disabled, INSTALLED_MODULES);
+        if let Some(uninstalled) = self.modules.uninstalled.as_mut() {
+            retain_unique(uninstalled, INSTALLED_MODULES);
+        }
+        if !matches!(self.privacy.history_days, 1 | 7 | 30) {
+            self.privacy.history_days = Privacy::default().history_days;
+        }
         let mut seen = HashSet::new();
         self.diagx_dismissed
             .retain(|key| crate::diagnostics::valid_key(key) && seen.insert(key.clone()));
@@ -486,6 +526,7 @@ pub struct Changes {
     pub live_system_console: Option<bool>,
     directories: Option<Directories>,
     pub modules: Option<Modules>,
+    pub privacy: Option<Privacy>,
     #[serde(skip)]
     pub diagnostic_mark: Option<(crate::event_log::Key, bool)>,
 }
@@ -534,8 +575,14 @@ impl Changes {
         if let Some(directories) = self.directories {
             settings.directories = directories;
         }
-        if let Some(modules) = self.modules {
+        if let Some(mut modules) = self.modules {
+            if modules.uninstalled.is_none() {
+                modules.uninstalled = settings.modules.uninstalled.take();
+            }
             settings.modules = modules;
+        }
+        if let Some(privacy) = self.privacy {
+            settings.privacy = privacy;
         }
         if let Some((key, solved)) = self.diagnostic_mark {
             settings.diagx_dismissed.retain(|current| *current != key);
@@ -662,6 +709,23 @@ impl Store {
             .polling_profile
     }
 
+    pub fn module_available(&self, id: &str) -> bool {
+        self.saved
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .settings
+            .modules
+            .available(id)
+    }
+
+    pub fn privacy(&self) -> Privacy {
+        self.saved
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .settings
+            .privacy
+    }
+
     pub fn directory(&self) -> Option<&Path> {
         self.directory.as_deref()
     }
@@ -777,7 +841,9 @@ impl Store {
                     None => self
                         .directory
                         .as_ref()
-                        .and_then(|dir| read_limited(&dir.join(WALLPAPER_FILE), MAX_IMAGE_BYTES).ok())
+                        .and_then(|dir| {
+                            read_limited(&dir.join(WALLPAPER_FILE), MAX_IMAGE_BYTES).ok()
+                        })
                         .flatten(),
                 };
                 if let Some(bytes) = bytes {
@@ -832,6 +898,31 @@ fn write_atomic(directory: &Path, filename: &str, bytes: &[u8]) -> io::Result<()
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn large_window_and_uninstalled_modules_survive_legacy_preferences() {
+        let store = Store::open(None, None);
+        let first = Changes {
+            window_bounds: Some(WindowBounds {
+                x: 0,
+                y: 0,
+                width: 7680,
+                height: 4320,
+            }),
+            modules: Some(Modules {
+                disabled: Vec::new(),
+                uninstalled: Some(vec!["tasksports".into()]),
+            }),
+            ..Changes::default()
+        };
+        store.update(first, |_| {}).unwrap();
+        let old_client = serde_json::from_str(r#"{"modules":{"disabled":["alerts"]}}"#).unwrap();
+        let saved = store.update(old_client, |_| {}).unwrap();
+        assert_eq!(saved.window_bounds.unwrap().width, 7680);
+        assert!(!saved.modules.available("tasksports"));
+        assert!(saved.modules.available("alerts"));
+        assert_eq!(saved.modules.disabled, ["alerts"]);
+    }
 
     #[test]
     fn imports_powershell_aliases_without_overwriting_the_source() {

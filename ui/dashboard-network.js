@@ -7,7 +7,7 @@ const dnsPresets = {
     quad9: ["9.9.9.9", "149.112.112.112"]
 };
 
-function createDashboardNetwork(invoke) {
+function createDashboardNetwork(invoke, { autoDns = true } = {}) {
     const dialog = byId("dashboard-dns-dialog");
     const preset = byId("dashboard-dns-preset");
     const custom = byId("dashboard-dns-custom");
@@ -209,7 +209,7 @@ function createDashboardNetwork(invoke) {
             if (profile !== next) {
                 profile = next;
                 badge("lblDnsStatus", "Test", false, "Flush the Windows DNS cache and run a live lookup", "diag-neutral");
-                if (!isSmoke && current && !autoProbed) {
+                if (autoDns && !isSmoke && current && !autoProbed) {
                     autoProbed = true;
                     void probe();
                 }

@@ -105,6 +105,7 @@
             <button id="btnHeaderAlertsBell" class="tab-btn nav-alert-btn" type="button" aria-label="Smart Alerts &amp; Watchdog Rules" title="Smart Alerts &amp; Watchdog Rules">🔔<span id="lblHeaderAlertsCount" class="nav-alert-count" hidden>0</span></button>
             <button id="btnHeaderHud" class="tab-btn nav-util-btn" type="button" aria-label="Toggle Transparent Micro-HUD Overlay" aria-pressed="false" title="Toggle Always-On-Top Micro-HUD Overlay (right-click to unlock click-through)">🖥️<span class="nav-btn-label"> HUD</span></button>
             <button id="dock-toggle" class="tab-btn" type="button" aria-label="Toggle Telemetry Dock" aria-controls="dashboard-dock" aria-expanded="false" title="Telemetry dock" hidden>◫ <span id="dock-count"></span></button>
+            <button id="popout-active-tab" class="tab-btn nav-util-btn" type="button" aria-label="Pop out the current tab" title="Pop out the current tab" hidden>↗<span class="nav-btn-label"> Pop out</span></button>
             <button id="layout-toggle" class="tab-btn nav-util-btn" type="button" aria-label="Dashboard layout" aria-controls="layout-panel" aria-expanded="false" title="Dashboard layout">✏️<span class="nav-btn-label"> Layout</span></button>
             <button id="appearance-toggle" class="tab-btn" type="button" aria-label="Appearance" aria-controls="appearance-panel" aria-expanded="false" title="Theme &amp; Appearance Studio">🎨</button>
             <button id="refresh" class="tab-btn" type="button" aria-label="Refresh telemetry" title="Refresh telemetry">↻</button>
@@ -116,6 +117,9 @@
             <button id="exit" class="exit-system-btn" type="button" aria-label="Exit CoreWatch">⏻<span class="nav-btn-label"> EXIT</span></button>
         </div>
     </header>
+    <div id="popout-toolbar" class="console-header-row" hidden>
+        <button id="popout-return" class="console-clear-btn" type="button">↩ Return to dashboard</button>
+    </div>
     <div id="viewDashboardGrid" class="dashboard-grid">
         
         <!-- HARDWARE METRICS CONTAINER -->
@@ -1581,6 +1585,7 @@
             <button id="settings-tab-general" type="button" class="filter-pill" role="tab" aria-controls="settings-pane-general" data-settings-tab="general">🏠 General</button>
             <button id="settings-tab-directories" type="button" class="filter-pill" role="tab" aria-controls="settings-pane-directories" data-settings-tab="directories">📁 Directories</button>
             <button id="settings-tab-telemetry" type="button" class="filter-pill" role="tab" aria-controls="settings-pane-telemetry" data-settings-tab="telemetry">⚡ Telemetry</button>
+            <button id="settings-tab-privacy" type="button" class="filter-pill" role="tab" aria-controls="settings-pane-privacy" data-settings-tab="privacy">🔒 Privacy</button>
             <button id="settings-tab-modules" type="button" class="filter-pill" role="tab" aria-controls="settings-pane-modules" data-settings-tab="modules">🧩 Modules &amp; Tabs</button>
         </nav>
         <div class="dashboard-panel-body" id="settings-pane-general" role="tabpanel" aria-labelledby="settings-tab-general">
@@ -1648,11 +1653,34 @@
                 </label>
             </fieldset>
         </div>
+        <div class="dashboard-panel-body" id="settings-pane-privacy" role="tabpanel" aria-labelledby="settings-tab-privacy" hidden>
+            <fieldset class="dashboard-option-group">
+                <legend>Network requests</legend>
+                <div id="settings-privacy-network" class="settings-general-fields"></div>
+            </fieldset>
+            <fieldset class="dashboard-option-group">
+                <legend>Local telemetry history</legend>
+                <div id="settings-privacy-history" class="settings-general-fields"></div>
+                <label class="settings-check settings-privacy-retention" for="settings-history-days">
+                    <span>Keep history for</span>
+                    <select id="settings-history-days" class="tab-search-input">
+                        <option value="1">1 day</option>
+                        <option value="7">7 days</option>
+                        <option value="30">30 days</option>
+                    </select>
+                </label>
+                <div class="mod-toolbar">
+                    <button id="settings-clear-history" class="console-clear-btn btn-danger" type="button">Clear history</button>
+                    <button id="settings-privacy-data" class="console-clear-btn" type="button">Open local data folder</button>
+                </div>
+            </fieldset>
+        </div>
         <div class="dashboard-panel-body" id="settings-pane-modules" role="tabpanel" aria-labelledby="settings-tab-modules" hidden>
             <div class="mod-toolbar">
-                <input id="settings-modules-search" class="tab-search-input" type="search" placeholder="Filter 25 modules by name or group…" aria-label="Filter modules">
-                <button id="settings-modules-enable-all" class="console-clear-btn" type="button">Enable All</button>
+                <input id="settings-modules-search" class="tab-search-input" type="search" placeholder="Filter modules by name or group…" aria-label="Filter modules">
+                <button id="settings-modules-enable-all" class="console-clear-btn" type="button">Show Installed</button>
             </div>
+            <p class="dashboard-hint">Hide keeps a module available and removes its tab. Uninstall disables the module and keeps its settings for reinstall. Built-in code is part of RustCoreWatch.exe. Change physical add-ons by rerunning Setup.</p>
             <div id="settings-modules" class="settings-modules"></div>
         </div>
         <footer class="dashboard-panel-footer">

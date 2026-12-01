@@ -1,6 +1,6 @@
 "use strict";
 
-function createDashboardPreferences(core, nativeWindow, temperatureChanged, modulesChanged) {
+function createDashboardPreferences(core, nativeWindow, temperatureChanged, modulesChanged, panels) {
     const panelIds = ["layout", "appearance", "preferences"];
     const profile = byId("dashboard-polling-profile");
     const unit = byId("dashboard-temperature-unit");
@@ -21,10 +21,11 @@ function createDashboardPreferences(core, nativeWindow, temperatureChanged, modu
     }
 
     const save = (changes) => enqueue(() => core.invoke("save_dashboard_preferences", { changes }));
-    const layout = createDashboardLayout(save);
+    const layout = createDashboardLayout(save, panels);
     const appearance = createDashboardAppearance(core, save);
     let setupWizard = null;
     function openSetupWizard(startStep = 0) {
+        if (panels.kind) return;
         closePanel();
         setupWizard?.open(settingsPanel.getSettings(), settingsPanel.getCatalog(), startStep);
     }
@@ -51,6 +52,7 @@ function createDashboardPreferences(core, nativeWindow, temperatureChanged, modu
     }
 
     function open(name, toggle = false) {
+        if (panels.kind) return;
         if (openPanel === name && !toggle) return;
         const alreadyOpen = openPanel === name;
         closePanel();
@@ -242,8 +244,9 @@ function createDashboardPreferences(core, nativeWindow, temperatureChanged, modu
         try {
             const initial = await core.invoke("dashboard_preferences");
             apply(initial.settings);
-            await settingsPanel.initialize();
             appearance.setWallpaperVersion(initial.wallpaperVersion);
+            if (panels.kind) return;
+            await settingsPanel.initialize();
             if (initial.settings.alwaysOnTop) {
                 await nativeWindow.setAlwaysOnTop(true);
                 showPin(true);
@@ -274,6 +277,7 @@ function createDashboardPreferences(core, nativeWindow, temperatureChanged, modu
 
     return {
         restore,
+        syncPopouts: layout.syncPopouts,
         openPanel: open,
         openSetupWizard,
         closeSetupWizardWithoutSave: () => setupWizard?.closeWithoutSave(),
@@ -376,7 +380,7 @@ function enablePanelDrag(panel, options = {}) {
     });
 }
 
-async function verifyDashboardPreferences(core, preferences) {
+async function verifyDashboardPreferences(core, preferences, events) {
     const require = (condition, message) => {
         if (!condition) throw new Error(message);
     };
@@ -406,6 +410,85 @@ async function verifyDashboardPreferences(core, preferences) {
     if (innerWidth <= 760) {
         const columns = getComputedStyle(grid).gridTemplateColumns.split(" ");
         require(columns.length === 1, "Dashboard cards did not stack at narrow width.");
+    }
+
+    const menu = byId("cwInlineDropdown");
+    const networkTab = byId("tabNetwork");
+    const rightClick = (node, x = innerWidth - 1, y = innerHeight - 1) => node.dispatchEvent(
+        new MouseEvent("contextmenu", { bubbles: true, cancelable: true, clientX: x, clientY: y })
+    );
+    const escape = () => document.activeElement.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+    require(!rightClick(networkTab), "The Network tab did not handle right-click.");
+    const menuBounds = menu.getBoundingClientRect();
+    require(menu.matches(":popover-open") && menu.querySelector('[role="menuitem"][data-dropdown-value="popout-tab"]')
+        && menuBounds.right <= innerWidth && menuBounds.bottom <= innerHeight,
+        "The tab context menu did not open within the viewport.");
+    escape();
+    require(!menu.matches(":popover-open") && document.activeElement === networkTab, "Escape did not restore tab focus.");
+    require(!rightClick(grid) && menu.querySelector('[data-dropdown-value="refresh"]'),
+        "The dashboard background did not open the CoreWatch menu.");
+    escape();
+    const modal = byId("dashboard-dialog");
+    modal.showModal();
+    require(!rightClick(modal) && menu.closest("dialog") === modal && menu.matches(":popover-open")
+        && menu.contains(document.activeElement), "The CoreWatch menu was inactive inside a modal.");
+    escape();
+    modal.close();
+
+    await core.invoke("window_menu_action", { action: "show" });
+    for (let attempt = 0; menu.getAttribute("aria-label") !== "Window commands" && attempt < 100; attempt++) {
+        await new Promise((resolve) => setTimeout(resolve, 25));
+    }
+    require(menu.matches(":popover-open") && menu.querySelector('[data-dropdown-value="move_window"]')
+        && menu.querySelector('[data-dropdown-value="close-window"]'),
+        "The native Windows menu event did not open the CoreWatch window commands.");
+    require(menu.querySelector('[data-dropdown-value="restore"]').disabled,
+        "Restore was available for an already restored window.");
+    escape();
+
+    const consoleCard = grid.querySelector('[data-card-id="console"]');
+    const consoleHeading = consoleCard.querySelector("h2");
+    consoleHeading.focus({ preventScroll: true });
+    consoleHeading.dispatchEvent(new KeyboardEvent("keydown", { key: "F10", shiftKey: true, bubbles: true, cancelable: true }));
+    require(menu.matches(":popover-open") && menu.querySelector('[data-dropdown-value="latest-log"]'),
+        "The Console context menu did not open from the keyboard.");
+    escape();
+    require(document.activeElement === consoleHeading, "Escape did not restore card heading focus.");
+
+    const box = byId("console-box");
+    const popoutRoot = document.documentElement;
+    const toolbar = byId("popout-toolbar");
+    const hidden = [...grid.children].filter((card) => card !== consoleCard && !card.hidden);
+    const bodyHeight = document.body.style.height;
+    const testLines = element("div", "", "Console resize check\n".repeat(100));
+    try {
+        hidden.forEach((card) => { card.hidden = true; });
+        toolbar.hidden = false;
+        popoutRoot.dataset.popoutKind = "card";
+        popoutRoot.dataset.popoutCard = "console";
+        box.append(testLines);
+        document.body.style.height = "300px";
+        const shortConsole = box.clientHeight;
+        require(shortConsole > 80 && box.scrollHeight > shortConsole && grid.scrollHeight <= grid.clientHeight + 1,
+            "The Console did not keep long logs independently scrollable in a small pop-out.");
+        document.body.style.height = "570px";
+        require(box.clientHeight >= shortConsole + 260, "A taller pop-out did not give its Console more log space.");
+        const selection = window.getSelection();
+        const range = document.createRange();
+        range.selectNodeContents(testLines);
+        selection.addRange(range);
+        require(!rightClick(testLines) && menu.querySelector('[data-dropdown-value="copy-selection"]')
+            && menu.querySelector('[data-dropdown-value="copy-logs"]'),
+            "The Console did not replace the WebView menu with its copy actions.");
+        escape();
+        selection.removeAllRanges();
+    } finally {
+        testLines.remove();
+        document.body.style.height = bodyHeight;
+        delete popoutRoot.dataset.popoutKind;
+        delete popoutRoot.dataset.popoutCard;
+        toolbar.hidden = true;
+        hidden.forEach((card) => { card.hidden = false; });
     }
 
     byId("layout-toggle").click();
@@ -443,6 +526,41 @@ async function verifyDashboardPreferences(core, preferences) {
     byId("dock-toggle").click();
     require(byId("dashboard-dock").matches(":popover-open"), "The telemetry dock did not reopen.");
     byId("dock-close").click();
+    const ready = new Set();
+    const stopListening = await events.listen("dashboard-popout-ready", ({ payload }) => ready.add(payload));
+    const waitFor = async (predicate, message) => {
+        for (let attempt = 0; attempt < 150; attempt++) {
+            if (await predicate()) return;
+            await new Promise((resolve) => setTimeout(resolve, 35));
+        }
+        throw new Error(message);
+    };
+    try {
+        byId("dock-toggle").click();
+        rightClick(networkCard.querySelector("h2"));
+        require(menu.matches(":popover-open") && byId("dashboard-dock").matches(":popover-open"),
+            "Opening a context menu dismissed the card's dock.");
+        menu.querySelector('[data-dropdown-value="popout"]').click();
+        await waitFor(() => ready.has("popout-card-network") && networkCard.hidden,
+            "The docked Network card did not open as a native pop-out.");
+        await core.invoke("close_dashboard_popout", { target: "card-network" });
+        await waitFor(() => !networkCard.hidden && byId("dock-cards").contains(networkCard),
+            "Closing a pop-out did not restore the frame to the dock.");
+        rightClick(consoleHeading);
+        menu.querySelector('[data-dropdown-value="popout"]').click();
+        await waitFor(() => ready.has("popout-card-console") && consoleCard.hidden,
+            "The Console did not open as a native pop-out from its context menu.");
+        await core.invoke("close_dashboard_popout", { target: "card-console" });
+        await waitFor(() => !consoleCard.hidden && grid.contains(consoleCard),
+            "Closing the Console pop-out did not restore it to the dashboard.");
+        await core.invoke("open_dashboard_popout", { target: "tab-tasks", title: "Tasks & Ports", subview: { pane: "socket" } });
+        await waitFor(() => ready.has("popout-tab-tasks"), "Tasks & Ports did not open as a native tab pop-out.");
+        await core.invoke("close_dashboard_popout", { target: "tab-tasks" });
+        await waitFor(async () => (await core.invoke("dashboard_popouts")).length === 0,
+            "The closed tab pop-out remained registered.");
+    } finally {
+        stopListening();
+    }
     const opacity = byId("layout-opacity");
     opacity.value = "90";
     opacity.dispatchEvent(new Event("change"));
@@ -508,8 +626,9 @@ async function verifyDashboardPreferences(core, preferences) {
     byId("settings-tab-directories").click();
     require(!byId("settings-pane-directories").hidden && document.querySelectorAll("[data-directory]").length === 5, "Directory settings did not open.");
     byId("settings-tab-modules").click();
-    require(!byId("settings-pane-modules").hidden && byId("settings-modules").querySelectorAll(".settings-module-row").length === 25 && !byId("settings-modules").textContent.includes("Not Installed"),
-        "Module catalog did not render all 25 installed RustCoreWatch modules.");
+    const catalog = await core.invoke("settings_action", { action: { kind: "catalog" } });
+    require(!byId("settings-pane-modules").hidden && byId("settings-modules").querySelectorAll(".settings-module-row").length === catalog.modules.length && !byId("settings-modules").textContent.includes("Uninstalled"),
+        "Module catalog did not render all installed RustCoreWatch modules.");
     const taskModule = () => document.querySelector('[data-module="tasksports"]');
     require(taskModule(), "Tasks & Ports was missing from Modules & Tabs.");
     taskModule().click();
@@ -518,6 +637,26 @@ async function verifyDashboardPreferences(core, preferences) {
     taskModule().click();
     for (let i = 0; byId("tabTasksPorts").hidden && i < 100; i++) await new Promise((resolve) => setTimeout(resolve, 20));
     require(!byId("tabTasksPorts").hidden, "Showing Tasks & Ports did not update navigation.");
+    taskModule().closest(".settings-module-row").querySelector('button[aria-label^="Uninstall "]').click();
+    byId("dashboard-dialog").close("confirm");
+    for (let i = 0; taskModule().textContent !== "Install" && i < 100; i++) await new Promise((resolve) => setTimeout(resolve, 20));
+    require(byId("tabTasksPorts").hidden && taskModule().textContent === "Install", "Uninstall did not replace Tasks & Ports with an install control.");
+    const gated = await core.invoke("tasks_snapshot").then(() => false, (error) => String(error).includes("Install this module"));
+    require(gated, "An uninstalled Tasks & Ports module still accepted commands.");
+    taskModule().click();
+    for (let i = 0; byId("tabTasksPorts").hidden && i < 100; i++) await new Promise((resolve) => setTimeout(resolve, 20));
+    require(!byId("tabTasksPorts").hidden, "Reinstall did not restore Tasks & Ports.");
+    await core.invoke("tasks_snapshot");
+    byId("settings-tab-privacy").click();
+    const ipLookup = document.querySelector('[data-privacy-setting="autoPublicIp"]');
+    const record = document.querySelector('[data-privacy-setting="recordHistory"]');
+    require(!byId("settings-pane-privacy").hidden && !ipLookup.checked && record.checked, "Privacy controls did not display their defaults.");
+    record.click();
+    await preferences.settled();
+    require(!(await core.invoke("dashboard_preferences")).settings.privacy.recordHistory, "History opt-out did not persist through IPC.");
+    record.click();
+    await preferences.settled();
+
     byId("settings-tab-telemetry").click();
     const unit = byId("dashboard-temperature-unit");
     unit.value = "F";

@@ -1,6 +1,6 @@
 {
   "identifier": "dashboard",
-  "windows": ["main"],
+  "windows": ["main", "popout-card-*", "popout-tab-*"],
   "permissions": [
     "core:event:allow-listen",
     "core:event:allow-unlisten",

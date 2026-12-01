@@ -20,7 +20,12 @@ param(
     [switch]$SkipTests,
     [switch]$SkipBuild,
     [switch]$SkipInstaller,
-    [switch]$SkipZip
+    [switch]$SkipZip,
+    [switch]$IncludeFleetAgent,
+    [switch]$IncludeSensors,
+    [switch]$SignRelease,
+    [switch]$UpdateWinGet,
+    [string]$IsccPath
 )
 
 $ErrorActionPreference = "Stop"
@@ -28,6 +33,27 @@ $ErrorActionPreference = "Stop"
 $ProjectRoot = Split-Path -Parent $PSScriptRoot
 $BuildDir    = $PSScriptRoot
 $DistRoot    = Join-Path $ProjectRoot "dist"
+$signScript = Join-Path $BuildDir "Sign-ReleaseFile.ps1"
+$featureArgs = @()
+$buildBins = @('--bin', 'RustCoreWatch')
+if ($IncludeFleetAgent) {
+    if (-not (Test-Path -LiteralPath (Join-Path $ProjectRoot 'src/bin/corewatch_agent.rs') -PathType Leaf)) {
+        throw 'The optional fleet agent source is required for -IncludeFleetAgent.'
+    }
+    $featureArgs = @('--features', 'fleet-agent')
+    $buildBins += @('--bin', 'corewatch-agent')
+}
+if ($UpdateWinGet -and (-not $SignRelease -or $SkipInstaller)) {
+    throw "-UpdateWinGet requires a signed installer build."
+}
+if ($SignRelease) {
+    if ($SkipBuild -or $SkipTests -or $SkipInstaller) {
+        throw "Signed releases require a fresh build, release checks, and an installer."
+    }
+    & $signScript -CheckConfiguration
+} else {
+    $DistRoot = Join-Path $DistRoot "dev"
+}
 
 # 1. Read canonical version from Cargo.toml (and optionally bump across Cargo.toml, Cargo.lock, tauri.conf.json)
 $cargoPath = Join-Path $ProjectRoot "Cargo.toml"
@@ -266,9 +292,9 @@ Push-Location $ProjectRoot
 try {
     if (-not $SkipTests) {
         Write-Host "[2/6] Running cargo clippy & cargo test (--locked)..." -ForegroundColor Gray
-        & cargo clippy --all-targets --locked -- -D warnings
+        & cargo clippy --all-targets --locked @featureArgs -- -D warnings
         if ($LASTEXITCODE -ne 0) { throw "cargo clippy failed with exit code $LASTEXITCODE" }
-        & cargo test --locked
+        & cargo test --locked @featureArgs
         if ($LASTEXITCODE -ne 0) { throw "cargo test failed with exit code $LASTEXITCODE" }
     } else {
         Write-Host "[2/6] Skipping clippy & unit tests (-SkipTests)." -ForegroundColor Yellow
@@ -276,9 +302,9 @@ try {
 
     # 4. Build optimized Release binaries (RustCoreWatch + corewatch-agent)
     if (-not $SkipBuild) {
-        Write-Host "[3/6] Building optimized Release binaries (RustCoreWatch + corewatch-agent)..." -ForegroundColor Gray
-        & cargo build --locked --release --bins
-        if ($LASTEXITCODE -ne 0) { throw "cargo build --release --bins failed with exit code $LASTEXITCODE" }
+        Write-Host "[3/6] Building optimized release binaries..." -ForegroundColor Gray
+        & cargo build --locked --release @featureArgs @buildBins
+        if ($LASTEXITCODE -ne 0) { throw "cargo build --release failed with exit code $LASTEXITCODE" }
     } else {
         Write-Host "[3/6] Skipping cargo build --release (-SkipBuild)." -ForegroundColor Yellow
     }
@@ -300,13 +326,13 @@ if (Test-Path -LiteralPath $StageDir) {
 $null = New-Item -ItemType Directory -Path $StageDir -Force
 Copy-Item -LiteralPath $ReleaseExe -Destination (Join-Path $StageDir "RustCoreWatch.exe") -Force
 $HasAgent = $false
-if (Test-Path -LiteralPath $AgentExe) {
+if ($IncludeFleetAgent -and (Test-Path -LiteralPath $AgentExe)) {
     Copy-Item -LiteralPath $AgentExe -Destination (Join-Path $StageDir "corewatch-agent.exe") -Force
     $HasAgent = $true
 }
 $HasSensors = $false
 $prepSensors = Join-Path $ProjectRoot "prepare-sensors.ps1"
-if (Test-Path -LiteralPath $prepSensors) {
+if ($IncludeSensors -and (Test-Path -LiteralPath $prepSensors)) {
     try {
         & $prepSensors -Release
     } catch {
@@ -314,7 +340,7 @@ if (Test-Path -LiteralPath $prepSensors) {
     }
 }
 $sensorsSrc = Join-Path $ProjectRoot "target\release\sensors"
-if (Test-Path -LiteralPath $sensorsSrc) {
+if ($IncludeSensors -and (Test-Path -LiteralPath $sensorsSrc)) {
     Copy-Item -LiteralPath $sensorsSrc -Destination (Join-Path $StageDir "sensors") -Recurse -Force
     $HasSensors = $true
 }
@@ -360,6 +386,12 @@ $readmeTxt | Set-Content -LiteralPath (Join-Path $StageDir "README.txt") -Encodi
 # 6. Package Portable ZIP & Compile Modern Modular Installer (Inno Setup 6.7+)
 $artifacts = New-Object System.Collections.Generic.List[string]
 
+if ($SignRelease) {
+    Get-ChildItem -LiteralPath $StageDir -File -Filter '*.exe' | ForEach-Object {
+        & $signScript -Path $_.FullName
+    }
+}
+
 if (-not $SkipZip) {
     Write-Host "[5/6] Packaging Portable ZIP: $ZipPath" -ForegroundColor Gray
     if (Test-Path -LiteralPath $ZipPath) { Remove-Item -LiteralPath $ZipPath -Force }
@@ -368,11 +400,11 @@ if (-not $SkipZip) {
 }
 
 if (-not $SkipInstaller) {
-    $iscc = @(
+    $iscc = if ($IsccPath) { (Get-Item -LiteralPath $IsccPath).FullName } else { @(
         "$env:LOCALAPPDATA\Programs\Inno Setup 6\ISCC.exe",
         "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe",
         "$env:ProgramFiles\Inno Setup 6\ISCC.exe"
-    ) | Where-Object { Test-Path -LiteralPath $_ } | Select-Object -First 1
+    ) | Where-Object { Test-Path -LiteralPath $_ } | Select-Object -First 1 }
 
     if (-not $iscc) {
         throw "Inno Setup 6 (ISCC.exe) was not found. Install Inno Setup 6.7+ or pass -SkipInstaller."
@@ -380,12 +412,18 @@ if (-not $SkipInstaller) {
 
     Write-Host "[6/6] Compiling modular installer via Inno Setup ($iscc)..." -ForegroundColor Gray
     $issPath = Join-Path $BuildDir "RustCoreWatch.iss"
-    & $iscc "/DMyAppVersion=$AppVersion" "/DMyVersionInfo=$VersionInfo" "/DStageDir=$StageDir" $issPath
+    $setupArgs = @("/O$DistRoot", "/DMyAppVersion=$AppVersion", "/DMyVersionInfo=$VersionInfo", "/DStageDir=$StageDir")
+    if ($HasAgent) { $setupArgs += "/DHasFleetAgent" }
+    if ($HasSensors) { $setupArgs += "/DHasSensors" }
+    & $iscc @setupArgs $issPath
     if ($LASTEXITCODE -ne 0) {
         throw "ISCC.exe failed with exit code $LASTEXITCODE"
     }
     if (-not (Test-Path -LiteralPath $SetupExePath)) {
         throw "Expected installer not found at $SetupExePath"
+    }
+    if ($SignRelease) {
+        & $signScript -Path $SetupExePath
     }
     $artifacts.Add($SetupExePath)
 }
@@ -404,7 +442,7 @@ if ($sumLines.Count -gt 0) {
 }
 $wingetDir = Join-Path $ProjectRoot "manifests\winget"
 $wingetInst = Join-Path $wingetDir "CoreWatch.RustCoreWatch.installer.yaml"
-if ($setupSha256 -and (Test-Path -LiteralPath $wingetInst)) {
+if ($UpdateWinGet -and $setupSha256 -and (Test-Path -LiteralPath $wingetInst)) {
     $wg = Get-Content -LiteralPath $wingetInst -Raw
     $wg = [regex]::Replace($wg, '(?m)^PackageVersion:\s*.*$', "PackageVersion: $AppVersion")
     $wg = [regex]::Replace($wg, '(?m)^(\s*InstallerUrl:\s*).*$', "`${1}https://github.com/jonathan820612/CoreWatch-Host-Engine/releases/download/v$AppVersion/RustCoreWatch-$AppVersion-Setup.exe")
@@ -413,7 +451,7 @@ if ($setupSha256 -and (Test-Path -LiteralPath $wingetInst)) {
 }
 foreach ($wgFile in @("CoreWatch.RustCoreWatch.yaml", "CoreWatch.RustCoreWatch.locale.en-US.yaml")) {
     $p = Join-Path $wingetDir $wgFile
-    if (Test-Path -LiteralPath $p) {
+    if ($UpdateWinGet -and (Test-Path -LiteralPath $p)) {
         $raw = Get-Content -LiteralPath $p -Raw
         $raw = [regex]::Replace($raw, '(?m)^PackageVersion:\s*.*$', "PackageVersion: $AppVersion")
         [System.IO.File]::WriteAllText($p, $raw, [System.Text.UTF8Encoding]::new($false))

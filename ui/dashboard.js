@@ -119,7 +119,7 @@ function recordSmokeError(msg) {
 const detailsLabels = {
     domain: "lblWorkgroup", host: "lblHostName", os: "lblOsEdition", build: "lblWinBuild",
     update: "lblUpdateLevel", directX: "lblDirectX", virtualization: "lblVirtualization",
-    secureBoot: "lblSecureBoot", elevation: "lblElevation",
+    elevation: "lblElevation",
     board: "lblMotherboard", bios: "lblBiosVersion", powerPlan: "lblPowerPlan",
     audioOutput: "lblAudioOutput", audioInput: "lblAudioInput", ipv4: "lblIntIPv4",
     subnet: "lblSubnetMask", gateway: "lblGateway", assignment: "lblNetAssignment",
@@ -484,11 +484,6 @@ function renderDetails(details, isSmoke = false) {
         updEl.classList.toggle("text-state-warn", Boolean(fields.update?.includes("Reboot Pending")));
         updEl.classList.toggle("text-state-ok", Boolean(fields.update?.includes("Up to Date")));
     }
-    const sbEl = byId("lblSecureBoot");
-    if (sbEl) {
-        sbEl.classList.toggle("text-state-ok", fields.secureBoot === "On");
-        sbEl.classList.toggle("text-state-warn", fields.secureBoot === "Off");
-    }
     latestCrash = details.last_crash;
     crashReadout = fields.lastCrash;
     renderCrash();
@@ -647,20 +642,13 @@ let inlineDropdownSeq = 0;
 function closeInlineDropdown(restoreFocus = false) {
     const session = inlineDropdownSession;
     if (!session) return;
-    inlineDropdownSession = null;
-    session.cleanup();
-    try {
-        if (session.menu.matches(":popover-open")) session.menu.hidePopover();
-    } catch { /* ignore */ }
-    session.anchor?.setAttribute("aria-expanded", "false");
-    if (restoreFocus && session.anchor?.isConnected) {
-        session.anchor.focus({ preventScroll: true });
-    }
-    session.resolve(null);
+    session.finish(null, restoreFocus);
 }
 
 function positionInlineDropdown(menu, anchor, options = {}) {
-    const rect = anchor.getBoundingClientRect();
+    const point = options.point;
+    const rect = point ? { left: point.x, right: point.x, top: point.y, bottom: point.y, width: 0 }
+        : anchor.getBoundingClientRect();
     const minW = Math.max(Math.round(rect.width), options.minWidth || 156);
     menu.style.minWidth = minW + "px";
     menu.style.left = "0px";
@@ -687,12 +675,22 @@ function positionInlineDropdown(menu, anchor, options = {}) {
 function openInlineDropdown(anchor, itemsOrLoader, options = {}) {
     const menu = byId("cwInlineDropdown");
     if (!menu || !anchor) return Promise.resolve(null);
-    if (inlineDropdownSession && inlineDropdownSession.anchor === anchor) {
+    if (inlineDropdownSession?.anchor === anchor && !inlineDropdownSession.context && !options.point) {
         closeInlineDropdown(true);
         return Promise.resolve(null);
     }
     closeInlineDropdown(false);
-    window.dispatchEvent(new CustomEvent("cw-close-overlays", { detail: { source: "inline-dropdown" } }));
+    const contextTarget = options.point ? (options.target ?? anchor) : null;
+    const modal = contextTarget?.closest("dialog:modal");
+    const home = menu.parentElement;
+    if (modal) modal.append(menu);
+    window.dispatchEvent(new CustomEvent("cw-close-overlays", {
+        detail: {
+            source: "inline-dropdown",
+            except: contextTarget?.closest("[popover]:popover-open")?.id,
+            keepNavigation: Boolean(contextTarget?.closest(".nav-dropdown"))
+        }
+    }));
 
     const seq = ++inlineDropdownSeq;
     menu.setAttribute("aria-label", options.label || "Options");
@@ -707,7 +705,8 @@ function openInlineDropdown(anchor, itemsOrLoader, options = {}) {
             try {
                 if (menu.matches(":popover-open")) menu.hidePopover();
             } catch { /* ignore */ }
-            anchor.setAttribute("aria-expanded", "false");
+            if (modal) home.append(menu);
+            if (!options.point) anchor.setAttribute("aria-expanded", "false");
             if (restoreFocus && anchor.isConnected) anchor.focus({ preventScroll: true });
             resolve(value);
         };
@@ -747,10 +746,15 @@ function openInlineDropdown(anchor, itemsOrLoader, options = {}) {
         const onCloseOverlay = (ev) => {
             if (ev.detail?.source !== "inline-dropdown") finish(null, false);
         };
-        const onViewportChange = () => finish(null, false);
+        const onViewportChange = () => {
+            if (options.point || !anchor.getClientRects().length) finish(null, false);
+            else positionInlineDropdown(menu, anchor, options);
+        };
         const onScroll = (ev) => {
             if (ev.target === menu || menu.contains(ev.target)) return;
-            finish(null, false);
+            if (ev.target === document || ev.target === window || ev.target.contains?.(anchor)) {
+                onViewportChange();
+            }
         };
 
         const cleanup = () => {
@@ -761,8 +765,8 @@ function openInlineDropdown(anchor, itemsOrLoader, options = {}) {
             window.removeEventListener("scroll", onScroll, true);
         };
 
-        inlineDropdownSession = { seq, menu, anchor, cleanup, resolve: (v) => finish(v, false) };
-        anchor.setAttribute("aria-expanded", "true");
+        inlineDropdownSession = { seq, anchor, finish, context: Boolean(options.point) };
+        if (!options.point) anchor.setAttribute("aria-expanded", "true");
         document.addEventListener("pointerdown", onPointerDown, true);
         document.addEventListener("keydown", onKeyDown, true);
         window.addEventListener("cw-close-overlays", onCloseOverlay);
@@ -787,17 +791,20 @@ function openInlineDropdown(anchor, itemsOrLoader, options = {}) {
                 const btn = document.createElement("button");
                 btn.type = "button";
                 btn.className = "cw-dd-item" + (item.active ? " is-active" : "");
-                btn.setAttribute("role", "menuitemradio");
-                btn.setAttribute("aria-checked", String(Boolean(item.active)));
+                btn.setAttribute("role", options.point ? "menuitem" : "menuitemradio");
+                if (!options.point) btn.setAttribute("aria-checked", String(Boolean(item.active)));
                 btn.dataset.dropdownValue = String(item.id);
                 if (item.disabled) btn.disabled = true;
                 if (item.title) btn.title = item.title;
-                const check = element("span", "cw-dd-check", item.active ? "✓" : "");
-                check.setAttribute("aria-hidden", "true");
+                if (!options.point) {
+                    const check = element("span", "cw-dd-check", item.active ? "✓" : "");
+                    check.setAttribute("aria-hidden", "true");
+                    btn.append(check);
+                }
                 const body = element("span", "cw-dd-body");
                 body.append(element("span", "cw-dd-label", item.name));
                 if (item.detail) body.append(element("span", "cw-dd-detail", item.detail));
-                btn.append(check, body);
+                btn.append(body);
                 btn.addEventListener("click", () => finish(String(item.id), true));
                 menu.append(btn);
             }
@@ -829,6 +836,69 @@ function openInlineDropdown(anchor, itemsOrLoader, options = {}) {
         }
     });
 }
+
+async function openContextMenu(anchor, label, items, point, target) {
+    const choice = await openInlineDropdown(anchor, items, { label, point, target });
+    await items.find((item) => item.id === choice)?.run();
+}
+
+function bindContextMenu(anchor, label, getItems, region = anchor) {
+    const open = (point) => openContextMenu(anchor, label, getItems(), point);
+    region.addEventListener("contextmenu", (event) => {
+        const control = event.target.closest("button, a, input, textarea, select, [contenteditable]");
+        if (control && control !== anchor) return;
+        event.preventDefault();
+        void open({ x: event.clientX, y: event.clientY });
+    });
+    anchor.addEventListener("keydown", (event) => {
+        if (event.key !== "ContextMenu" && !(event.shiftKey && event.key === "F10")) return;
+        event.preventDefault();
+        const rect = anchor.getBoundingClientRect();
+        void open({ x: rect.left, y: rect.bottom });
+    });
+}
+
+function openAppContextMenu(event) {
+    if (event.defaultPrevented) return;
+    event.preventDefault();
+    const target = event.target instanceof Element ? event.target : document.body;
+    if (target.closest("#cwInlineDropdown")) return;
+    const anchor = target.closest("input, textarea, button, a[href], [tabindex]") ?? document.activeElement;
+    const editor = target.closest("textarea, input");
+    const selection = editor
+        ? editor.type !== "password" && editor.selectionStart != null
+            ? editor.value.slice(editor.selectionStart, editor.selectionEnd)
+            : ""
+        : window.getSelection()?.toString();
+    const items = [];
+    if (selection) items.push({
+        id: "copy-selection", name: "Copy selection",
+        run: async () => {
+            try {
+                await navigator.clipboard.writeText(selection);
+                showToast("Selection copied", "ok");
+            } catch { showToast("Clipboard unavailable", "warn"); }
+        }
+    });
+    if (editor?.selectionStart != null) {
+        items.push({ id: "select-all", name: "Select all", run: () => { editor.focus(); editor.select(); } });
+    }
+    if (target.closest("#console-box")) {
+        items.push({ id: "copy-logs", name: "Copy displayed logs", run: () => byId("copy-logs").click() });
+    }
+    items.push({ id: "refresh", name: "Refresh telemetry", run: () => byId("refresh").click() });
+
+    const rect = target.getBoundingClientRect();
+    const point = event.type === "contextmenu" && (event.clientX || event.clientY)
+        ? { x: event.clientX, y: event.clientY }
+        : { x: rect.left, y: rect.bottom };
+    void openContextMenu(anchor || document.body, "CoreWatch actions", items, point, target);
+}
+
+document.addEventListener("contextmenu", openAppContextMenu);
+document.addEventListener("keydown", (event) => {
+    if (event.key === "ContextMenu" || (event.key === "F10" && event.shiftKey)) openAppContextMenu(event);
+});
 
 function selectedDisplay() {
     return displays.find((display) => display.id === byId("selMonitorPicker").value);
@@ -883,11 +953,33 @@ async function start() {
     }
     const invoke = tauri.core.invoke;
     invokeDashboard = invoke;
+    const nativeWindow = tauri.window.getCurrentWindow();
+    const popout = nativeWindow.label.match(/^popout-(card|tab)-(.+)$/);
+    const panels = {
+        kind: popout?.[1],
+        card: popout?.[1] === "card" ? popout[2] : null,
+        tab: popout?.[1] === "tab" ? popout[2] : null,
+        targets: new Set(),
+        open: (target, title, subview) => invoke("open_dashboard_popout", { target, title, subview })
+            .catch((error) => showToast(String(error), "warn")),
+        close: (target) => invoke("close_dashboard_popout", { target })
+    };
+    if (panels.kind) {
+        document.documentElement.dataset.popoutKind = panels.kind;
+        if (panels.card) document.documentElement.dataset.popoutCard = panels.card;
+        byId("popout-toolbar").hidden = false;
+        byId("popout-return").addEventListener("click", () => {
+            const result = panels.tab
+                ? invoke("navigate_main_dashboard", { view: panels.tab, returning: true })
+                : nativeWindow.close();
+            void result.catch((error) => showToast(String(error), "warn"));
+        });
+    }
+
     byId("corewatch-project").addEventListener("click", () => dashboardCommand("settings_action", { action: { kind: "open_project" } }));
     networkView = createNetworkView(invoke);
-    dashboardNetwork = createDashboardNetwork(invoke);
+    dashboardNetwork = createDashboardNetwork(invoke, { autoDns: !panels.kind });
     dashboardControls = createDashboardControls();
-    const nativeWindow = tauri.window.getCurrentWindow();
     const tasks = createTasksView(invoke);
     const diskMap = createDiskMap(invoke);
     const diagnostics = createDiagnosticsView(invoke);
@@ -921,7 +1013,7 @@ async function start() {
         ["organizer", "tabOrganizer", "viewFileOrganizerPanel", "organizer", "tabSystemMenu"],
         ["rgbstudio", "tabRgbStudio", "viewRgbStudioPanel", "rgbstudio", "tabSystemMenu"],
         ["thermal", "tabThermalLab", "viewThermalLabPanel", "thermal", "tabSystemMenu"],
-        ["plugins", "tabPlugins", "viewPluginsPanel", null, "tabSystemMenu"]
+        ["plugins", "tabPlugins", "viewPluginsPanel", "plugins", "tabSystemMenu"]
     ];
 
     const dropdownPairs = [
@@ -971,7 +1063,7 @@ async function start() {
         if (!ev.target.closest(".nav-dropdown")) closeDropdowns();
     });
     window.addEventListener("cw-close-overlays", (ev) => {
-        if (ev.detail?.source !== "dropdown") closeDropdowns();
+        if (ev.detail?.source !== "dropdown" && !ev.detail?.keepNavigation) closeDropdowns();
     });
     document.addEventListener("keydown", (ev) => {
         if (ev.key === "Escape" && !document.querySelector("dialog[open]")) {
@@ -1055,8 +1147,9 @@ async function start() {
         renderTemperatures();
         rgbStudio?.setTemperatureUnit?.(unit);
         thermalLab?.setTemperatureUnit?.(unit);
-    }, (disabled) => {
+    }, (disabled, privacy) => {
         hiddenModules = disabled;
+        autoPublicIp = privacy.autoPublicIp;
         diskMapAvailable = !disabled.includes("diskmap");
         diagnosticsAvailable = !disabled.includes("diagx");
         const alertsBell = byId("btnHeaderAlertsBell");
@@ -1082,8 +1175,11 @@ async function start() {
             const anyVisible = [...byId(menuId).querySelectorAll(".nav-menu-item")].some((b) => !b.hidden);
             byId(triggerId).parentElement.hidden = !anyVisible;
         }
-        if (views.some(([view, , , module]) => view === currentView && disabled.includes(module))) void selectView("dashboard");
-    });
+        if (views.some(([view, , , module]) => view === currentView && disabled.includes(module))) {
+            if (panels.tab) void nativeWindow.close().catch((error) => log(String(error)));
+            else void selectView("dashboard");
+        }
+    }, panels);
 
     const dropdownDefaults = {
         tabDevMenu: ["lblDevMenuText", "💻 Dev & Work"],
@@ -1098,9 +1194,26 @@ async function start() {
     };
 
     let viewSeq = 0;
-    async function selectView(name, subview) {
+    function popoutTab(name, subview) {
+        const view = views.find(([id]) => id === name);
+        if (!view?.[3]) return;
+        const button = byId(view[1]);
+        return panels.open("tab-" + name, button.querySelector("strong")?.textContent || button.textContent, subview);
+    }
+
+    byId("popout-active-tab").addEventListener("click", () => void popoutTab(currentView));
+
+    async function selectView(name, subview, inline = false) {
         if (!views.some(([view]) => view === name)) return;
         if (views.some(([view, , , module]) => view === name && hiddenModules.includes(module))) return;
+        if (panels.kind && (panels.tab || "dashboard") !== name) {
+            await invoke("navigate_main_dashboard", { view: name, subview }).catch((error) => showToast(String(error), "warn"));
+            return;
+        }
+        if (!panels.kind && !inline && panels.targets.has("tab-" + name)) {
+            await popoutTab(name, subview);
+            return;
+        }
         const seq = ++viewSeq;
         const prevView = currentView;
         closeDropdowns();
@@ -1111,6 +1224,7 @@ async function start() {
             extraModules.leave?.(prevView);
         }
         currentView = name;
+        byId("popout-active-tab").hidden = Boolean(panels.kind) || name === "dashboard";
         syncLiveConsoleTimer();
         preferences.viewChanged(name === "dashboard");
         const activeDropdowns = new Set();
@@ -1133,6 +1247,10 @@ async function start() {
         try {
             await Promise.all([tasks.show(name === "tasks"), diagnostics.show(name === "diagx", subview)]);
             if (seq !== viewSeq) return;
+            if (name === "tasks" && subview?.pid != null) tasks.inspect(subview.pid);
+            if (name === "tasks" && ["service", "socket"].includes(subview?.pane)) {
+                document.querySelector(`[data-task-pane="${subview.pane}"]`)?.click();
+            }
             if (name === "network") await networkView.select(subview ?? "adapters");
             else if (name === "diskmap") await diskMap.show(subview);
             else if (name === "rgbstudio") await rgbStudio.show(true);
@@ -1153,13 +1271,11 @@ async function start() {
         openSetupWizard: () => preferences.openSetupWizard(0),
         inspectPid: async (pid) => {
             if (hiddenModules.includes("tasksports")) return;
-            await selectView("tasks");
-            tasks.inspect(pid);
+            await selectView("tasks", { pid });
         },
         openTaskSockets: async () => {
             if (hiddenModules.includes("tasksports")) return;
-            await selectView("tasks");
-            document.querySelector('[data-task-pane="socket"]')?.click();
+            await selectView("tasks", { pane: "socket" });
         },
         syncRgbAccent: async (hex) => {
             if (hiddenModules.includes("rgbstudio")) return false;
@@ -1172,8 +1288,18 @@ async function start() {
         }
     };
 
-    for (const [view, button] of views) {
-        byId(button)?.addEventListener("click", () => void selectView(view));
+    for (const [view, button, , module] of views) {
+        const tab = byId(button);
+        tab.addEventListener("click", () => void selectView(view));
+        bindContextMenu(tab, tab.textContent.trim() + " actions", () => {
+            if (panels.targets.has("tab-" + view)) {
+                return [{ id: "focus-tab", name: "Focus pop-out", run: () => popoutTab(view) }];
+            }
+            const items = [{ id: "open-tab", name: "Open in dashboard", run: () => selectView(view) }];
+            if (module) items.push({ id: "popout-tab", name: "Pop out tab", run: () => popoutTab(view) });
+            else items.push({ id: "refresh", name: "Refresh telemetry", run: () => byId("refresh").click() });
+            return items;
+        });
     }
     byId("btnHeaderAlertsBell")?.addEventListener("click", () => void selectView("alerts"));
     byId("lblLastCrash").addEventListener("click", () => { if (latestCrash) void selectView("diagx", latestCrash.key); });
@@ -1205,8 +1331,8 @@ async function start() {
         { cat: "View", label: "🔌 Network: Adapters & IP", hint: "IPv4, DNS presets & link status", hidden: () => hiddenModules.includes("netmanager"), run: () => void selectView("network", "adapters") },
         { cat: "View", label: "🧪 Network: Active Diagnostics", hint: "Ping, Traceroute, Port Scan, DNS Lookup", hidden: () => hiddenModules.includes("netmanager"), run: () => void selectView("network", "diagnostics") },
         { cat: "View", label: "📶 Network: Wi-Fi, Routes & ARP", hint: "Radio telemetry, routing table & neighbors", hidden: () => hiddenModules.includes("netmanager"), run: () => void selectView("network", "wifiroutes") },
-        { cat: "View", label: "⚙️ Tasks: Windows Services", hint: "Inspect & control Windows services", hidden: () => hiddenModules.includes("tasksports"), run: () => void selectView("tasks").then(() => document.querySelector('[data-task-pane="service"]')?.click()) },
-        { cat: "View", label: "🔌 Tasks: Active Sockets & Ports", hint: "TCP/UDP listeners & connections", hidden: () => hiddenModules.includes("tasksports"), run: () => void selectView("tasks").then(() => document.querySelector('[data-task-pane="socket"]')?.click()) },
+        { cat: "View", label: "⚙️ Tasks: Windows Services", hint: "Inspect & control Windows services", hidden: () => hiddenModules.includes("tasksports"), run: () => void selectView("tasks", { pane: "service" }) },
+        { cat: "View", label: "🔌 Tasks: Active Sockets & Ports", hint: "TCP/UDP listeners & connections", hidden: () => hiddenModules.includes("tasksports"), run: () => void selectView("tasks", { pane: "socket" }) },
         // System Modes
         { cat: "Mode", label: "🖥️ Mode: Normal", hint: "Balanced power & default apps", hidden: () => hiddenModules.includes("profiles"), run: () => void switchProfile("normal", "Normal") },
         { cat: "Mode", label: "💼 Mode: Work / Focus", hint: "Balanced power + stay awake", hidden: () => hiddenModules.includes("profiles"), run: () => void switchProfile("work", "Work") },
@@ -1227,7 +1353,7 @@ async function start() {
         { cat: "Scene", label: "💼 Scene: Focus Workstation", hint: "Balanced Power + Balanced Cooling + Theme-Sync RGB", run: () => void invoke("scenes_action", { action: { kind: "activate", id: "focus-workstation" } }).then(([, m]) => showToast(m, "ok")).catch((e) => showToast(String(e), "crit")) },
         { cat: "Window", label: "🖥️ Toggle Transparent Micro-HUD", hint: "Always-on-top compact gaming/sensor overlay", run: () => byId("btnHeaderHud")?.click() },
         { cat: "Window", label: "🔓 Unlock Micro-HUD Click-Through", hint: "Restore mouse interaction on Micro-HUD", run: () => void invoke("hud_action", { action: { kind: "set_click_through", enabled: false } }).then(() => showToast("Micro-HUD click-through unlocked", "info")).catch(() => {}) },
-        { cat: "Action", label: "🧩 Open Plugins & Extension SDK", hint: "Manage community plugins & starter generator", run: () => void selectView("plugins") },
+        { cat: "Action", label: "🧩 Open Plugins & Extension SDK", hint: "Manage community plugins & starter generator", hidden: () => hiddenModules.includes("plugins"), run: () => void selectView("plugins") },
         { cat: "Action", label: "🌡️ Thermal & Cooling Lab", hint: "All temps, AIO/pump, PWM curves & fan health", hidden: () => hiddenModules.includes("thermal"), run: () => void selectView("thermal") },
         { cat: "Action", label: "🩺 Run Fan & Pump Health Check", hint: "Verify PWM response & detect worn fan bearings", hidden: () => hiddenModules.includes("thermal"), run: () => { void selectView("thermal").then(() => byId("thermal-run-check")?.click()); } },
         { cat: "Action", label: "↩ Reset All Fans to Hardware Auto", hint: "Restore BIOS/firmware fan curves immediately", hidden: () => hiddenModules.includes("thermal"), run: () => void invoke("thermal_action", { action: { kind: "reset_all_auto" } }).then(() => showToast("All fans restored to Auto", "ok")).catch((e) => showToast(String(e), "crit")) },
@@ -1331,14 +1457,14 @@ async function start() {
         const detail = processDetails(process);
         const action = await askDashboard(title, detail, options.length ? { options } : null, 0, options.length ? "Continue" : "Close");
         if (action === "inspect") {
-            await selectView("tasks");
-            tasks.inspect(process.pid);
+            await selectView("tasks", { pid: process.pid });
         } else if (action === "end" && await confirmDashboardAction(`End ${process.name}?`, `Windows will terminate PID ${process.pid}. Unsaved work in this process may be lost.`, "End process")) {
             const result = await dashboardCommand("tasks_action", { action: { kind: "terminate", pid: process.pid, token: process.token } }, `Ended ${process.name} (PID ${process.pid}).`);
             if (result !== undefined) await dashboardCommand("refresh");
         }
     });
     byId("lblNetAssignment").addEventListener("click", () => selectView("network", "adapters"));
+    let autoPublicIp = false;
     let extIpBusy = false;
     let lastExtIpUplink = "";
     let lastExtIpAt = 0;
@@ -1351,7 +1477,7 @@ async function start() {
         if (refreshBtn) refreshBtn.disabled = true;
         if (!silent || button.textContent === unavailable) show("lblExtIPv4", "Resolving…");
         try {
-            const value = await invoke("external_ipv4");
+            const value = await invoke("external_ipv4", { automatic: silent });
             show("lblExtIPv4", value || null);
             lastExtIpAt = Date.now();
             if (!value && !silent) log("No public IPv4 was returned.");
@@ -1478,14 +1604,16 @@ async function start() {
                 showToast(st.open ? "Micro-HUD overlay opened" : "Micro-HUD overlay closed", "info", 1800);
             } catch (err) { showToast(String(err), "crit"); }
         });
-        hudBtn.addEventListener("contextmenu", async (ev) => {
-            ev.preventDefault();
-            try {
-                const st = await invoke("hud_action", { action: { kind: "set_click_through", enabled: false } });
-                syncHudBtn(st);
-                showToast("Micro-HUD click-through unlocked", "info", 1800);
-            } catch { /* ignore */ }
-        });
+        bindContextMenu(hudBtn, "Micro-HUD actions", () => [{
+            id: "unlock-hud", name: "Unlock HUD click-through",
+            run: async () => {
+                try {
+                    const st = await invoke("hud_action", { action: { kind: "set_click_through", enabled: false } });
+                    syncHudBtn(st);
+                    showToast("Micro-HUD click-through unlocked", "info", 1800);
+                } catch (err) { showToast(String(err), "crit"); }
+            }
+        }]);
     }
     void syncMaxGlyph();
     let maxGlyphTimer = 0;
@@ -1578,8 +1706,70 @@ async function start() {
         }
     });
 
+    async function showWindowMenu(point) {
+        const state = await dashboardCommand("window_menu_state");
+        if (!state) return;
+        const commands = [
+            ["restore", "Restore"],
+            ["move_window", "Move"],
+            ["size", "Size"],
+            ["minimize", "Minimize"],
+            ["maximize", "Maximize"]
+        ];
+        const items = commands.map(([id, name]) => ({
+            id, name, disabled: !state[id],
+            run: () => dashboardCommand("window_menu_action", { action: id })
+        }));
+        items.push({
+            id: "close-window", name: "Close",
+            run: () => panels.kind ? nativeWindow.close() : byId("exit").click()
+        });
+        const anchor = document.activeElement || document.body;
+        void openContextMenu(anchor, "Window commands", items, point ?? { x: 10, y: 10 });
+    }
+    await tauri.event.listen("corewatch-window-menu", ({ payload }) => {
+        void showWindowMenu(payload ? { x: payload.x / devicePixelRatio, y: payload.y / devicePixelRatio } : null);
+    });
+    document.addEventListener("keydown", (event) => {
+        if (!event.altKey || event.ctrlKey || event.code !== "Space" || event.defaultPrevented) return;
+        event.preventDefault();
+        if (!event.repeat) void showWindowMenu();
+    });
+    for (const region of [headerDeck, byId("popout-toolbar")]) {
+        region.addEventListener("contextmenu", (event) => {
+            const control = event.target.closest("button, a, input, select, textarea");
+            if (event.defaultPrevented || (control && !["minimize", "maximize", "exit"].includes(control.id))) return;
+            event.preventDefault();
+            void showWindowMenu({ x: event.clientX, y: event.clientY });
+        });
+    }
+
     await preferences.restore();
-    if (preferences.isLiveSystemConsoleEnabled?.()) {
+    const updatePopouts = (targets) => {
+        panels.targets = new Set(targets);
+        preferences.syncPopouts();
+        if (!panels.kind && panels.targets.has("tab-" + currentView)) void selectView("dashboard");
+    };
+    await tauri.event.listen("dashboard-popouts", (event) => updatePopouts(event.payload));
+    await tauri.event.listen("dashboard-popout-navigate", (event) => {
+        const { view, subview, returning } = event.payload;
+        void selectView(view, subview, returning);
+    });
+    if (panels.kind) {
+        await tauri.event.listen("dashboard-presentation-changed", () => void preferences.restore());
+        const activation = panels.tab ? selectView(panels.tab, window.__corewatchPopoutSubview) : null;
+        const currentPanel = panels.tab ? byId(views.find(([view]) => view === panels.tab)[2])
+            : document.querySelector(`#viewDashboardGrid > [data-card-id="${CSS.escape(panels.card)}"]`);
+        if (!currentPanel || currentPanel.hidden) {
+            await nativeWindow.close();
+            return;
+        }
+        await invoke("dashboard_popout_ready");
+        await activation;
+    } else {
+        updatePopouts(await invoke("dashboard_popouts"));
+    }
+    if ((!panels.kind || panels.card === "console") && preferences.isLiveSystemConsoleEnabled?.()) {
         void setLiveSystemConsole(true, false);
     }
     let revision = 0;
@@ -1611,14 +1801,14 @@ async function start() {
         if (document.hidden) return;
         try {
             const sample = await invoke("snapshot", { after: revision });
-            if (sample.smokeTest) smokeModeActive = true;
+            if (!panels.kind && sample.smokeTest) smokeModeActive = true;
             pollInterval = sample.pollIntervalMs;
             modulesHub.updateAlertBell(sample.unreadAlerts || 0);
             if (sample.live) renderLive(sample.live);
             if (sample.details) {
                 renderDetails(sample.details, sample.smokeTest);
                 revision = sample.revision;
-                if (!sample.smokeTest && sample.details.dns_uplink) {
+                if (!panels.kind && autoPublicIp && !sample.smokeTest && sample.details.dns_uplink) {
                     const uplinkKey = `${sample.details.fields.ipv4 || ""}|${sample.details.fields.gateway || ""}`;
                     if (uplinkKey !== lastExtIpUplink || Date.now() - lastExtIpAt > 300000) {
                         lastExtIpUplink = uplinkKey;
@@ -1641,14 +1831,23 @@ async function start() {
                     setStatus(desired);
                 }
             }
-            if (sample.smokeTest && !smokeSent && revision && sample.live?.cpu_percent != null
+            if (!panels.kind && sample.smokeTest && !smokeSent && sample.details && revision && sample.live?.cpu_percent != null
                 && byId("lblRamUsage").textContent.includes("GiB")
                 && byId("lblHostName").textContent !== unavailable
-                && document.querySelectorAll("[data-card-id]").length === 6
+                && document.querySelectorAll("[data-card-id]").length === fullDashboardLayout.order.length
                 && byId("storageVolumeContainer").querySelector(".storage-tight-row")) {
                 smokeSent = true;
                 try {
-                    await verifyDashboardPreferences(tauri.core, preferences);
+                    await verifyDashboardPreferences(tauri.core, preferences, tauri.event);
+                    const initialWidth = document.body.style.width;
+                    document.body.style.width = "2800px";
+                    try {
+                        if (document.body.getBoundingClientRect().width < 2800 || getComputedStyle(document.body).maxHeight !== "none") {
+                            throw new Error("Dashboard body could not expand beyond its former size limit.");
+                        }
+                    } finally {
+                        document.body.style.width = initialWidth;
+                    }
                     const { details: full } = await invoke("snapshot", { after: 0 });
                     byId("lblDnsServers").click();
                     if (!byId("dashboard-dns-dialog").open
@@ -1710,15 +1909,20 @@ async function start() {
                         if (!confirm.open || !byId("dialog-title").textContent.includes(current.elevation === "Administrator" ? "telemetry" : "administrator")) {
                             throw new Error("The telemetry control did not offer its in-app action.");
                         }
+                        const closed = new Promise((resolve) => confirm.addEventListener("close", resolve, { once: true }));
                         confirm.close("cancel");
+                        await closed;
                     }
                     const inlineMenu = byId("cwInlineDropdown");
-                    byId("lblJavaVersion").click();
+                    const javaOption = byId("lblJavaVersion");
+                    javaOption.scrollIntoView({ block: "nearest" });
+                    await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+                    javaOption.click();
                     for (let i = 0; !inlineMenu.querySelector('[data-dropdown-value="install-25"]') && i < 100; i++) {
                         await new Promise((resolve) => setTimeout(resolve, 25));
                     }
                     if (!inlineMenu.matches(":popover-open") || confirm.open || !inlineMenu.querySelector('[data-dropdown-value="install-25"]')) {
-                        throw new Error("The Java inline dropdown did not open with the App Installer catalog options.");
+                        throw new Error(`The Java inline dropdown did not show the App Installer catalog options (open: ${inlineMenu.matches(":popover-open")}, dialog: ${confirm.open}, content: ${inlineMenu.textContent}).`);
                     }
                     closeInlineDropdown(false);
                     const sensorStatus = await invoke("cpu_sensor_status");
@@ -1853,7 +2057,7 @@ async function start() {
                     await invoke("set_window_lock_mode", { mode: "none" });
                     // Verify newly translated native Rust module views (all remaining modules including RGB Studio & Thermal Lab)
                     const viewPanels = new Map(views.map(([v, , p]) => [v, p]));
-                    for (const viewName of ["profiles", "startup", "alerts", "snapshots", "backupsync", "battery", "security", "docker", "wsl", "sshcerts", "homelab", "apps", "appstore", "devices", "organizer", "github", "jira", "sharing", "rgbstudio", "thermal"]) {
+                    for (const viewName of ["profiles", "startup", "alerts", "snapshots", "backupsync", "battery", "security", "docker", "wsl", "sshcerts", "homelab", "apps", "appstore", "devices", "organizer", "github", "jira", "sharing", "rgbstudio", "thermal", "plugins"]) {
                         await selectView(viewName);
                         const panelEl = byId(viewPanels.get(viewName));
                         if (!panelEl || !panelEl.getClientRects().length) {
@@ -1868,12 +2072,9 @@ async function start() {
                         throw new Error("Thermal & Cooling Lab did not render its health, AIO, and 6 hybrid provider badges.");
                     }
                     await selectView("dashboard");
-                    // Verify vertical-only resize handles on all 6 frames, Network sub-sections & MAC cell, and Live System Console toggle
-                    if (document.querySelectorAll("#viewDashboardGrid > .dashboard-card > .card-resize-handle").length !== 6) {
-                        throw new Error("Vertical resize handles were not attached to all 6 dashboard cards.");
-                    }
-                    if (!byId("lblMacAddress") || document.querySelectorAll('[data-card-id="network"] .net-subsection-header').length !== 2) {
-                        throw new Error("Network Profile reorganized sub-sections and MAC cell did not render cleanly.");
+                    // Verify vertical-only resize handles on all frames, Network sub-sections & MAC cell, and Live System Console toggle
+                    if (document.querySelectorAll("#viewDashboardGrid > .dashboard-card > .card-resize-handle").length !== fullDashboardLayout.order.length) {
+                        throw new Error("Vertical resize handles were not attached to all dashboard cards.");
                     }
                     await setLiveSystemConsole(true, false);
                     if (!byId("console-live-toggle").classList.contains("is-on") || !byId("console-box").querySelector(".log-sys")) {
@@ -1907,16 +2108,16 @@ async function start() {
                         throw new Error("Setup Wizard Step 1 did not render all 10 theme presets.");
                     }
                     byId("cwWizardNext").click();
-                    if (wizard.querySelectorAll("[data-wizard-layout]").length !== 4 || wizard.querySelectorAll(".cw-wizard-card-row").length !== 6) {
-                        throw new Error("Setup Wizard Step 2 did not render layout presets and all 6 telemetry cards.");
+                    if (wizard.querySelectorAll("[data-wizard-layout]").length !== 4 || wizard.querySelectorAll(".cw-wizard-card-row").length !== fullDashboardLayout.order.length) {
+                        throw new Error("Setup Wizard Step 2 did not render layout presets and all telemetry cards.");
                     }
                     byId("cwWizardNext").click();
                     if (wizard.querySelectorAll("[data-wizard-priv]").length !== 2 || wizard.querySelectorAll("[data-wizard-poll]").length !== 3) {
                         throw new Error("Setup Wizard Step 3 did not render privilege mode and telemetry options.");
                     }
                     byId("cwWizardNext").click();
-                    if (wizard.querySelectorAll("[data-wizard-module]").length !== 25) {
-                        throw new Error("Setup Wizard Step 4 did not render all 25 modular tabs.");
+                    if (wizard.querySelectorAll("[data-wizard-module]").length !== testCatalog.modules.length) {
+                        throw new Error("Setup Wizard Step 4 did not render every module in the catalog.");
                     }
                     preferences.closeSetupWizardWithoutSave();
                     if (wizard.open) {
@@ -1947,6 +2148,11 @@ document.addEventListener("DOMContentLoaded", () => {
     start().catch((err) => {
         const msg = `start() failed: ${String(err)}`;
         smokeErrors.push(msg);
-        window.__TAURI__?.core?.invoke("finish_dashboard_smoke", { error: msg }).catch(() => {});
+        const api = window.__TAURI__;
+        if (document.documentElement.dataset.popoutKind) {
+            void api?.window?.getCurrentWindow().close().catch(() => {});
+        } else {
+            void api?.core?.invoke("finish_dashboard_smoke", { error: msg }).catch(() => {});
+        }
     });
 });

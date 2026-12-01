@@ -23,7 +23,7 @@ AppId={{4C8D9E2B-7F31-4B94-A128-9E5F02C7A613}}
 AppName={#MyAppName}
 AppVersion={#MyAppVersion}
 AppVerName={#MyAppName} v{#MyAppVersion}
-AppPublisher=CoreWatch Project
+AppPublisher=Jonathan Harvey
 AppPublisherURL=https://github.com/jonathan820612/CoreWatch-Host-Engine
 AppSupportURL=https://github.com/jonathan820612/CoreWatch-Host-Engine/issues
 AppUpdatesURL=https://github.com/jonathan820612/CoreWatch-Host-Engine/releases
@@ -68,7 +68,7 @@ Name: "english"; MessagesFile: "compiler:Default.isl"
 WelcomeLabel1=Welcome to RustCoreWatch Setup
 WelcomeLabel2=This wizard installs [name/ver] — a native Rust system telemetry dashboard, standalone RGB lighting studio, diagnostics lab, and operations suite.%n%nOn the next steps you can choose a preset or pick the exact tabs and optional hardware components you want installed.
 SelectComponentsDesc=Choose a preset or pick the exact tabs and modules you want enabled in RustCoreWatch.
-SelectComponentsLabel2=Unselected tabs stay clean and hidden out of the box (you can always re-enable any module later in Settings or by re-running Setup).
+SelectComponentsLabel2=Manage modules in Settings or by re-running Setup.
 
 [Types]
 Name: "full"; Description: "Full Suite — All 25 Tabs & Modules (Recommended)"
@@ -118,8 +118,12 @@ Name: "tabs\system\thermal"; Description: "Thermal & Cooling Lab (Temps, AIO/Pum
 
 ; Optional Companion Tools & Hardware Sensor Helper
 Name: "extras"; Description: "Optional Hardware Sensors & Companion Tools"; Types: full essentials gamer developer itpro
+#ifdef HasSensors
 Name: "extras\sensors"; Description: "Full Hardware Sensor & Fan Control Helper (Motherboard SuperIO PWM, NVMe/SATA SMART Temps & AIO)"; Types: full essentials gamer developer itpro
+#endif
+#ifdef HasFleetAgent
 Name: "extras\agent"; Description: "CoreWatch Remote Fleet Companion Agent (corewatch-agent.exe for Homelab/LAN hosts)"; Types: full developer itpro
+#endif
 
 [Tasks]
 Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; GroupDescription: "Shortcuts:"
@@ -132,8 +136,12 @@ Name: "installpawnio"; Description: "Install PawnIO signed kernel driver via Win
 Source: "{#StageDir}\{#MyAppExeName}"; DestDir: "{app}"; Flags: ignoreversion; Components: core
 Source: "{#StageDir}\build-info.json"; DestDir: "{app}"; Flags: ignoreversion skipifsourcedoesntexist; Components: core
 Source: "{#StageDir}\README.txt"; DestDir: "{app}"; Flags: ignoreversion skipifsourcedoesntexist; Components: core
+#ifdef HasFleetAgent
 Source: "{#StageDir}\corewatch-agent.exe"; DestDir: "{app}"; Flags: ignoreversion skipifsourcedoesntexist; Components: extras\agent
+#endif
+#ifdef HasSensors
 Source: "{#StageDir}\sensors\*"; DestDir: "{app}\sensors"; Flags: ignoreversion recursesubdirs createallsubdirs skipifsourcedoesntexist; Components: extras\sensors
+#endif
 Source: "{#StageDir}\pawnio\*"; DestDir: "{app}\pawnio"; Flags: ignoreversion recursesubdirs createallsubdirs skipifsourcedoesntexist; Components: core
 
 [Icons]

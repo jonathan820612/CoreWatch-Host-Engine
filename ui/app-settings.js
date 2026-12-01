@@ -22,12 +22,10 @@ function createAppSettings(core, save, modulesChanged, status, onOpenWizard) {
         ["organizerDestRoot", "organizer", "File Organizer destination", "Default root directory for rule-based file sorting."],
         ["editorPath", "editor", "Code Editor executable", "Used by GitHub Manager and WSL to open repositories."]
     ];
-    let installed = new Set([
-        "netmanager", "tasksports", "diskmap", "diagx",
-        "github", "jira", "wsl", "docker", "sshcerts", "homelab",
-        "alerts", "updates", "snapshots", "backupsync", "battery", "security",
-        "profiles", "startup", "sharing", "apps", "appstore", "devices", "organizer", "rgbstudio", "thermal"
-    ]);
+    const privacyInputs = new Map();
+    const moduleRestarts = new Set();
+    const hardwareModules = new Set(["rgbstudio", "thermal"]);
+    const historyDays = byId("settings-history-days");
     function formatHeaderVersion(version) {
         if (!version) return "";
         const beta = version.match(/^(\d+\.\d+)(?:\.\d+)?-beta(?:\.(\d+))?/i);
@@ -82,7 +80,7 @@ function createAppSettings(core, save, modulesChanged, status, onOpenWizard) {
             for (const r of privRadios) r.disabled = true;
             try {
                 await change((cur) => ({ general: { ...cur.general, runAsAdmin: wantAdmin }, runAsAdmin: wantAdmin }));
-                await refreshStartup();
+                void refreshStartup();
                 if (!catalog?.smoke) {
                     const elevated = Boolean(catalog?.elevated);
                     if (wantAdmin && !elevated) {
@@ -180,9 +178,11 @@ function createAppSettings(core, save, modulesChanged, status, onOpenWizard) {
             try {
                 apply(await save(patch(settings)));
                 status.textContent = "Saved";
+                return true;
             } catch (error) {
                 apply(settings);
                 report(error);
+                return false;
             }
         });
         pending = operation.catch(() => {});
@@ -242,8 +242,58 @@ function createAppSettings(core, save, modulesChanged, status, onOpenWizard) {
             }
         });
         generalInputs.set(key, { input, badge });
-        byId("settings-general-fields").append(container);
+        const panel = key === "autoCheckCoreWatchUpdates" ? "settings-privacy-network" : "settings-general-fields";
+        byId(panel).append(container);
     }
+
+    for (const [key, title, hint, target] of [
+        ["autoPublicIp", "Automatically look up public IPv4",
+            "The dashboard can contact ipify, icanhazip, or Cloudflare. Each service contacted sees your public IP. Manual lookup is always available.",
+            "settings-privacy-network"],
+        ["recordHistory", "Record telemetry history",
+            "Save hardware readings and timestamps on this PC for trend charts. Live readings continue when recording is off.",
+            "settings-privacy-history"]
+    ]) {
+        const label = element("label", "settings-check");
+        const input = element("input", "");
+        input.type = "checkbox";
+        input.dataset.privacySetting = key;
+        input.disabled = true;
+        const text = element("span", "settings-check-wrap");
+        text.append(element("span", "", title), element("small", "settings-check-hint", hint));
+        label.append(input, text);
+        byId(target).append(label);
+        privacyInputs.set(key, input);
+        input.addEventListener("change", () => {
+            const checked = input.checked;
+            void change((current) => ({ privacy: { ...current.privacy, [key]: checked } }));
+        });
+    }
+    historyDays.addEventListener("change", async () => {
+        if (!settings) return;
+        const days = Number(historyDays.value);
+        if (days < settings.privacy.historyDays &&
+            !await askDashboard("Shorten history retention?", "Logged samples older than the new limit will be cleared.", null, 0, "Change retention")) {
+            historyDays.value = String(settings.privacy.historyDays);
+            return;
+        }
+        await change((current) => ({ privacy: { ...current.privacy, historyDays: days } }));
+    });
+    byId("settings-clear-history").addEventListener("click", async (event) => {
+        const button = event.currentTarget;
+        if (!await askDashboard("Clear telemetry history?", "This deletes the readings saved by RustCoreWatch on this PC. Existing CSV exports stay in their export folders.", null, 0, "Clear history")) return;
+        button.disabled = true;
+        try {
+            await pending;
+            await core.invoke("historian_clear");
+            status.textContent = "Telemetry history cleared";
+        } catch (error) {
+            report(error);
+        } finally {
+            button.disabled = false;
+        }
+    });
+    byId("settings-privacy-data").addEventListener("click", () => invoke({ kind: "open_data" }).catch(report));
 
     for (const [key, location, caption, hint] of paths) {
         const field = element("fieldset", "dashboard-option-group settings-path");
@@ -299,7 +349,7 @@ function createAppSettings(core, save, modulesChanged, status, onOpenWizard) {
                 const instBtn = action("⬇️ Download, Verify SHA-256 & Install", async (ev) => {
                     const b = ev.currentTarget;
                     b.disabled = true;
-                    show("settings-update-status", "Downloading update & verifying SHA-256 checksum…");
+                    show("settings-update-status", "Downloading update and verifying publisher signature…");
                     try {
                         const res = await invoke({ kind: "install_update" });
                         show("settings-update-status", res?.message || "Verified installer launched.");
@@ -326,9 +376,7 @@ function createAppSettings(core, save, modulesChanged, status, onOpenWizard) {
     modSearch?.addEventListener("input", () => filterModules());
     byId("settings-modules-enable-all")?.addEventListener("click", async () => {
         if (!settings?.modules.disabled.length) return;
-        await change(() => ({ modules: { disabled: [] } }));
-        const total = catalog?.modules?.length ?? installed.size;
-        window.showToast?.(`All ${total} modules enabled`, "ok");
+        await change((current) => ({ modules: { ...current.modules, disabled: [] } }));
     });
 
     function filterModules() {
@@ -350,6 +398,7 @@ function createAppSettings(core, save, modulesChanged, status, onOpenWizard) {
         if (!catalog || !settings) return;
         const focusedMod = document.activeElement?.dataset?.module || null;
         const disabled = settings.modules.disabled;
+        const uninstalled = settings.modules.uninstalled || [];
         const groups = new Map();
         for (const module of catalog.modules) {
             const g = module.group || "Other";
@@ -362,30 +411,58 @@ function createAppSettings(core, save, modulesChanged, status, onOpenWizard) {
             header.dataset.group = groupName;
             nodes.push(header);
             for (const module of items) {
-                const inManifest = installed.has(module.id);
-                const enabled = !disabled.includes(module.id);
+                const removed = uninstalled.includes(module.id);
+                const hidden = disabled.includes(module.id);
                 const row = element("div", "settings-module-row");
                 row.dataset.group = groupName;
                 row.dataset.searchText = `${module.shortName} ${module.group} ${module.id}`.toLowerCase();
                 const name = element("div", "settings-module-name");
-                name.append(element("strong", "", `${module.icon} ${module.shortName}`), element("small", "", module.group));
-                const badgeText = enabled ? "Installed" : inManifest ? "Hidden" : "Disabled (Setup)";
-                const badgeTone = enabled ? "diag-ok" : inManifest ? "diag-warn" : "diag-neutral";
-                const badge = element("span", "diag-pill " + badgeTone, badgeText);
-                row.append(name, badge);
-                const control = action(enabled ? "Hide" : "Show", (event) => {
-                    event.currentTarget.disabled = true;
-                    void change((settings) => ({
+                name.append(element("strong", "", `${module.icon} ${module.shortName}`), element("small", "", module.description));
+                const restart = !removed && moduleRestarts.has(module.id);
+                const badgeText = removed ? "Uninstalled" : restart ? "Restart required" : hidden ? "Hidden" : "Installed";
+                const badgeTone = removed ? "diag-neutral" : restart || hidden ? "diag-warn" : "diag-ok";
+                const controls = element("div", "settings-module-actions");
+                const addControl = (label, handler, focusTarget = false) => {
+                    const button = action(label, handler);
+                    if (focusTarget) button.dataset.module = module.id;
+                    button.setAttribute("aria-label", `${label} ${module.shortName}`);
+                    controls.append(button);
+                    return button;
+                };
+                if (removed) {
+                    addControl("Install", async () => {
+                        const needsRestart = hardwareModules.has(module.id);
+                        if (needsRestart) moduleRestarts.add(module.id);
+                        const saved = await change((current) => ({
+                            modules: {
+                                disabled: current.modules.disabled.filter((id) => id !== module.id),
+                                uninstalled: (current.modules.uninstalled || []).filter((id) => id !== module.id)
+                            }
+                        }));
+                        if (!saved && needsRestart) moduleRestarts.delete(module.id);
+                    }, true);
+                } else {
+                    addControl(hidden ? "Show" : "Hide", () => change((current) => ({
                         modules: {
-                            disabled: enabled
-                                ? [...new Set([...settings.modules.disabled, module.id])]
-                                : settings.modules.disabled.filter((id) => id !== module.id)
+                            ...current.modules,
+                            disabled: hidden
+                                ? current.modules.disabled.filter((id) => id !== module.id)
+                                : [...current.modules.disabled, module.id]
                         }
-                    }));
-                });
-                control.dataset.module = module.id;
-                control.setAttribute("aria-label", `${enabled ? "Hide" : "Show"} ${module.shortName}`);
-                row.append(control);
+                    })), true);
+                    addControl("Uninstall", async () => {
+                        if (!await askDashboard(`Uninstall ${module.shortName}?`,
+                            "This disables the feature for this profile and keeps its settings for reinstall.", null, 0, "Uninstall")) return;
+                        await change((current) => ({
+                            modules: {
+                                ...current.modules,
+                                uninstalled: [...(current.modules.uninstalled || []), module.id]
+                            }
+                        }));
+                    });
+                    if (restart) addControl("Restart", () => core.invoke("relaunch_app").catch(report));
+                }
+                row.append(name, element("span", "diag-pill " + badgeTone, badgeText), controls);
                 nodes.push(row);
             }
         }
@@ -414,18 +491,18 @@ function createAppSettings(core, save, modulesChanged, status, onOpenWizard) {
         for (const [key, item] of generalInputs) item.input.checked = key === "startWithWindows" && startupStatus ? startupStatus.enabled : next.general[key];
         for (const [key, input] of pathInputs) if (document.activeElement !== input) input.value = next.directories[key];
         syncPrivilegeUi();
-        modulesChanged(next.modules.disabled);
+        for (const [key, input] of privacyInputs) {
+            input.disabled = false;
+            input.checked = next.privacy[key];
+        }
+        historyDays.value = String(next.privacy.historyDays);
+        modulesChanged([...new Set([...next.modules.disabled, ...(next.modules.uninstalled || []), ...moduleRestarts])], next.privacy);
         renderModules();
     }
 
     async function initialize() {
         try {
             catalog = await invoke({ kind: "catalog" });
-            if (Array.isArray(catalog.installedModules)) {
-                installed = new Set(catalog.installedModules);
-            } else if (Array.isArray(catalog.modules)) {
-                installed = new Set(catalog.modules.map((m) => m.id));
-            }
             const hdrVer = byId("header-version");
             if (hdrVer) hdrVer.textContent = formatHeaderVersion(catalog.version);
             byId("settings-version").textContent = `RustCoreWatch v${catalog.version} · Native Rust + WebView2`;

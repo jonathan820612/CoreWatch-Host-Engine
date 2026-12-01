@@ -239,11 +239,12 @@ function createSetupWizard(core, callbacks) {
     }
 
     function renderStep4Modules() {
-        const modules = catalog?.modules || [];
+        const uninstalled = new Set(draft.modules.uninstalled || []);
+        const modules = (catalog?.modules || []).filter((module) => !uninstalled.has(module.id));
         const disabled = new Set(draft.modules.disabled || []);
         const enabledCount = modules.filter((m) => !disabled.has(m.id)).length;
         const countEl = byId("cwWizardModCount");
-        if (countEl) countEl.textContent = `${enabledCount} of ${modules.length} tabs enabled`;
+        if (countEl) countEl.textContent = `${enabledCount} of ${modules.length} installed tabs shown. Restore uninstalled modules in Settings.`;
 
         const groups = new Map();
         for (const mod of modules) {

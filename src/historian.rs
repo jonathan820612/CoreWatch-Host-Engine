@@ -71,6 +71,7 @@ pub struct HistorianQuery {
 pub struct HistorianEngine {
     file: Option<PathBuf>,
     store: Mutex<HistorianStore>,
+    privacy: Mutex<crate::preferences::Privacy>,
     last_record: Mutex<Option<Instant>>,
     last_save: Mutex<Instant>,
 }
@@ -81,7 +82,13 @@ fn now_ms() -> u64 {
         .map_or(0, |d| d.as_millis() as u64)
 }
 
-fn push_bucketed(list: &mut Vec<HistorianPoint>, pt: &HistorianPoint, bucket_ms: u64, retention_ms: u64, cap: usize) {
+fn push_bucketed(
+    list: &mut Vec<HistorianPoint>,
+    pt: &HistorianPoint,
+    bucket_ms: u64,
+    retention_ms: u64,
+    cap: usize,
+) {
     let cutoff = pt.ts_ms.saturating_sub(retention_ms);
     list.retain(|p| p.ts_ms >= cutoff);
     if let Some(last) = list.last_mut()
@@ -130,7 +137,8 @@ pub fn compute_stats(points: &[HistorianPoint]) -> HistorianStats {
             min_cooling_health: 100,
             temp_drift_c: None,
             pump_drift_pct: None,
-            wear_note: "Collecting long-term telemetry samples (records every 30s automatically).".into(),
+            wear_note: "Collecting long-term telemetry samples (records every 30s automatically)."
+                .into(),
         };
     }
 
@@ -146,15 +154,19 @@ pub fn compute_stats(points: &[HistorianPoint]) -> HistorianStats {
         (!v.is_empty()).then(|| ((v.iter().sum::<f32>() / v.len() as f32) * 10.0).round() / 10.0)
     };
     let peak_f32 = |v: &[f32]| -> Option<f32> {
-        v.iter().copied().reduce(f32::max).map(|x| (x * 10.0).round() / 10.0)
+        v.iter()
+            .copied()
+            .reduce(f32::max)
+            .map(|x| (x * 10.0).round() / 10.0)
     };
 
     let avg_cpu_temp = avg_f32(&cpu_vals);
     let peak_cpu_temp = peak_f32(&cpu_vals);
     let avg_gpu_temp = avg_f32(&gpu_vals);
     let peak_gpu_temp = peak_f32(&gpu_vals);
-    let avg_pump_rpm = (!pump_vals.is_empty())
-        .then(|| (pump_vals.iter().map(|&r| u64::from(r)).sum::<u64>() / pump_vals.len() as u64) as u32);
+    let avg_pump_rpm = (!pump_vals.is_empty()).then(|| {
+        (pump_vals.iter().map(|&r| u64::from(r)).sum::<u64>() / pump_vals.len() as u64) as u32
+    });
     let min_cooling_health = points
         .iter()
         .map(|p| p.cooling_health)
@@ -163,7 +175,11 @@ pub fn compute_stats(points: &[HistorianPoint]) -> HistorianStats {
         .unwrap_or(100);
 
     // Compare first-half average vs second-half average to spot gradual thermal or pump wear drift
-    let temp_series = if cpu_vals.len() >= 6 { &cpu_vals } else { &gpu_vals };
+    let temp_series = if cpu_vals.len() >= 6 {
+        &cpu_vals
+    } else {
+        &gpu_vals
+    };
     let temp_drift_c = if temp_series.len() >= 6 {
         let mid = temp_series.len() / 2;
         let first = temp_series[..mid].iter().sum::<f32>() / mid as f32;
@@ -175,8 +191,15 @@ pub fn compute_stats(points: &[HistorianPoint]) -> HistorianStats {
 
     let pump_drift_pct = if pump_vals.len() >= 6 {
         let mid = pump_vals.len() / 2;
-        let first = pump_vals[..mid].iter().map(|&r| f32::from(r as u16)).sum::<f32>() / mid as f32;
-        let second = pump_vals[mid..].iter().map(|&r| f32::from(r as u16)).sum::<f32>()
+        let first = pump_vals[..mid]
+            .iter()
+            .map(|&r| f32::from(r as u16))
+            .sum::<f32>()
+            / mid as f32;
+        let second = pump_vals[mid..]
+            .iter()
+            .map(|&r| f32::from(r as u16))
+            .sum::<f32>()
             / (pump_vals.len() - mid) as f32;
         if first >= 400.0 {
             Some((((second - first) / first) * 100.0 * 10.0).round() / 10.0)
@@ -194,9 +217,14 @@ pub fn compute_stats(points: &[HistorianPoint]) -> HistorianStats {
     } else if let Some(td) = temp_drift_c
         && td >= 6.0
     {
-        format!("Average temperature rose +{td:.1}°C across this window — check dust filters and airflow.")
+        format!(
+            "Average temperature rose +{td:.1}°C across this window — check dust filters and airflow."
+        )
     } else if points.len() < 6 {
-        format!("{} sample(s) recorded — wear drift trends unlock after 6+ intervals.", points.len())
+        format!(
+            "{} sample(s) recorded — wear drift trends unlock after 6+ intervals.",
+            points.len()
+        )
     } else {
         "Thermal & cooling wear profile is stable with no degradation trend detected.".into()
     };
@@ -226,13 +254,38 @@ impl HistorianEngine {
         Self {
             file,
             store: Mutex::new(store),
+            privacy: Mutex::new(crate::preferences::Privacy::default()),
             last_record: Mutex::new(None),
             last_save: Mutex::new(Instant::now()),
         }
     }
 
+    pub fn configure(&self, next: crate::preferences::Privacy) {
+        let mut privacy = self.privacy.lock().unwrap_or_else(|e| e.into_inner());
+        *privacy = next;
+        let mut store = self.store.lock().unwrap_or_else(|e| e.into_inner());
+        if Self::trim(&mut store, next.history_days, now_ms()) {
+            self.persist_locked(&store);
+        }
+    }
+
+    fn trim(store: &mut HistorianStore, days: u8, now: u64) -> bool {
+        let cutoff = now.saturating_sub(u64::from(days) * DAY_MS);
+        let mut changed = false;
+        for points in [&mut store.high_24h, &mut store.med_7d, &mut store.long_30d] {
+            let before = points.len();
+            points.retain(|point| point.ts_ms >= cutoff);
+            changed |= points.len() != before;
+        }
+        changed
+    }
+
     /// Records a telemetry sample if at least 30 seconds have elapsed since the previous sample.
     pub fn maybe_record(&self, mut point: HistorianPoint) {
+        let privacy = self.privacy.lock().unwrap_or_else(|e| e.into_inner());
+        if !privacy.record_history {
+            return;
+        }
         {
             let mut last = self.last_record.lock().unwrap_or_else(|e| e.into_inner());
             if let Some(prev) = *last
@@ -248,7 +301,14 @@ impl HistorianEngine {
         let mut store = self.store.lock().unwrap_or_else(|e| e.into_inner());
         push_bucketed(&mut store.high_24h, &point, 60_000, DAY_MS, MAX_24H);
         push_bucketed(&mut store.med_7d, &point, 5 * 60_000, 7 * DAY_MS, MAX_7D);
-        push_bucketed(&mut store.long_30d, &point, 30 * 60_000, 30 * DAY_MS, MAX_30D);
+        push_bucketed(
+            &mut store.long_30d,
+            &point,
+            30 * 60_000,
+            30 * DAY_MS,
+            MAX_30D,
+        );
+        Self::trim(&mut store, privacy.history_days, point.ts_ms);
 
         let mut last_save = self.last_save.lock().unwrap_or_else(|e| e.into_inner());
         if last_save.elapsed() >= Duration::from_secs(120) || store.high_24h.len() <= 2 {
@@ -327,6 +387,28 @@ impl HistorianEngine {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn privacy_opt_out_stops_recording_and_shorter_retention_persists() {
+        let directory = tempfile::tempdir().unwrap();
+        let engine = HistorianEngine::open(Some(directory.path()));
+        let old = HistorianPoint {
+            ts_ms: now_ms() - 2 * DAY_MS,
+            ..Default::default()
+        };
+        engine.maybe_record(old);
+        assert!(!engine.store.lock().unwrap().long_30d.is_empty());
+        engine.configure(crate::preferences::Privacy {
+            record_history: false,
+            history_days: 1,
+            ..Default::default()
+        });
+        *engine.last_record.lock().unwrap() = None;
+        engine.maybe_record(HistorianPoint::default());
+        assert!(engine.store.lock().unwrap().high_24h.is_empty());
+        let reopened = HistorianEngine::open(Some(directory.path()));
+        assert!(reopened.store.lock().unwrap().long_30d.is_empty());
+    }
 
     #[test]
     fn historian_buckets_and_detects_thermal_wear_drift() {

@@ -167,6 +167,33 @@ html[data-card-blur="on"] .cw-toast { backdrop-filter: blur(8px); }
 .rust-version { color: var(--cw-accent-soft); font-size: 0.68rem; font-weight: 700; letter-spacing: 0.4px; white-space: nowrap; margin-left: 0.2em; opacity: 0.9; }
 .nightlight-slider-row .nl-range-slider { flex-basis: 0; min-width: 0; margin: 0; }
 .dashboard-grid { min-height: 0; min-width: 0; grid-auto-flow: dense; grid-template-columns: repeat(2, minmax(0, 1fr)); }
+html[data-popout-kind] .app-header-deck,
+html[data-popout-kind] #sideDockPullTab { display: none; }
+html[data-popout-kind] #popout-toolbar:not([hidden]) { justify-content: flex-end; margin-bottom: 6px; }
+html[data-popout-kind="card"] #viewDashboardGrid { grid-template-columns: minmax(0, 1fr); }
+html[data-popout-kind="card"] #viewDashboardGrid > .dashboard-card { grid-column: 1 / -1; }
+html[data-popout-kind="card"] #viewDashboardGrid .card-resize-handle { display: none; }
+html[data-popout-card="console"] #viewDashboardGrid {
+    flex: 1 1 0;
+    grid-template-rows: minmax(0, 1fr);
+}
+html[data-popout-card="console"] #viewDashboardGrid > .log-console-card {
+    min-height: 0;
+    height: auto;
+}
+html[data-popout-card="console"] .log-console-card > .console-header-row {
+    flex-wrap: wrap;
+    gap: 4px 8px;
+}
+html[data-popout-card="console"] #console-box {
+    flex: 1 1 0;
+    min-height: 0;
+    overscroll-behavior: contain;
+}
+.dashboard-card > :is(.card-header-bar, .console-header-row) > h2:focus-visible {
+    outline: 1px solid var(--cw-accent-soft);
+    outline-offset: 2px;
+}
 .dashboard-grid .data-field, .dashboard-grid .data-field-split { line-height: 1.24; margin-bottom: 2px; flex-wrap: wrap; }
 .dashboard-grid .data-field strong { min-width: 0; overflow-wrap: anywhere; }
 .dashboard-grid .network-matrix-grid { row-gap: 6px; }

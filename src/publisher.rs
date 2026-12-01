@@ -1,0 +1,96 @@
+use std::{
+    fs::File,
+    os::windows::{ffi::OsStrExt, io::AsRawHandle},
+    path::Path,
+    ptr,
+};
+use windows_sys::Win32::Security::{
+    Cryptography::{CERT_NAME_ATTR_TYPE, CertGetNameStringW, szOID_COMMON_NAME},
+    WinTrust::{
+        WINTRUST_ACTION_GENERIC_VERIFY_V2, WINTRUST_DATA, WINTRUST_DATA_0, WINTRUST_FILE_INFO,
+        WTD_CHOICE_FILE, WTD_REVOCATION_CHECK_CHAIN_EXCLUDE_ROOT, WTD_STATEACTION_CLOSE,
+        WTD_STATEACTION_VERIFY, WTD_UI_NONE, WTHelperGetProvCertFromChain,
+        WTHelperGetProvSignerFromChain, WTHelperProvDataFromStateData, WinVerifyTrustEx,
+    },
+};
+
+const PUBLISHER: &str = "Jonathan Harvey";
+
+pub fn verify_installer(path: &Path, file: &File) -> Result<(), String> {
+    let wide: Vec<u16> = path.as_os_str().encode_wide().chain([0]).collect();
+    let mut info = WINTRUST_FILE_INFO {
+        cbStruct: size_of::<WINTRUST_FILE_INFO>() as u32,
+        pcwszFilePath: wide.as_ptr(),
+        hFile: file.as_raw_handle(),
+        ..Default::default()
+    };
+    let mut action = WINTRUST_ACTION_GENERIC_VERIFY_V2;
+    let mut trust = WINTRUST_DATA {
+        cbStruct: size_of::<WINTRUST_DATA>() as u32,
+        dwUIChoice: WTD_UI_NONE,
+        dwUnionChoice: WTD_CHOICE_FILE,
+        Anonymous: WINTRUST_DATA_0 { pFile: &mut info },
+        dwStateAction: WTD_STATEACTION_VERIFY,
+        dwProvFlags: WTD_REVOCATION_CHECK_CHAIN_EXCLUDE_ROOT,
+        ..Default::default()
+    };
+    // Windows owns the returned certificate while the verification state is open.
+    unsafe {
+        let status = WinVerifyTrustEx(ptr::null_mut(), &mut action, &mut trust);
+        let verified = if status == 0 {
+            signer_common_name(&trust).is_some_and(|name| name == PUBLISHER)
+        } else {
+            false
+        };
+        trust.dwStateAction = WTD_STATEACTION_CLOSE;
+        WinVerifyTrustEx(ptr::null_mut(), &mut action, &mut trust);
+        if status != 0 {
+            Err(format!(
+                "Windows rejected the update signature (0x{:08X}).",
+                status as u32
+            ))
+        } else if !verified {
+            Err(format!(
+                "The verified installer publisher did not match {PUBLISHER}."
+            ))
+        } else {
+            Ok(())
+        }
+    }
+}
+
+unsafe fn signer_common_name(trust: &WINTRUST_DATA) -> Option<String> {
+    let provider = unsafe { WTHelperProvDataFromStateData(trust.hWVTStateData) };
+    if provider.is_null() {
+        return None;
+    }
+    let signer = unsafe { WTHelperGetProvSignerFromChain(provider, 0, 0, 0) };
+    if signer.is_null() {
+        return None;
+    }
+    let chain = unsafe { WTHelperGetProvCertFromChain(signer, 0).as_ref()? };
+    let oid = szOID_COMMON_NAME.cast();
+    let mut name = [0u16; 128];
+    let len = unsafe {
+        CertGetNameStringW(
+            chain.pCert,
+            CERT_NAME_ATTR_TYPE,
+            0,
+            oid,
+            name.as_mut_ptr(),
+            name.len() as u32,
+        )
+    } as usize;
+    (len > 1 && len < name.len()).then(|| String::from_utf16_lossy(&name[..len - 1]))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn windows_rejects_an_unsigned_update() {
+        let file = tempfile::NamedTempFile::new().unwrap();
+        assert!(verify_installer(file.path(), file.as_file()).is_err());
+    }
+}

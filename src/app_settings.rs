@@ -689,6 +689,14 @@ pub fn download_and_install_update() -> Result<String, String> {
     }
     let update_dir = std::env::temp_dir().join("RustCoreWatch-Update");
     std::fs::create_dir_all(&update_dir).map_err(|e| e.to_string())?;
+    if Path::new(&installer_name).file_name().and_then(|name| name.to_str()) != Some(installer_name.as_str())
+        || !installer_name.starts_with("RustCoreWatch-") || !installer_name.ends_with("-Setup.exe")
+    {
+        return Err("Unexpected update installer filename.".into());
+    }
+    let update_dir = update_dir.join(format!("{}-{}", std::process::id(),
+        std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default().as_nanos()));
+    std::fs::create_dir(&update_dir).map_err(|e| e.to_string())?;
     let dest = update_dir.join(&installer_name);
 
     let dl = dashboard_runtimes::curl(&installer_url, "104857600")?
@@ -725,12 +733,17 @@ pub fn download_and_install_update() -> Result<String, String> {
         }
     }
 
+    use std::os::windows::fs::OpenOptionsExt;
+    let installer = std::fs::OpenOptions::new().read(true).share_mode(1)
+        .open(&dest).map_err(|error| error.to_string())?;
+    crate::publisher::verify_installer(&dest, &installer)?;
+
     std::process::Command::new(&dest)
         .args(["/CLOSEAPPLICATIONS", "/RESTARTAPPLICATIONS"])
         .spawn()
         .map_err(|e| format!("Could not launch verified installer: {e}"))?;
     Ok(format!(
-        "SHA-256 verified! Launched {installer_name} — follow the installer to finish updating."
+        "Publisher signature verified. Launched {installer_name} — follow the installer to finish updating."
     ))
 }
 
