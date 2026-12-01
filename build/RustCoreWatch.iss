@@ -17,6 +17,7 @@
 #ifndef StageDir
   #define StageDir "..\dist\RustCoreWatch-2.0.0"
 #endif
+#define KoFiURL "https://ko-fi.com/rustcorewatch"
 
 [Setup]
 AppId={{4C8D9E2B-7F31-4B94-A128-9E5F02C7A613}}
@@ -165,6 +166,27 @@ Filename: "{app}\{#MyAppExeName}"; Description: "Launch RustCoreWatch"; Flags: n
 var
   StartWithWindowsCheck: TNewCheckBox;
   FinishHintLabel: TNewStaticText;
+  FinishSupportLink: TNewLinkLabel;
+
+procedure OpenKoFi(Sender: TObject; const Link: String; LinkType: TSysLinkType);
+var
+  ErrorCode: Integer;
+begin
+  if not ShellExecAsOriginalUser('open', '{#KoFiURL}', '', '', SW_SHOWNORMAL, ewNoWait, ErrorCode) then
+    MsgBox('Open this address in your browser to support the developer:' + #13#10 +
+      '{#KoFiURL}', mbInformation, MB_OK);
+end;
+
+function CreateSupportLink(Page: TNewNotebookPage; Left, Width: Integer): TNewLinkLabel;
+begin
+  Result := TNewLinkLabel.Create(Page);
+  Result.Parent := Page;
+  Result.Left := Left;
+  Result.Width := Width;
+  Result.Caption := 'Please help support the developer on <a href="{#KoFiURL}">Ko-fi</a>.';
+  Result.OnLinkClick := @OpenKoFi;
+  Result.AdjustHeight;
+end;
 
 function IsPawnIoInstalled(): Boolean;
 begin
@@ -194,7 +216,18 @@ begin
 end;
 
 procedure InitializeWizard();
+var
+  WelcomeSupportLink: TNewLinkLabel;
 begin
+  if not WizardSilent() then begin
+    WelcomeSupportLink := CreateSupportLink(WizardForm.WelcomePage,
+      WizardForm.WelcomeLabel2.Left, WizardForm.WelcomeLabel2.Width);
+    WelcomeSupportLink.Top := WizardForm.WelcomeLabel2.Top +
+      WizardForm.WelcomeLabel2.Height + ScaleY(12);
+    FinishSupportLink := CreateSupportLink(WizardForm.FinishedPage,
+      WizardForm.FinishedLabel.Left, WizardForm.FinishedLabel.Width);
+  end;
+
   StartWithWindowsCheck := TNewCheckBox.Create(WizardForm.FinishedPage);
   StartWithWindowsCheck.Parent := WizardForm.FinishedPage;
   StartWithWindowsCheck.Caption := 'Start RustCoreWatch automatically with Windows';
@@ -228,6 +261,11 @@ begin
     FinishHintLabel.Left := StartWithWindowsCheck.Left;
     FinishHintLabel.Top := StartWithWindowsCheck.Top + StartWithWindowsCheck.Height + ScaleY(12);
     FinishHintLabel.Width := StartWithWindowsCheck.Width;
+    WizardForm.AdjustLabelHeight(FinishHintLabel);
+
+    if FinishSupportLink <> nil then begin
+      FinishSupportLink.Top := FinishHintLabel.Top + FinishHintLabel.Height + ScaleY(12);
+    end;
   end;
 end;
 

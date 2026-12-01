@@ -11,6 +11,7 @@ Built in **native Rust**, **Tauri v2**, **WebView2**, and direct **Win32 / PawnI
 [![Latest Release](https://img.shields.io/github/v/release/jonathan820612/CoreWatch-Host-Engine?include_prereleases&style=flat-square&color=3b82f6)](https://github.com/jonathan820612/CoreWatch-Host-Engine/releases)
 [![Engine](https://img.shields.io/badge/Engine-Rust%20%2B%20Tauri%20v2-DEA584?style=flat-square)](Cargo.toml)
 [![Platform](https://img.shields.io/badge/Platform-Windows%2010%20%2F%2011%20(x64)-0078D6?style=flat-square)](https://github.com/jonathan820612/CoreWatch-Host-Engine/releases)
+[![Support RustCoreWatch on Ko-fi](https://img.shields.io/badge/Ko--fi-Support%20the%20developer-FF6433?style=flat-square&logo=kofi&logoColor=white)](https://ko-fi.com/rustcorewatch)
 
 <br />
 
@@ -29,6 +30,8 @@ RustCoreWatch started out from years of writing PowerShell scripts for work and 
 RustCoreWatch is built to be **modular**: you can pick exactly which modules you want during installation, hide anything you don't need later, or extend it with your own scripts via the built-in Plugin SDK.
 If you give RustCoreWatch a try, please be brutally honest and report anything that is broken — I fix issues quickly and welcome feedback from every kind of user.
 
+If RustCoreWatch helps you, please consider supporting its development with an optional tip on [Ko-fi](https://ko-fi.com/rustcorewatch). Thank you for using the app and helping me keep it going.
+
 ---
 
 ## Download & Install
@@ -41,12 +44,16 @@ If you give RustCoreWatch a try, please be brutally honest and report anything t
   ```
 
 ### Security, Windows SmartScreen & Verification
-RustCoreWatch is **100% open source** and built directly from this repository. Because community open-source releases do not yet carry a paid EV code-signing certificate, Windows SmartScreen may show *"Windows protected your PC"* on first run (click **More info → Run anyway**).
-
-Every release publishes a `SHA256SUMS.txt` file and a direct **VirusTotal** scan link so you can verify your download before running it:
+Download from [GitHub Releases](https://github.com/jonathan820612/CoreWatch-Host-Engine/releases). In PowerShell, substitute the filename from the release you downloaded and compare its SHA-256 digest with the corresponding entry in that release's `RustCoreWatch-<version>-SHA256SUMS.txt`.
 ```powershell
-Get-FileHash .\RustCoreWatch-2.0.5-Setup.exe -Algorithm SHA256
+Get-FileHash -LiteralPath '.\RustCoreWatch-<version>-Setup.exe' -Algorithm SHA256
+Get-AuthenticodeSignature -LiteralPath '.\RustCoreWatch-<version>-Setup.exe' |
+    Format-List Status, SignerCertificate
 ```
+
+For a release described as signed, verify that the signature status is `Valid` and the publisher is Jonathan Harvey. If the hash differs or the expected signature fails verification, stop before running the file. If SmartScreen warns you, review the download source, hash, and signature status before deciding whether to proceed.
+
+[Windows CI results](https://github.com/jonathan820612/CoreWatch-Host-Engine/actions/workflows/windows.yml) show the desktop tests and JavaScript syntax checks. See the [security policy](SECURITY.md) for private reporting and links to verification and security review guidance.
 
 ---
 
