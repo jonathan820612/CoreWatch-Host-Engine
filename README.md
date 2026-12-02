@@ -57,22 +57,27 @@ For a release described as signed, verify that the signature status is `Valid` a
 
 ---
 
-## Highlights in RustCoreWatch v2.1
+## Highlights in RustCoreWatch v2.2
 
+- **🛠️ Controller Software Calibration & ViGEmBus 250 Hz Virtual Controller Bridge (`src/vigem.rs`)**:
+  - **System-Wide Drift, Weak-Trigger & Chatter Repair**: Pure-Rust Win32 `SetupAPI` + `DeviceIoControl` client for Nefarius's optional signed `ViGEmBus` driver — rescales weak analog triggers (e.g., 58% max travel → full 100%), applies resting center recentering + scaled radial deadzone + anti-deadzone, and suppresses button switch chatter at 250 Hz, cleanly unplugging on exit.
+  - **1-Click Auto-Fill & Native Windows DirectInput Calibration**: Automatically populates stick resting centers, deadzones, and trigger travel peaks from live diagnostics, previews **Raw → Corrected** values in real time, writes/resets Windows DirectInput `REG_BINARY` calibration per `VID/PID`, and offers 1-click USB Selective Suspend power-saving repair.
+- **📡 Native Bluetooth Adapter & Unpair Manager (`src/gamepad.rs`)**:
+  - Enumerates onboard & USB Bluetooth radios with **Enable / Disable / Restart / Remove** (`pnputil.exe`) and **Scan Hardware Changes**, plus 1-click **Add Bluetooth Device** (`DevicePairingWizard.exe`), formatted MAC display, and native Win32 **Unpair BT** (`bthprops.cpl`).
 - **🎮 Dedicated Gaming Category (`🎮 Gaming ▾`)**:
-  - **Gamepad & Controller Diagnostics Lab**: Live XInput + Win32 HID + W3C Gamepad telemetry with dual-stick drift & 360° circularity visualizers, analog trigger travel checks, button switch chatter (< 35 ms) detection, polling rate (Hz) meter, XInput dual-motor rumble tester, and 1-click `joy.cpl` calibration.
-  - **Gaming & Wireless Device Manager**: Unified view for wired & wireless controllers, joysticks/HOTAS, gaming peripherals, wireless earbuds & headsets (with live Bluetooth battery % and **1-click Default Audio Output switching** via native Core Audio `IPolicyConfig`), and paired phones with Phone Link shortcuts.
-  - **RGB Lighting Studio** moved into `🎮 Gaming ▾` with upgraded **~25–30 FPS deadline-compensated animations**, perceptual gamma-corrected Breathing, smoothstep Dual Pulse, seamless Rainbow wrapping, thermal EMA glide, lock-free telemetry updates, and USB HID packet deduplication.
+  - **Gamepad & Controller Diagnostics Lab**: Live XInput + Win32 HID + W3C Gamepad telemetry with dual-stick drift & 360° circularity visualizers, analog trigger travel checks, button switch chatter (< 35 ms) detection, polling rate (Hz) meter, XInput dual-motor rumble tester, and software repair controls.
+  - **Gaming & Wireless Device Manager**: Unified view for wired & wireless controllers, Bluetooth radios, joysticks/HOTAS, gaming peripherals, wireless earbuds & headsets (with live Bluetooth battery % and **1-click Default Audio Output switching** via native Core Audio `IPolicyConfig`), and paired phones with Phone Link shortcuts.
+  - **RGB Lighting Studio** with **~25–30 FPS deadline-compensated animations**, perceptual gamma-corrected Breathing, smoothstep Dual Pulse, seamless Rainbow wrapping, thermal EMA glide, lock-free telemetry updates, and USB HID packet deduplication.
 - **Dashboard Quick Health & Visual Polish**:
-  - **⚠ Needs Attention Banner**: Surfaces active CPU throttling, pending reboots, low disk space / drive health alerts, connectivity loss, and recent crashes (< 7 days) in one collapsible bar at the top of Dashboard.
-  - **Zero-Idle-FPS Centered Local Clock Ticker**: Always dead-center on the top app bar with 12h/24h click toggle and zero continuous fullscreen GPU swapchain churn.
-  - **Crisp Mirrored RX/TX Area Graphs & New Theme Presets**: `non-scaling-stroke` SVG area graphs (Receive anchored left, Transmit anchored right), smooth Eco/Balanced/Fast bar transitions, **`Segoe UI Variable`** control typography, and two new presets (**Blossom Pulse** & **Gilded Plum**).
+  - **⚠ Needs Attention Banner**: Passively surfaces active CPU throttling, pending reboots, low disk space / drive health alerts, connectivity loss, and recent crashes (< 7 days) with zero nagging popups.
+  - **Zero-Idle-FPS Centered Local Clock Ticker**: Row-aware dead-center positioning across fullscreen, restored floating, and narrow window modes with 12h/24h click toggle.
+  - **Crisp Mirrored RX/TX Area Graphs & Theme Presets**: `non-scaling-stroke` SVG area graphs (Receive anchored left, Transmit anchored right), smooth Eco/Balanced/Fast bar transitions, **`Segoe UI Variable`** control typography, and **Blossom Pulse** & **Gilded Plum** presets.
 - **Native Rust `.rs` Plugin SDK & Externalized PawnIO Modules**: Auto-compiled native Rust `.rs` plugins alongside PowerShell/Python/Node plugins, plus externalized `pawnio/` driver blobs (0 threats in Windows Defender).
 - **Hybrid Native Hardware Sensor & Thermal Engine**: Direct Rust AMD Ryzen SMN (`Tctl/Tdie`, CCD, RAPL) and Intel Core MSR/RAPL CPU telemetry (synchronized with `Global\Access_PCI` + `Global\Access_ISABus`), direct NVML GPU telemetry & fan control, native Win32 USB HID AIO drivers (**NZXT Kraken**, **Aquacomputer**, **Corsair**), and optional **LibreHardwareMonitor** helper for motherboard SuperIO PWM control.
 - **Always-On-Top Native Win32 Micro-HUD (`🖥️ HUD`)**, **Unified Automation Scenes**, **SHA-256 Verified Auto-Updater**, and **Microsoft Store MSIX Packaging** (`build/store/Build-Msix.ps1`).
 
 > [!NOTE]
-> Looking ahead to `v2.2` → `v2.4` (lazy-mounted UI views, Core + Feature Packs, official `.rs` plugins, and on-demand elevation)? See [**ROADMAP.md**](ROADMAP.md).
+> Looking ahead to `v2.3` → `v3.0` (lazy-mounted UI views, Quiet Quick Health, "What Changed?" Timeline, Core + Feature Packs, on-demand elevation, and cross-platform **Windows 10 + Linux**)? See [**ROADMAP.md**](ROADMAP.md).
 
 ---
 
@@ -192,7 +197,7 @@ Standalone native Rust hardware lighting engine with parallel bus discovery, aut
 - **🩺 UltimaDiagX 2.0**: Parallel 10-channel Event Log scan, **8-Subsystem Health Matrix**, **8 automated Root-Cause Findings**, **45+ Event ID & 40+ Stop Code / NTSTATUS / HRESULT KB** with `ntdll.dll` fallback, pure-Rust **BSOD `.dmp` header parser**, 24-bucket timeline histogram, `±5m Nearby` correlation filter, and epoch-aware Mark Solved persistence.
 
 ### Grouped Module Suites (`💻 Dev & Work ▾`, `🛡️ Ops & Guard ▾`, `🎮 Gaming ▾`, `🧰 System ▾`)
-- **🎮 Gaming**: **Gamepad & Controller Lab** (XInput + HID + W3C live stick drift/circularity, trigger travel, chatter detector, Hz polling & dual-motor rumble), **Gaming & Wireless Devices** (wired/wireless controllers, earbuds & headsets with battery % + 1-click default audio output switch, paired phones + Phone Link), and **RGB Lighting Studio**.
+- **🎮 Gaming**: **Gamepad & Controller Lab** (XInput + HID + W3C live stick drift/circularity, trigger travel, chatter detector, Hz polling, dual-motor rumble, DirectInput calibration writer/reset & optional 250 Hz ViGEmBus virtual controller bridge), **Gaming & Wireless Devices** (wired/wireless controllers, native Bluetooth radio adapter manager & 1-click Win32 BT unpair, earbuds & headsets with battery % + 1-click default audio output switch, paired phones + Phone Link), and **RGB Lighting Studio**.
 - **💻 Dev & Work**: **GitHub Manager** (parallel scan, ahead/behind, `Pull All`, native WinHTTP releases), **Jira Manager** (DPAPI-encrypted tokens, WinHTTP REST v3/v2, JQL presets, live Issue Inspector & Status Transitions), **WSL Manager** (`vmmem` RAM, VHDX sizes, Explorer `\\wsl.localhost`, WSL 1↔2, non-destructive 12-key `.wslconfig` merge), **Docker & Dev Services** (containers, images, native SCM dev services), **SSH & Certificates** (`~/.ssh/config` + `ProxyJump` + ED25519 keygen + native `crypt32.dll` cert auditor ~1 ms), **Homelab & Remote Fleet Monitor** (`corewatch-agent` live telemetry + parallel HTTP/HTTPS/ICMP/TCP probes + 1-click SSH/RDP/Web launchers).
 - **🛡️ Ops & Guard**: **Smart Alerts & Watchdog** (tray watchdog, mute toggle, RGB alert flash), **Unified Update Center** (parallel WinGet/PS7/RustCoreWatch checks + SHA-256 verified auto-updater + batch upgrades + pin/ignore), **System Snapshots & Diff** (parallel 6-domain capture including Signed Drivers + color-coded visual diff cards), **Backup & Folder Sync** (Robocopy dry-run/incremental/mirror with system-path guardrails & exclude presets), **Battery & Wireless Peripherals**, **Security & Repair** (Posture Score `/100`, TPM/RDP/PATH audit, `%TEMP%` bloat cleaner, SFC/DISM/Winsock/IP reset).
 - **🧰 System**: **System Profiles & Automation Scenes**, **Startup Apps** (native program icons, broken target detection & HKLM admin badges), **SMB Sharing Center** (1-click UNC copy & folder picker), **App Manager** (unified Installed Apps + 57 curated WinGet catalog with installed detection, 1-click Launch & package manager controls), **Disk Map 2.0** (multithreaded Win32 `FindFirstFileExW` scanner + HiDPI 2-level Canvas squarified treemap + 0 ms cached drill-down + safe Recycle Bin), **Devices & Drivers** (PnP left-join showing Code 1–52 / driverless faults), **File Organizer** (known-folder chips, recursive/dedupe, dry-run & 1-click undo), **Thermal & Cooling Lab**, and **Plugins & Extension SDK** (`.rs` + PowerShell/Python).
@@ -215,7 +220,7 @@ CoreWatch-Host-Engine/
 ├── capabilities/                # Tauri v2 security capabilities
 ├── manifests/winget/            # WinGet 1.6 package manifests (sync with -UpdateWinGet)
 ├── docs/                        # Architecture specs, module catalog & PLUGIN-SDK.md
-├── ROADMAP.md                   # v2.1 → v2.4 modular architecture & lightweight engine roadmap
+├── ROADMAP.md                   # v2.1 → v3.0 modular architecture, Windows 10 & Linux roadmap
 ├── icons/                       # Multi-resolution Windows app icon
 ├── images/                      # Showcase cover & branding assets
 └── legacy-powershell/           # Archived Legacy PowerShell Edition (v0.9.3 EoL — bug fixes only)

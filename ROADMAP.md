@@ -3,36 +3,39 @@
 RustCoreWatch evolves from a Windows-first native Rust workstation into a **quiet, modular, instrument-grade cross-platform engine** spanning **Windows 11, Windows 10, and Linux** in `v3.0`.
 
 ### Core Product Guardrails (Non-Negotiable DNA)
-- **Quiet by default — zero chirping or nagging**: Never push unsolicited toasts, update nags, or "clean your PC!" popups. Findings surface passively in **Needs Attention** or when the user asks; Smart Alerts remain strictly opt-in.
+- **Live telemetry cockpit first — never a consumer wizard**: Always open directly into live telemetry and actionable engineering controls. Guided health checks stay strictly **on demand** (via an optional compact **Quick Health** preset, clickable **Needs Attention** items, tabs, and **Command Palette `Ctrl+K`**) — never a splash-screen help-desk wizard.
+- **Quiet by default — zero chirping or nagging**: Never push unsolicited toasts, update nags, or "clean your PC!" popups. Findings surface passively in **Needs Attention** when you open the app; Smart Alerts remain strictly opt-in.
 - **Native Rust controls over OS shell-outs**: Build our own fast, reversible Win32 / Linux native engines rather than bouncing users into OS Settings, Get Help, or third-party cleaners.
-- **Instrument-panel feel preserved**: Always open directly into live telemetry and actionable tools — never bury the cockpit behind a consumer wizard.
 
-Development for `v2.2+` through `v2.4` lives on the **`v2.4-dev`** branch; `v3.0` introduces the cross-platform `corewatch-platform` abstraction layer.
-
----
-
-## `v2.1.x` — Gaming Suite, Controller Repair & Bluetooth Control *(Current Line)*
-- [x] **`v2.1.0` — Gaming Suite, Smooth Animations & Fullscreen Polish**:
-  - New `🎮 Gaming ▾` category: Gamepad & Controller Lab, Gaming & Wireless Device Manager (controllers, earbuds/headsets with 1-click default audio switch, paired phones), and RGB Lighting Studio.
-  - Deadline-compensated ~25–30 FPS RGB animations, perceptual gamma curves, lock-free atomic telemetry, and USB HID packet deduplication.
-  - Compact **Needs Attention** strip, mirrored RX/TX Area Graphs with `non-scaling-stroke`, zero-idle-FPS centered Clock Ticker, externalized `pawnio/` (0 Windows Defender threats), and Microsoft Store MSIX packager.
-- [ ] **`v2.1.2` — Controller Software Repair & Native Bluetooth Manager** *(in progress)*:
-  - Pure-Rust optional **ViGEmBus 250 Hz Virtual Xbox 360 Bridge** (`src/vigem.rs`) for weak trigger rescaling (e.g., 58% → 100%), stick drift recentering + scaled radial deadzone + anti-deadzone, and switch-chatter debouncing.
-  - Native Windows DirectInput registry calibration writer/reset, USB Selective Suspend power fix, and Auto-Fill from measured drift & trigger peaks.
-  - Native **Bluetooth Adapter Manager** (Enable / Disable / Restart / Remove radios + Scan Hardware Changes) and 1-click native Win32 **Unpair BT** (`bthprops.cpl`), plus floating-window clock centering fix.
+Development for `v2.3+` through `v2.5` lives on the **`v2.4-dev`** branch; `v3.0` introduces the cross-platform `corewatch-platform` abstraction layer.
 
 ---
 
-## `v2.2.0` — Lazy-Mounted Views, Quiet Quick Health & Native Deep Checks
-**Goal**: Cut startup time, WebView2 RAM usage, and fullscreen CSS recalculation cost by **50–70%**, while making core diagnostics answer *"What's wrong and what can I safely do?"* natively in one click.
+## `v2.1.0` — Gaming Suite, Smooth Animations & Fullscreen Polish *(Shipped)*
+- [x] New `🎮 Gaming ▾` category: Gamepad & Controller Diagnostics Lab, Gaming & Wireless Device Manager (controllers, earbuds/headsets with 1-click default audio output switch, paired phones), and RGB Lighting Studio.
+- [x] Deadline-compensated ~25–30 FPS RGB animations, perceptual gamma curves, lock-free atomic telemetry, and USB HID packet deduplication.
+- [x] Compact **Needs Attention** strip, mirrored RX/TX Area Graphs with `non-scaling-stroke`, zero-idle-FPS centered Clock Ticker, externalized `pawnio/` (0 Windows Defender threats), and Microsoft Store MSIX packager.
+
+---
+
+## `v2.2.0` — Controller Software Repair, Native Bluetooth Manager & UI Polish *(Current Release)*
+- [x] **Pure-Rust Optional ViGEmBus 250 Hz Virtual Xbox 360 Bridge (`src/vigem.rs`)**: System-wide software compensation for weak triggers (e.g., rescaling a 58% max Right Trigger cleanly to 100% / 255), resting stick drift recentering + scaled radial deadzone + anti-deadzone, and switch-chatter button debouncing — with zero-cost automatic unplug on app exit or module disable.
+- [x] **Native Windows DirectInput Calibration & Controller Utilities (`src/gamepad.rs`)**: 1-click **Auto-Fill from Measured Drift & Peaks**, live **Raw → Corrected** preview matching the Rust engine 1:1, native DirectInput `REG_BINARY` calibration writer/reset per `VID/PID`, USB Selective Suspend power-saving fix (`powercfg.exe`), and Steam/Xbox Accessories launchers.
+- [x] **Native Bluetooth Adapter & Unpair Manager**: Enumerate onboard & USB Bluetooth radios with **Enable / Disable / Restart / Remove** (`pnputil.exe`), **Scan Hardware Changes**, 1-click **Add Bluetooth Device** (`DevicePairingWizard.exe`), formatted Bluetooth MAC display, and 1-click native Win32 **Unpair BT** (`bthprops.cpl`).
+- [x] **Floating Window Header Polish**: Row-aware header clock centering (`sameHeaderRow` + balanced flex padding) keeping the clock ticker dead-center at 50% across fullscreen, restored floating, and narrow window modes with zero row-wrap oscillation.
+
+---
+
+## `v2.3.0` — Lazy-Mounted Views, Quiet Quick Health & Native Deep Checks *(Active Dev)*
+**Goal**: Cut startup time, WebView2 RAM usage, and fullscreen CSS recalculation cost by **50–70%**, while making core diagnostics answer *"What's wrong and what can I safely do?"* natively on demand.
 - [ ] **Frontend Modularization & Idle Budget**:
   - Split tab panels out of monolithic `ui/index.html` into lazy `<template>` fragments mounted only when opened and unmounted when left.
   - Split `ui/style.css` and dynamically load heavy tab JS modules on first open.
   - Add a shared short-TTL PnP/WMI snapshot bus to deduplicate overlapping device scans.
   - **Idle Baseline Benchmark (`--benchmark-idle`)**: Automated idle CPU %, working-set RAM, and 95th-percentile frame-time check validated on 8 GB RAM machines across windowed, maximized, Micro-HUD, and tray states.
-- [ ] **Quiet Quick Health Preset & On-Demand Slowdown Check**:
-  - Optional compact **Quick Health** Dashboard layout preset (CPU, GPU, RAM, Main Storage, Active Network, Needs Attention) with 1-click drill-down — keeping the classic full cockpit untouched as default.
-  - On-demand **"Why is my PC slow?"** inspector combining live telemetry, `historian.rs` spikes, `tasks.rs`, `startup.rs`, and thermal throttle status, showing which startup entries are optional and verifying before/after impact.
+- [ ] **Optional Quick Health Preset & On-Demand Slowdown Check** *(Cockpit stays default)*:
+  - Keep the full live telemetry Dashboard as the default view; offer **Quick Health** as an *optional* compact layout preset (CPU, GPU, RAM, Main Storage, Active Network, Needs Attention) with 1-click drill-down.
+  - Expose on-demand **"Why is my PC slow?"**, connection, and storage checks from **Needs Attention**, module tabs, and **Command Palette (`Ctrl+K`)** — combining live telemetry, `historian.rs` spikes, `tasks.rs`, `startup.rs`, and thermal throttle status with before/after verification.
 - [ ] **Ordered Native Connection Check & Dropout Recorder**:
   - Upgrade Network Manager's connection test into an ordered 4-stage pipeline (**Adapter → Gateway → DNS → Internet**) with jitter/loss diagnostics.
   - Opt-in short-window **Intermittent Dropout Recorder** (runs only while armed) with 1-click redacted export for ISP/support troubleshooting.
@@ -44,7 +47,7 @@ Development for `v2.2+` through `v2.4` lives on the **`v2.4-dev`** branch; `v3.0
 
 ---
 
-## `v2.3.0` — "What Changed?" Timeline, Core + Feature Packs & Official `.rs` Plugins
+## `v2.4.0` — "What Changed?" Timeline, Core + Feature Packs & Official `.rs` Plugins
 **Goal**: Deliver RustCoreWatch's signature power-user differentiator — unified system change correlation — alongside true runtime modularity.
 - [ ] **Flagship Feature — Native "What Changed?" Correlation Timeline**:
   - Correlate Windows Update KB history, driver installs/version changes, app installs, startup changes, `snapshots.rs` diffs, `historian.rs` resource spikes, and `UltimaDiagX` crashes/errors on a single filterable timeline.
@@ -64,7 +67,7 @@ Development for `v2.2+` through `v2.4` lives on the **`v2.4-dev`** branch; `v3.0
 
 ---
 
-## `v2.4.0` — Zero-Idle Hardware Loops, On-Demand Elevation & Native OS Controls
+## `v2.5.0` — Zero-Idle Hardware Loops, On-Demand Elevation & Native OS Controls
 **Goal**: Enterprise-grade efficiency, Windows Standard-User security by default, and self-contained reversible system controls.
 - [ ] **Single Shared Telemetry Producer & Strict Zero-Idle Loops**:
   - One unified collector feeds Dashboard, Micro-HUD, Smart Alerts, Thermal Lab, and RGB Thermal Reactive with zero duplicated polls.
