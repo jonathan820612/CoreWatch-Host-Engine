@@ -3,7 +3,8 @@ use windows::Win32::{
     Devices::FunctionDiscovery::PKEY_Device_FriendlyName,
     Graphics::Dxgi::{CreateDXGIFactory1, DXGI_ADAPTER_FLAG_SOFTWARE, IDXGIFactory1},
     Media::Audio::{
-        EDataFlow, IMMDeviceEnumerator, MMDeviceEnumerator, eCapture, eMultimedia, eRender,
+        DEVICE_STATE_ACTIVE, EDataFlow, ERole, IMMDevice, IMMDeviceEnumerator, MMDeviceEnumerator,
+        eCapture, eCommunications, eConsole, eMultimedia, eRender,
     },
     NetworkManagement::WindowsFirewall::{
         INetFwPolicy2, NET_FW_MODIFY_STATE_OK, NET_FW_PROFILE_TYPE2, NET_FW_PROFILE2_ALL,
@@ -100,6 +101,12 @@ pub fn audio() -> (Option<String>, Option<String>) {
 fn endpoint(enumerator: &IMMDeviceEnumerator, flow: EDataFlow) -> Option<String> {
     unsafe {
         let device = enumerator.GetDefaultAudioEndpoint(flow, eMultimedia).ok()?;
+        device_friendly_name(&device)
+    }
+}
+
+fn device_friendly_name(device: &IMMDevice) -> Option<String> {
+    unsafe {
         let store = device.OpenPropertyStore(STGM_READ).ok()?;
         let mut value = store.GetValue(&PKEY_Device_FriendlyName).ok()?;
         let result = PropVariantToStringAlloc(&value);
@@ -108,6 +115,120 @@ fn endpoint(enumerator: &IMMDeviceEnumerator, flow: EDataFlow) -> Option<String>
         let name = text.to_string().ok();
         CoTaskMemFree(Some(text.as_ptr().cast()));
         name
+    }
+}
+
+fn device_id_string(device: &IMMDevice) -> Option<String> {
+    unsafe {
+        let raw = device.GetId().ok()?;
+        let id = raw.to_string().ok();
+        CoTaskMemFree(Some(raw.as_ptr().cast()));
+        id
+    }
+}
+
+#[derive(Debug, Clone)]
+pub struct AudioEndpoint {
+    pub id: String,
+    pub name: String,
+    pub default: bool,
+}
+
+#[derive(Debug, Clone)]
+pub struct AudioDeviceList {
+    pub outputs: Vec<AudioEndpoint>,
+}
+
+pub fn audio_devices() -> Result<AudioDeviceList, String> {
+    let _com = ComApartment::enter();
+    let enumerator: IMMDeviceEnumerator = unsafe {
+        CoCreateInstance(&MMDeviceEnumerator, None, CLSCTX_INPROC_SERVER)
+            .map_err(|e| format!("Audio enumerator unavailable: {e}"))?
+    };
+    let default_id = unsafe { enumerator.GetDefaultAudioEndpoint(eRender, eMultimedia).ok() }
+        .and_then(|d| device_id_string(&d));
+    let collection = unsafe {
+        enumerator
+            .EnumAudioEndpoints(eRender, DEVICE_STATE_ACTIVE)
+            .map_err(|e| format!("Failed enumerating audio outputs: {e}"))?
+    };
+    let count = unsafe { collection.GetCount().unwrap_or(0) };
+    let mut outputs = Vec::new();
+    for i in 0..count {
+        let Ok(dev) = (unsafe { collection.Item(i) }) else {
+            continue;
+        };
+        let Some(id) = device_id_string(&dev) else {
+            continue;
+        };
+        let Some(name) = device_friendly_name(&dev) else {
+            continue;
+        };
+        let is_default = default_id.as_deref() == Some(id.as_str());
+        outputs.push(AudioEndpoint {
+            id,
+            name,
+            default: is_default,
+        });
+    }
+    Ok(AudioDeviceList { outputs })
+}
+
+/// Switches the active Windows default audio playback device via the standard
+/// undocumented `IPolicyConfig` COM interface (`CPolicyConfigClient`).
+pub fn set_default_audio_output(endpoint_id: &str) -> Result<(), String> {
+    use std::ffi::c_void;
+    use windows::core::{GUID, HRESULT, IUnknown, PCWSTR};
+
+    // CLSID_CPolicyConfigClient {870af99c-171d-4f9e-af0d-e63df40c2bc9}
+    const CLSID_POLICY_CONFIG: GUID = GUID::from_u128(0x870af99c_171d_4f9e_af0d_e63df40c2bc9);
+    // IID_IPolicyConfig {f8679f50-850a-41cf-9c72-430f290290c8}
+    const IID_POLICY_CONFIG: GUID = GUID::from_u128(0xf8679f50_850a_41cf_9c72_430f290290c8);
+
+    #[repr(C)]
+    struct PolicyConfigVtbl {
+        // IUnknown (0..=2)
+        query_interface: usize,
+        add_ref: usize,
+        release: unsafe extern "system" fn(*mut c_void) -> u32,
+        // IPolicyConfig methods 3..=12
+        _unused: [usize; 10],
+        // Method 13: SetDefaultEndpoint(PCWSTR wszDeviceId, ERole eRole) -> HRESULT
+        set_default_endpoint: unsafe extern "system" fn(*mut c_void, PCWSTR, ERole) -> HRESULT,
+    }
+
+    let _com = ComApartment::enter();
+    let unknown: IUnknown = unsafe {
+        CoCreateInstance(&CLSID_POLICY_CONFIG, None, CLSCTX_INPROC_SERVER)
+            .map_err(|e| format!("Could not initialize Windows Audio PolicyConfig: {e}"))?
+    };
+    let mut iface: *mut c_void = std::ptr::null_mut();
+    let qi_hr = unsafe {
+        (windows::core::Interface::vtable(&unknown).QueryInterface)(
+            windows::core::Interface::as_raw(&unknown),
+            &IID_POLICY_CONFIG,
+            &mut iface,
+        )
+    };
+    if qi_hr.is_err() || iface.is_null() {
+        return Err("Windows Audio PolicyConfig interface is unavailable on this OS build.".into());
+    }
+
+    let wide: Vec<u16> = endpoint_id.encode_utf16().chain(Some(0)).collect();
+    let vtbl = unsafe { &*(*(iface as *const *const PolicyConfigVtbl)) };
+    let mut last_err = None;
+    for role in [eConsole, eMultimedia, eCommunications] {
+        let hr = unsafe { (vtbl.set_default_endpoint)(iface, PCWSTR(wide.as_ptr()), role) };
+        if hr.is_err() {
+            last_err = Some(hr);
+        }
+    }
+    unsafe { (vtbl.release)(iface) };
+
+    if let Some(hr) = last_err {
+        Err(format!("Windows rejected switching audio output ({hr})."))
+    } else {
+        Ok(())
     }
 }
 

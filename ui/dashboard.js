@@ -1262,7 +1262,9 @@ async function start() {
         ["diskmap", "tabDiskMap", "viewDiskMapPanel", "diskmap", "tabSystemMenu"],
         ["devices", "tabDevices", "viewSystemDevicesPanel", "devices", "tabSystemMenu"],
         ["organizer", "tabOrganizer", "viewFileOrganizerPanel", "organizer", "tabSystemMenu"],
-        ["rgbstudio", "tabRgbStudio", "viewRgbStudioPanel", "rgbstudio", "tabSystemMenu"],
+        ["gamepad", "tabGamepadLab", "viewGamepadLabPanel", "gamepad", "tabGamingMenu"],
+        ["gamingdevices", "tabGamingDevices", "viewGamingDevicesPanel", "gamingdevices", "tabGamingMenu"],
+        ["rgbstudio", "tabRgbStudio", "viewRgbStudioPanel", "rgbstudio", "tabGamingMenu"],
         ["thermal", "tabThermalLab", "viewThermalLabPanel", "thermal", "tabSystemMenu"],
         ["plugins", "tabPlugins", "viewPluginsPanel", "plugins", "tabSystemMenu"]
     ];
@@ -1270,6 +1272,7 @@ async function start() {
     const dropdownPairs = [
         ["tabDevMenu", "navDevMenu"],
         ["tabOpsMenu", "navOpsMenu"],
+        ["tabGamingMenu", "navGamingMenu"],
         ["tabSystemMenu", "navSystemMenu"],
         ["btnHeaderModePill", "navModePillMenu"]
     ];
@@ -1340,6 +1343,7 @@ async function start() {
     const modulesHub = createModulesHub(invoke, { closeDropdowns });
     const extraModules = createExtraModules(invoke);
     rgbStudio = createRgbStudio(invoke);
+    const gamepadLab = typeof createGamepadLab === "function" ? createGamepadLab(invoke) : null;
     thermalLab = createThermalLab(invoke);
     let liveConsoleActive = false;
     let liveConsoleTimer = null;
@@ -1468,13 +1472,15 @@ async function start() {
     const dropdownDefaults = {
         tabDevMenu: ["lblDevMenuText", "💻 Dev & Work"],
         tabOpsMenu: ["lblOpsMenuText", "🛡️ Ops & Guard"],
+        tabGamingMenu: ["lblGamingMenuText", "🎮 Gaming"],
         tabSystemMenu: ["lblSystemMenuText", "🧰 System"]
     };
     const shortMenuNames = {
         github: "🐙 GitHub", jira: "📋 Jira", wsl: "🐧 WSL", docker: "🐳 Docker", sshcerts: "🔐 SSH", homelab: "🌐 Homelab",
         alerts: "🔔 Alerts", updates: "🔄 Updates", snapshots: "📸 Snapshots", backupsync: "💾 Backup", battery: "🔋 Battery", security: "🛡️ Security",
+        gamepad: "🎮 Gamepad Lab", gamingdevices: "🎧 Gaming Devices", rgbstudio: "🌈 RGB Studio",
         profiles: "⚡ Profiles", startup: "🚀 Startup", sharing: "📂 Sharing", apps: "📦 Apps", appstore: "⬇️ Installer",
-        diskmap: "🗺️ Disk Map", devices: "🧩 Devices", organizer: "🗂️ Organizer", rgbstudio: "🌈 RGB Studio", thermal: "🌡️ Thermal Lab", plugins: "🧩 Plugins"
+        diskmap: "🗺️ Disk Map", devices: "🧩 Devices", organizer: "🗂️ Organizer", thermal: "🌡️ Thermal Lab", plugins: "🧩 Plugins"
     };
 
     let viewSeq = 0;
@@ -1504,6 +1510,7 @@ async function start() {
         if (prevView && prevView !== name) {
             if (prevView === "diskmap") diskMap.leave?.();
             if (prevView === "thermal") thermalLab.leave?.();
+            if (prevView === "gamepad") gamepadLab?.showGamepad(false);
             modulesHub.leave?.(prevView);
             extraModules.leave?.(prevView);
         }
@@ -1512,13 +1519,15 @@ async function start() {
         syncLiveConsoleTimer();
         preferences.viewChanged(name === "dashboard");
         const activeDropdowns = new Set();
+        const activePanel = views.find(([view]) => view === name)?.[2];
         for (const [view, button, panel, , parentDropdown] of views) {
             const active = view === name;
-            byId(panel).hidden = !active;
+            const panelActive = panel === activePanel;
+            byId(panel).hidden = !panelActive;
             const btn = byId(button);
-            btn.classList.toggle("active", active);
+            btn.classList.toggle("active", panelActive);
             if (btn.getAttribute("role") !== "menuitem") {
-                btn.setAttribute("aria-pressed", String(active));
+                btn.setAttribute("aria-pressed", String(panelActive));
             }
             if (active && parentDropdown) activeDropdowns.add(parentDropdown);
         }
@@ -1539,6 +1548,8 @@ async function start() {
             else if (name === "diskmap") await diskMap.show(subview);
             else if (name === "rgbstudio") await rgbStudio.show(true);
             else if (name === "thermal") await thermalLab.show();
+            else if (name === "gamepad") gamepadLab?.showGamepad(true);
+            else if (name === "gamingdevices") await gamepadLab?.loadGamingDevices();
             else {
                 await modulesHub.show(name);
                 if (seq !== viewSeq) return;
@@ -1625,6 +1636,8 @@ async function start() {
         { cat: "Mode", label: "🌙 Mode: Night / Quiet", hint: "Power saver + Night Light", hidden: () => hiddenModules.includes("profiles"), run: () => void switchProfile("night", "Night") },
         { cat: "Mode", label: "↩ Revert System Mode Baseline", hint: "Restore previous power & display state", hidden: () => hiddenModules.includes("profiles"), run: () => void invoke("profiles_action", { action: { kind: "revert_baseline" } }).then(() => { showToast("Reverted to baseline", "ok"); void modulesHub.refreshHeaderMode?.(); }).catch((e) => showToast(String(e), "crit")) },
         // RGB Actions
+        { cat: "Gaming", label: "🎮 Gamepad & Controller Diagnostics Lab", hint: "Test stick drift, circularity, triggers, chatter & rumble", hidden: () => hiddenModules.includes("gamepad"), run: () => void selectView("gamepad") },
+        { cat: "Gaming", label: "🎧 Gaming & Wireless Device Manager", hint: "Controllers, earbuds, headsets, phones & quick audio switch", hidden: () => hiddenModules.includes("gamingdevices"), run: () => void selectView("gamingdevices") },
         { cat: "RGB", label: "⬛ RGB Stealth Blackout", hint: "Turn off all connected RGB LEDs", hidden: () => hiddenModules.includes("rgbstudio"), run: () => void rgbStudio.blackout().then((ok) => showToast(ok ? "RGB Stealth Blackout active" : "RGB blackout failed", ok ? "info" : "crit")) },
         { cat: "RGB", label: "🎨 Sync RGB to Theme Accent", hint: "Match all RGB hardware to current UI accent", hidden: () => hiddenModules.includes("rgbstudio"), run: () => void window.cwApp.syncRgbAccent(getComputedStyle(document.documentElement).getPropertyValue("--cw-accent").trim() || "#3182ce") },
         { cat: "RGB", label: "💙 RGB Preset: CoreWatch Cyber", hint: "Apply CoreWatch Cyber dual pulse", hidden: () => hiddenModules.includes("rgbstudio"), run: () => void rgbStudio.applyPreset?.("corewatch-cyber").then((ok) => showToast(ok ? "RGB: CoreWatch Cyber" : "RGB preset failed", ok ? "ok" : "crit")) },
@@ -2815,7 +2828,7 @@ async function start() {
                     await invoke("set_window_lock_mode", { mode: "none" });
                     // Verify newly translated native Rust module views (all remaining modules including RGB Studio & Thermal Lab)
                     const viewPanels = new Map(views.map(([v, , p]) => [v, p]));
-                    for (const viewName of ["profiles", "startup", "alerts", "snapshots", "backupsync", "battery", "security", "docker", "wsl", "sshcerts", "homelab", "apps", "appstore", "devices", "organizer", "github", "jira", "sharing", "rgbstudio", "thermal", "plugins"]) {
+                    for (const viewName of ["profiles", "startup", "alerts", "snapshots", "backupsync", "battery", "security", "docker", "wsl", "sshcerts", "homelab", "apps", "appstore", "devices", "organizer", "github", "jira", "sharing", "gamepad", "gamingdevices", "rgbstudio", "thermal", "plugins"]) {
                         await selectView(viewName);
                         const panelEl = byId(viewPanels.get(viewName));
                         if (!panelEl || !panelEl.getClientRects().length) {

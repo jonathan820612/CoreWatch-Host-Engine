@@ -1,0 +1,119 @@
+/* Gamepad & Controller Lab + Gaming & Wireless Device Manager */
+.gp-top-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+    gap: 10px;
+}
+.gp-sticks-row {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(260px, 1fr));
+    gap: 10px;
+}
+.gp-stick-card {
+    background: rgba(var(--cw-bg-inset-rgb), var(--cw-inset-alpha));
+    border: 1px solid var(--cw-border-strong);
+    border-radius: 5px;
+    padding: 10px 12px;
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+}
+.gp-stick-body {
+    display: flex;
+    align-items: center;
+    gap: 14px;
+    flex-wrap: wrap;
+}
+.gp-stick-canvas {
+    width: 156px;
+    height: 156px;
+    border-radius: 50%;
+    background: var(--cw-bg-app);
+    border: 1px solid var(--cw-border-strong);
+    flex-shrink: 0;
+}
+.gp-stick-stats {
+    flex: 1 1 110px;
+    display: grid;
+    gap: 4px;
+    font-family: Consolas, monospace;
+    font-size: calc(10.5px * var(--cw-font-scale, 1));
+    color: var(--cw-text-secondary);
+}
+.gp-stick-stats strong {
+    color: var(--cw-text-primary);
+}
+.gp-trigger-row {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 10px;
+}
+.gp-trigger-bar-wrap {
+    height: 12px;
+    background: var(--cw-bg-app);
+    border: 1px solid var(--cw-border);
+    border-radius: 999px;
+    overflow: hidden;
+}
+.gp-trigger-bar-fill {
+    height: 100%;
+    width: 0%;
+    background: linear-gradient(90deg, var(--cw-accent), #38bdf8);
+    transition: width 0.04s linear;
+}
+.gp-buttons-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(78px, 1fr));
+    gap: 6px;
+}
+.gp-btn-pill {
+    padding: 6px 4px;
+    text-align: center;
+    border-radius: 4px;
+    border: 1px solid var(--cw-border-strong);
+    background: var(--cw-bg-app);
+    color: var(--cw-text-secondary);
+    font-family: Consolas, monospace;
+    font-size: calc(10px * var(--cw-font-scale, 1));
+    font-weight: 600;
+    transition: background-color 0.06s ease, border-color 0.06s ease, transform 0.06s ease;
+}
+.gp-btn-pill.is-pressed {
+    background: rgba(56, 189, 248, 0.28);
+    border-color: #38bdf8;
+    color: #fff;
+    transform: scale(0.96);
+    box-shadow: 0 0 8px rgba(56, 189, 248, 0.35);
+}
+.gp-btn-pill.is-chatter {
+    border-color: #f6e05e;
+    box-shadow: 0 0 0 1px #f6e05e;
+}
+.gp-rumble-row {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 10px;
+}
+.gp-rumble-row label {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    font-size: calc(10.5px * var(--cw-font-scale, 1));
+    color: var(--cw-text-secondary);
+}
+.gp-bat-bar {
+    height: 6px;
+    border-radius: 999px;
+    background: var(--cw-bg-app);
+    border: 1px solid var(--cw-border);
+    overflow: hidden;
+    margin-top: 2px;
+}
+.gp-bat-fill {
+    height: 100%;
+    background: #38a169;
+    transition: width 0.2s ease;
+}
+.gp-bat-fill.is-warn { background: #ecc94b; }
+.gp-bat-fill.is-low  { background: #e53e3e; }

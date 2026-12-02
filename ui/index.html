@@ -14,6 +14,7 @@
     <link rel="stylesheet" href="modules-hub.css">
     <link rel="stylesheet" href="rgb-studio.css">
     <link rel="stylesheet" href="thermal-lab.css">
+    <link rel="stylesheet" href="gamepad-lab.css">
     <link rel="stylesheet" href="setup-wizard.css">
     <script src="dashboard.js" defer></script>
     <script src="network.js" defer></script>
@@ -32,6 +33,7 @@
     <script src="modules-extra.js" defer></script>
     <script src="rgb-studio.js" defer></script>
     <script src="thermal-lab.js" defer></script>
+    <script src="gamepad-lab.js" defer></script>
 </head>
 <body>
     <div id="cwWallpaperLayer" aria-hidden="true"></div>
@@ -74,6 +76,16 @@
                     <button id="tabSecurityRepair" class="nav-menu-item" type="button" role="menuitem"><span class="nav-mi-icon">🛡️</span><span class="nav-mi-body"><strong>Security &amp; Repair</strong><small>Secure Boot, HVCI, BitLocker, hosts &amp; SFC/DISM</small></span></button>
                 </div>
             </div>
+            <div class="nav-dropdown" id="navGamingDropdown">
+                <button id="tabGamingMenu" class="tab-btn nav-dropdown-trigger" type="button" aria-haspopup="true" aria-expanded="false" title="Gaming, Controllers, Wireless Peripherals &amp; RGB">
+                    <span id="lblGamingMenuText">🎮 Gaming</span> <span class="nav-caret">▾</span>
+                </button>
+                <div class="nav-dropdown-menu" id="navGamingMenu" role="menu">
+                    <button id="tabGamepadLab" class="nav-menu-item" type="button" role="menuitem"><span class="nav-mi-icon">🎮</span><span class="nav-mi-body"><strong>Gamepad &amp; Controller Lab</strong><small>Live stick drift, circularity, trigger travel, chatter, Hz &amp; rumble diagnostics</small></span></button>
+                    <button id="tabGamingDevices" class="nav-menu-item" type="button" role="menuitem"><span class="nav-mi-icon">🎧</span><span class="nav-mi-body"><strong>Gaming &amp; Wireless Devices</strong><small>Wired/wireless controllers, earbuds, headsets, paired phones &amp; audio switch</small></span></button>
+                    <button id="tabRgbStudio" class="nav-menu-item" type="button" role="menuitem"><span class="nav-mi-icon">🌈</span><span class="nav-mi-body"><strong>RGB Lighting Studio</strong><small>Standalone Native USB HID, GPU NVAPI, RAM SMBus &amp; Thermal Reactive</small></span></button>
+                </div>
+            </div>
             <div class="nav-dropdown" id="navSystemDropdown">
                 <button id="tabSystemMenu" class="tab-btn nav-dropdown-trigger" type="button" aria-haspopup="true" aria-expanded="false" title="System &amp; Administration Tools">
                     <span id="lblSystemMenuText">🧰 System</span> <span class="nav-caret">▾</span>
@@ -87,7 +99,6 @@
                     <button id="tabDiskMap" class="nav-menu-item" type="button" role="menuitem" aria-controls="viewDiskMapPanel"><span class="nav-mi-icon">🗺️</span><span class="nav-mi-body"><strong>Disk Map (Visual Treemap)</strong><small>Fast visual storage treemap, largest files &amp; extensions</small></span></button>
                     <button id="tabDevices" class="nav-menu-item" type="button" role="menuitem"><span class="nav-mi-icon">🧩</span><span class="nav-mi-body"><strong>Devices &amp; Drivers</strong><small>Signed hardware drivers, driver age &amp; error inspector</small></span></button>
                     <button id="tabOrganizer" class="nav-menu-item" type="button" role="menuitem"><span class="nav-mi-icon">🗂️</span><span class="nav-mi-body"><strong>File Organizer</strong><small>Automated rule-based file sorting with dry-run &amp; undo</small></span></button>
-                    <button id="tabRgbStudio" class="nav-menu-item" type="button" role="menuitem"><span class="nav-mi-icon">🌈</span><span class="nav-mi-body"><strong>RGB Lighting Studio</strong><small>Standalone Native USB HID, GPU NVAPI, RAM SMBus &amp; Thermal Reactive</small></span></button>
                     <button id="tabThermalLab" class="nav-menu-item" type="button" role="menuitem"><span class="nav-mi-icon">🌡️</span><span class="nav-mi-body"><strong>Thermal &amp; Cooling Lab</strong><small>System temps, AIO/pump, motherboard fan PWM/curve control &amp; bearing health</small></span></button>
                     <button id="tabPlugins" class="nav-menu-item" type="button" role="menuitem"><span class="nav-mi-icon">🧩</span><span class="nav-mi-body"><strong>Plugins &amp; Extension SDK</strong><small>Community modules, custom telemetry scripts &amp; starter generator</small></span></button>
                 </div>
@@ -1450,6 +1461,123 @@
     </section>
 
     <!-- V2.0 PLUGINS & EXTENSION SDK PANEL -->
+    <section id="viewGamepadLabPanel" class="tab-view-panel mod-panel" hidden aria-labelledby="gamepadLabTitle">
+        <div class="mod-head">
+            <h2 id="gamepadLabTitle">🎮 GAMEPAD &amp; CONTROLLER DIAGNOSTICS LAB</h2>
+            <div class="mod-toolbar">
+                <select id="gp-slot-select" class="tab-sort-select" aria-label="Controller slot">
+                    <option value="0">Slot 1 (Primary)</option>
+                    <option value="1">Slot 2</option>
+                    <option value="2">Slot 3</option>
+                    <option value="3">Slot 4</option>
+                </select>
+                <button id="gp-reset-btn" class="console-clear-btn" type="button">↺ Reset Trails</button>
+                <button id="gp-rescan-btn" class="console-clear-btn" type="button">↻ Rescan HID</button>
+                <button id="gp-open-joycpl" class="console-clear-btn btn-accent-action" type="button">🎯 Windows Calibration (joy.cpl)</button>
+                <button id="gp-open-bt" class="console-clear-btn" type="button">📡 Bluetooth</button>
+                <button id="gp-restart-bt" class="console-clear-btn" type="button" title="Restart Windows Bluetooth Support Service (Admin)">🔄 Restart BT Service</button>
+            </div>
+        </div>
+        <p id="gp-status" class="mod-status" role="status">Press any button or move a stick on your wired/wireless controller to begin live diagnostics.</p>
+        <div id="gp-kpi" class="mod-kpi-strip"></div>
+        <div class="mod-scroll">
+            <div class="mod-card">
+                <div class="mod-card-head">
+                    <strong id="gp-active-name">No Controller Active</strong>
+                    <label style="display:inline-flex;align-items:center;gap:6px;font-size:11px;color:var(--cw-text-secondary);">
+                        Test Deadzone <input id="gp-dz-slider" type="range" min="0" max="25" value="5" style="width:90px;"> <strong id="gp-dz-val">5%</strong>
+                    </label>
+                </div>
+                <div id="gp-active-sub" class="mod-card-sub">Supports Xbox (XInput), DualSense, DualShock 4, Switch Pro, 8BitDo, HOTAS &amp; HID Joysticks.</div>
+                <div id="gp-hid-list" class="panel-actions" style="margin-top:4px;"></div>
+            </div>
+            <div class="gp-sticks-row">
+                <div class="gp-stick-card">
+                    <strong>🕹️ Left Analog Stick (Drift &amp; Circularity)</strong>
+                    <div class="gp-stick-body">
+                        <canvas id="gp-canvas-l" class="gp-stick-canvas" width="156" height="156"></canvas>
+                        <div class="gp-stick-stats">
+                            <span id="gp-l-xy">X: 0.000  Y: 0.000</span>
+                            <strong id="gp-l-mag">Offset: 0.0%</strong>
+                            <span id="gp-l-circ">Circularity Err: Rotate 360°</span>
+                        </div>
+                    </div>
+                </div>
+                <div class="gp-stick-card">
+                    <strong>🕹️ Right Analog Stick (Drift &amp; Circularity)</strong>
+                    <div class="gp-stick-body">
+                        <canvas id="gp-canvas-r" class="gp-stick-canvas" width="156" height="156"></canvas>
+                        <div class="gp-stick-stats">
+                            <span id="gp-r-xy">X: 0.000  Y: 0.000</span>
+                            <strong id="gp-r-mag">Offset: 0.0%</strong>
+                            <span id="gp-r-circ">Circularity Err: Rotate 360°</span>
+                        </div>
+                    </div>
+                </div>
+            </div>
+            <div class="mod-card">
+                <strong>🎚️ Analog Trigger Travel Check (LT / RT)</strong>
+                <div class="gp-trigger-row">
+                    <div>
+                        <div class="mod-card-head"><span class="mod-card-sub">Left Trigger (LT / L2)</span><strong id="gp-lt-val" class="mod-card-sub">0%</strong></div>
+                        <div class="gp-trigger-bar-wrap"><div id="gp-lt-fill" class="gp-trigger-bar-fill"></div></div>
+                    </div>
+                    <div>
+                        <div class="mod-card-head"><span class="mod-card-sub">Right Trigger (RT / R2)</span><strong id="gp-rt-val" class="mod-card-sub">0%</strong></div>
+                        <div class="gp-trigger-bar-wrap"><div id="gp-rt-fill" class="gp-trigger-bar-fill"></div></div>
+                    </div>
+                </div>
+            </div>
+            <div class="mod-card">
+                <strong>🔘 Live Button Matrix &amp; Switch Chatter Detector</strong>
+                <div id="gp-buttons-grid" class="gp-buttons-grid"></div>
+            </div>
+            <div class="mod-card">
+                <strong>📳 XInput Dual-Motor Vibration / Rumble Test</strong>
+                <div class="gp-rumble-row">
+                    <label>Left Heavy <input id="gp-rumble-l-pct" type="range" min="10" max="100" value="80"></label>
+                    <label>Right Light <input id="gp-rumble-r-pct" type="range" min="10" max="100" value="80"></label>
+                    <button id="gp-rumble-left" class="console-clear-btn" type="button">Pulse Left</button>
+                    <button id="gp-rumble-right" class="console-clear-btn" type="button">Pulse Right</button>
+                    <button id="gp-rumble-both" class="console-clear-btn btn-accent-action" type="button">📳 Pulse Both</button>
+                    <button id="gp-rumble-stop" class="console-clear-btn btn-danger" type="button">Stop Rumble</button>
+                </div>
+            </div>
+            <div class="mod-card">
+                <strong>🩺 Automated Controller Diagnostics</strong>
+                <pre id="gp-diag-findings" class="mod-pre"></pre>
+            </div>
+        </div>
+    </section>
+
+    <section id="viewGamingDevicesPanel" class="tab-view-panel mod-panel" hidden aria-labelledby="gamingDevicesTitle">
+        <div class="mod-head">
+            <h2 id="gamingDevicesTitle">🎧 GAMING &amp; WIRELESS DEVICE MANAGER</h2>
+            <div class="mod-toolbar">
+                <input id="gd-search" class="tab-search-input" aria-label="Filter gaming and wireless devices" placeholder="Filter controllers, earbuds, phones…">
+                <button id="gd-refresh-btn" class="console-clear-btn btn-accent-action" type="button">↻ Rescan Devices</button>
+                <button id="gd-open-bt" class="console-clear-btn" type="button">📡 Bluetooth</button>
+                <button id="gd-open-sound" class="console-clear-btn" type="button">🔊 Sound</button>
+                <button id="gd-open-phonelink" class="console-clear-btn" type="button">📱 Phone Link</button>
+                <button id="gd-restart-bt" class="console-clear-btn" type="button" title="Restart Bluetooth Support Service (Admin)">🔄 Restart BT</button>
+                <button id="gd-open-devmgmt" class="console-clear-btn" type="button">devmgmt.msc</button>
+            </div>
+        </div>
+        <p id="gd-status" class="mod-status" role="status">Click Rescan Devices to discover controllers, wireless earbuds, headsets, phones &amp; gaming peripherals.</p>
+        <div id="gd-kpi" class="mod-kpi-strip"></div>
+        <div class="mod-filter-bar" role="group" aria-label="Filter device category">
+            <button type="button" class="mod-filter-pill active" data-gd-filter="all">All</button>
+            <button type="button" class="mod-filter-pill" data-gd-filter="controller">🎮 Controllers</button>
+            <button type="button" class="mod-filter-pill" data-gd-filter="audio">🎧 Earbuds &amp; Audio</button>
+            <button type="button" class="mod-filter-pill" data-gd-filter="phone">📱 Phones</button>
+            <button type="button" class="mod-filter-pill" data-gd-filter="peripheral">🖱️ Peripherals</button>
+            <button type="button" class="mod-filter-pill" data-gd-filter="bluetooth">📡 Bluetooth</button>
+        </div>
+        <div class="mod-scroll">
+            <div id="gd-devices-grid" class="mod-grid"></div>
+        </div>
+    </section>
+
     <section id="viewPluginsPanel" class="tab-view-panel mod-panel" hidden aria-labelledby="pluginsTitle">
         <div class="mod-head">
             <h2 id="pluginsTitle">🧩 PLUGINS &amp; EXTENSION SDK</h2>

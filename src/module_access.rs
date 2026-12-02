@@ -59,6 +59,8 @@ fn command_module(command: &str) -> Option<&'static str> {
         ("profiles_", "profiles"),
         ("scenes_", "profiles"),
         ("plugins_", "plugins"),
+        ("gamepad_", "gamepad"),
+        ("gaming_devices_", "gamingdevices"),
         ("rgb_", "rgbstudio"),
         ("thermal_", "thermal"),
         ("alerts_", "alerts"),

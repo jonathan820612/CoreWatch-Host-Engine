@@ -19,6 +19,7 @@ mod docker_services;
 mod event_log;
 mod fast;
 mod file_organizer;
+mod gamepad;
 mod github;
 mod historian;
 mod homelab;
@@ -1369,6 +1370,56 @@ async fn historian_clear(
     tauri::async_runtime::spawn_blocking(move || engine.clear())
         .await
         .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+async fn gamepad_snapshot(
+    dashboard: State<'_, Arc<Dashboard>>,
+    include_hid: Option<bool>,
+) -> Result<gamepad::GamepadSnapshot, String> {
+    if dashboard.smoke_test {
+        return Ok(gamepad::GamepadSnapshot {
+            xinput_dll: Some("xinput1_4.dll".into()),
+            slots: Vec::new(),
+            hid_controllers: Vec::new(),
+        });
+    }
+    let hid = include_hid.unwrap_or(false);
+    tauri::async_runtime::spawn_blocking(move || gamepad::gamepad_snapshot(hid))
+        .await
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+async fn gaming_devices_snapshot(
+    dashboard: State<'_, Arc<Dashboard>>,
+) -> Result<gamepad::GamingDevicesSnapshot, String> {
+    if dashboard.smoke_test {
+        return Ok(gamepad::GamingDevicesSnapshot {
+            devices: Vec::new(),
+            total: 0,
+            controllers_count: 0,
+            audio_count: 0,
+            phones_count: 0,
+            issues_count: 0,
+        });
+    }
+    tauri::async_runtime::spawn_blocking(gamepad::gaming_devices_snapshot)
+        .await
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+async fn gamepad_action(
+    dashboard: State<'_, Arc<Dashboard>>,
+    action: gamepad::GamepadAction,
+) -> Result<String, String> {
+    if dashboard.smoke_test {
+        return Ok("Gamepad actions disabled during smoke test.".into());
+    }
+    tauri::async_runtime::spawn_blocking(move || gamepad::execute(action))
+        .await
+        .map_err(|e| e.to_string())?
 }
 
 #[tauri::command]
@@ -2746,6 +2797,9 @@ fn main() {
             historian_clear,
             plugins_state,
             plugins_action,
+            gamepad_snapshot,
+            gaming_devices_snapshot,
+            gamepad_action,
             hud_action,
             scenes_state,
             scenes_action,

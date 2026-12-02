@@ -343,6 +343,8 @@ pub const INSTALLED_MODULES: &[&str] = &[
     "appstore",
     "devices",
     "organizer",
+    "gamepad",
+    "gamingdevices",
     "rgbstudio",
     "thermal",
 ];

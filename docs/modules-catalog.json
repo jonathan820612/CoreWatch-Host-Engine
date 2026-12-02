@@ -399,12 +399,44 @@
       "defaultEnabled": true
     },
     {
+      "id": "gamepad",
+      "name": "Gamepad & Controller Diagnostics Lab",
+      "shortName": "Gamepad Lab",
+      "icon": "🎮",
+      "group": "Gaming",
+      "navSlot": "gaming",
+      "tabButtonId": "tabGamepadLab",
+      "panelId": "viewGamepadLabPanel",
+      "description": "Live HID, XInput & W3C Gamepad input tester with stick drift & 360° circularity analyzer, analog trigger travel check, button switch chatter detector, polling rate (Hz), dual-motor rumble test, and Windows calibration shortcuts.",
+      "files": [
+        "src\\gamepad.rs"
+      ],
+      "installerTypes": ["full", "essentials", "gamer", "developer"],
+      "defaultEnabled": true
+    },
+    {
+      "id": "gamingdevices",
+      "name": "Gaming & Wireless Device Manager",
+      "shortName": "Gaming & Wireless",
+      "icon": "🎧",
+      "group": "Gaming",
+      "navSlot": "gaming",
+      "tabButtonId": "tabGamingDevices",
+      "panelId": "viewGamingDevicesPanel",
+      "description": "Unified manager for wired & wireless controllers, joysticks/HOTAS, gaming peripherals, wireless earbuds & headsets (battery % + 1-click default audio switch), and paired phones.",
+      "files": [
+        "src\\gamepad.rs"
+      ],
+      "installerTypes": ["full", "essentials", "gamer", "developer"],
+      "defaultEnabled": true
+    },
+    {
       "id": "rgbstudio",
       "name": "RGB Lighting Studio (RustCoreWatch Exclusive)",
       "shortName": "RGB Studio",
       "icon": "🌈",
-      "group": "System & Administration",
-      "navSlot": "system",
+      "group": "Gaming",
+      "navSlot": "gaming",
       "tabButtonId": "tabRgbStudio",
       "panelId": "viewRgbStudioPanel",
       "description": "Standalone native RGB controller (USB HID · NVIDIA NVAPI · PawnIO SMBus · Win11 Dynamic Lighting) with Live Thermal Reactive, Theme Accent Sync, and System Profile presets.",
