@@ -400,6 +400,7 @@ pub enum Picker {
     Directory,
     Editor,
     Image,
+    LogFile,
     ThemeOpen,
     ThemeSave,
     ReportSave,
@@ -451,6 +452,7 @@ pub fn pick(owner: isize, initial: PathBuf, picker: Picker) -> Result<Option<Pat
             let filter = match picker {
                 Picker::Editor => Some(("Executable", "*.exe")),
                 Picker::Image => Some(("Images", "*.png;*.jpg;*.jpeg;*.webp")),
+                Picker::LogFile => Some(("Log & Text Files", "*.log;*.txt;*.out;*.csv;*.json;*.*")),
                 Picker::ThemeOpen | Picker::ThemeSave => Some(("CoreWatch Theme", "*.json")),
                 Picker::ReportSave => Some(("Markdown report", "*.md")),
                 _ => None,

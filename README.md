@@ -51,7 +51,7 @@ Get-AuthenticodeSignature -LiteralPath '.\RustCoreWatch-<version>-Setup.exe' |
     Format-List Status, SignerCertificate
 ```
 
-For a release described as signed, verify that the signature status is `Valid` and the publisher is Jonathan Harvey. If the hash differs or the expected signature fails verification, stop before running the file. If SmartScreen warns you, review the download source, hash, and signature status before deciding whether to proceed.
+For a release described as signed, verify that the signature status is `Valid` and the publisher is `CoreWatch` (Microsoft Partner Center identity `CoreWatch.RustCoreWatch`, `CN=2295FD1F-8FD6-46D0-88DD-4673418EBBBD`). If the hash differs or the expected signature fails verification, stop before running the file. If SmartScreen warns you, review the download source, hash, and signature status before deciding whether to proceed.
 
 [Windows CI results](https://github.com/jonathan820612/CoreWatch-Host-Engine/actions/workflows/windows.yml) show the desktop tests and JavaScript syntax checks. See the [security policy](SECURITY.md) for private reporting and links to verification and security review guidance.
 
@@ -109,7 +109,7 @@ NOTE: There is an easy to use exe installer as well!
 .\build\Build-Beta.ps1 -Bump patch   # Bump version (beta|patch|minor|major) across Cargo.toml, Cargo.lock & tauri.conf.json
 ```
 
-Unsigned local builds write to `dist/dev`. For a signed release, configure Windows SDK SignTool with `RUSTCOREWATCH_SIGNTOOL` and either a public certificate thumbprint (`RUSTCOREWATCH_SIGNING_THUMBPRINT`) or Artifact Signing (`RUSTCOREWATCH_SIGNING_DLIB` and `RUSTCOREWATCH_SIGNING_METADATA`). The expected certificate publisher is Jonathan Harvey.
+Unsigned local builds write to `dist/dev`. For a signed release, configure Windows SDK SignTool with `RUSTCOREWATCH_SIGNTOOL` and either a public certificate thumbprint (`RUSTCOREWATCH_SIGNING_THUMBPRINT`) or Artifact Signing (`RUSTCOREWATCH_SIGNING_DLIB` and `RUSTCOREWATCH_SIGNING_METADATA`). The expected certificate publisher is `CoreWatch` (or Microsoft Partner Center `CN=2295FD1F-8FD6-46D0-88DD-4673418EBBBD`).
 
 ```powershell
 .\build\Sign-ReleaseFile.ps1 -CheckConfiguration

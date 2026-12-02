@@ -14,7 +14,15 @@ use windows_sys::Win32::Security::{
     },
 };
 
-const PUBLISHER: &str = "Jonathan Harvey";
+// Microsoft Partner Center identity: CoreWatch.RustCoreWatch
+// Package/Identity/Publisher: CN=2295FD1F-8FD6-46D0-88DD-4673418EBBBD
+// Package/Properties/PublisherDisplayName: CoreWatch
+pub const PUBLISHER: &str = "CoreWatch";
+pub const PARTNER_CENTER_PUBLISHER_CN: &str = "2295FD1F-8FD6-46D0-88DD-4673418EBBBD";
+
+fn matches_publisher(common_name: &str) -> bool {
+    common_name == PUBLISHER || common_name.eq_ignore_ascii_case(PARTNER_CENTER_PUBLISHER_CN)
+}
 
 pub fn verify_installer(path: &Path, file: &File) -> Result<(), String> {
     let wide: Vec<u16> = path.as_os_str().encode_wide().chain([0]).collect();
@@ -38,7 +46,7 @@ pub fn verify_installer(path: &Path, file: &File) -> Result<(), String> {
     unsafe {
         let status = WinVerifyTrustEx(ptr::null_mut(), &mut action, &mut trust);
         let verified = if status == 0 {
-            signer_common_name(&trust).is_some_and(|name| name == PUBLISHER)
+            signer_common_name(&trust).is_some_and(|name| matches_publisher(&name))
         } else {
             false
         };
@@ -92,5 +100,13 @@ mod tests {
     fn windows_rejects_an_unsigned_update() {
         let file = tempfile::NamedTempFile::new().unwrap();
         assert!(verify_installer(file.path(), file.as_file()).is_err());
+    }
+
+    #[test]
+    fn accepts_corewatch_and_partner_center_publisher_cn() {
+        assert!(matches_publisher("CoreWatch"));
+        assert!(matches_publisher("2295FD1F-8FD6-46D0-88DD-4673418EBBBD"));
+        assert!(!matches_publisher("Jonathan Harvey"));
+        assert!(!matches_publisher("Unknown Publisher"));
     }
 }

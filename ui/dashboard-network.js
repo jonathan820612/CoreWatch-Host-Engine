@@ -98,9 +98,9 @@ function createDashboardNetwork(invoke, { autoDns = true } = {}) {
         const state = neighbor?.state;
         const positive = state === "Reachable" || state === "Permanent";
         const failed = state === "Unreachable" || state === "Incomplete";
-        badge("lblArpStatus", state ?? (address ? "No entry" : "No gateway"), positive,
+        badge("lblArpStatus", state ?? (address ? "No entry" : "Disconnected"), positive,
             [address, neighbor?.mac, state, address ? "Click to resolve again" : null].filter(Boolean).join(" · "),
-            failed ? "diag-crit" : positive ? "diag-ok" : "diag-neutral");
+            !address ? "diag-purple" : failed ? "diag-crit" : positive ? "diag-ok" : "diag-neutral");
         arpButton.disabled = !address || resolvingGateway;
     }
 

@@ -89,6 +89,7 @@ function createTasksView(invoke) {
         if (secondary) {
             const detail = element("small", "", secondary);
             detail.title = secondary;
+            if (/\\users\\/i.test(secondary)) detail.dataset.sensitive = "true";
             cell.append(detail);
         }
         return cell;
@@ -197,23 +198,31 @@ function createTasksView(invoke) {
         const protoCell = element("td", "");
         protoCell.append(element("span", "diag-pill " + (socket.protocol === "TCP" ? "task-proto-tcp" : "task-proto-udp"), socket.protocol));
         const localCell = element("td", "");
-        localCell.append(document.createTextNode(local));
+        const localSpan = element("span", "", local);
+        localSpan.dataset.sensitive = "true";
+        localCell.append(localSpan);
         if (socket.service && socket.service !== "Custom") {
             localCell.append(document.createTextNode(" "), element("span", "cache-tag", socket.service));
         }
+        const remoteCell = element("td", "", socket.remote ?? "—");
+        if (socket.remote) remoteCell.dataset.sensitive = "true";
         const stateCell = element("td", "");
         const stCls = socket.state === "Listen" ? "diag-ok" : socket.state === "Established" ? "task-proto-tcp" : /wait|clos/i.test(socket.state) ? "diag-warn" : "diag-neutral";
         stateCell.append(element("span", "diag-pill " + stCls, socket.state));
         const actions = element("td", "");
         const bar = ownerActions(process, "End PID");
         bar.prepend(button("Copy", async () => {
+            if (document.documentElement.dataset.streamerMode === "on") {
+                window.showToast?.("Censored in Streamer Mode", "warn", 1500);
+                return;
+            }
             try { await navigator.clipboard.writeText(local); status.textContent = `Copied ${local}.`; window.showToast?.(`Copied ${local}`, "ok", 1600); }
             catch { status.textContent = "The clipboard is unavailable."; }
         }));
         actions.append(bar);
         const row = element("tr", "");
         const ownerTitle = `${ownerName(socket.pid)} (${socket.pid})`;
-        row.append(protoCell, localCell, element("td", "", socket.remote ?? "—"), stateCell,
+        row.append(protoCell, localCell, remoteCell, stateCell,
             line(ownerTitle, process?.path, socket.pid > 4 ? () => jumpToPid(socket.pid) : null), actions);
         return row;
     }

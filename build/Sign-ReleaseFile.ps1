@@ -9,7 +9,8 @@ param(
 )
 
 $ErrorActionPreference = 'Stop'
-$publisher = 'Jonathan Harvey'
+$publisher = 'CoreWatch'
+$partnerCenterPublisher = '2295FD1F-8FD6-46D0-88DD-4673418EBBBD'
 $signTool = $env:RUSTCOREWATCH_SIGNTOOL
 if (-not $signTool) {
     $signTool = (Get-Command signtool.exe -ErrorAction Stop).Source
@@ -49,6 +50,7 @@ $signature = Get-AuthenticodeSignature -LiteralPath $Path
 $name = if ($signature.SignerCertificate) {
     $signature.SignerCertificate.GetNameInfo([Security.Cryptography.X509Certificates.X509NameType]::SimpleName, $false)
 }
-if ($signature.Status -ne 'Valid' -or $name -cne $publisher -or -not $signature.TimeStamperCertificate) {
-    throw "Expected a trusted, timestamped signature from $publisher on $Path."
+$validPublisher = ($name -ceq $publisher) -or ($name -ieq $partnerCenterPublisher)
+if ($signature.Status -ne 'Valid' -or -not $validPublisher -or -not $signature.TimeStamperCertificate) {
+    throw "Expected a trusted, timestamped signature from $publisher (or CN=$partnerCenterPublisher) on $Path."
 }

@@ -31,11 +31,28 @@ pub struct SearchResult {
     pub source: String,
 }
 
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PackageManagerInfo {
+    pub id: &'static str,
+    pub name: &'static str,
+    pub available: bool,
+    pub version: Option<String>,
+}
+
 #[derive(Debug, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum InstallerAction {
-    Search { query: String },
-    InstallBatch { ids: Vec<String> },
+    Search {
+        query: String,
+        #[serde(default)]
+        manager: Option<String>,
+    },
+    InstallBatch {
+        ids: Vec<String>,
+        #[serde(default)]
+        manager: Option<String>,
+    },
     Launch { target: String },
 }
 
@@ -411,31 +428,146 @@ fn split_columns(line: &str) -> Vec<&str> {
     out
 }
 
-pub fn search(query: &str) -> Result<Vec<SearchResult>, String> {
-    let q = query.trim();
-    if q.is_empty() || q.starts_with('-') {
-        return Err("Enter a valid package name to search WinGet.".into());
-    }
-    let out = Command::new("winget.exe")
-        .args([
-            "search",
-            q,
-            "--source",
-            "winget",
-            "--accept-source-agreements",
-            "--disable-interactivity",
-        ])
-        .creation_flags(CREATE_NO_WINDOW)
-        .output()
-        .map_err(|e| format!("WinGet search failed: {e}"))?;
-    let stdout = String::from_utf8_lossy(&out.stdout);
-    Ok(parse_search_output(&stdout))
+fn scoop_executable() -> PathBuf {
+    env::var("USERPROFILE")
+        .map(|p| PathBuf::from(p).join(r"scoop\shims\scoop.cmd"))
+        .ok()
+        .filter(|p| p.is_file())
+        .unwrap_or_else(|| PathBuf::from("scoop.cmd"))
 }
 
-pub fn install_batch(ids: &[String]) -> Result<String, String> {
+fn probe_manager_version(program: &Path, arg: &str) -> Option<String> {
+    let out = Command::new(program)
+        .arg(arg)
+        .creation_flags(CREATE_NO_WINDOW)
+        .output()
+        .ok()?;
+    if !out.status.success() {
+        return None;
+    }
+    let text = strip_ansi_and_progress(&String::from_utf8_lossy(&out.stdout));
+    let line = text
+        .lines()
+        .map(str::trim)
+        .find(|l| !l.is_empty())
+        .unwrap_or("")
+        .to_owned();
+    Some(line)
+}
+
+pub fn package_managers() -> Vec<PackageManagerInfo> {
+    let winget = probe_manager_version(Path::new("winget.exe"), "--version");
+    let choco = probe_manager_version(Path::new("choco.exe"), "--version");
+    let scoop_path = scoop_executable();
+    let scoop = probe_manager_version(&scoop_path, "--version")
+        .or_else(|| scoop_path.is_file().then(|| "Installed".into()));
+    vec![
+        PackageManagerInfo {
+            id: "winget",
+            name: "WinGet",
+            available: winget.is_some(),
+            version: winget,
+        },
+        PackageManagerInfo {
+            id: "choco",
+            name: "Chocolatey",
+            available: choco.is_some(),
+            version: choco,
+        },
+        PackageManagerInfo {
+            id: "scoop",
+            name: "Scoop",
+            available: scoop.is_some(),
+            version: scoop,
+        },
+    ]
+}
+
+pub fn search(query: &str, manager: Option<&str>) -> Result<Vec<SearchResult>, String> {
+    let q = query.trim();
+    if q.is_empty() || q.starts_with('-') {
+        return Err("Enter a valid package name to search.".into());
+    }
+    match manager.unwrap_or("winget") {
+        "choco" => {
+            let out = Command::new("choco.exe")
+                .args(["search", q, "--limit-output"])
+                .creation_flags(CREATE_NO_WINDOW)
+                .output()
+                .map_err(|e| format!("Chocolatey search failed: {e}"))?;
+            let stdout = String::from_utf8_lossy(&out.stdout);
+            let results = stdout
+                .lines()
+                .filter_map(|line| {
+                    let (id, ver) = line.trim().split_once('|')?;
+                    Some(SearchResult {
+                        name: id.trim().to_owned(),
+                        id: id.trim().to_owned(),
+                        version: ver.trim().to_owned(),
+                        source: "choco".into(),
+                    })
+                })
+                .take(50)
+                .collect();
+            Ok(results)
+        }
+        "scoop" => {
+            let out = Command::new(scoop_executable())
+                .args(["search", q])
+                .creation_flags(CREATE_NO_WINDOW)
+                .output()
+                .map_err(|e| format!("Scoop search failed: {e}"))?;
+            let cleaned = strip_ansi_and_progress(&String::from_utf8_lossy(&out.stdout));
+            let mut results = Vec::new();
+            for line in cleaned.lines() {
+                let t = line.trim();
+                if t.is_empty()
+                    || t.starts_with("Name")
+                    || t.starts_with("---")
+                    || t.starts_with("Results")
+                    || t.ends_with("bucket:")
+                {
+                    continue;
+                }
+                let cols = split_columns(t);
+                if cols.len() >= 2 && valid_pkg_id(cols[0]) {
+                    results.push(SearchResult {
+                        name: cols[0].to_owned(),
+                        id: cols[0].to_owned(),
+                        version: cols[1].to_owned(),
+                        source: "scoop".into(),
+                    });
+                }
+                if results.len() >= 50 {
+                    break;
+                }
+            }
+            Ok(results)
+        }
+        _ => {
+            let out = Command::new("winget.exe")
+                .args([
+                    "search",
+                    q,
+                    "--source",
+                    "winget",
+                    "--accept-source-agreements",
+                    "--disable-interactivity",
+                ])
+                .creation_flags(CREATE_NO_WINDOW)
+                .output()
+                .map_err(|e| format!("WinGet search failed: {e}"))?;
+            let stdout = String::from_utf8_lossy(&out.stdout);
+            Ok(parse_search_output(&stdout))
+        }
+    }
+}
+
+pub fn install_batch(ids: &[String], manager: Option<&str>) -> Result<String, String> {
     if ids.is_empty() {
         return Err("Select at least one package to install.".into());
     }
+    let mgr = manager.unwrap_or("winget");
     let mut log_lines = Vec::new();
     let mut succeeded = 0usize;
     for id in ids {
@@ -444,24 +576,34 @@ pub fn install_batch(ids: &[String]) -> Result<String, String> {
             log_lines.push(format!("[SKIP] Invalid package ID: {clean}"));
             continue;
         }
-        let out = Command::new("winget.exe")
-            .args([
-                "install",
-                "--id",
-                clean,
-                "--exact",
-                "--source",
-                "winget",
-                "--accept-package-agreements",
-                "--accept-source-agreements",
-                "--disable-interactivity",
-            ])
-            .creation_flags(CREATE_NO_WINDOW)
-            .output();
+        let out = match mgr {
+            "choco" => Command::new("choco.exe")
+                .args(["install", clean, "-y", "--no-progress"])
+                .creation_flags(CREATE_NO_WINDOW)
+                .output(),
+            "scoop" => Command::new(scoop_executable())
+                .args(["install", clean])
+                .creation_flags(CREATE_NO_WINDOW)
+                .output(),
+            _ => Command::new("winget.exe")
+                .args([
+                    "install",
+                    "--id",
+                    clean,
+                    "--exact",
+                    "--source",
+                    "winget",
+                    "--accept-package-agreements",
+                    "--accept-source-agreements",
+                    "--disable-interactivity",
+                ])
+                .creation_flags(CREATE_NO_WINDOW)
+                .output(),
+        };
         match out {
             Ok(res) if res.status.success() => {
                 succeeded += 1;
-                log_lines.push(format!("[OK] Installed {clean}"));
+                log_lines.push(format!("[OK] Installed {clean} via {mgr}"));
             }
             Ok(res) => {
                 let detail = String::from_utf8_lossy(&res.stdout)
@@ -478,7 +620,7 @@ pub fn install_batch(ids: &[String]) -> Result<String, String> {
         }
     }
     Ok(format!(
-        "Batch complete: {succeeded}/{} succeeded.\n{}",
+        "Batch complete ({mgr}): {succeeded}/{} succeeded.\n{}",
         ids.len(),
         log_lines.join("\n")
     ))

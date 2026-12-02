@@ -8,8 +8,23 @@ function createDashboardControls() {
         ["behavior", "lblBehaviorMonitor", "Behavior Monitoring"],
         ["cloud", "lblCloudProtection", "Cloud-delivered Protection"],
         ["ioav", "lblIoavProtection", "Download and Attachment Scanning"],
+        ["pua", "lblPuaProtection", "PUA Protection"],
+        ["net_protection", "lblNetProtection", "Defender Network Protection"],
+        ["controlled_folder", "lblControlledFolder", "Controlled Folder Access"],
+        ["smart_screen", "lblSmartScreen", "Windows SmartScreen"],
+        ["uac", "lblUac", "User Account Control (UAC)", "Windows (requires reboot to take effect)"],
+        ["memory_integrity", "lblMemoryIntegrity", "Memory Integrity (Core Isolation)", "Windows (requires reboot to take effect)"],
+        ["lsa_protection", "lblLsaProtection", "LSA Protection (RunAsPPL)", "Windows (requires reboot to take effect)"],
+        ["rdp", "lblRdp", "Remote Desktop (RDP)"],
         ["nightLight", "night-light-settings", "Night Light"]
     ];
+    const fieldMap = {
+        net_protection: "netProtection",
+        controlled_folder: "controlledFolder",
+        smart_screen: "smartScreen",
+        memory_integrity: "memoryIntegrity",
+        lsa_protection: "lsaProtection"
+    };
     let fields = {};
     let uplink;
     let lastPowerShellCheck;
@@ -19,10 +34,10 @@ function createDashboardControls() {
     let editingWarmth = false;
     const controls = new Map(toggles.map(([key, id]) => [key, byId(id)]));
     const canAdmin = () => fields.elevation === "Administrator";
-    const isDefender = (key) => ["realtime", "behavior", "cloud", "ioav"].includes(key);
+    const isTamperLocked = (key) => ["realtime", "behavior", "cloud", "ioav"].includes(key);
 
     function state(key) {
-        if (key !== "firewall") return fields[key];
+        if (key !== "firewall") return fields[fieldMap[key] ?? key];
         const states = fields.firewall?.split(" · ").map((profile) => profile.endsWith(" on"));
         return !states ? null : states.every(Boolean) ? "On" : states.some(Boolean) ? "Mixed" : "Off";
     }
@@ -30,22 +45,22 @@ function createDashboardControls() {
     function drawToggle(key, id, label) {
         const value = state(key);
         const button = controls.get(key);
+        if (!button) return;
         const writing = busy.has(key);
-        const locked = Boolean(value && isDefender(key) && fields.tamper !== "Off");
+        const locked = Boolean(value && isTamperLocked(key) && fields.tamper !== "Off");
         const title = !value ? `${label} status is unavailable.` :
             locked ? "Locked by Windows Tamper Protection — click to open Windows Security." :
-            value === "On" || value === "Mixed" ? `Turn off ${label}` : `Turn on ${label}`;
+            value === "On" || value === "Mixed" || value === "Audit" ? `Turn off ${label}` : `Turn on ${label}`;
         const caption = writing ? "…" : value ? (locked ? "🔒 " : "") + value.toUpperCase() : null;
         const theme = writing ? "diag-neutral"
-            : value === "Mixed" ? "diag-warn"
-            : key === "nightLight" && value === "On" ? "diag-warn"
+            : value === "Mixed" || value === "Audit" ? "diag-warn"
             : undefined;
         badge(id, caption, value === "On",
             key === "firewall" && fields.firewall ? `${title} · ${fields.firewall}` : title,
             theme);
         button.classList.toggle("state-locked", locked && !writing);
         button.disabled = !value || writing;
-        if (value) button.setAttribute("aria-pressed", value === "Mixed" ? "mixed" : String(value === "On"));
+        if (value) button.setAttribute("aria-pressed", value === "Mixed" || value === "Audit" ? "mixed" : String(value === "On"));
         else button.removeAttribute("aria-pressed");
     }
 
@@ -75,7 +90,7 @@ function createDashboardControls() {
         byId(id).addEventListener("click", () => run(key, async () => {
             const current = state(key);
             if (!current) return;
-            if (isDefender(key) && fields.tamper !== "Off") {
+            if (isTamperLocked(key) && fields.tamper !== "Off") {
                 if (await askDashboard(label, "Windows Tamper Protection locks this setting against external changes. Open Windows Security to manage it directly?", null, 0, "Open Windows Security")) {
                     await dashboardCommand("security_repair_action", { action: { kind: "open_defender" } }, "Opened Windows Security.");
                 }
@@ -103,7 +118,8 @@ function createDashboardControls() {
 
     byId("lblPendingReboot").addEventListener("click", () => run("restart", async () => {
         if (fields.pendingReboot !== "Yes") return;
-        const reasons = fields.pendingRebootDetail ? `Windows flags a restart for ${fields.pendingRebootDetail}. ` : "";
+        const detail = fields.pendingRebootDetail?.replace(/\nClick to restart Windows\.$/, "");
+        const reasons = detail ? `${detail}\n\n` : "";
         if (await confirmDashboardAction("Restart Windows?", reasons + "Save any open work before restarting.", "Restart")) {
             await apply({ kind: "restart" });
         }
@@ -237,16 +253,26 @@ function createDashboardControls() {
         const tamper = fields.tamper;
         badge("lblTamperProtection", tamper?.toUpperCase(), tamper === "On", "View the Windows Tamper Protection policy");
         byId("lblTamperProtection").disabled = !tamper;
+        const secBoot = fields.secureBoot;
+        badge("lblSecSecureBoot", secBoot?.toUpperCase(), secBoot === "On" || secBoot === "Enabled",
+            "UEFI Secure Boot hardware firmware status (configured in BIOS/UEFI)",
+            secBoot === "On" || secBoot === "Enabled" ? "diag-ok"
+                : secBoot === "Off" || secBoot === "Disabled" ? "diag-crit" : "diag-neutral");
+        const tpm = fields.tpm;
+        badge("lblTpmStatus", tpm?.toUpperCase(), tpm && tpm !== "Off",
+            "Trusted Platform Module (TPM) hardware status",
+            tpm === "Off" ? "diag-crit" : tpm ? "diag-ok" : "diag-neutral");
         const pending = fields.pendingReboot === "Yes";
         badge("lblPendingReboot", busy.has("restart") ? "…" : fields.pendingReboot, !pending,
             fields.pendingRebootDetail ?? "No pending Windows reboot flags reported");
         byId("lblPendingReboot").disabled = !pending || busy.has("restart");
         const isProfile = Boolean(fields.networkStatus?.includes(" · "));
         const category = fields.networkStatus?.split(" · ")[0];
+        const disconnected = Boolean(fields.networkStatus?.includes("No IPv4"));
         const profileTheme = category === "Private" || category === "Domain" ? "diag-ok"
             : category === "Public" ? "diag-warn"
-            : fields.networkStatus?.includes("No IPv4") ? "diag-crit" : "diag-neutral";
-        badge("lblNetworkStatus", busy.has("profile") ? "…" : isProfile ? category.toUpperCase() : fields.networkStatus,
+            : disconnected ? "diag-purple" : "diag-neutral";
+        badge("lblNetworkStatus", busy.has("profile") ? "…" : isProfile ? category.toUpperCase() : disconnected ? "DISCONNECTED" : fields.networkStatus,
             category === "Private" || category === "Domain", fields.networkStatus, profileTheme);
         byId("lblNetworkStatus").disabled = !uplink || !["Private", "Public"].includes(category) || busy.has("profile");
         renderWarmth();

@@ -22,6 +22,7 @@ pub struct InstalledApp {
     pub install_location: String,
     pub uninstall_string: String,
     pub scope: String,
+    pub source: String,
     pub is_system: bool,
 }
 
@@ -173,13 +174,120 @@ pub fn list() -> Vec<InstalledApp> {
                 install_location,
                 uninstall_string,
                 scope: scope.into(),
+                source: "Windows".into(),
                 is_system,
             });
         }
     }
 
+    append_scoop_apps(&mut apps, &mut seen);
+    append_choco_apps(&mut apps, &mut seen);
+
     apps.sort_by_key(|a| a.name.to_ascii_lowercase());
     apps
+}
+
+fn append_scoop_apps(apps: &mut Vec<InstalledApp>, seen: &mut HashSet<String>) {
+    let Ok(profile) = std::env::var("USERPROFILE") else {
+        return;
+    };
+    let scoop_root = PathBuf::from(profile).join("scoop").join("apps");
+    let Ok(entries) = std::fs::read_dir(&scoop_root) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        let path = entry.path();
+        if !path.is_dir() {
+            continue;
+        }
+        let name = entry.file_name().to_string_lossy().into_owned();
+        if name.eq_ignore_ascii_case("scoop") {
+            continue;
+        }
+        let current = path.join("current");
+        let manifest_path = current.join("manifest.json");
+        let version = std::fs::read_to_string(&manifest_path)
+            .ok()
+            .and_then(|raw| serde_json::from_str::<serde_json::Value>(&raw).ok())
+            .and_then(|v| v.get("version").and_then(|s| s.as_str()).map(str::to_owned))
+            .unwrap_or_default();
+        let dedup_key = format!("{}|{}", name.to_ascii_lowercase(), version);
+        if !seen.insert(dedup_key) {
+            continue;
+        }
+        apps.push(InstalledApp {
+            id: format!("Scoop|{name}"),
+            name: name.clone(),
+            version,
+            publisher: "Scoop".into(),
+            install_date: String::new(),
+            estimated_size_kb: 0,
+            install_location: if current.is_dir() {
+                current.to_string_lossy().into_owned()
+            } else {
+                path.to_string_lossy().into_owned()
+            },
+            uninstall_string: format!("scoop uninstall {name}"),
+            scope: "Scoop".into(),
+            source: "Scoop".into(),
+            is_system: false,
+        });
+    }
+}
+
+fn append_choco_apps(apps: &mut Vec<InstalledApp>, seen: &mut HashSet<String>) {
+    let choco_root = std::env::var("ChocolateyInstall")
+        .map(PathBuf::from)
+        .unwrap_or_else(|_| {
+            PathBuf::from(std::env::var("ProgramData").unwrap_or_else(|_| r"C:\ProgramData".into()))
+                .join("chocolatey")
+        })
+        .join("lib");
+    let Ok(entries) = std::fs::read_dir(&choco_root) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        let path = entry.path();
+        if !path.is_dir() {
+            continue;
+        }
+        let name = entry.file_name().to_string_lossy().into_owned();
+        if name.starts_with('.') || name.eq_ignore_ascii_case("chocolatey") {
+            continue;
+        }
+        let version = std::fs::read_dir(&path)
+            .ok()
+            .and_then(|mut rd| {
+                rd.find_map(|f| {
+                    let fname = f.ok()?.file_name().to_string_lossy().into_owned();
+                    let lower = fname.to_ascii_lowercase();
+                    let prefix = format!("{}.", name.to_ascii_lowercase());
+                    if lower.starts_with(&prefix) && lower.ends_with(".nupkg") {
+                        Some(fname[prefix.len()..fname.len() - 6].to_owned())
+                    } else {
+                        None
+                    }
+                })
+            })
+            .unwrap_or_default();
+        let dedup_key = format!("{}|{}", name.to_ascii_lowercase(), version);
+        if !seen.insert(dedup_key) {
+            continue;
+        }
+        apps.push(InstalledApp {
+            id: format!("Chocolatey|{name}"),
+            name: name.clone(),
+            version,
+            publisher: "Chocolatey".into(),
+            install_date: String::new(),
+            estimated_size_kb: 0,
+            install_location: path.to_string_lossy().into_owned(),
+            uninstall_string: format!("choco uninstall {name} -y"),
+            scope: "Chocolatey".into(),
+            source: "Chocolatey".into(),
+            is_system: false,
+        });
+    }
 }
 
 pub fn execute(action: AppAction) -> Result<String, String> {
@@ -200,6 +308,37 @@ pub fn execute(action: AppAction) -> Result<String, String> {
                 .ok_or("Installed application entry was not found.")?;
             if app.uninstall_string.is_empty() {
                 return Err("This application does not expose an uninstall command.".into());
+            }
+            if app.source == "Scoop" {
+                let scoop = std::env::var("USERPROFILE")
+                    .map(|p| PathBuf::from(p).join(r"scoop\shims\scoop.cmd"))
+                    .ok()
+                    .filter(|p| p.is_file())
+                    .unwrap_or_else(|| PathBuf::from("scoop.cmd"));
+                let out = Command::new(scoop)
+                    .args(["uninstall", &app.name])
+                    .output()
+                    .map_err(|e| format!("Failed running Scoop uninstall: {e}"))?;
+                if !out.status.success() {
+                    return Err(format!(
+                        "Scoop uninstall failed: {}",
+                        String::from_utf8_lossy(&out.stderr).trim()
+                    ));
+                }
+                return Ok(format!("Uninstalled '{}' via Scoop.", app.name));
+            }
+            if app.source == "Chocolatey" {
+                let out = Command::new("choco.exe")
+                    .args(["uninstall", &app.name, "-y"])
+                    .output()
+                    .map_err(|e| format!("Failed running Chocolatey uninstall: {e}"))?;
+                if !out.status.success() {
+                    return Err(format!(
+                        "Chocolatey uninstall failed: {}",
+                        String::from_utf8_lossy(&out.stdout).trim()
+                    ));
+                }
+                return Ok(format!("Uninstalled '{}' via Chocolatey.", app.name));
             }
             // Convert MSI `/I{GUID}` repair/modify strings cleanly to `/X{GUID}` uninstall!
             let cmd = if app.uninstall_string.to_ascii_lowercase().contains("msiexec") {

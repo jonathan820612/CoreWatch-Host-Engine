@@ -114,7 +114,7 @@ function createDashboardPreferences(core, nativeWindow, temperatureChanged, modu
     function showLockMode(mode) {
         windowLockMode = mode || "none";
         document.documentElement.dataset.windowLock = windowLockMode;
-        const locked = windowLockMode !== "none";
+        const locked = !document.documentElement.dataset.popoutKind && windowLockMode !== "none";
         for (const el of dragRegions) {
             if (locked) el.removeAttribute("data-tauri-drag-region");
             else el.setAttribute("data-tauri-drag-region", "");

@@ -19,6 +19,7 @@ function createSetupWizard(core, callbacks) {
         ["storage", "💾 Storage"],
         ["infra", "🛠️ System Infrastructure"],
         ["network", "📡 Network Profile"],
+        ["security", "🛡️ Windows Security"],
         ["console", "📑 Log Console"]
     ];
 

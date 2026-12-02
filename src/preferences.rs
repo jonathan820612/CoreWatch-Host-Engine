@@ -15,7 +15,7 @@ pub const WALLPAPER_SCHEME: &str = "corewatch-wallpaper";
 pub const MAX_IMAGE_BYTES: usize = 12 * 1024 * 1024;
 const MAX_SETTINGS_BYTES: usize = 1024 * 1024;
 pub const CARDS: &[&str] = &[
-    "hardware", "identity", "storage", "infra", "network", "console",
+    "hardware", "identity", "storage", "infra", "network", "security", "console",
 ];
 const METRICS: &[&str] = &[
     "hw-cpu",
@@ -34,11 +34,12 @@ const METRICS: &[&str] = &[
     "infra-power",
     "infra-audio",
     "infra-display",
-    "net-defender",
     "net-dnsarp",
     "net-drivers",
     "net-speedtest",
     "net-bandwidth",
+    "sec-defender",
+    "sec-platform",
 ];
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -103,7 +104,7 @@ impl Default for Layout {
     fn default() -> Self {
         Self {
             order: CARDS.iter().map(|&id| id.to_owned()).collect(),
-            wide: vec!["network".into(), "console".into()],
+            wide: vec!["network".into(), "security".into(), "console".into()],
             hidden: Vec::new(),
             collapsed: Vec::new(),
             hidden_metrics: Vec::new(),
@@ -118,7 +119,22 @@ impl Layout {
         retain_unique(&mut self.order, CARDS);
         for &id in CARDS {
             if !self.order.iter().any(|existing| existing == id) {
-                self.order.push(id.into());
+                if id == "security" {
+                    if let Some(pos) = self.order.iter().position(|existing| existing == "network") {
+                        self.order.insert(pos + 1, id.into());
+                    } else if let Some(pos) =
+                        self.order.iter().position(|existing| existing == "console")
+                    {
+                        self.order.insert(pos, id.into());
+                    } else {
+                        self.order.push(id.into());
+                    }
+                    if !self.wide.iter().any(|existing| existing == id) {
+                        self.wide.push(id.into());
+                    }
+                } else {
+                    self.order.push(id.into());
+                }
             }
         }
         retain_unique(&mut self.wide, CARDS);
@@ -939,10 +955,10 @@ mod tests {
         assert_eq!(
             next.layout.order,
             [
-                "network", "identity", "hardware", "storage", "infra", "console"
+                "network", "security", "identity", "hardware", "storage", "infra", "console"
             ]
         );
-        assert_eq!(next.layout.wide, ["network"]);
+        assert_eq!(next.layout.wide, ["network", "security"]);
         assert_eq!(next.layout.hidden, ["infra"]);
         assert_eq!(next.layout.collapsed, ["storage"]);
         assert_eq!(next.layout.hidden_metrics, ["hw-ram"]);

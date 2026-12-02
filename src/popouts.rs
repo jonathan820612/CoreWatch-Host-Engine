@@ -145,11 +145,16 @@ pub async fn open_dashboard_popout(
         .take(80)
         .collect();
     let script = format!(
-        "window.__corewatchPopoutSubview = {};",
-        serde_json::to_string(&subview).map_err(|error| error.to_string())?
+        "window.__corewatchPopoutSubview = {}; window.__corewatchPopoutTitle = {};",
+        serde_json::to_string(&subview).map_err(|error| error.to_string())?,
+        serde_json::to_string(&title).map_err(|error| error.to_string())?,
     );
     let window = WebviewWindowBuilder::new(&app, &label, WebviewUrl::App("index.html".into()))
         .title(format!("RustCoreWatch · {title}"))
+        .decorations(false)
+        .resizable(true)
+        .shadow(true)
+        .background_color(tauri::window::Color(0x10, 0x13, 0x1b, 0xff))
         .inner_size(
             if card { 720.0 } else { 1100.0 },
             if card { 530.0 } else { 760.0 },

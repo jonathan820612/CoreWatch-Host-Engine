@@ -9,10 +9,14 @@ use std::{
     thread,
     time::Duration,
 };
-use windows_sys::Win32::Graphics::Gdi::{
-    CDS_TEST, CDS_TYPE, CDS_UPDATEREGISTRY, ChangeDisplaySettingsExW, DEVMODEW,
-    DISP_CHANGE_SUCCESSFUL, DM_DISPLAYFREQUENCY, DM_DISPLAYORIENTATION, DM_PELSHEIGHT,
-    DM_PELSWIDTH, ENUM_CURRENT_SETTINGS, EnumDisplaySettingsW,
+use windows_sys::Win32::{
+    Foundation::POINTL,
+    Graphics::Gdi::{
+        CDS_NORESET, CDS_SET_PRIMARY, CDS_TEST, CDS_TYPE, CDS_UPDATEREGISTRY,
+        ChangeDisplaySettingsExW, DEVMODEW, DISP_CHANGE_SUCCESSFUL, DM_DISPLAYFREQUENCY,
+        DM_DISPLAYORIENTATION, DM_PELSHEIGHT, DM_PELSWIDTH, DM_POSITION, ENUM_CURRENT_SETTINGS,
+        EnumDisplaySettingsW,
+    },
 };
 
 const PREVIEW_SECONDS: u64 = 15;
@@ -133,6 +137,73 @@ pub fn finish(token: u32, keep: bool) -> Result<(), String> {
     }
     *pending = None;
     Ok(())
+}
+
+#[derive(Deserialize)]
+pub struct MonitorPlacement {
+    pub id: String,
+    pub x: i32,
+    pub y: i32,
+    pub primary: bool,
+}
+
+pub fn apply_layout(placements: Vec<MonitorPlacement>) -> Result<String, String> {
+    if placements.is_empty() {
+        return Err("No monitors provided for layout update.".into());
+    }
+    let active = native::displays();
+    for p in &placements {
+        if !active.iter().any(|d| d.id == p.id) {
+            return Err(format!("Display {} is no longer active.", p.id));
+        }
+    }
+    let primary_idx = placements
+        .iter()
+        .position(|p| p.primary)
+        .unwrap_or(0);
+    let origin_x = placements[primary_idx].x;
+    let origin_y = placements[primary_idx].y;
+
+    for (idx, placement) in placements.iter().enumerate() {
+        let device = native::wide(&placement.id);
+        let mut current = mode(&device, ENUM_CURRENT_SETTINGS)
+            .ok_or_else(|| format!("Current mode unavailable for {}.", placement.id))?;
+        current.Anonymous1.Anonymous2.dmPosition = POINTL {
+            x: placement.x - origin_x,
+            y: placement.y - origin_y,
+        };
+        current.dmFields = DM_POSITION;
+        let mut flags = CDS_UPDATEREGISTRY | CDS_NORESET;
+        if idx == primary_idx {
+            flags |= CDS_SET_PRIMARY;
+        }
+        let result = unsafe {
+            ChangeDisplaySettingsExW(
+                device.as_ptr(),
+                &current,
+                ptr::null_mut(),
+                flags,
+                ptr::null(),
+            )
+        };
+        if result != DISP_CHANGE_SUCCESSFUL {
+            return Err(format!(
+                "Windows rejected position for {} (code {result}).",
+                placement.id
+            ));
+        }
+    }
+
+    let commit = unsafe {
+        ChangeDisplaySettingsExW(ptr::null(), ptr::null(), ptr::null_mut(), 0, ptr::null())
+    };
+    if commit != DISP_CHANGE_SUCCESSFUL {
+        return Err(format!("Windows could not commit display layout (code {commit})."));
+    }
+    Ok(format!(
+        "Applied layout for {} display(s).",
+        placements.len()
+    ))
 }
 
 pub fn cancel_on_exit() {

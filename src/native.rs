@@ -284,6 +284,8 @@ pub struct Display {
     pub id: String,
     pub name: String,
     pub resolution: String,
+    pub width: u32,
+    pub height: u32,
     pub refresh_hz: Option<f64>,
     pub orientation: &'static str,
     pub scale: Option<u32>,
@@ -291,7 +293,6 @@ pub struct Display {
     pub advanced_color: Option<&'static str>,
     pub color_profile: Option<String>,
     pub primary: bool,
-    #[serde(skip)]
     pub position: (i32, i32),
 }
 
@@ -358,6 +359,8 @@ pub fn displays() -> Vec<Display> {
                     .and_then(|target| target.name.clone())
                     .unwrap_or(fallback_name),
                 resolution: format!("{} × {}", mode.dmPelsWidth, mode.dmPelsHeight),
+                width: mode.dmPelsWidth,
+                height: mode.dmPelsHeight,
                 refresh_hz: target.and_then(|target| target.refresh_hz).or_else(|| {
                     (mode.dmDisplayFrequency > 1).then_some(f64::from(mode.dmDisplayFrequency))
                 }),

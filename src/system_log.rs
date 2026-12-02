@@ -1,9 +1,12 @@
-use crate::event_log;
-use serde::Serialize;
+use crate::{event_log, secrets};
+use serde::{Deserialize, Serialize};
 use std::{
     collections::{HashMap, HashSet},
+    fs::{self, File},
+    io::{Read, Seek, SeekFrom},
+    path::{Path, PathBuf},
     sync::Mutex,
-    time::{SystemTime, UNIX_EPOCH},
+    time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
 use sysinfo::{Disks, ProcessRefreshKind, ProcessesToUpdate, System};
 
@@ -20,9 +23,22 @@ pub struct LiveLogEntry {
     pub seq: u64,
     pub time_ms: u64,
     pub level: &'static str,
-    pub source: &'static str,
+    pub source: String,
     pub tag: String,
     pub message: String,
+    pub external: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ExternalLogSource {
+    pub id: String,
+    pub name: String,
+    pub kind: String, // "file" | "event_channel" | "url"
+    pub target: String,
+    pub enabled: bool,
+    #[serde(default)]
+    pub status: String,
 }
 
 #[derive(Default)]
@@ -34,6 +50,13 @@ struct TailState {
     known_services: HashMap<String, u32>,
     known_mounts: HashSet<String>,
     sys: Option<System>,
+    sources_loaded: bool,
+    sources_path: Option<PathBuf>,
+    external_sources: Vec<ExternalLogSource>,
+    file_offsets: HashMap<String, u64>,
+    ext_channel_water: HashMap<String, u64>,
+    url_seen: HashMap<String, Vec<String>>,
+    url_next_poll: HashMap<String, Instant>,
 }
 
 #[derive(Default)]
@@ -192,7 +215,416 @@ fn snapshot_mounts() -> HashSet<String> {
         .collect()
 }
 
+fn infer_log_level(line: &str) -> &'static str {
+    let lower = line.to_ascii_lowercase();
+    if lower.contains("fatal")
+        || lower.contains("panic")
+        || lower.contains("crit")
+        || lower.contains("error")
+        || lower.contains("exception")
+        || lower.contains("failed")
+    {
+        "err"
+    } else if lower.contains("warn")
+        || lower.contains("timeout")
+        || lower.contains("denied")
+        || lower.contains("retry")
+    {
+        "warn"
+    } else if lower.contains("ready")
+        || lower.contains("started")
+        || lower.contains("connected")
+        || lower.contains("success")
+    {
+        "ok"
+    } else {
+        "info"
+    }
+}
+
+fn default_sources_path() -> Option<PathBuf> {
+    std::env::var_os("LOCALAPPDATA")
+        .map(|d| PathBuf::from(d).join("com.corewatch.rust.dashboard").join("console-log-sources.json"))
+}
+
+fn ensure_sources_loaded(st: &mut TailState) {
+    if st.sources_loaded {
+        return;
+    }
+    st.sources_loaded = true;
+    let path = st.sources_path.clone().or_else(default_sources_path);
+    if let Some(p) = path {
+        st.sources_path = Some(p.clone());
+        if let Ok(raw) = fs::read_to_string(&p)
+            && let Ok(list) = serde_json::from_str::<Vec<ExternalLogSource>>(&raw)
+        {
+            st.external_sources = list;
+        }
+    }
+}
+
+fn persist_sources(st: &TailState) {
+    let Some(path) = st.sources_path.as_ref() else {
+        return;
+    };
+    if let Some(parent) = path.parent() {
+        let _ = fs::create_dir_all(parent);
+    }
+    if let Ok(json) = serde_json::to_string_pretty(&st.external_sources) {
+        let _ = fs::write(path, json);
+    }
+}
+
+fn short_source_badge(name: &str, kind: &str) -> String {
+    let clean: String = name
+        .chars()
+        .filter(|c| c.is_ascii_alphanumeric() || *c == '-' || *c == '_')
+        .take(8)
+        .collect();
+    if clean.is_empty() {
+        match kind {
+            "event_channel" => "EVT".into(),
+            "url" => "URL".into(),
+            _ => "FILE".into(),
+        }
+    } else {
+        clean.to_ascii_uppercase()
+    }
+}
+
+fn tail_file_lines(path: &Path, offset: &mut Option<u64>) -> Result<Vec<String>, String> {
+    let mut file = File::open(path).map_err(|e| format!("Cannot open file: {e}"))?;
+    let len = file
+        .metadata()
+        .map_err(|e| format!("Metadata error: {e}"))?
+        .len();
+    let max_chunk: u64 = 64 * 1024;
+    let initial = offset.is_none();
+    let start = match *offset {
+        None => len.saturating_sub(max_chunk),
+        Some(prev) if len < prev => 0, // File rotated or truncated
+        Some(prev) if len == prev => return Ok(Vec::new()),
+        Some(prev) => prev.max(len.saturating_sub(max_chunk)),
+    };
+    file.seek(SeekFrom::Start(start))
+        .map_err(|e| format!("Seek failed: {e}"))?;
+    let mut buf = Vec::new();
+    file.take(max_chunk)
+        .read_to_end(&mut buf)
+        .map_err(|e| format!("Read failed: {e}"))?;
+    *offset = Some(start + buf.len() as u64);
+    let text = String::from_utf8_lossy(&buf);
+    let mut lines: Vec<String> = text
+        .lines()
+        .map(|l| clean_single_line(l, 220))
+        .filter(|l| !l.is_empty())
+        .collect();
+    if initial && lines.len() > 16 {
+        lines = lines.split_off(lines.len() - 16);
+    } else if lines.len() > 24 {
+        lines = lines.split_off(lines.len() - 24);
+    }
+    Ok(lines)
+}
+
 impl SystemLogTailer {
+    #[cfg(test)]
+    pub fn with_sources_path(path: PathBuf) -> Self {
+        let st = TailState {
+            sources_path: Some(path),
+            ..Default::default()
+        };
+        Self {
+            state: Mutex::new(st),
+        }
+    }
+
+    pub fn list_sources(&self) -> Vec<ExternalLogSource> {
+        let mut st = self.state.lock().unwrap_or_else(|e| e.into_inner());
+        ensure_sources_loaded(&mut st);
+        st.external_sources.clone()
+    }
+
+    pub fn add_source(
+        &self,
+        name: String,
+        kind: String,
+        target: String,
+    ) -> Result<Vec<ExternalLogSource>, String> {
+        let kind = kind.trim().to_ascii_lowercase();
+        let target = target.trim().to_owned();
+        if target.is_empty() {
+            return Err("Enter a file path, Windows Event Log channel, or URL.".into());
+        }
+        match kind.as_str() {
+            "file" => {
+                let p = Path::new(&target);
+                if !p.is_absolute() {
+                    return Err("Log file path must be an absolute path.".into());
+                }
+                if !p.is_file() {
+                    return Err(format!("Log file not found: {target}"));
+                }
+            }
+            "event_channel" => {
+                if target.len() > 160 || target.chars().any(char::is_control) {
+                    return Err("Invalid Windows Event Log channel name.".into());
+                }
+            }
+            "url" => {
+                if !target.starts_with("http://") && !target.starts_with("https://") {
+                    return Err("Log URL must start with http:// or https://.".into());
+                }
+            }
+            _ => return Err(format!("Unsupported log source kind: {kind}")),
+        }
+        let clean_name = name.trim();
+        let display_name = if clean_name.is_empty() {
+            match kind.as_str() {
+                "file" => Path::new(&target)
+                    .file_name()
+                    .and_then(|n| n.to_str())
+                    .unwrap_or("LogFile")
+                    .to_owned(),
+                "event_channel" => target
+                    .split('/')
+                    .next()
+                    .unwrap_or(&target)
+                    .strip_prefix("Microsoft-Windows-")
+                    .unwrap_or(&target)
+                    .to_owned(),
+                _ => "WebLog".into(),
+            }
+        } else {
+            clean_name.chars().take(32).collect()
+        };
+
+        let mut st = self.state.lock().unwrap_or_else(|e| e.into_inner());
+        ensure_sources_loaded(&mut st);
+        if st.external_sources.len() >= 20 {
+            return Err("Maximum of 20 linked log sources reached.".into());
+        }
+        if st
+            .external_sources
+            .iter()
+            .any(|s| s.kind == kind && s.target.eq_ignore_ascii_case(&target))
+        {
+            return Err("That log source is already linked.".into());
+        }
+        let id = format!("src-{}-{}", now_ms(), st.external_sources.len() + 1);
+        st.external_sources.push(ExternalLogSource {
+            id,
+            name: display_name,
+            kind,
+            target,
+            enabled: true,
+            status: "Linked".into(),
+        });
+        persist_sources(&st);
+        Ok(st.external_sources.clone())
+    }
+
+    pub fn toggle_source(&self, id: &str, enabled: bool) -> Result<Vec<ExternalLogSource>, String> {
+        let mut st = self.state.lock().unwrap_or_else(|e| e.into_inner());
+        ensure_sources_loaded(&mut st);
+        let Some(src) = st.external_sources.iter_mut().find(|s| s.id == id) else {
+            return Err("Log source not found.".into());
+        };
+        src.enabled = enabled;
+        src.status = if enabled { "Watching" } else { "Paused" }.into();
+        if !enabled {
+            st.file_offsets.remove(id);
+            st.ext_channel_water.remove(id);
+            st.url_seen.remove(id);
+            st.url_next_poll.remove(id);
+        }
+        persist_sources(&st);
+        Ok(st.external_sources.clone())
+    }
+
+    pub fn remove_source(&self, id: &str) -> Vec<ExternalLogSource> {
+        let mut st = self.state.lock().unwrap_or_else(|e| e.into_inner());
+        ensure_sources_loaded(&mut st);
+        st.external_sources.retain(|s| s.id != id);
+        st.file_offsets.remove(id);
+        st.ext_channel_water.remove(id);
+        st.url_seen.remove(id);
+        st.url_next_poll.remove(id);
+        persist_sources(&st);
+        st.external_sources.clone()
+    }
+
+    pub fn poll_external(&self) -> Vec<LiveLogEntry> {
+        let mut st = self.state.lock().unwrap_or_else(|e| e.into_inner());
+        ensure_sources_loaded(&mut st);
+        self.poll_external_locked(&mut st)
+    }
+
+    fn poll_external_locked(&self, st: &mut TailState) -> Vec<LiveLogEntry> {
+        let mut out = Vec::new();
+        let sources: Vec<ExternalLogSource> = st
+            .external_sources
+            .iter()
+            .filter(|s| s.enabled)
+            .cloned()
+            .collect();
+        if sources.is_empty() {
+            return out;
+        }
+        let mut reader: Option<event_log::Reader> = None;
+        let t_now = now_ms();
+
+        for src in sources {
+            let badge = short_source_badge(&src.name, &src.kind);
+            let mut new_status: Option<String> = None;
+            match src.kind.as_str() {
+                "file" => {
+                    let mut off = st.file_offsets.get(&src.id).copied();
+                    match tail_file_lines(Path::new(&src.target), &mut off) {
+                        Ok(lines) => {
+                            if let Some(o) = off {
+                                st.file_offsets.insert(src.id.clone(), o);
+                            }
+                            new_status = Some("Watching".into());
+                            for line in lines {
+                                st.seq += 1;
+                                out.push(LiveLogEntry {
+                                    seq: st.seq,
+                                    time_ms: t_now,
+                                    level: infer_log_level(&line),
+                                    source: badge.clone(),
+                                    tag: src.name.clone(),
+                                    message: line,
+                                    external: true,
+                                });
+                            }
+                        }
+                        Err(e) => {
+                            new_status = Some(e);
+                        }
+                    }
+                }
+                "event_channel" => {
+                    if reader.is_none() {
+                        reader = event_log::Reader::open().ok();
+                    }
+                    if let Some(ref mut rdr) = reader {
+                        let prev = st.ext_channel_water.get(&src.id).copied();
+                        let filter = match prev {
+                            Some(last) if last > 0 => format!("*[System[EventRecordID>{last}]]"),
+                            _ => "*".to_owned(),
+                        };
+                        match event_log::Query::open(&src.target, &filter) {
+                            Ok(mut query) => {
+                                let mut max_rec = prev.unwrap_or(0);
+                                let limit = if prev.is_none() { 8 } else { 12 };
+                                let mut rows = Vec::new();
+                                for _ in 0..limit {
+                                    match query.next(rdr) {
+                                        Ok(Some(rec)) => {
+                                            if rec.key.record > max_rec {
+                                                max_rec = rec.key.record;
+                                            }
+                                            rows.push(rec);
+                                        }
+                                        _ => break,
+                                    }
+                                }
+                                st.ext_channel_water.insert(src.id.clone(), max_rec);
+                                rows.sort_by_key(|r| r.key.time_ms);
+                                for rec in rows {
+                                    st.seq += 1;
+                                    out.push(LiveLogEntry {
+                                        seq: st.seq,
+                                        time_ms: rec.key.time_ms,
+                                        level: event_level_str(rec.level),
+                                        source: badge.clone(),
+                                        tag: format!("#{}", rec.event_id),
+                                        message: format_event_message(&rec),
+                                        external: true,
+                                    });
+                                }
+                                new_status = Some("Watching".into());
+                            }
+                            Err(e) => {
+                                new_status = Some(format!("Channel error: {e}"));
+                            }
+                        }
+                    }
+                }
+                "url" => {
+                    let now_inst = Instant::now();
+                    if st
+                        .url_next_poll
+                        .get(&src.id)
+                        .is_some_and(|next| now_inst < *next)
+                    {
+                        continue;
+                    }
+                    st.url_next_poll
+                        .insert(src.id.clone(), now_inst + Duration::from_secs(10));
+                    match secrets::http_request("GET", &src.target, &[], None, 4000, false, 128 * 1024)
+                    {
+                        Ok(resp) if (200..300).contains(&resp.status) => {
+                            let text = String::from_utf8_lossy(&resp.body);
+                            let mut lines: Vec<String> = text
+                                .lines()
+                                .map(|l| clean_single_line(l, 220))
+                                .filter(|l| !l.is_empty())
+                                .collect();
+                            if lines.len() > 40 {
+                                lines = lines.split_off(lines.len() - 40);
+                            }
+                            let prev = st.url_seen.get(&src.id).cloned().unwrap_or_default();
+                            let fresh: Vec<String> = if prev.is_empty() {
+                                lines.iter().rev().take(10).rev().cloned().collect()
+                            } else if let Some(last_prev) = prev.last() {
+                                if let Some(pos) = lines.iter().rposition(|l| l == last_prev) {
+                                    lines[pos + 1..].to_vec()
+                                } else {
+                                    lines
+                                        .iter()
+                                        .filter(|l| !prev.contains(l))
+                                        .cloned()
+                                        .collect()
+                                }
+                            } else {
+                                Vec::new()
+                            };
+                            st.url_seen.insert(src.id.clone(), lines);
+                            new_status = Some(format!("HTTP {}", resp.status));
+                            for line in fresh.into_iter().take(16) {
+                                st.seq += 1;
+                                out.push(LiveLogEntry {
+                                    seq: st.seq,
+                                    time_ms: t_now,
+                                    level: infer_log_level(&line),
+                                    source: badge.clone(),
+                                    tag: src.name.clone(),
+                                    message: line,
+                                    external: true,
+                                });
+                            }
+                        }
+                        Ok(resp) => {
+                            new_status = Some(format!("HTTP {}", resp.status));
+                        }
+                        Err(e) => {
+                            new_status = Some(e);
+                        }
+                    }
+                }
+                _ => {}
+            }
+            if let Some(status_text) = new_status
+                && let Some(item) = st.external_sources.iter_mut().find(|s| s.id == src.id)
+            {
+                item.status = status_text;
+            }
+        }
+        out
+    }
+
     pub fn reset(&self) {
         let mut st = self.state.lock().unwrap_or_else(|e| e.into_inner());
         st.seeded = false;
@@ -205,6 +637,7 @@ impl SystemLogTailer {
 
     pub fn poll(&self, seed: bool, smoke_test: bool) -> Vec<LiveLogEntry> {
         let mut st = self.state.lock().unwrap_or_else(|e| e.into_inner());
+        ensure_sources_loaded(&mut st);
         if smoke_test {
             st.seeded = true;
             st.seq += 1;
@@ -214,17 +647,19 @@ impl SystemLogTailer {
                     seq: st.seq,
                     time_ms: t,
                     level: "ok",
-                    source: "SYS",
+                    source: "SYS".into(),
                     tag: "Live Console".into(),
                     message: "Live System Console armed — streaming Windows Event Logs, processes, services & storage events.".into(),
+                    external: false,
                 },
                 LiveLogEntry {
                     seq: st.seq + 1,
                     time_ms: t,
                     level: "info",
-                    source: "PROC",
+                    source: "PROC".into(),
                     tag: "Process".into(),
                     message: "Process & SCM service differential watcher active (smoke mode).".into(),
+                    external: false,
                 },
             ];
         }
@@ -270,9 +705,10 @@ impl SystemLogTailer {
                     seq: st.seq,
                     time_ms,
                     level,
-                    source,
+                    source: source.into(),
                     tag,
                     message,
+                    external: false,
                 });
             }
             let mut sys = System::new();
@@ -286,7 +722,7 @@ impl SystemLogTailer {
                 seq: st.seq,
                 time_ms: now_ms(),
                 level: "ok",
-                source: "SYS",
+                source: "SYS".into(),
                 tag: "Live".into(),
                 message: format!(
                     "Live System Console active — watching {} Windows channels, {} processes & {} services.",
@@ -294,7 +730,9 @@ impl SystemLogTailer {
                     st.known_pids.len(),
                     st.known_services.len()
                 ),
+                external: false,
             });
+            entries.extend(self.poll_external_locked(&mut st));
             return entries;
         }
 
@@ -340,9 +778,10 @@ impl SystemLogTailer {
                 seq: st.seq,
                 time_ms,
                 level,
-                source,
+                source: source.into(),
                 tag,
                 message,
+                external: false,
             });
         }
 
@@ -360,9 +799,10 @@ impl SystemLogTailer {
                     seq: st.seq,
                     time_ms: t_now,
                     level: "info",
-                    source: "PROC",
+                    source: "PROC".into(),
                     tag: format!("+{pid}"),
                     message: format!("Process started: {name} (PID {pid})"),
+                    external: false,
                 });
                 proc_events += 1;
             }
@@ -379,9 +819,10 @@ impl SystemLogTailer {
                 seq: st.seq,
                 time_ms: t_now,
                 level: "info",
-                source: "PROC",
+                source: "PROC".into(),
                 tag: format!("-{pid}"),
                 message: format!("Process exited: {name} (PID {pid})"),
+                external: false,
             });
         }
         st.known_pids = current_pids;
@@ -404,13 +845,14 @@ impl SystemLogTailer {
                     seq: st.seq,
                     time_ms: t_now,
                     level,
-                    source: "SVC",
+                    source: "SVC".into(),
                     tag: service_state_name(new_state).into(),
                     message: format!(
                         "Service '{name}': {} -> {}",
                         service_state_name(old_state),
                         service_state_name(new_state)
                     ),
+                    external: false,
                 });
                 svc_events += 1;
             }
@@ -434,9 +876,10 @@ impl SystemLogTailer {
                 seq: st.seq,
                 time_ms: t_now,
                 level: "ok",
-                source: "HW",
+                source: "HW".into(),
                 tag: "Mount".into(),
                 message: format!("Volume mounted: {mount}"),
+                external: false,
             });
         }
         for mount in removed_mounts {
@@ -445,13 +888,15 @@ impl SystemLogTailer {
                 seq: st.seq,
                 time_ms: t_now,
                 level: "warn",
-                source: "HW",
+                source: "HW".into(),
                 tag: "Unmount".into(),
                 message: format!("Volume removed: {mount}"),
+                external: false,
             });
         }
         st.known_mounts = current_mounts;
 
+        entries.extend(self.poll_external_locked(&mut st));
         entries
     }
 }
@@ -477,5 +922,39 @@ mod tests {
         tailer.reset();
         let st = tailer.state.lock().unwrap();
         assert!(!st.seeded);
+    }
+
+    #[test]
+    fn external_log_file_tails_new_lines_and_handles_rotation() {
+        let dir = tempfile::tempdir().unwrap();
+        let log_path = dir.path().join("app.log");
+        fs::write(&log_path, "INFO Server ready\nWARN Cache warming\n").unwrap();
+        let tailer = SystemLogTailer::with_sources_path(dir.path().join("sources.json"));
+        tailer
+            .add_source("AppLog".into(), "file".into(), log_path.to_string_lossy().into_owned())
+            .unwrap();
+        let seeded = tailer.poll_external();
+        assert_eq!(seeded.len(), 2);
+        assert_eq!(seeded[0].source, "APPLOG");
+        assert!(seeded[0].external);
+        assert_eq!(seeded[1].level, "warn");
+
+        // No new bytes yet
+        assert!(tailer.poll_external().is_empty());
+
+        // Append a new error line
+        let mut f = fs::OpenOptions::new().append(true).open(&log_path).unwrap();
+        use std::io::Write;
+        writeln!(f, "ERROR Database connection failed").unwrap();
+        drop(f);
+        let delta = tailer.poll_external();
+        assert_eq!(delta.len(), 1);
+        assert_eq!(delta[0].level, "err");
+
+        // Truncate/rotate file
+        fs::write(&log_path, "INFO Rotated log\n").unwrap();
+        let rotated = tailer.poll_external();
+        assert_eq!(rotated.len(), 1);
+        assert!(rotated[0].message.contains("Rotated log"));
     }
 }

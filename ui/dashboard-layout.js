@@ -1,8 +1,8 @@
 "use strict";
 
 const fullDashboardLayout = {
-    order: ["hardware", "identity", "storage", "infra", "network", "console"],
-    wide: ["network", "console"],
+    order: ["hardware", "identity", "storage", "infra", "network", "security", "console"],
+    wide: ["network", "security", "console"],
     hidden: [],
     docked: [],
     collapsed: [],
@@ -14,22 +14,22 @@ const dashboardPresets = {
     Full: fullDashboardLayout,
     Hardware: {
         ...fullDashboardLayout,
-        order: ["hardware", "storage", "infra", "identity", "network", "console"],
+        order: ["hardware", "storage", "infra", "identity", "network", "security", "console"],
         wide: ["hardware"],
-        hidden: ["identity", "network", "console"]
+        hidden: ["identity", "network", "security", "console"]
     },
     Network: {
         ...fullDashboardLayout,
-        order: ["network", "hardware", "storage", "console", "identity", "infra"],
+        order: ["network", "security", "hardware", "storage", "console", "identity", "infra"],
         hidden: ["identity", "infra"],
         hiddenMetrics: ["hw-pagefile"]
     },
     Compact: {
         ...fullDashboardLayout,
-        order: ["hardware", "storage", "network", "identity", "infra", "console"],
+        order: ["hardware", "storage", "network", "security", "identity", "infra", "console"],
         wide: ["network"],
-        hidden: ["identity", "infra", "console"],
-        hiddenMetrics: ["hw-pagefile", "net-defender", "net-speedtest"]
+        hidden: ["identity", "infra", "security", "console"],
+        hiddenMetrics: ["hw-pagefile", "net-speedtest"]
     }
 };
 
@@ -50,11 +50,12 @@ const dashboardMetricLabels = {
     "infra-power": "Power plan and uptime",
     "infra-audio": "Audio devices",
     "infra-display": "Displays",
-    "net-defender": "Defender indicators",
     "net-dnsarp": "DNS and ARP",
     "net-drivers": "Adapter drivers and status",
     "net-speedtest": "Speed test",
-    "net-bandwidth": "Live throughput"
+    "net-bandwidth": "Live throughput",
+    "sec-defender": "Windows Defender & Threat Protection",
+    "sec-platform": "Windows Platform & System Security"
 };
 
 function createDashboardLayout(save, panels) {
@@ -286,10 +287,15 @@ function createDashboardLayout(save, panels) {
             control.up.disabled = index === 0;
             control.down.disabled = index === layout.order.length - 1;
             const collapseLabel = (collapsed ? "Expand " : "Collapse ") + card.dataset.cardTitle;
-            control.collapse.textContent = collapsed ? "+" : "−";
+            control.collapse.textContent = collapsed ? "+" : "-";
+            control.collapse.classList.toggle("is-expand", collapsed);
+            control.collapse.classList.toggle("is-collapse", !collapsed);
             control.collapse.setAttribute("aria-expanded", String(!collapsed));
             control.collapse.setAttribute("aria-label", collapseLabel);
-            control.dockCollapse.textContent = collapsed ? "+" : "−";
+            control.collapse.title = collapseLabel;
+            control.dockCollapse.textContent = collapsed ? "+" : "-";
+            control.dockCollapse.classList.toggle("is-expand", collapsed);
+            control.dockCollapse.classList.toggle("is-collapse", !collapsed);
             control.dockCollapse.setAttribute("aria-expanded", String(!collapsed));
             control.dockCollapse.setAttribute("aria-label", collapseLabel);
             control.dockCollapse.title = collapseLabel;
@@ -370,15 +376,15 @@ function createDashboardLayout(save, panels) {
         grip.draggable = true;
         grip.title = "Drag " + title;
         grip.setAttribute("aria-hidden", "true");
-        const collapse = controlButton("−", "Collapse " + title, () => toggle("collapsed", id), "ctrl-collapse");
+        const collapse = controlButton("-", "Collapse " + title, () => toggle("collapsed", id), "ctrl-collapse is-collapse");
         const width = controlButton("↔", "Widen " + title, () => toggle("wide", id));
         const hide = controlButton("×", "Hide " + title, () => place(id, "hide"), "ctrl-hide");
         const sendToDock = controlButton("◫", "Dock " + title, () => place(id, "dock"));
         const popOut = () => panels.open("card-" + id, title);
-        edits.append(grip, collapse, width, sendToDock, controlButton("↗", "Pop out " + title, popOut), hide);
+        edits.append(grip, width, sendToDock, controlButton("↗", "Pop out " + title, popOut), hide, collapse);
         const dockCtrls = element("div", "dock-card-controls");
         const dockReturn = controlButton("↩ Grid", "Return " + title + " to grid", () => place(id, "grid"));
-        const dockCollapse = controlButton("−", "Collapse " + title, () => toggle("collapsed", id));
+        const dockCollapse = controlButton("-", "Collapse " + title, () => toggle("collapsed", id), "ctrl-collapse is-collapse");
         dockCtrls.append(dockReturn, controlButton("↗", "Pop out " + title, popOut), dockCollapse);
         header.append(dockCtrls, edits);
 
@@ -410,6 +416,7 @@ function createDashboardLayout(save, panels) {
             if (id === "console" && (panels.card || !layout.collapsed.includes(id))) {
                 const box = byId("console-box");
                 items.push(
+                    { id: "log-sources", name: "📎 External log sources…", run: () => byId("console-sources-btn")?.click() },
                     { id: "copy-logs", name: "Copy displayed logs", run: () => byId("copy-logs").click() },
                     { id: "latest-log", name: "Jump to newest log", run: () => { box.scrollTop = box.scrollHeight; } }
                 );

@@ -75,7 +75,7 @@ fn command_module(command: &str) -> Option<&'static str> {
         ("sharing_", "sharing"),
         ("devices_", "devices"),
         ("organizer_", "organizer"),
-        ("app_installer_", "appstore"),
+        ("app_installer_", "apps"),
         ("github_", "github"),
         ("jira_", "jira"),
     ];

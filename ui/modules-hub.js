@@ -1344,12 +1344,14 @@ function createModulesHub(invoke, helpers) {
         const tbody = byId("apps-rows");
         if (!tbody) return;
         const sysCnt = installedApps.filter((a) => a.isSystem).length;
+        const pkgCnt = installedApps.filter((a) => a.source && a.source !== "Windows").length;
         const totalKb = installedApps.reduce((acc, a) => acc + (a.estimatedSizeKb || 0), 0);
         const kpi = byId("apps-kpi");
         if (kpi) {
             kpi.replaceChildren(
                 kpiChip("Total", installedApps.length),
                 kpiChip("User Apps", installedApps.length - sysCnt, "ok"),
+                kpiChip("Pkg Manager", pkgCnt, pkgCnt ? "ok" : "neutral"),
                 kpiChip("System / Runtimes", sysCnt),
                 kpiChip("Est. Footprint", fmtKb(totalKb))
             );
@@ -1358,7 +1360,9 @@ function createModulesHub(invoke, helpers) {
         const list = installedApps.filter((a) => {
             if (appsFilter === "user" && a.isSystem) return false;
             if (appsFilter === "system" && !a.isSystem) return false;
-            return !q || a.name.toLowerCase().includes(q) || a.publisher.toLowerCase().includes(q) || a.version.toLowerCase().includes(q);
+            if (appsFilter === "pkg" && (!a.source || a.source === "Windows")) return false;
+            return !q || a.name.toLowerCase().includes(q) || a.publisher.toLowerCase().includes(q)
+                || a.version.toLowerCase().includes(q) || (a.source || "").toLowerCase().includes(q);
         });
         list.sort((a, b) => {
             const d = appsSort.dir;
@@ -1395,6 +1399,7 @@ function createModulesHub(invoke, helpers) {
             }
             const nameTd = document.createElement("td");
             nameTd.append(document.createTextNode(a.name + " "));
+            if (a.source && a.source !== "Windows") nameTd.append(pill(a.source.toUpperCase(), "ok"));
             if (a.isSystem) nameTd.append(pill("SYSTEM", "neutral"));
             tr.append(
                 nameTd,
@@ -1438,8 +1443,30 @@ function createModulesHub(invoke, helpers) {
             renderInstalledApps();
         });
     }
-    byId("apps-refresh-btn")?.addEventListener("click", () => void loadInstalledApps());
+    byId("apps-refresh-btn")?.addEventListener("click", () => {
+        void loadInstalledApps();
+        window.dispatchEvent(new CustomEvent("cw-appmgr-refresh"));
+    });
     byId("apps-search")?.addEventListener("input", renderInstalledApps);
+    window.addEventListener("cw-apps-changed", () => void loadInstalledApps());
+
+    function selectAppMgrPane(pane) {
+        const target = ["installed", "packages", "catalog"].includes(pane) ? pane : "installed";
+        for (const btn of document.querySelectorAll("[data-appmgr-pane]")) {
+            const active = btn.dataset.appmgrPane === target;
+            btn.classList.toggle("active", active);
+            btn.setAttribute("aria-selected", String(active));
+        }
+        for (const id of ["installed", "packages", "catalog"]) {
+            const el = byId("appmgr-pane-" + id);
+            if (el) el.hidden = id !== target;
+        }
+        window.dispatchEvent(new CustomEvent("cw-appmgr-pane", { detail: target }));
+    }
+    for (const btn of document.querySelectorAll("[data-appmgr-pane]")) {
+        btn.addEventListener("click", () => selectAppMgrPane(btn.dataset.appmgrPane));
+    }
+    window.selectAppMgrPane = selectAppMgrPane;
 
     // =========================================================================
     // 11. UNIFIED UPDATE CENTER (Batch Upgrade + Instant Search + Hide Pinned)
@@ -1867,7 +1894,11 @@ function createModulesHub(invoke, helpers) {
         backupsync: loadBackup,
         security: loadSecurity,
         docker: loadDocker,
-        apps: loadInstalledApps,
+        apps: () => {
+            selectAppMgrPane("installed");
+            window.dispatchEvent(new CustomEvent("cw-appmgr-pane", { detail: "managers" }));
+            return loadInstalledApps();
+        },
         updates: loadUpdates,
         homelab: loadHomelab,
         plugins: loadPlugins

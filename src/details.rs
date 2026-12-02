@@ -191,6 +191,7 @@ impl Collector {
             ..Details::default()
         };
         let f = &mut sample.fields;
+        fill_pending_reboot(f);
         put(f, "powerPlan", native::power_plan());
         put(f, "nightLight", crate::night_light::status().map(on_off));
         if let Some(warmth) = crate::night_light::warmth() {
@@ -298,28 +299,10 @@ impl Collector {
             "build",
             build.map(|build| ubr.map_or_else(|| build.clone(), |ubr| format!("{build}.{ubr}"))),
         );
-        let reasons = pending_reboot_reasons(&hklm);
-        let pending = !reasons.is_empty();
-        put(f, "pendingReboot", Some(if pending { "Yes" } else { "No" }));
-        put(
-            f,
-            "pendingRebootDetail",
-            Some(if pending {
-                format!("Reboot required: {}", reasons.join(" · "))
-            } else {
-                "No pending reboot registry flags detected".to_owned()
-            }),
-        );
         put(
             f,
             "update",
-            registry::<String>(&hklm, version, "DisplayVersion").map(|v| {
-                if pending {
-                    format!("{v} · Reboot Pending")
-                } else {
-                    format!("{v} · Up to Date")
-                }
-            }),
+            registry::<String>(&hklm, version, "DisplayVersion").map(|v| format!("{v} · Up to Date")),
         );
 
         if let Some(computer) =
@@ -703,7 +686,7 @@ impl Collector {
         }
         if let Some(preferences) = rows(
             self.defender.as_ref(),
-            "SELECT MAPSReporting FROM MSFT_MpPreference",
+            "SELECT MAPSReporting, PUAProtection, EnableNetworkProtection, EnableControlledFolderAccess FROM MSFT_MpPreference",
         )
         .first()
         {
@@ -712,7 +695,182 @@ impl Collector {
                 "cloud",
                 number(preferences, "MAPSReporting").map(|value| on_off(value != 0)),
             );
+            for (field, property) in [
+                ("pua", "PUAProtection"),
+                ("netProtection", "EnableNetworkProtection"),
+                ("controlledFolder", "EnableControlledFolderAccess"),
+            ] {
+                put(
+                    f,
+                    field,
+                    number(preferences, property).map(|value| match value {
+                        0 => "Off",
+                        2 => "Audit",
+                        _ => "On",
+                    }),
+                );
+            }
         }
+        let hklm = RegKey::predef(HKEY_LOCAL_MACHINE);
+        put(f, "smartScreen", Some(read_smartscreen_status(&hklm)));
+        put(
+            f,
+            "uac",
+            registry::<u32>(
+                &hklm,
+                r"SOFTWARE\Microsoft\Windows\CurrentVersion\Policies\System",
+                "EnableLUA",
+            )
+            .map(|value| on_off(value != 0)),
+        );
+        put(
+            f,
+            "memoryIntegrity",
+            Some(on_off(
+                registry::<u32>(
+                    &hklm,
+                    r"SYSTEM\CurrentControlSet\Control\DeviceGuard\Scenarios\HypervisorEnforcedCodeIntegrity",
+                    "Enabled",
+                )
+                .is_some_and(|value| value != 0),
+            )),
+        );
+        put(
+            f,
+            "lsaProtection",
+            Some(on_off(
+                registry::<u32>(
+                    &hklm,
+                    r"SYSTEM\CurrentControlSet\Control\Lsa",
+                    "RunAsPPL",
+                )
+                .is_some_and(|value| value != 0),
+            )),
+        );
+        put(
+            f,
+            "rdp",
+            registry::<u32>(
+                &hklm,
+                r"SYSTEM\CurrentControlSet\Control\Terminal Server",
+                "fDenyTSConnections",
+            )
+            .map(|value| on_off(value == 0)),
+        );
+        put(f, "tpm", read_tpm_status());
+    }
+}
+
+fn read_smartscreen_status(hklm: &RegKey) -> &'static str {
+    if let Some(policy) = registry::<u32>(
+        hklm,
+        r"SOFTWARE\Policies\Microsoft\Windows\System",
+        "EnableSmartScreen",
+    ) {
+        return on_off(policy != 0);
+    }
+    if let Some(value) = registry::<String>(
+        hklm,
+        r"SOFTWARE\Microsoft\Windows\CurrentVersion\Explorer",
+        "SmartScreenEnabled",
+    ) {
+        return on_off(!value.eq_ignore_ascii_case("Off"));
+    }
+    "On"
+}
+
+fn read_tpm_status() -> Option<&'static str> {
+    #[repr(C)]
+    struct TpmDeviceInfo {
+        struct_version: u32,
+        tpm_version: u32,
+        tpm_interface_type: u32,
+        tpm_imp_revision: u32,
+    }
+    type GetDeviceInfoFn = unsafe extern "system" fn(u32, *mut TpmDeviceInfo) -> u32;
+    let module = unsafe {
+        windows_sys::Win32::System::LibraryLoader::LoadLibraryW(native::wide("tbs.dll").as_ptr())
+    };
+    if module.is_null() {
+        return None;
+    }
+    let proc = unsafe {
+        windows_sys::Win32::System::LibraryLoader::GetProcAddress(
+            module,
+            c"Tbsi_GetDeviceInfo".as_ptr().cast(),
+        )
+    };
+    let result = proc.and_then(|func| {
+        let get_info: GetDeviceInfoFn = unsafe { std::mem::transmute(func) };
+        let mut info = TpmDeviceInfo {
+            struct_version: 0,
+            tpm_version: 0,
+            tpm_interface_type: 0,
+            tpm_imp_revision: 0,
+        };
+        let status = unsafe {
+            get_info(
+                std::mem::size_of::<TpmDeviceInfo>() as u32,
+                &mut info as *mut TpmDeviceInfo,
+            )
+        };
+        if status == 0 {
+            match info.tpm_version {
+                2 => Some("2.0"),
+                1 => Some("1.2"),
+                _ => Some("On"),
+            }
+        } else if status == 0x8028_400F {
+            // TBS_E_TPM_NOT_FOUND
+            Some("Off")
+        } else {
+            None
+        }
+    });
+    unsafe { windows_sys::Win32::Foundation::FreeLibrary(module) };
+    result
+}
+
+fn fill_pending_reboot(f: &mut Fields) {
+    let hklm = RegKey::predef(HKEY_LOCAL_MACHINE);
+    let mut reasons = pending_reboot_reasons(&hklm);
+    for app_reason in crate::system_controls::app_pending_reboot_reasons() {
+        if !reasons.iter().any(|existing| existing == &app_reason) {
+            reasons.push(app_reason);
+        }
+    }
+    let pending = !reasons.is_empty();
+    put(f, "pendingReboot", Some(if pending { "Yes" } else { "No" }));
+    put(
+        f,
+        "pendingRebootDetail",
+        Some(if pending {
+            format!(
+                "Restart required:\n{}\nClick to restart Windows.",
+                reasons
+                    .iter()
+                    .map(|r| format!("• {r}"))
+                    .collect::<Vec<_>>()
+                    .join("\n")
+            )
+        } else {
+            "No pending Windows reboot flags detected.".to_owned()
+        }),
+    );
+    if let Some(current_update) = f.get("update").cloned() {
+        let base = current_update
+            .split(" · ")
+            .next()
+            .unwrap_or(&current_update);
+        put(
+            f,
+            "update",
+            Some(if pending {
+                format!("{base} · Reboot Pending")
+            } else {
+                format!("{base} · Up to Date")
+            }),
+        );
     }
 }
 
@@ -742,7 +900,7 @@ fn evaluate_pending_reboot(signals: &PendingRebootSignals) -> Vec<String> {
         reasons.push("Windows Update Volatile Flag".to_owned());
     }
     if signals.netlogon_domain_join {
-        reasons.push("Pending Domain Join".to_owned());
+        reasons.push("Domain / Workgroup Change".to_owned());
     }
     if let (Some(active), Some(pending)) = (
         signals.active_computer_name.as_deref(),
@@ -752,7 +910,7 @@ fn evaluate_pending_reboot(signals: &PendingRebootSignals) -> Vec<String> {
         && !active.trim().eq_ignore_ascii_case(pending.trim())
     {
         reasons.push(format!(
-            "Pending Computer Rename ({} → {})",
+            "Hostname Change: {} → {}",
             active.trim(),
             pending.trim()
         ));

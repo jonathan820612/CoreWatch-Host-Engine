@@ -630,7 +630,24 @@ function createExtraModules(invoke) {
         updateBatchBtn();
     }
 
+    let pkgManagers = [];
+    async function loadPackageManagers(force = false) {
+        const strip = byId("appmgr-managers-strip");
+        if (!strip) return;
+        try {
+            if (!pkgManagers.length || force) {
+                pkgManagers = await invoke("app_installer_managers");
+            }
+            strip.replaceChildren(...pkgManagers.map((m) => {
+                const badge = pill(m.available ? `${m.name}: ON` : `${m.name}: OFF`, m.available ? "ok" : "crit");
+                badge.title = m.available ? `${m.name} (${m.version || "detected"})` : `${m.name} is not installed`;
+                return badge;
+            }));
+        } catch { /* ignore */ }
+    }
+
     async function loadAppStore(forceReload = false) {
+        void loadPackageManagers(forceReload);
         try {
             if (!appCatalog.length || forceReload) {
                 appCatalog = await invoke("app_installer_catalog");
@@ -647,6 +664,11 @@ function createExtraModules(invoke) {
             show("appstore-status", String(err));
         }
     }
+    window.addEventListener("cw-appmgr-pane", (ev) => {
+        if (ev.detail === "managers") void loadPackageManagers(false);
+        else if (ev.detail === "packages" || ev.detail === "catalog") void loadAppStore(false);
+    });
+    window.addEventListener("cw-appmgr-refresh", () => void loadAppStore(true));
 
     byId("appstore-cat-filter")?.addEventListener("change", renderCatalog);
     byId("appstore-local-filter")?.addEventListener("input", renderCatalog);
@@ -667,8 +689,9 @@ function createExtraModules(invoke) {
             byId("appstore-log-pre").textContent = logOut;
             selectedPkgIds.clear();
             await loadAppStore(true);
-            show("appstore-status", "Batch install finished.");
-            toast("WinGet batch install finished", "ok");
+            window.dispatchEvent(new CustomEvent("cw-apps-changed"));
+            show("appstore-status", "Batch install finished — Installed Apps refreshed.");
+            toast("Batch install finished", "ok");
         } catch (err) {
             byId("appstore-log-pre").textContent = String(err);
             show("appstore-status", String(err));
@@ -681,23 +704,28 @@ function createExtraModules(invoke) {
         ev.preventDefault();
         const query = byId("appstore-search-input").value.trim();
         if (!query) return;
+        const manager = byId("appstore-mgr-select")?.value || "winget";
         const submitBtn = ev.currentTarget.querySelector('button[type="submit"]');
         await withBusy("appstore-search", submitBtn, async () => {
-            show("appstore-status", `Searching WinGet for '${query}'…`);
+            show("appstore-status", `Searching ${manager} for '${query}'…`);
             try {
-                const results = await invoke("app_installer_action", { action: { kind: "search", query } });
+                const results = await invoke("app_installer_action", { action: { kind: "search", query, manager } });
                 const wrap = byId("appstore-search-wrap");
                 const tbody = byId("appstore-search-rows");
                 tbody.replaceChildren();
                 if (wrap) wrap.hidden = !results.length;
                 for (const r of results) {
                     const tr = document.createElement("tr");
+                    const pkgMgr = r.source || manager;
                     const inst = actionButton("Install", () => void withBusy("appstore-install", inst, async () => {
-                        show("appstore-status", `Installing ${r.id}…`);
+                        show("appstore-status", `Installing ${r.id} via ${pkgMgr}…`);
                         try {
-                            const out = await invoke("app_installer_action", { action: { kind: "install_batch", ids: [r.id] } });
+                            const out = await invoke("app_installer_action", { action: { kind: "install_batch", ids: [r.id], manager: pkgMgr } });
                             byId("appstore-log-pre").textContent = out;
-                            show("appstore-status", `Finished ${r.id}.`);
+                            await loadAppStore(true);
+                            window.dispatchEvent(new CustomEvent("cw-apps-changed"));
+                            show("appstore-status", `Finished ${r.id} via ${pkgMgr} — Installed Apps refreshed.`);
+                            toast(`Installed ${r.name || r.id}`, "ok");
                         } catch (err) {
                             byId("appstore-log-pre").textContent = String(err);
                             show("appstore-status", String(err));
@@ -706,10 +734,16 @@ function createExtraModules(invoke) {
                         }
                     }));
                     inst.className = "console-clear-btn btn-accent-action";
-                    tr.append(element("td", "", r.name), element("td", "mod-card-sub mod-mono", r.id), element("td", "", r.version), (() => { const td = document.createElement("td"); td.append(inst); return td; })());
+                    tr.append(
+                        element("td", "", r.name),
+                        element("td", "mod-card-sub mod-mono", r.id),
+                        element("td", "", r.version),
+                        (() => { const td = document.createElement("td"); td.append(pill(pkgMgr.toUpperCase(), "neutral")); return td; })(),
+                        (() => { const td = document.createElement("td"); td.append(inst); return td; })()
+                    );
                     tbody.append(tr);
                 }
-                show("appstore-status", `Found ${results.length} WinGet package(s).`);
+                show("appstore-status", `Found ${results.length} ${manager} package(s).`);
             } catch (err) { show("appstore-status", String(err)); }
         });
     });
@@ -1040,7 +1074,10 @@ function createExtraModules(invoke) {
         sharing: loadSharing,
         devices: loadDevices,
         organizer: loadOrganizer,
-        appstore: loadAppStore,
+        appstore: () => {
+            window.selectAppMgrPane?.("packages");
+            return loadAppStore(false);
+        },
         github: loadGitHub,
         jira: loadJira
     };

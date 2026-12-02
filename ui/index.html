@@ -82,8 +82,8 @@
                     <button id="tabProfiles" class="nav-menu-item" type="button" role="menuitem"><span class="nav-mi-icon">⚡</span><span class="nav-mi-body"><strong>System Profiles &amp; Modes</strong><small>Normal, Work, Gaming, Streaming, Night &amp; custom</small></span></button>
                     <button id="tabStartup" class="nav-menu-item" type="button" role="menuitem"><span class="nav-mi-icon">🚀</span><span class="nav-mi-body"><strong>Startup Apps</strong><small>Windows boot registry &amp; Startup folder entries</small></span></button>
                     <button id="tabSharing" class="nav-menu-item" type="button" role="menuitem"><span class="nav-mi-icon">📂</span><span class="nav-mi-body"><strong>Sharing Center</strong><small>Windows SMB folder shares &amp; network permissions</small></span></button>
-                    <button id="tabInstalledApps" class="nav-menu-item" type="button" role="menuitem"><span class="nav-mi-icon">📦</span><span class="nav-mi-body"><strong>Installed Apps</strong><small>Software inventory, folder &amp; uninstaller launcher</small></span></button>
-                    <button id="tabAppStore" class="nav-menu-item" type="button" role="menuitem"><span class="nav-mi-icon">⬇️</span><span class="nav-mi-body"><strong>App Installer</strong><small>Curated catalog, WinGet search &amp; batch installs</small></span></button>
+                    <button id="tabInstalledApps" class="nav-menu-item" type="button" role="menuitem"><span class="nav-mi-icon">📦</span><span class="nav-mi-body"><strong>App Manager</strong><small>Installed apps, package managers (WinGet / Choco / Scoop) &amp; catalog</small></span></button>
+                    <button id="tabAppStore" class="nav-menu-item" type="button" role="menuitem" hidden><span class="nav-mi-icon">⬇️</span><span class="nav-mi-body"><strong>App Installer</strong><small>Package managers &amp; catalog</small></span></button>
                     <button id="tabDiskMap" class="nav-menu-item" type="button" role="menuitem" aria-controls="viewDiskMapPanel"><span class="nav-mi-icon">🗺️</span><span class="nav-mi-body"><strong>Disk Map (Visual Treemap)</strong><small>Fast visual storage treemap, largest files &amp; extensions</small></span></button>
                     <button id="tabDevices" class="nav-menu-item" type="button" role="menuitem"><span class="nav-mi-icon">🧩</span><span class="nav-mi-body"><strong>Devices &amp; Drivers</strong><small>Signed hardware drivers, driver age &amp; error inspector</small></span></button>
                     <button id="tabOrganizer" class="nav-menu-item" type="button" role="menuitem"><span class="nav-mi-icon">🗂️</span><span class="nav-mi-body"><strong>File Organizer</strong><small>Automated rule-based file sorting with dry-run &amp; undo</small></span></button>
@@ -104,6 +104,7 @@
             </div>
             <button id="btnHeaderAlertsBell" class="tab-btn nav-alert-btn" type="button" aria-label="Smart Alerts &amp; Watchdog Rules" title="Smart Alerts &amp; Watchdog Rules">🔔<span id="lblHeaderAlertsCount" class="nav-alert-count" hidden>0</span></button>
             <button id="btnHeaderHud" class="tab-btn nav-util-btn" type="button" aria-label="Toggle Transparent Micro-HUD Overlay" aria-pressed="false" title="Toggle Always-On-Top Micro-HUD Overlay (right-click to unlock click-through)">🖥️<span class="nav-btn-label"> HUD</span></button>
+            <button id="btnStreamerMode" class="tab-btn nav-util-btn streamer-mode-btn" type="button" aria-label="Toggle Streamer Mode (censor sensitive info)" aria-pressed="false" title="Streamer Mode: censor IPs, MAC, Hostname, SSID, SSH &amp; Homelab details">🎥<span class="nav-btn-label"> Streamer</span></button>
             <button id="dock-toggle" class="tab-btn" type="button" aria-label="Toggle Telemetry Dock" aria-controls="dashboard-dock" aria-expanded="false" title="Telemetry dock" hidden>◫ <span id="dock-count"></span></button>
             <button id="popout-active-tab" class="tab-btn nav-util-btn" type="button" aria-label="Pop out the current tab" title="Pop out the current tab" hidden>↗<span class="nav-btn-label"> Pop out</span></button>
             <button id="layout-toggle" class="tab-btn nav-util-btn" type="button" aria-label="Dashboard layout" aria-controls="layout-panel" aria-expanded="false" title="Dashboard layout">✏️<span class="nav-btn-label"> Layout</span></button>
@@ -117,9 +118,21 @@
             <button id="exit" class="exit-system-btn" type="button" aria-label="Exit CoreWatch">⏻<span class="nav-btn-label"> EXIT</span></button>
         </div>
     </header>
-    <div id="popout-toolbar" class="console-header-row" hidden>
-        <button id="popout-return" class="console-clear-btn" type="button">↩ Return to dashboard</button>
-    </div>
+    <header id="popout-toolbar" class="popout-header-deck" data-tauri-drag-region hidden>
+        <div class="popout-header-left" data-tauri-drag-region>
+            <img src="icon-64.png" class="popout-brand-icon" alt="" draggable="false">
+            <span id="popout-title" class="header-brand-title popout-title-text" data-tauri-drag-region>RUSTCOREWATCH</span>
+        </div>
+        <div class="header-drag-space" data-tauri-drag-region></div>
+        <div class="popout-header-controls">
+            <button id="popout-streamer" class="tab-btn nav-util-btn streamer-mode-btn" type="button" aria-label="Toggle Streamer Mode" aria-pressed="false" title="Streamer Mode: censor sensitive info">🎥</button>
+            <button id="popout-return" class="tab-btn nav-util-btn" type="button" title="Return to main dashboard">↩ Return</button>
+            <button id="popout-pin" class="tab-btn nav-pin-btn" type="button" aria-label="Keep pop-out on top" aria-pressed="false" title="Keep pop-out on top">📌</button>
+            <button id="popout-minimize" class="tab-btn window-control" type="button" aria-label="Minimize" title="Minimize window">−</button>
+            <button id="popout-maximize" class="tab-btn window-control" type="button" aria-label="Maximize or restore" title="Maximize window">□</button>
+            <button id="popout-close" class="exit-system-btn popout-close-btn" type="button" aria-label="Close pop-out" title="Close pop-out and return to dashboard">✕</button>
+        </div>
+    </header>
     <div id="viewDashboardGrid" class="dashboard-grid">
         
         <!-- HARDWARE METRICS CONTAINER -->
@@ -194,8 +207,8 @@
             <!-- Pagefile Commitment Row Group -->
             <div class="metric-row" data-metric-key="hw-pagefile" style="margin-top: 8px; margin-bottom: 4px;">
                 <div class="metric-metadata">
-                    <span title="Estimated pagefile commitment from Windows commit and RAM usage">💾 Pagefile Commitment</span>
-                    <span id="lblPagefileUsage">—</span>
+                    <button type="button" id="btnOpenPagefile" class="value-action clickable-value" title="Click to configure Windows virtual memory / pagefile size">💾 Pagefile Commitment</button>
+                    <button type="button" id="lblPagefileUsage" class="value-action clickable-value" title="Click to configure Windows virtual memory / pagefile size">—</button>
                 </div>
                 <div class="track-bg">
                     <div id="barPagefileUsage" class="track-fill"></div>
@@ -213,8 +226,8 @@
         <div class="dashboard-card" data-card-id="identity" data-card-title="👤 System Identity">
             <h2>👤 SYSTEM IDENTITY</h2>
             <div class="metric-group" data-metric-key="id-host">
-                <div class="data-field"><span>🖥️</span> Host: <button id="lblHostName" class="value-action clickable-value" type="button" title="Click to copy hostname">—</button></div>
-                <div class="data-field"><span>🌐</span> Domain/WG: <button id="lblWorkgroup" class="value-action clickable-value" type="button" title="Click to copy domain or workgroup">—</button></div>
+                <div class="data-field"><span>🖥️</span> Host: <button id="lblHostName" class="value-action clickable-value" data-sensitive="true" type="button" title="Click to copy hostname">—</button></div>
+                <div class="data-field"><span>🌐</span> Domain/WG: <button id="lblWorkgroup" class="value-action clickable-value" data-sensitive="true" type="button" title="Click to copy domain or workgroup">—</button></div>
             </div>
             <div class="metric-group" data-metric-key="id-os">
                 <div class="data-field"><span>🪟</span> <strong id="lblOsEdition">—</strong></div>
@@ -271,6 +284,7 @@
                             <option value="">Detecting monitors...</option>
                         </select>
                         <button type="button" id="identify-displays" class="infra-identify-btn">Identify</button>
+                        <button type="button" id="organize-displays" class="infra-identify-btn" title="Arrange monitor positions and primary display">Organize</button>
                     </div>
                 </div>
                 <div class="video-metrics-grid">
@@ -295,31 +309,25 @@
             <h2>📡 NETWORK PROFILE SYSTEM</h2>
             <!-- Section 1: Addressing & Connectivity Text Telemetry (8 cells: 2x4 wide / 4x2 medium) -->
             <div class="network-matrix-grid">
-                <div class="net-node"><span>🏠</span> Int IPv4: <button id="lblIntIPv4" class="value-action clickable-value" type="button" title="Copy internal IPv4">—</button></div>
-                <div class="net-node"><span>🔏</span> Subnet Mask: <strong id="lblSubnetMask">—</strong></div>
-                <div class="net-node"><span>🚪</span> Gateway: <button id="lblGateway" class="value-action clickable-value" type="button" title="Copy gateway">—</button></div>
-                <div class="net-node"><span>🌍</span> Ext IPv4: <button id="lblExtIPv4" class="value-action clickable-value" type="button" title="Click to copy External IPv4 (or resolve if unavailable)">—</button><button id="btnRefreshExtIpv4" class="ext-ip-refresh-btn" type="button" title="Refresh External IPv4" aria-label="Refresh External IPv4">↻</button></div>
-                <div class="net-node dashboard-dns-node" data-metric-key="net-dnsarp"><span>🔎</span> DNS Servers: <button id="lblDnsServers" class="value-action clickable-value" type="button" title="View or configure active adapter DNS">—</button></div>
-                <div class="net-node" data-metric-key="net-dnsarp"><span>🪪</span> MAC Address: <button id="lblMacAddress" class="value-action clickable-value" type="button" title="Copy active adapter physical MAC address">—</button></div>
-                <div class="net-node"><span>📶</span> WLAN SSID: <strong id="lblWlanSsid">—</strong></div>
+                <div class="net-node"><span>🏠</span> Int IPv4: <button id="lblIntIPv4" class="value-action clickable-value" data-sensitive="true" type="button" title="Copy internal IPv4">—</button></div>
+                <div class="net-node"><span>🔏</span> Subnet Mask: <strong id="lblSubnetMask" data-sensitive="true">—</strong></div>
+                <div class="net-node"><span>🚪</span> Gateway: <button id="lblGateway" class="value-action clickable-value" data-sensitive="true" type="button" title="Copy gateway">—</button></div>
+                <div class="net-node"><span>🌍</span> Ext IPv4: <button id="lblExtIPv4" class="value-action clickable-value" data-sensitive="true" type="button" title="Click to copy External IPv4 (or resolve if unavailable)">—</button><button id="btnRefreshExtIpv4" class="ext-ip-refresh-btn" type="button" title="Refresh External IPv4" aria-label="Refresh External IPv4">↻</button></div>
+                <div class="net-node dashboard-dns-node" data-metric-key="net-dnsarp"><span>🔎</span> DNS Servers: <button id="lblDnsServers" class="value-action clickable-value" data-sensitive="true" type="button" title="View or configure active adapter DNS">—</button></div>
+                <div class="net-node" data-metric-key="net-dnsarp"><span>🪪</span> MAC Address: <button id="lblMacAddress" class="value-action clickable-value" data-sensitive="true" type="button" title="Copy active adapter physical MAC address">—</button></div>
+                <div class="net-node"><span>📶</span> WLAN SSID: <strong id="lblWlanSsid" data-sensitive="true">—</strong></div>
                 <div class="net-node"><span>🚀</span> Link Capacity: <strong id="lblLinkCap">—</strong></div>
             </div>
 
-            <!-- Section 2: Interactive Network Controls, Firewall & Protection (12 cells: 3x4 wide / 6x2 medium) -->
-            <div class="net-subsection-header"><span>🛡️ Network Controls &amp; Protection</span></div>
+            <!-- Section 2: Interactive Network Controls & Diagnostics (6 cells: 2x3 wide / 3x2 medium) -->
+            <div class="net-subsection-header"><span>⚙️ Network Controls &amp; Diagnostics</span></div>
             <div class="network-matrix-grid">
                 <div class="net-node"><span>⚙️</span> IP Assignment: <button id="lblNetAssignment" class="toggle-pill-btn state-purple" type="button" title="Open Adapters &amp; IP">—</button></div>
                 <div class="net-node"><span>🛡️</span> Profile Status: <button id="lblNetworkStatus" class="diag-pill diag-neutral clickable-pill" type="button" disabled>—</button></div>
                 <div class="net-node"><span>📣</span> Discovery: <button id="lblDiscovery" class="diag-pill diag-neutral clickable-pill" type="button" aria-label="Network Discovery" disabled>—</button></div>
                 <div class="net-node"><span>📂</span> Sharing: <button id="lblSharing" class="diag-pill diag-neutral clickable-pill" type="button" aria-label="File and Printer Sharing" disabled>—</button></div>
-                <div class="net-node"><span>🧱</span> Firewall: <button id="lblFirewall" class="diag-pill diag-neutral clickable-pill" type="button" aria-label="Windows Firewall" disabled>—</button></div>
                 <div class="net-node" data-metric-key="net-dnsarp"><span>🌐</span> DNS Check: <button id="lblDnsStatus" class="diag-pill diag-neutral clickable-pill" type="button" title="Flush the Windows DNS cache and run a live lookup">Test</button></div>
                 <div class="net-node" data-metric-key="net-dnsarp"><span>🔗</span> ARP GW: <button id="lblArpStatus" class="diag-pill diag-neutral clickable-pill" type="button" title="Resolve the active IPv4 gateway again">—</button></div>
-                <div class="net-node" data-metric-key="net-defender"><span>🛡️</span> T. Protection: <button id="lblTamperProtection" class="diag-pill diag-neutral clickable-pill" type="button" aria-label="Tamper Protection policy" disabled>—</button></div>
-                <div class="net-node"><span>👁️</span> Realtime Protection: <button id="lblRealtime" class="diag-pill diag-neutral clickable-pill" type="button" aria-label="Real-time Protection" disabled>—</button></div>
-                <div class="net-node" data-metric-key="net-defender"><span>🧠</span> Behavior Mon: <button id="lblBehaviorMonitor" class="diag-pill diag-neutral clickable-pill" type="button" aria-label="Behavior Monitoring" disabled>—</button></div>
-                <div class="net-node" data-metric-key="net-defender"><span>☁️</span> Cloud Protect: <button id="lblCloudProtection" class="diag-pill diag-neutral clickable-pill" type="button" aria-label="Cloud-delivered Protection" disabled>—</button></div>
-                <div class="net-node" data-metric-key="net-defender"><span>📥</span> IOAV Scan: <button id="lblIoavProtection" class="diag-pill diag-neutral clickable-pill" type="button" aria-label="Download and Attachment Scanning" disabled>—</button></div>
             </div>
 
             <!-- Section 3: Network Drivers & Adapters Sub-Section -->
@@ -367,14 +375,46 @@
             </div>
         </div>
 
+        <!-- WINDOWS SECURITY & PROTECTION -->
+        <div class="dashboard-card wide-sub-console" data-card-id="security" data-card-title="🛡️ Windows Security">
+            <h2>🛡️ WINDOWS SECURITY</h2>
+            <!-- Section 1: Windows Defender & Threat Protection -->
+            <div class="net-subsection-header" style="margin-top: 2px; padding-top: 2px; border-top: none;" data-metric-key="sec-defender"><span>🛡️ Windows Defender &amp; Threat Protection</span></div>
+            <div class="network-matrix-grid" data-metric-key="sec-defender">
+                <div class="net-node"><span>🛡️</span> T. Protection: <button id="lblTamperProtection" class="diag-pill diag-neutral clickable-pill" type="button" aria-label="Tamper Protection policy" disabled>—</button></div>
+                <div class="net-node"><span>👁️</span> Realtime Protection: <button id="lblRealtime" class="diag-pill diag-neutral clickable-pill" type="button" aria-label="Real-time Protection" disabled>—</button></div>
+                <div class="net-node"><span>🧠</span> Behavior Mon: <button id="lblBehaviorMonitor" class="diag-pill diag-neutral clickable-pill" type="button" aria-label="Behavior Monitoring" disabled>—</button></div>
+                <div class="net-node"><span>☁️</span> Cloud Protect: <button id="lblCloudProtection" class="diag-pill diag-neutral clickable-pill" type="button" aria-label="Cloud-delivered Protection" disabled>—</button></div>
+                <div class="net-node"><span>📥</span> IOAV Scan: <button id="lblIoavProtection" class="diag-pill diag-neutral clickable-pill" type="button" aria-label="Download and Attachment Scanning" disabled>—</button></div>
+                <div class="net-node"><span>🚫</span> PUA Protect: <button id="lblPuaProtection" class="diag-pill diag-neutral clickable-pill" type="button" aria-label="PUA Protection" disabled>—</button></div>
+                <div class="net-node"><span>🌐</span> Net Protect: <button id="lblNetProtection" class="diag-pill diag-neutral clickable-pill" type="button" aria-label="Defender Network Protection" disabled>—</button></div>
+                <div class="net-node"><span>📁</span> Folder Guard: <button id="lblControlledFolder" class="diag-pill diag-neutral clickable-pill" type="button" aria-label="Controlled Folder Access" disabled>—</button></div>
+            </div>
+
+            <!-- Section 2: Windows Platform & System Security -->
+            <div class="net-subsection-header" data-metric-key="sec-platform"><span>🔐 Windows Platform &amp; System Security</span></div>
+            <div class="network-matrix-grid" data-metric-key="sec-platform">
+                <div class="net-node"><span>🧱</span> Firewall: <button id="lblFirewall" class="diag-pill diag-neutral clickable-pill" type="button" aria-label="Windows Firewall" disabled>—</button></div>
+                <div class="net-node"><span>🔍</span> SmartScreen: <button id="lblSmartScreen" class="diag-pill diag-neutral clickable-pill" type="button" aria-label="Windows SmartScreen" disabled>—</button></div>
+                <div class="net-node"><span>🔑</span> UAC: <button id="lblUac" class="diag-pill diag-neutral clickable-pill" type="button" aria-label="User Account Control" disabled>—</button></div>
+                <div class="net-node"><span>🧬</span> Core Isolation: <button id="lblMemoryIntegrity" class="diag-pill diag-neutral clickable-pill" type="button" aria-label="Memory Integrity" disabled>—</button></div>
+                <div class="net-node"><span>🛡️</span> LSA Protect: <button id="lblLsaProtection" class="diag-pill diag-neutral clickable-pill" type="button" aria-label="LSA Protection" disabled>—</button></div>
+                <div class="net-node"><span>🖥️</span> Remote Desktop: <button id="lblRdp" class="diag-pill diag-neutral clickable-pill" type="button" aria-label="Remote Desktop" disabled>—</button></div>
+                <div class="net-node"><span>🔒</span> Secure Boot: <span id="lblSecSecureBoot" class="diag-pill diag-neutral">—</span></div>
+                <div class="net-node"><span>📟</span> TPM: <span id="lblTpmStatus" class="diag-pill diag-neutral">—</span></div>
+            </div>
+        </div>
+
         <!-- LOG CONSOLE NODE -->
         <div class="dashboard-card wide-sub-console log-console-card" data-card-id="console" data-card-title="📑 Log Profile Console">
             <div class="console-header-row">
                 <h2>📑 LOG PROFILE CONSOLE</h2>
                 <div class="mod-toolbar">
                     <button id="console-live-toggle" type="button" class="console-clear-btn console-live-btn" aria-pressed="false" title="Toggle Live System Console Mode: stream Windows Event Logs, process launches/exits, service changes &amp; volume mounts"><span class="console-live-dot" aria-hidden="true"></span><span id="console-live-label">Live System: OFF</span></button>
+                    <button id="console-sources-btn" type="button" class="console-clear-btn" title="Import &amp; live-tail external log files, Windows Event Log channels, or HTTP/HTTPS log URLs">📎 Sources<span id="console-sources-count"></span></button>
                     <button id="console-filter-all" type="button" class="filter-pill active" data-log-filter="all">All</button>
                     <button id="console-filter-system" type="button" class="filter-pill" data-log-filter="system">System</button>
+                    <button id="console-filter-external" type="button" class="filter-pill" data-log-filter="external">Sources</button>
                     <button id="console-filter-errors" type="button" class="filter-pill" data-log-filter="errors">Errors</button>
                     <button id="copy-logs" type="button" class="console-clear-btn">Copy Logs</button>
                     <button id="clear-logs" type="button" class="console-clear-btn">Clear Logs</button>
@@ -918,24 +958,71 @@
 
     <section id="viewInstalledAppsPanel" class="tab-view-panel mod-panel" hidden>
         <div class="mod-head">
-            <h2>📦 INSTALLED APPLICATIONS</h2>
+            <h2>📦 APP MANAGER</h2>
             <div class="mod-toolbar">
-                <input id="apps-search" class="tab-search-input" aria-label="Search installed apps" placeholder="Search apps or publishers… (/)">
-                <button id="apps-refresh-btn" class="console-clear-btn" type="button">↻ Refresh</button>
+                <div id="appmgr-managers-strip" class="panel-actions" aria-label="Detected package managers"></div>
+                <button id="apps-refresh-btn" class="console-clear-btn" type="button">↻ Refresh All</button>
             </div>
         </div>
-        <p id="apps-status" class="mod-status" role="status">Ready.</p>
-        <div id="apps-kpi" class="mod-kpi-strip"></div>
-        <div id="apps-filter-bar" class="mod-filter-bar" role="group" aria-label="Filter application type">
-            <button type="button" class="mod-filter-pill active" data-apps-filter="all">All Apps</button>
-            <button type="button" class="mod-filter-pill" data-apps-filter="user">User Apps</button>
-            <button type="button" class="mod-filter-pill" data-apps-filter="system">System / Runtimes</button>
+        <div class="mod-filter-bar" role="tablist" aria-label="App Manager sections">
+            <button type="button" class="mod-filter-pill active" role="tab" aria-selected="true" data-appmgr-pane="installed">📦 Installed Apps</button>
+            <button type="button" class="mod-filter-pill" role="tab" aria-selected="false" data-appmgr-pane="packages">⬇️ Package Managers</button>
+            <button type="button" class="mod-filter-pill" role="tab" aria-selected="false" data-appmgr-pane="catalog">⭐ Curated Catalog</button>
         </div>
-        <div class="mod-scroll">
-            <div class="mod-table-wrap">
-                <table class="mod-table" id="apps-table"><thead><tr><th data-sort="name">Application</th><th data-sort="version">Version</th><th data-sort="publisher">Publisher</th><th data-sort="size">Est. Size</th><th>Actions</th></tr></thead><tbody id="apps-rows"></tbody></table>
+
+        <!-- Pane 1: Installed Apps Inventory (Windows + Scoop + Chocolatey) -->
+        <div id="appmgr-pane-installed" class="appmgr-pane">
+            <div class="mod-toolbar" style="margin-bottom: 6px;">
+                <input id="apps-search" class="tab-search-input flex-fill" aria-label="Search installed apps" placeholder="Search installed apps, publishers, or sources… (/)">
+                <div id="apps-filter-bar" class="mod-filter-bar" style="margin: 0;" role="group" aria-label="Filter application type">
+                    <button type="button" class="mod-filter-pill active" data-apps-filter="all">All</button>
+                    <button type="button" class="mod-filter-pill" data-apps-filter="user">User</button>
+                    <button type="button" class="mod-filter-pill" data-apps-filter="pkg">Pkg Mgr</button>
+                    <button type="button" class="mod-filter-pill" data-apps-filter="system">System</button>
+                </div>
             </div>
-            <div id="apps-show-all-wrap" class="mod-show-more-bar" hidden></div>
+            <p id="apps-status" class="mod-status" role="status">Ready.</p>
+            <div id="apps-kpi" class="mod-kpi-strip"></div>
+            <div class="mod-scroll">
+                <div class="mod-table-wrap">
+                    <table class="mod-table" id="apps-table"><thead><tr><th data-sort="name">Application</th><th data-sort="version">Version</th><th data-sort="publisher">Publisher</th><th data-sort="size">Est. Size</th><th>Actions</th></tr></thead><tbody id="apps-rows"></tbody></table>
+                </div>
+                <div id="apps-show-all-wrap" class="mod-show-more-bar" hidden></div>
+            </div>
+        </div>
+
+        <!-- Pane 2: Package Managers Search & Direct Install -->
+        <div id="appmgr-pane-packages" class="appmgr-pane" hidden>
+            <p id="appstore-status" class="mod-status" role="status">Search and install packages via WinGet, Chocolatey, or Scoop — newly installed apps appear automatically in Installed Apps.</p>
+            <form id="appstore-search-form" class="mod-toolbar" style="margin-bottom: 8px;">
+                <select id="appstore-mgr-select" class="tab-sort-select" aria-label="Select package manager">
+                    <option value="winget">WinGet</option>
+                    <option value="choco">Chocolatey</option>
+                    <option value="scoop">Scoop</option>
+                </select>
+                <input id="appstore-search-input" class="tab-search-input flex-fill" aria-label="Search packages" placeholder="Search package repository (e.g. obsidian, blender, ffmpeg, ripgrep)…">
+                <button class="console-clear-btn btn-accent-action" type="submit">🔍 Search</button>
+            </form>
+            <div class="mod-scroll">
+                <div id="appstore-search-wrap" class="mod-table-wrap" hidden>
+                    <table class="mod-table"><thead><tr><th>Package</th><th>Package ID</th><th>Version</th><th>Source</th><th>Action</th></tr></thead><tbody id="appstore-search-rows"></tbody></table>
+                </div>
+                <pre id="appstore-log-pre" class="mod-pre"></pre>
+            </div>
+        </div>
+
+        <!-- Pane 3: Curated Batch Catalog (WinGet) -->
+        <div id="appmgr-pane-catalog" class="appmgr-pane" hidden>
+            <div class="mod-toolbar" style="margin-bottom: 8px;">
+                <input id="appstore-local-filter" class="tab-search-input flex-fill" aria-label="Filter curated apps" placeholder="Filter curated catalog… (/)">
+                <select id="appstore-cat-filter" class="tab-sort-select" aria-label="Filter app category"><option value="">All Categories</option></select>
+                <button id="appstore-essentials-btn" class="console-clear-btn" type="button">⭐ Essentials</button>
+                <button id="appstore-clear-sel-btn" class="console-clear-btn" type="button">Clear</button>
+                <button id="appstore-install-btn" class="console-clear-btn btn-accent-action" type="button" disabled>⬇️ Install Selected (0)</button>
+            </div>
+            <div class="mod-scroll">
+                <div id="appstore-catalog-grid" class="mod-grid"></div>
+            </div>
         </div>
     </section>
 
@@ -1126,30 +1213,7 @@
         </div>
     </section>
 
-    <section id="viewAppInstallerPanel" class="tab-view-panel mod-panel" hidden>
-        <div class="mod-head">
-            <h2>⬇️ APP INSTALLER (WINGET BATCH)</h2>
-            <div class="mod-toolbar">
-                <input id="appstore-local-filter" class="tab-search-input" aria-label="Filter curated apps" placeholder="Filter 57 curated apps… (/)">
-                <select id="appstore-cat-filter" class="tab-sort-select" aria-label="Filter app category"><option value="">All Categories</option></select>
-                <button id="appstore-essentials-btn" class="console-clear-btn" type="button">⭐ Essentials</button>
-                <button id="appstore-clear-sel-btn" class="console-clear-btn" type="button">Clear</button>
-                <button id="appstore-install-btn" class="console-clear-btn btn-accent-action" type="button" disabled>⬇️ Install Selected (0)</button>
-            </div>
-        </div>
-        <p id="appstore-status" class="mod-status" role="status">Select curated apps below for batch WinGet installation, or search the full WinGet catalog.</p>
-        <div class="mod-scroll">
-            <form id="appstore-search-form" class="mod-toolbar">
-                <input id="appstore-search-input" class="tab-search-input flex-fill" aria-label="Search WinGet packages" placeholder="Search full WinGet repository (e.g. obsidian, blender, ffmpeg)…">
-                <button class="console-clear-btn" type="submit">🔍 Search WinGet</button>
-            </form>
-            <div id="appstore-search-wrap" class="mod-table-wrap" hidden>
-                <table class="mod-table"><thead><tr><th>Package</th><th>WinGet ID</th><th>Version</th><th>Action</th></tr></thead><tbody id="appstore-search-rows"></tbody></table>
-            </div>
-            <div id="appstore-catalog-grid" class="mod-grid"></div>
-            <pre id="appstore-log-pre" class="mod-pre"></pre>
-        </div>
-    </section>
+    <!-- App Installer is now unified inside #viewInstalledAppsPanel (App Manager) -->
 
     <section id="viewGitHubPanel" class="tab-view-panel mod-panel" hidden>
         <div class="mod-head">
@@ -1831,6 +1895,121 @@
         </footer>
     </dialog>
     <div id="cwInlineDropdown" class="cw-inline-dropdown" popover="manual" role="menu" aria-label="Options"></div>
+    <dialog id="display-layout-dialog" class="dashboard-dialog display-layout-dialog" aria-labelledby="display-layout-title">
+        <div class="display-layout-head">
+            <div>
+                <h2 id="display-layout-title">🖥️ ORGANIZE DISPLAYS</h2>
+                <p id="display-layout-hint" class="dashboard-hint">Drag monitors to arrange their physical layout. Edges snap automatically like Windows Display Settings.</p>
+            </div>
+            <button id="display-layout-close-x" class="console-clear-btn" type="button" aria-label="Close">✕</button>
+        </div>
+        <div id="display-layout-stage" class="display-layout-stage" tabindex="0" aria-label="Monitor arrangement canvas"></div>
+        <div class="display-layout-meta">
+            <span id="display-layout-selected" class="dashboard-hint">Select a monitor to inspect or set as Primary.</span>
+            <span id="display-layout-status" class="dashboard-hint" role="status"></span>
+        </div>
+        <div class="display-layout-actions">
+            <div class="display-layout-actions-left">
+                <button id="display-layout-identify" class="console-clear-btn" type="button">🔢 Identify</button>
+                <button id="display-layout-primary" class="console-clear-btn" type="button" disabled>⭐ Make Primary</button>
+                <button id="display-layout-reset" class="console-clear-btn" type="button">↺ Reset</button>
+            </div>
+            <div class="display-layout-actions-right">
+                <button id="display-layout-cancel" class="console-clear-btn" type="button">Cancel</button>
+                <button id="display-layout-apply" class="console-clear-btn btn-accent-action" type="button">✓ Apply Layout</button>
+            </div>
+        </div>
+    </dialog>
+    <dialog id="pagefile-dialog" class="dashboard-dialog pagefile-dialog" aria-labelledby="pagefile-dialog-title">
+        <div class="display-layout-head">
+            <div>
+                <h2 id="pagefile-dialog-title">💾 VIRTUAL MEMORY / PAGEFILE MANAGER</h2>
+                <p class="dashboard-hint">Configure Windows paging file sizes directly via Registry &amp; WMI (changes take effect after reboot).</p>
+            </div>
+            <button id="pagefile-close-x" class="console-clear-btn" type="button" aria-label="Close">✕</button>
+        </div>
+        <div id="pagefile-kpi" class="mod-kpi-strip" style="margin-bottom: 8px;"></div>
+        <label class="settings-check" style="margin-bottom: 8px;">
+            <input id="pagefile-auto-check" type="checkbox">
+            <span><strong>Automatically manage paging file size for all drives</strong> (Windows default)</span>
+        </label>
+        <div class="mod-table-wrap" style="max-height: 260px; overflow-y: auto; margin-bottom: 8px;">
+            <table class="mod-table" id="pagefile-table">
+                <thead>
+                    <tr>
+                        <th>Drive</th>
+                        <th>Free / Total</th>
+                        <th>Live Alloc</th>
+                        <th>Mode</th>
+                        <th>Initial (MB)</th>
+                        <th>Max (MB)</th>
+                    </tr>
+                </thead>
+                <tbody id="pagefile-rows"></tbody>
+            </table>
+        </div>
+        <p id="pagefile-status" class="dashboard-hint" role="status"></p>
+        <div class="display-layout-actions" style="margin-top: 8px;">
+            <div class="display-layout-actions-left">
+                <button id="pagefile-elevate-btn" class="console-clear-btn" type="button" hidden>🛡️ Restart as Administrator</button>
+            </div>
+            <div class="display-layout-actions-right">
+                <button id="pagefile-cancel" class="console-clear-btn" type="button">Cancel</button>
+                <button id="pagefile-apply" class="console-clear-btn btn-accent-action" type="button">✓ Save Pagefile Settings</button>
+            </div>
+        </div>
+    </dialog>
+    <dialog id="console-sources-dialog" class="dashboard-dialog pagefile-dialog" aria-labelledby="console-sources-title">
+        <div class="display-layout-head">
+            <div>
+                <h2 id="console-sources-title">📎 EXTERNAL LOG SOURCES (LIVE TAIL)</h2>
+                <p class="dashboard-hint">Import local log files, link additional Windows Event Log channels (like UltimaDiagX), or stream HTTP/HTTPS log links live into the Log Profile Console.</p>
+            </div>
+            <button id="console-sources-close-x" class="console-clear-btn" type="button" aria-label="Close">✕</button>
+        </div>
+        <form id="console-add-source-form" class="mod-form" style="margin-bottom: 10px;">
+            <div class="mod-toolbar" style="flex-wrap: wrap; gap: 6px;">
+                <select id="console-source-kind" class="tab-sort-select" aria-label="Source type">
+                    <option value="file">📄 Local Log File (Live Tail)</option>
+                    <option value="event_channel">🪟 Windows Event Channel</option>
+                    <option value="url">🌐 HTTP/HTTPS Log URL</option>
+                </select>
+                <input id="console-source-name" class="tab-search-input" style="max-width: 150px;" placeholder="Tag (e.g. NGINX, APP)" aria-label="Source tag name">
+                <input id="console-source-target" class="tab-search-input flex-fill" placeholder="C:\path\to\app.log" aria-label="File path, channel name, or URL" required>
+                <button id="console-source-browse" class="console-clear-btn" type="button">Browse…</button>
+                <button class="console-clear-btn btn-accent-action" type="submit">+ Link Source</button>
+            </div>
+            <div id="console-channel-presets" class="mod-filter-bar" style="margin: 6px 0 0;" hidden>
+                <span class="dashboard-hint" style="margin-right: 4px;">Quick channels:</span>
+                <button type="button" class="mod-filter-pill" data-channel-preset="WindowsUpdate|Microsoft-Windows-WindowsUpdateClient/Operational">Windows Update</button>
+                <button type="button" class="mod-filter-pill" data-channel-preset="TaskSched|Microsoft-Windows-TaskScheduler/Operational">Task Scheduler</button>
+                <button type="button" class="mod-filter-pill" data-channel-preset="WHEA|Microsoft-Windows-Kernel-WHEA/Operational">Hardware WHEA</button>
+                <button type="button" class="mod-filter-pill" data-channel-preset="PowerShell|Windows PowerShell">PowerShell</button>
+                <button type="button" class="mod-filter-pill" data-channel-preset="RDP|Microsoft-Windows-TerminalServices-LocalSessionManager/Operational">RDP Sessions</button>
+                <button type="button" class="mod-filter-pill" data-channel-preset="Setup|Setup">Setup</button>
+                <button type="button" class="mod-filter-pill" data-channel-preset="Security|Security">Security (Admin)</button>
+            </div>
+        </form>
+        <div class="mod-table-wrap" style="max-height: 240px; overflow-y: auto; margin-bottom: 8px;">
+            <table class="mod-table">
+                <thead>
+                    <tr>
+                        <th>Tag</th>
+                        <th>Type</th>
+                        <th>Target Path / Channel / URL</th>
+                        <th>Status</th>
+                        <th>Actions</th>
+                    </tr>
+                </thead>
+                <tbody id="console-sources-rows"></tbody>
+            </table>
+        </div>
+        <p id="console-sources-status" class="dashboard-hint" role="status"></p>
+        <div class="display-layout-actions" style="margin-top: 8px;">
+            <span class="dashboard-hint">Linked sources persist automatically and live-tail new lines every 2.5s.</span>
+            <button id="console-sources-done" class="console-clear-btn btn-accent-action" type="button">Done</button>
+        </div>
+    </dialog>
     <div id="cwToastStack" class="cw-toast-stack" aria-live="polite" aria-atomic="false"></div>
 </body>
 </html>

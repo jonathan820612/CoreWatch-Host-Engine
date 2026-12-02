@@ -1045,6 +1045,42 @@ async fn identify_displays(
 }
 
 #[tauri::command]
+async fn pagefile_config() -> Result<system_controls::PagefileConfig, String> {
+    tauri::async_runtime::spawn_blocking(system_controls::read_pagefile_config)
+        .await
+        .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+async fn set_pagefile_config(
+    state: tauri::State<'_, Arc<Dashboard>>,
+    automatic: bool,
+    drives: Vec<system_controls::PagefileDriveUpdate>,
+) -> Result<String, String> {
+    let message = tauri::async_runtime::spawn_blocking(move || {
+        system_controls::set_pagefile_config(automatic, drives)
+    })
+    .await
+    .map_err(|e| e.to_string())??;
+    state.wake();
+    Ok(message)
+}
+
+#[tauri::command]
+async fn apply_display_layout(
+    state: tauri::State<'_, Arc<Dashboard>>,
+    placements: Vec<display_control::MonitorPlacement>,
+) -> Result<String, String> {
+    let message = tauri::async_runtime::spawn_blocking(move || {
+        display_control::apply_layout(placements)
+    })
+    .await
+    .map_err(|e| e.to_string())??;
+    state.wake();
+    Ok(message)
+}
+
+#[tauri::command]
 async fn display_modes(id: String) -> Result<display_control::Choices, String> {
     tauri::async_runtime::spawn_blocking(move || display_control::options(&id))
         .await
@@ -1535,6 +1571,82 @@ async fn live_system_logs_reset(
 }
 
 #[tauri::command]
+async fn console_log_sources(
+    tailer: State<'_, Arc<system_log::SystemLogTailer>>,
+) -> Result<Vec<system_log::ExternalLogSource>, String> {
+    let tailer = tailer.inner().clone();
+    tauri::async_runtime::spawn_blocking(move || tailer.list_sources())
+        .await
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+async fn console_add_log_source(
+    tailer: State<'_, Arc<system_log::SystemLogTailer>>,
+    name: String,
+    kind: String,
+    target: String,
+) -> Result<Vec<system_log::ExternalLogSource>, String> {
+    let tailer = tailer.inner().clone();
+    tauri::async_runtime::spawn_blocking(move || tailer.add_source(name, kind, target))
+        .await
+        .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+async fn console_toggle_log_source(
+    tailer: State<'_, Arc<system_log::SystemLogTailer>>,
+    id: String,
+    enabled: bool,
+) -> Result<Vec<system_log::ExternalLogSource>, String> {
+    let tailer = tailer.inner().clone();
+    tauri::async_runtime::spawn_blocking(move || tailer.toggle_source(&id, enabled))
+        .await
+        .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+async fn console_remove_log_source(
+    tailer: State<'_, Arc<system_log::SystemLogTailer>>,
+    id: String,
+) -> Result<Vec<system_log::ExternalLogSource>, String> {
+    let tailer = tailer.inner().clone();
+    tauri::async_runtime::spawn_blocking(move || tailer.remove_source(&id))
+        .await
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+async fn console_poll_external_logs(
+    tailer: State<'_, Arc<system_log::SystemLogTailer>>,
+) -> Result<Vec<system_log::LiveLogEntry>, String> {
+    let tailer = tailer.inner().clone();
+    tauri::async_runtime::spawn_blocking(move || tailer.poll_external())
+        .await
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+async fn console_pick_log_file(
+    window: tauri::WebviewWindow,
+    dashboard: State<'_, Arc<Dashboard>>,
+) -> Result<Option<String>, String> {
+    if dashboard.smoke_test {
+        return Ok(None);
+    }
+    let owner = window.hwnd().map_err(|e| e.to_string())?.0 as isize;
+    tauri::async_runtime::spawn_blocking(move || {
+        let start = std::env::var_os("USERPROFILE")
+            .map(std::path::PathBuf::from)
+            .unwrap_or_else(|| std::path::PathBuf::from(r"C:\"));
+        Ok(app_settings::pick(owner, start, app_settings::Picker::LogFile)?
+            .map(|p| p.to_string_lossy().into_owned()))
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
 fn alerts_state(engine: State<'_, Arc<smart_alerts::AlertsEngine>>) -> smart_alerts::AlertsStore {
     engine.snapshot()
 }
@@ -1799,15 +1911,24 @@ fn app_installer_catalog() -> Vec<app_installer::CatalogApp> {
 }
 
 #[tauri::command]
+async fn app_installer_managers() -> Result<Vec<app_installer::PackageManagerInfo>, String> {
+    tauri::async_runtime::spawn_blocking(app_installer::package_managers)
+        .await
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
 async fn app_installer_action(
     action: app_installer::InstallerAction,
 ) -> Result<serde_json::Value, String> {
     tauri::async_runtime::spawn_blocking(move || match action {
-        app_installer::InstallerAction::Search { query } => {
-            serde_json::to_value(app_installer::search(&query)?).map_err(|e| e.to_string())
+        app_installer::InstallerAction::Search { query, manager } => {
+            serde_json::to_value(app_installer::search(&query, manager.as_deref())?)
+                .map_err(|e| e.to_string())
         }
-        app_installer::InstallerAction::InstallBatch { ids } => {
-            serde_json::to_value(app_installer::install_batch(&ids)?).map_err(|e| e.to_string())
+        app_installer::InstallerAction::InstallBatch { ids, manager } => {
+            serde_json::to_value(app_installer::install_batch(&ids, manager.as_deref())?)
+                .map_err(|e| e.to_string())
         }
         app_installer::InstallerAction::Launch { target } => {
             serde_json::to_value(app_installer::launch_app(&target)?).map_err(|e| e.to_string())
@@ -2630,6 +2751,12 @@ fn main() {
             scenes_action,
             live_system_logs,
             live_system_logs_reset,
+            console_log_sources,
+            console_add_log_source,
+            console_toggle_log_source,
+            console_remove_log_source,
+            console_poll_external_logs,
+            console_pick_log_file,
             alerts_state,
             alerts_action,
             battery_snapshot,
@@ -2661,6 +2788,7 @@ fn main() {
             organizer_state,
             organizer_action,
             app_installer_catalog,
+            app_installer_managers,
             app_installer_action,
             github_state,
             github_action,
@@ -2688,6 +2816,9 @@ fn main() {
             java_runtimes,
             powershell_update,
             identify_displays,
+            apply_display_layout,
+            pagefile_config,
+            set_pagefile_config,
             display_modes,
             preview_display,
             confirm_display,

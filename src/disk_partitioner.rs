@@ -600,14 +600,7 @@ fn run_powershell(script: &str) -> Result<String, String> {
     let ps = crate::network::system_directory()?
         .join(r"WindowsPowerShell\v1.0\powershell.exe");
     let output = Command::new(ps)
-        .args([
-            "-NoProfile",
-            "-NonInteractive",
-            "-ExecutionPolicy",
-            "Bypass",
-            "-Command",
-            script,
-        ])
+        .args(["-NoProfile", "-NonInteractive", "-Command", script])
         .creation_flags(CREATE_NO_WINDOW)
         .output()
         .map_err(|e| format!("Failed to invoke Windows Storage engine: {e}"))?;

@@ -826,10 +826,21 @@ button.adapter-status-badge.status-off:hover {
     color: #fc8181;
     border-color: rgba(245, 101, 101, 0.45);
 }
+.diag-purple, .hardware-stat-tag.diag-purple {
+    background-color: rgba(159, 122, 234, 0.16);
+    color: #b794f4;
+    border-color: rgba(159, 122, 234, 0.45);
+}
 .diag-neutral, .hardware-stat-tag.diag-neutral {
     background-color: rgba(160, 174, 192, 0.12);
     color: var(--cw-text-muted);
     border-color: rgba(160, 174, 192, 0.3);
+}
+html[data-color-scheme="light"] .diag-purple,
+html[data-color-scheme="light"] .hardware-stat-tag.diag-purple {
+    background-color: rgba(124, 58, 237, 0.12);
+    color: #6d28d9;
+    border-color: rgba(124, 58, 237, 0.42);
 }
 
 /* GPU VRAM compact sub-bar inside Hardware Metrics card */
@@ -3738,14 +3749,22 @@ button.adapter-status-badge.status-off:hover {
     padding-bottom: 0 !important;
 }
 .card-edit-controls {
-    display: none;
+    display: inline-flex;
     align-items: center;
     gap: 3px;
     flex-shrink: 0;
+    margin-left: auto;
     -webkit-app-region: no-drag;
+}
+html[data-popout-kind="card"] .card-edit-controls {
+    display: none;
 }
 .dashboard-grid.layout-edit-mode .card-edit-controls {
     display: inline-flex;
+}
+.dashboard-grid:not(.layout-edit-mode) .dashboard-card .card-ctrl-btn:not(.ctrl-collapse),
+.dashboard-grid:not(.layout-edit-mode) .dashboard-card .card-drag-grip {
+    display: none;
 }
 .dashboard-grid.layout-edit-mode .dashboard-card {
     border: 1px dashed var(--cw-accent-light);
@@ -3786,6 +3805,46 @@ button.adapter-status-badge.status-off:hover {
     background: #9b2c2c;
     border-color: #fc8181;
 }
+.card-ctrl-btn.ctrl-collapse {
+    min-width: 18px;
+    padding: 0 4px;
+    font-family: 'Consolas', monospace;
+    font-size: calc(11px * var(--cw-font-scale, 1));
+    font-weight: 800;
+    line-height: 1.35;
+    text-align: center;
+    transition: background-color 0.14s ease, border-color 0.14s ease, color 0.14s ease;
+}
+.card-ctrl-btn.ctrl-collapse.is-collapse {
+    background-color: rgba(245, 101, 101, 0.14);
+    border-color: rgba(245, 101, 101, 0.48);
+    color: #fc8181;
+}
+.card-ctrl-btn.ctrl-collapse.is-collapse:hover {
+    background-color: rgba(245, 101, 101, 0.3);
+    border-color: #fc8181;
+    color: #fff5f5;
+}
+.card-ctrl-btn.ctrl-collapse.is-expand {
+    background-color: rgba(72, 187, 120, 0.14);
+    border-color: rgba(72, 187, 120, 0.48);
+    color: #48bb78;
+}
+.card-ctrl-btn.ctrl-collapse.is-expand:hover {
+    background-color: rgba(72, 187, 120, 0.3);
+    border-color: #48bb78;
+    color: #f0fff4;
+}
+html[data-color-scheme="light"] .card-ctrl-btn.ctrl-collapse.is-collapse {
+    background-color: rgba(220, 38, 38, 0.1);
+    border-color: rgba(220, 38, 38, 0.42);
+    color: #b91c1c;
+}
+html[data-color-scheme="light"] .card-ctrl-btn.ctrl-collapse.is-expand {
+    background-color: rgba(22, 163, 74, 0.1);
+    border-color: rgba(22, 163, 74, 0.42);
+    color: #15803d;
+}
 .dashboard-card.card-collapsed .card-header-bar,
 .dashboard-card.card-collapsed .console-header-row {
     margin-bottom: 0;
@@ -3793,11 +3852,7 @@ button.adapter-status-badge.status-off:hover {
     border-bottom: none;
 }
 .dashboard-card.card-collapsed .card-edit-controls {
-    display: inline-flex; /* Always keep uncollapse button visible when collapsed */
-}
-.dashboard-grid:not(.layout-edit-mode) .dashboard-card.card-collapsed .card-ctrl-btn:not(.ctrl-collapse),
-.dashboard-grid:not(.layout-edit-mode) .dashboard-card.card-collapsed .card-drag-grip {
-    display: none;
+    display: inline-flex;
 }
 /* Adapt Network Matrix cleanly when user shrinks Network card to Half-Width */
 .dashboard-card.card-half .network-matrix-grid {

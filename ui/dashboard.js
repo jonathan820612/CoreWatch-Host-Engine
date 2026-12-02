@@ -25,9 +25,225 @@ function showToast(message, tone = "info", durationMs = 2800) {
 }
 window.showToast = showToast;
 
-const SPARK_MAX = 40;
-const sparkBuffers = { cpu: [], gpu: [], ram: [], rx: [], tx: [] };
+const SPARK_MAX = 60;
+const sparkBuffers = { cpu: [], gpu: [], vram: [], ram: [], pagefile: [], rx: [], tx: [] };
 const SVG_NS = "http://www.w3.org/2000/svg";
+const METRIC_STYLE_KEY = "cw-metric-styles-v1";
+const METRIC_STYLES = [
+    ["bar", "▬ Bar (Default)"],
+    ["line", "📈 Line Graph"],
+    ["area", "⛰️ Area Graph"],
+    ["segmented", "▮▮ Segmented LED"],
+    ["minimal", "◷ Minimal (Compact)"]
+];
+const METRIC_VIZ_CONFIG = {
+    "hw-cpu": { label: "CPU Load", buffer: "cpu", color: "var(--cw-accent-soft)", dynamic: true, track: ".track-bg" },
+    "hw-gpu": { label: "GPU Load", buffer: "gpu", color: "#b794f4", dynamic: true, track: ".track-bg" },
+    "hw-vram": { label: "VRAM Allocation", buffer: "vram", color: "#9f7aea", dynamic: true, track: ".track-bg" },
+    "hw-ram": { label: "RAM Allocation", buffer: "ram", color: "#38b2ac", dynamic: true, track: ".track-bg" },
+    "hw-pagefile": { label: "Pagefile Commitment", buffer: "pagefile", color: "#63b3ed", dynamic: true, track: ".track-bg" },
+    "net-bandwidth": { label: "Network Throughput", buffer: "net", color: "#4299e1", dynamic: false, track: ".activity-track-chassis" }
+};
+let metricStyles = {};
+try {
+    const raw = JSON.parse(localStorage.getItem(METRIC_STYLE_KEY) || "{}");
+    if (raw && typeof raw === "object") metricStyles = raw;
+} catch { metricStyles = {}; }
+const metricVizNodes = new Map();
+
+function metricStyle(key) {
+    const s = metricStyles[key];
+    return METRIC_STYLES.some(([id]) => id === s) ? s : "bar";
+}
+
+function saveMetricStyles(next, persist = true) {
+    metricStyles = { ...next };
+    if (persist) {
+        try { localStorage.setItem(METRIC_STYLE_KEY, JSON.stringify(metricStyles)); } catch {}
+    }
+    for (const key of Object.keys(METRIC_VIZ_CONFIG)) {
+        const entry = metricVizNodes.get(key);
+        if (!entry) continue;
+        entry.host.dataset.vizStyle = metricStyle(key);
+        renderMetricViz(key);
+    }
+}
+
+function initMetricVisualizers() {
+    for (const [key, cfg] of Object.entries(METRIC_VIZ_CONFIG)) {
+        const host = document.querySelector(`[data-metric-key="${key}"]`);
+        if (!host) continue;
+        const anchor = host.querySelector(`:scope > ${cfg.track}`);
+        if (!anchor) continue;
+        const chartWrap = element("div", "cw-metric-chart");
+        const svg = document.createElementNS(SVG_NS, "svg");
+        svg.setAttribute("viewBox", "0 0 240 40");
+        svg.setAttribute("preserveAspectRatio", "none");
+        for (const y of [10, 20, 30]) {
+            const gl = document.createElementNS(SVG_NS, "line");
+            gl.setAttribute("x1", "0"); gl.setAttribute("x2", "240");
+            gl.setAttribute("y1", String(y)); gl.setAttribute("y2", String(y));
+            gl.setAttribute("class", "cw-chart-grid");
+            svg.append(gl);
+        }
+        const areaA = document.createElementNS(SVG_NS, "polygon");
+        areaA.setAttribute("class", "cw-chart-area");
+        const lineA = document.createElementNS(SVG_NS, "polyline");
+        lineA.setAttribute("class", "cw-chart-line");
+        const dotA = document.createElementNS(SVG_NS, "circle");
+        dotA.setAttribute("class", "cw-chart-dot");
+        dotA.setAttribute("r", "2.4");
+        svg.append(areaA, lineA, dotA);
+        let areaB = null, lineB = null;
+        if (cfg.buffer === "net") {
+            areaB = document.createElementNS(SVG_NS, "polygon");
+            areaB.setAttribute("class", "cw-chart-area");
+            lineB = document.createElementNS(SVG_NS, "polyline");
+            lineB.setAttribute("class", "cw-chart-line");
+            svg.append(areaB, lineB);
+        }
+        chartWrap.append(svg);
+
+        const led = element("div", "cw-metric-led");
+        const leds = [];
+        for (let i = 0; i < 20; i++) {
+            const seg = document.createElement("span");
+            led.append(seg);
+            leds.push(seg);
+        }
+        anchor.after(chartWrap, led);
+        host.dataset.vizStyle = metricStyle(key);
+        metricVizNodes.set(key, { host, cfg, svg, areaA, lineA, dotA, areaB, lineB, leds });
+
+        host.addEventListener("contextmenu", (ev) => {
+            const closest = ev.target instanceof Element ? ev.target.closest("[data-metric-key]") : null;
+            if (closest !== host) return;
+            if (ev.defaultPrevented) return;
+            ev.preventDefault();
+            ev.stopPropagation();
+            const current = metricStyle(key);
+            const items = METRIC_STYLES.map(([id, name]) => ({
+                id: "viz-" + id,
+                name: (current === id ? "✓ " : "   ") + name,
+                active: current === id,
+                run: () => saveMetricStyles({ ...metricStyles, [key]: id })
+            }));
+            items.push(
+                {
+                    id: "viz-all",
+                    name: `Apply ${METRIC_STYLES.find(([id]) => id === current)?.[1] || current} to all metrics`,
+                    run: () => {
+                        const all = {};
+                        for (const k of Object.keys(METRIC_VIZ_CONFIG)) all[k] = current;
+                        saveMetricStyles(all);
+                        showToast(`Applied ${current} style to all dashboard metrics`, "ok", 1800);
+                    }
+                },
+                {
+                    id: "viz-reset",
+                    name: "↺ Reset all metrics to Bar",
+                    run: () => {
+                        saveMetricStyles({});
+                        showToast("Reset all metrics to Bar style", "info", 1600);
+                    }
+                }
+            );
+            void openContextMenu(host, `${cfg.label} display style`, items, { x: ev.clientX, y: ev.clientY });
+        });
+    }
+    window.addEventListener("storage", (ev) => {
+        if (ev.key === METRIC_STYLE_KEY) {
+            try { saveMetricStyles(JSON.parse(ev.newValue || "{}") || {}, false); } catch {}
+        }
+    });
+}
+
+function renderMetricViz(key) {
+    const entry = metricVizNodes.get(key);
+    if (!entry) return;
+    const style = metricStyle(key);
+    if (style === "bar" || style === "minimal") return;
+    const { cfg, areaA, lineA, dotA, areaB, lineB, leds } = entry;
+    const w = 240, h = 40;
+
+    if (cfg.buffer === "net") {
+        const rx = sparkBuffers.rx, tx = sparkBuffers.tx;
+        const maxV = Math.max(1024, ...rx, ...tx);
+        if (style === "segmented") {
+            const rxLit = rx.length ? Math.round((rx[rx.length - 1] / maxV) * 10) : 0;
+            const txLit = tx.length ? Math.round((tx[tx.length - 1] / maxV) * 10) : 0;
+            for (let i = 0; i < 20; i++) {
+                leds[i].className = i < 10
+                    ? (10 - i <= rxLit ? "is-lit-accent" : "")
+                    : (i - 10 < txLit ? "is-lit-purple" : "");
+            }
+            return;
+        }
+        const plot = (values, poly, area, color) => {
+            if (values.length < 2) { poly.setAttribute("points", ""); area.setAttribute("points", ""); return; }
+            const step = w / (SPARK_MAX - 1);
+            const offset = (SPARK_MAX - values.length) * step;
+            const coords = values.map((v, i) => [
+                (offset + i * step).toFixed(1),
+                (h - 3 - Math.min(1, Math.max(0, v / maxV)) * (h - 6)).toFixed(1)
+            ]);
+            poly.setAttribute("stroke", color);
+            poly.setAttribute("points", coords.map((p) => p.join(",")).join(" "));
+            if (style === "area") {
+                area.setAttribute("fill", color);
+                area.setAttribute("points", `${coords[0][0]},${h} ${coords.map((p) => p.join(",")).join(" ")} ${coords[coords.length - 1][0]},${h}`);
+            } else {
+                area.setAttribute("points", "");
+            }
+        };
+        dotA.setAttribute("r", "0");
+        plot(rx, lineA, areaA, "#4299e1");
+        plot(tx, lineB, areaB, "#b794f4");
+        return;
+    }
+
+    const values = sparkBuffers[cfg.buffer] || [];
+    const latest = values.length ? values[values.length - 1] : 0;
+    const stroke = cfg.dynamic
+        ? (latest >= 90 ? "#f56565" : latest >= 75 ? "#ecc94b" : cfg.color)
+        : cfg.color;
+
+    if (style === "segmented") {
+        const lit = Math.round(Math.min(100, Math.max(0, latest)) / 5);
+        for (let i = 0; i < 20; i++) {
+            leds[i].className = i < lit
+                ? (i >= 17 ? "is-lit-crit" : i >= 14 ? "is-lit-warn" : "is-lit-ok")
+                : "";
+        }
+        return;
+    }
+
+    if (values.length < 2) {
+        lineA.setAttribute("points", "");
+        areaA.setAttribute("points", "");
+        dotA.setAttribute("r", "0");
+        return;
+    }
+    const step = w / (SPARK_MAX - 1);
+    const offset = (SPARK_MAX - values.length) * step;
+    const coords = values.map((v, i) => [
+        (offset + i * step).toFixed(1),
+        (h - 3 - Math.min(1, Math.max(0, v / 100)) * (h - 6)).toFixed(1)
+    ]);
+    lineA.setAttribute("stroke", stroke);
+    lineA.setAttribute("points", coords.map((p) => p.join(",")).join(" "));
+    const last = coords[coords.length - 1];
+    dotA.setAttribute("cx", last[0]);
+    dotA.setAttribute("cy", last[1]);
+    dotA.setAttribute("fill", stroke);
+    dotA.setAttribute("r", "2.6");
+    if (style === "area") {
+        areaA.setAttribute("fill", stroke);
+        areaA.setAttribute("points", `${coords[0][0]},${h} ${coords.map((p) => p.join(",")).join(" ")} ${last[0]},${h}`);
+    } else {
+        areaA.setAttribute("points", "");
+    }
+}
 
 function pushSpark(key, value) {
     if (typeof value !== "number" || !Number.isFinite(value)) return;
@@ -237,16 +453,23 @@ function renderLive(live) {
     if (live.cpu_percent != null) {
         pushSpark("cpu", live.cpu_percent);
         renderSingleSpark("sparkCpu", sparkBuffers.cpu, live.cpu_percent >= 85 ? "#f56565" : live.cpu_percent >= 65 ? "#ecc94b" : "var(--cw-accent-soft)");
+        renderMetricViz("hw-cpu");
     }
     if (live.ram && live.ram.total > 0) {
         const ramPct = percent(live.ram.used, live.ram.total);
         pushSpark("ram", ramPct);
         renderSingleSpark("sparkRam", sparkBuffers.ram, ramPct >= 85 ? "#f56565" : ramPct >= 70 ? "#ecc94b" : "#38b2ac");
+        renderMetricViz("hw-ram");
+    }
+    if (pagefile && pagefile.total > 0) {
+        pushSpark("pagefile", percent(pagefile.used, pagefile.total));
+        renderMetricViz("hw-pagefile");
     }
     if (live.traffic) {
         pushSpark("rx", live.traffic.rx || 0);
         pushSpark("tx", live.traffic.tx || 0);
         renderNetSpark();
+        renderMetricViz("net-bandwidth");
     }
 }
 
@@ -515,6 +738,7 @@ function renderDetails(details, isSmoke = false) {
         const g = Number(fields.gpuLoad);
         pushSpark("gpu", g);
         renderSingleSpark("sparkGpu", sparkBuffers.gpu, g >= 85 ? "#f56565" : g >= 65 ? "#ecc94b" : "#9f7aea");
+        renderMetricViz("hw-gpu");
     }
     show("lblGpuPower", fields.gpuPower == null ? null : fields.gpuPower + " W");
     const vram = fields.vramUsed == null ? null : Number(fields.vramUsed);
@@ -524,6 +748,10 @@ function renderDetails(details, isSmoke = false) {
         ? (vram == null ? unavailable : gib(vram)) + " / " + (total == null ? unavailable : gib(total)) + (vramPct != null ? ` (${vramPct}%)` : "")
         : null);
     bar("barGpuVram", vram != null && total != null ? percent(vram, total) : 0, true);
+    if (vramPct != null) {
+        pushSpark("vram", vramPct);
+        renderMetricViz("hw-vram");
+    }
     const hasVCache = /\b\w*X3D\b/i.test(byId("lblCpuModel").textContent);
     byId("cpuCacheContainer").replaceChildren(...["L1", "L2", "L3"].map((level) => {
         const value = fields[level.toLowerCase()];
@@ -537,7 +765,8 @@ function renderDetails(details, isSmoke = false) {
 
 function tint(id, style) {
     const node = byId(id);
-    node.classList.remove("diag-neutral", "diag-ok", "diag-warn", "diag-crit");
+    if (!node) return;
+    node.classList.remove("diag-neutral", "diag-ok", "diag-warn", "diag-crit", "diag-purple");
     node.classList.add(style);
 }
 
@@ -569,10 +798,12 @@ function appendLiveSystemLog(entry) {
     const lvlCls = entry.level === "crit" || entry.level === "err" ? "log-err"
         : entry.level === "warn" ? "log-warn"
         : entry.level === "ok" ? "log-ok" : "";
-    const row = element("div", ("log-sys " + lvlCls).trim());
+    const kindCls = entry.external ? "log-ext" : "log-sys";
+    const row = element("div", `${kindCls} ${lvlCls}`.trim());
     const ts = entry.timeMs ? new Date(entry.timeMs).toLocaleTimeString() : new Date().toLocaleTimeString();
     const src = String(entry.source || "SYS").toUpperCase();
-    const badge = element("span", `console-src-tag src-${src.toLowerCase()}`, src);
+    const badgeCls = entry.external ? "console-src-tag src-ext" : `console-src-tag src-${src.toLowerCase()}`;
+    const badge = element("span", badgeCls, src);
     row.append(
         document.createTextNode(`[${ts}] `),
         badge,
@@ -712,7 +943,8 @@ function openInlineDropdown(anchor, itemsOrLoader, options = {}) {
         };
 
         const onPointerDown = (ev) => {
-            if (menu.contains(ev.target) || anchor.contains(ev.target)) return;
+            if (menu.contains(ev.target)) return;
+            if (!options.point && anchor.contains(ev.target)) return;
             finish(null, false);
         };
         const onKeyDown = (ev) => {
@@ -968,15 +1200,34 @@ async function start() {
         document.documentElement.dataset.popoutKind = panels.kind;
         if (panels.card) document.documentElement.dataset.popoutCard = panels.card;
         byId("popout-toolbar").hidden = false;
+        const popoutTitle = window.__corewatchPopoutTitle || (panels.card
+            ? document.querySelector(`#viewDashboardGrid > [data-card-id="${CSS.escape(panels.card)}"]`)?.dataset.cardTitle
+            : null) || "RustCoreWatch";
+        show("popout-title", popoutTitle);
         byId("popout-return").addEventListener("click", () => {
             const result = panels.tab
                 ? invoke("navigate_main_dashboard", { view: panels.tab, returning: true })
                 : nativeWindow.close();
             void result.catch((error) => showToast(String(error), "warn"));
         });
+        let popoutPinned = false;
+        const popoutPinBtn = byId("popout-pin");
+        popoutPinBtn?.addEventListener("click", async () => {
+            popoutPinned = !popoutPinned;
+            try {
+                await nativeWindow.setAlwaysOnTop(popoutPinned);
+                popoutPinBtn.classList.toggle("active", popoutPinned);
+                popoutPinBtn.setAttribute("aria-pressed", String(popoutPinned));
+                popoutPinBtn.title = popoutPinned ? "Unpin pop-out from top" : "Keep pop-out on top";
+            } catch (error) {
+                popoutPinned = !popoutPinned;
+                showToast(String(error), "warn");
+            }
+        });
     }
 
     byId("corewatch-project").addEventListener("click", () => dashboardCommand("settings_action", { action: { kind: "open_project" } }));
+    initMetricVisualizers();
     networkView = createNetworkView(invoke);
     dashboardNetwork = createDashboardNetwork(invoke, { autoDns: !panels.kind });
     dashboardControls = createDashboardControls();
@@ -1007,7 +1258,7 @@ async function start() {
         ["startup", "tabStartup", "viewStartupPanel", "startup", "tabSystemMenu"],
         ["sharing", "tabSharing", "viewSharingPanel", "sharing", "tabSystemMenu"],
         ["apps", "tabInstalledApps", "viewInstalledAppsPanel", "apps", "tabSystemMenu"],
-        ["appstore", "tabAppStore", "viewAppInstallerPanel", "appstore", "tabSystemMenu"],
+        ["appstore", "tabInstalledApps", "viewInstalledAppsPanel", "apps", "tabSystemMenu"],
         ["diskmap", "tabDiskMap", "viewDiskMapPanel", "diskmap", "tabSystemMenu"],
         ["devices", "tabDevices", "viewSystemDevicesPanel", "devices", "tabSystemMenu"],
         ["organizer", "tabOrganizer", "viewFileOrganizerPanel", "organizer", "tabSystemMenu"],
@@ -1107,16 +1358,49 @@ async function start() {
             liveConsoleBusy = false;
         }
     }
+    let externalLogSources = [];
+    let externalLogTimer = null;
+    let externalLogBusy = false;
+
+    async function pollExternalLogSources() {
+        if (liveConsoleActive || externalLogBusy) return;
+        if (!externalLogSources.some((s) => s.enabled)) return;
+        externalLogBusy = true;
+        try {
+            const entries = await invoke("console_poll_external_logs");
+            if (Array.isArray(entries)) {
+                for (const entry of entries) appendLiveSystemLog(entry);
+            }
+        } catch { /* ignore transient poll errors */ }
+        finally { externalLogBusy = false; }
+    }
+
+    function syncExternalLogTimer() {
+        clearInterval(externalLogTimer);
+        externalLogTimer = null;
+        const activeCount = externalLogSources.filter((s) => s.enabled).length;
+        const countEl = byId("console-sources-count");
+        if (countEl) countEl.textContent = activeCount ? ` (${activeCount})` : "";
+        if (!liveConsoleActive && activeCount > 0 && !document.hidden && (currentView === "dashboard" || panels.card === "console")) {
+            externalLogTimer = setInterval(() => {
+                if (!liveConsoleActive && !document.hidden && (currentView === "dashboard" || panels.card === "console")) {
+                    void pollExternalLogSources();
+                }
+            }, 2500);
+        }
+    }
+
     function syncLiveConsoleTimer() {
         clearInterval(liveConsoleTimer);
         liveConsoleTimer = null;
-        if (liveConsoleActive && !document.hidden && currentView === "dashboard") {
+        if (liveConsoleActive && !document.hidden && (currentView === "dashboard" || panels.card === "console")) {
             liveConsoleTimer = setInterval(() => {
-                if (liveConsoleActive && !document.hidden && currentView === "dashboard") {
+                if (liveConsoleActive && !document.hidden && (currentView === "dashboard" || panels.card === "console")) {
                     void pollLiveConsole(false);
                 }
             }, 2500);
         }
+        syncExternalLogTimer();
     }
     async function setLiveSystemConsole(enabled, persist = true) {
         const next = Boolean(enabled);
@@ -1530,6 +1814,294 @@ async function start() {
         await dashboardCommand("identify_displays");
         setTimeout(() => { button.disabled = false; }, 2300);
     });
+    const layoutDialog = byId("display-layout-dialog");
+    const layoutStage = byId("display-layout-stage");
+    let layoutDraft = [];
+    let layoutSelectedId = null;
+    let layoutScale = 0.08;
+    let layoutOffsetX = 0;
+    let layoutOffsetY = 0;
+
+    function computeStageTransform() {
+        if (!layoutDraft.length) return;
+        const w = Math.max(300, layoutStage.clientWidth || 660);
+        const h = Math.max(200, layoutStage.clientHeight || 310);
+        const minX = Math.min(...layoutDraft.map((m) => m.x));
+        const minY = Math.min(...layoutDraft.map((m) => m.y));
+        const maxX = Math.max(...layoutDraft.map((m) => m.x + m.w));
+        const maxY = Math.max(...layoutDraft.map((m) => m.y + m.h));
+        const spanW = Math.max(1920, maxX - minX);
+        const spanH = Math.max(1080, maxY - minY);
+        layoutScale = Math.min((w - 84) / spanW, (h - 72) / spanH, 0.14);
+        layoutOffsetX = (w - spanW * layoutScale) / 2 - minX * layoutScale;
+        layoutOffsetY = (h - spanH * layoutScale) / 2 - minY * layoutScale;
+    }
+
+    function snapMonitorPosition(moving, rawX, rawY) {
+        const others = layoutDraft.filter((m) => m.id !== moving.id);
+        if (!others.length) return { x: Math.round(rawX), y: Math.round(rawY) };
+        const threshold = Math.round(18 / Math.max(layoutScale, 0.03));
+        let bestX = rawX;
+        let bestY = rawY;
+        let dxMin = threshold + 1;
+        let dyMin = threshold + 1;
+        for (const o of others) {
+            const xCandidates = [o.x - moving.w, o.x + o.w, o.x, o.x + o.w - moving.w];
+            const yCandidates = [o.y - moving.h, o.y + o.h, o.y, o.y + o.h - moving.h];
+            for (const cx of xCandidates) {
+                const d = Math.abs(rawX - cx);
+                if (d < dxMin) { dxMin = d; bestX = cx; }
+            }
+            for (const cy of yCandidates) {
+                const d = Math.abs(rawY - cy);
+                if (d < dyMin) { dyMin = d; bestY = cy; }
+            }
+        }
+        return { x: Math.round(bestX), y: Math.round(bestY) };
+    }
+
+    function renderDisplayLayoutStage(recompute = false) {
+        if (recompute) computeStageTransform();
+        layoutStage.replaceChildren();
+        for (const m of layoutDraft) {
+            const tile = element("div", "display-layout-tile");
+            tile.classList.toggle("is-selected", m.id === layoutSelectedId);
+            tile.classList.toggle("is-primary", m.primary);
+            tile.style.left = Math.round(m.x * layoutScale + layoutOffsetX) + "px";
+            tile.style.top = Math.round(m.y * layoutScale + layoutOffsetY) + "px";
+            tile.style.width = Math.max(66, Math.round(m.w * layoutScale)) + "px";
+            tile.style.height = Math.max(46, Math.round(m.h * layoutScale)) + "px";
+            tile.append(
+                element("span", "display-layout-num", String(m.num)),
+                element("span", "display-layout-name", m.name),
+                element("span", "display-layout-res", `${m.w}×${m.h}`)
+            );
+            if (m.primary) tile.append(element("span", "display-layout-badge", "PRIMARY"));
+            tile.addEventListener("pointerdown", (ev) => {
+                if (ev.button !== 0) return;
+                ev.preventDefault();
+                layoutSelectedId = m.id;
+                renderDisplayLayoutMeta();
+                for (const other of layoutStage.querySelectorAll(".display-layout-tile")) {
+                    other.classList.toggle("is-selected", other === tile);
+                }
+                const startX = ev.clientX;
+                const startY = ev.clientY;
+                const origX = m.x;
+                const origY = m.y;
+                try { tile.setPointerCapture(ev.pointerId); } catch {}
+                const onMove = (moveEv) => {
+                    const dx = (moveEv.clientX - startX) / layoutScale;
+                    const dy = (moveEv.clientY - startY) / layoutScale;
+                    const snapped = snapMonitorPosition(m, origX + dx, origY + dy);
+                    m.x = snapped.x;
+                    m.y = snapped.y;
+                    tile.style.left = Math.round(m.x * layoutScale + layoutOffsetX) + "px";
+                    tile.style.top = Math.round(m.y * layoutScale + layoutOffsetY) + "px";
+                    renderDisplayLayoutMeta();
+                };
+                const onUp = () => {
+                    tile.removeEventListener("pointermove", onMove);
+                    tile.removeEventListener("pointerup", onUp);
+                    tile.removeEventListener("lostpointercapture", onUp);
+                    renderDisplayLayoutStage(true);
+                };
+                tile.addEventListener("pointermove", onMove);
+                tile.addEventListener("pointerup", onUp);
+                tile.addEventListener("lostpointercapture", onUp);
+            });
+            layoutStage.append(tile);
+        }
+        renderDisplayLayoutMeta();
+    }
+
+    function renderDisplayLayoutMeta() {
+        const sel = layoutDraft.find((m) => m.id === layoutSelectedId);
+        const primaryBtn = byId("display-layout-primary");
+        if (sel) {
+            show("display-layout-selected",
+                `Display ${sel.num}: ${sel.name} (${sel.w}×${sel.h}) · Position (${sel.x}, ${sel.y})${sel.primary ? " · Primary" : ""}`);
+            primaryBtn.disabled = sel.primary;
+        } else {
+            show("display-layout-selected", "Click and drag a monitor to arrange your display layout.");
+            primaryBtn.disabled = true;
+        }
+    }
+
+    function loadDisplayLayoutDraft() {
+        layoutDraft = displays.map((d, i) => ({
+            id: d.id,
+            num: i + 1,
+            name: d.name,
+            w: d.width || 1920,
+            h: d.height || 1080,
+            x: Array.isArray(d.position) ? d.position[0] : 0,
+            y: Array.isArray(d.position) ? d.position[1] : 0,
+            primary: Boolean(d.primary)
+        }));
+        layoutSelectedId = layoutDraft.find((m) => m.primary)?.id ?? layoutDraft[0]?.id ?? null;
+        show("display-layout-status", "");
+    }
+
+    byId("organize-displays")?.addEventListener("click", () => {
+        if (!displays.length) {
+            showToast("No active displays detected.", "warn");
+            return;
+        }
+        loadDisplayLayoutDraft();
+        layoutDialog.showModal();
+        renderDisplayLayoutStage(true);
+    });
+    byId("display-layout-close-x")?.addEventListener("click", () => layoutDialog.close());
+    byId("display-layout-cancel")?.addEventListener("click", () => layoutDialog.close());
+    byId("display-layout-reset")?.addEventListener("click", () => {
+        loadDisplayLayoutDraft();
+        renderDisplayLayoutStage(true);
+        show("display-layout-status", "Reset to current Windows layout.");
+    });
+    byId("display-layout-identify")?.addEventListener("click", () => void dashboardCommand("identify_displays"));
+    byId("display-layout-primary")?.addEventListener("click", () => {
+        if (!layoutSelectedId) return;
+        for (const m of layoutDraft) m.primary = m.id === layoutSelectedId;
+        renderDisplayLayoutStage(false);
+    });
+    byId("display-layout-apply")?.addEventListener("click", async () => {
+        const btn = byId("display-layout-apply");
+        btn.disabled = true;
+        show("display-layout-status", "Applying display layout…");
+        const placements = layoutDraft.map((m) => ({ id: m.id, x: m.x, y: m.y, primary: m.primary }));
+        const msg = await dashboardCommand("apply_display_layout", { placements });
+        btn.disabled = false;
+        if (msg) {
+            showToast(msg, "ok");
+            layoutDialog.close();
+        } else {
+            show("display-layout-status", "Windows rejected the layout. Check monitor alignment and try again.");
+        }
+    });
+
+    // Native Virtual Memory / Pagefile Manager dialog
+    const pagefileDialog = byId("pagefile-dialog");
+    const pagefileAutoCheck = byId("pagefile-auto-check");
+    const pagefileRows = byId("pagefile-rows");
+    const pagefileApplyBtn = byId("pagefile-apply");
+    const pagefileElevateBtn = byId("pagefile-elevate-btn");
+    let pagefileState = null;
+
+    function syncPagefileInputs() {
+        const auto = Boolean(pagefileAutoCheck?.checked);
+        const elevated = Boolean(pagefileState?.elevated);
+        if (pagefileAutoCheck) pagefileAutoCheck.disabled = !elevated;
+        for (const tr of pagefileRows.querySelectorAll("tr")) {
+            const sel = tr.querySelector("select");
+            const initIn = tr.querySelector('[data-pf="initial"]');
+            const maxIn = tr.querySelector('[data-pf="max"]');
+            const custom = !auto && sel.value === "custom";
+            sel.disabled = auto || !elevated;
+            initIn.disabled = !custom || !elevated;
+            maxIn.disabled = !custom || !elevated;
+        }
+        if (pagefileApplyBtn) pagefileApplyBtn.disabled = !elevated;
+        if (pagefileElevateBtn) pagefileElevateBtn.hidden = elevated;
+    }
+
+    async function openPagefileDialog() {
+        if (!pagefileDialog || pagefileDialog.open) return;
+        show("pagefile-status", "Reading Windows pagefile configuration…");
+        pagefileRows.replaceChildren();
+        pagefileDialog.showModal();
+        try {
+            const cfg = await invoke("pagefile_config");
+            pagefileState = cfg;
+            pagefileAutoCheck.checked = Boolean(cfg.automatic);
+            const kpi = byId("pagefile-kpi");
+            if (kpi) {
+                kpi.replaceChildren(
+                    element("span", "diag-pill diag-info", `RAM: ${(cfg.totalRamMb / 1024).toFixed(1)} GiB`),
+                    element("span", "diag-pill diag-ok", `Recommended: ${cfg.recommendedMb} MB`),
+                    element("span", "diag-pill " + (cfg.elevated ? "diag-ok" : "diag-warn"),
+                        cfg.elevated ? "Administrator" : "Read-only (Admin required)")
+                );
+            }
+            for (const d of cfg.drives) {
+                const tr = document.createElement("tr");
+                tr.dataset.drive = d.drive;
+                const sel = document.createElement("select");
+                sel.className = "tab-sort-select";
+                for (const [val, lbl] of [["system", "System Managed"], ["custom", "Custom Size"], ["none", "No Pagefile"]]) {
+                    sel.append(new Option(lbl, val));
+                }
+                sel.value = d.mode || "none";
+                const initIn = document.createElement("input");
+                initIn.type = "number";
+                initIn.min = "16";
+                initIn.step = "256";
+                initIn.dataset.pf = "initial";
+                initIn.value = String(d.initialMb || cfg.recommendedMb);
+                const maxIn = document.createElement("input");
+                maxIn.type = "number";
+                maxIn.min = "16";
+                maxIn.step = "256";
+                maxIn.dataset.pf = "max";
+                maxIn.value = String(d.maxMb || Math.min(d.totalMb, cfg.recommendedMb * 2));
+                sel.addEventListener("change", syncPagefileInputs);
+                const driveLabel = d.label ? `${d.drive} (${d.label})` : d.drive;
+                const freeStr = `${(d.freeMb / 1024).toFixed(1)} / ${(d.totalMb / 1024).toFixed(0)} GB`;
+                const allocStr = d.allocatedMb > 0 ? `${d.allocatedMb} MB (${d.currentUsageMb} used)` : "None";
+                const tdMode = document.createElement("td"); tdMode.append(sel);
+                const tdInit = document.createElement("td"); tdInit.append(initIn);
+                const tdMax = document.createElement("td"); tdMax.append(maxIn);
+                tr.append(
+                    element("td", "", driveLabel),
+                    element("td", "mod-mono", freeStr),
+                    element("td", "mod-mono", allocStr),
+                    tdMode,
+                    tdInit,
+                    tdMax
+                );
+                pagefileRows.append(tr);
+            }
+            syncPagefileInputs();
+            show("pagefile-status", cfg.elevated
+                ? "Changes are written directly to Windows Registry (PagingFiles) and apply after reboot."
+                : "Restart CoreWatch as Administrator to edit Windows pagefile settings.");
+        } catch (err) {
+            show("pagefile-status", String(err));
+        }
+    }
+    byId("btnOpenPagefile")?.addEventListener("click", () => void openPagefileDialog());
+    byId("lblPagefileUsage")?.addEventListener("click", () => void openPagefileDialog());
+    pagefileAutoCheck?.addEventListener("change", syncPagefileInputs);
+    byId("pagefile-close-x")?.addEventListener("click", () => pagefileDialog.close());
+    byId("pagefile-cancel")?.addEventListener("click", () => pagefileDialog.close());
+    pagefileElevateBtn?.addEventListener("click", () => {
+        pagefileDialog.close();
+        void elevate();
+    });
+    pagefileApplyBtn?.addEventListener("click", async () => {
+        if (!pagefileState?.elevated) return;
+        const automatic = Boolean(pagefileAutoCheck.checked);
+        const drives = [...pagefileRows.querySelectorAll("tr")].map((tr) => ({
+            drive: tr.dataset.drive,
+            mode: tr.querySelector("select").value,
+            initialMb: Math.max(0, Math.round(Number(tr.querySelector('[data-pf="initial"]').value) || 0)),
+            maxMb: Math.max(0, Math.round(Number(tr.querySelector('[data-pf="max"]').value) || 0))
+        }));
+        pagefileApplyBtn.disabled = true;
+        show("pagefile-status", "Saving pagefile settings to Windows Registry…");
+        try {
+            const msg = await invoke("set_pagefile_config", { automatic, drives });
+            log(msg);
+            showToast(msg, "ok", 4000);
+            show("pagefile-status", msg);
+            pagefileDialog.close();
+        } catch (err) {
+            show("pagefile-status", String(err));
+            showToast(String(err), "crit", 3600);
+        } finally {
+            syncPagefileInputs();
+        }
+    });
     const elevate = async () => {
         if (await askDashboard("Restart as administrator", "Windows will ask for permission to reopen CoreWatch.")) {
             await dashboardCommand("elevate");
@@ -1582,12 +2154,16 @@ async function start() {
         }
     });
     const maxBtn = byId("maximize");
+    const popoutMaxBtn = byId("popout-maximize");
     const syncMaxGlyph = async () => {
-        if (!maxBtn || !nativeWindow.isMaximized) return;
+        if (!nativeWindow.isMaximized) return;
         try {
             const maximized = await nativeWindow.isMaximized();
-            maxBtn.textContent = maximized ? "❐" : "□";
-            maxBtn.title = maximized ? "Restore window" : "Maximize window";
+            for (const btn of [maxBtn, popoutMaxBtn]) {
+                if (!btn) continue;
+                btn.textContent = maximized ? "❐" : "□";
+                btn.title = maximized ? "Restore window" : "Maximize window";
+            }
         } catch { /* ignore */ }
     };
     byId("minimize").title = "Minimize window";
@@ -1615,20 +2191,63 @@ async function start() {
             }
         }]);
     }
+    const STREAMER_KEY = "cw-streamer-mode-v1";
+    const streamerBtns = [byId("btnStreamerMode"), byId("popout-streamer")].filter(Boolean);
+    function applyStreamerMode(enabled, persist = false) {
+        const on = Boolean(enabled);
+        document.documentElement.dataset.streamerMode = on ? "on" : "off";
+        for (const btn of streamerBtns) {
+            btn.classList.toggle("is-streamer-on", on);
+            btn.classList.toggle("active", on);
+            btn.setAttribute("aria-pressed", String(on));
+            btn.title = on
+                ? "Streamer Mode ON — sensitive info is censored across all tabs (click to disable)"
+                : "Streamer Mode OFF — click to censor IPs, MACs, Hostnames, Paths, SSH, GitHub, Jira & Homelab info";
+        }
+        if (persist) {
+            try { localStorage.setItem(STREAMER_KEY, on ? "1" : "0"); } catch {}
+        }
+    }
+    try { applyStreamerMode(localStorage.getItem(STREAMER_KEY) === "1", false); } catch { applyStreamerMode(false, false); }
+    for (const btn of streamerBtns) {
+        btn.addEventListener("click", () => {
+            const next = document.documentElement.dataset.streamerMode !== "on";
+            applyStreamerMode(next, true);
+            showToast(next ? "Streamer Mode ON — sensitive fields censored" : "Streamer Mode OFF", next ? "ok" : "info", 2000);
+        });
+    }
+    window.addEventListener("storage", (ev) => {
+        if (ev.key === STREAMER_KEY) applyStreamerMode(ev.newValue === "1", false);
+    });
+    document.addEventListener("click", (ev) => {
+        if (document.documentElement.dataset.streamerMode !== "on") return;
+        const sensitive = ev.target instanceof Element ? ev.target.closest('[data-sensitive="true"]') : null;
+        if (!sensitive) return;
+        ev.preventDefault();
+        ev.stopPropagation();
+        showToast("Censored in Streamer Mode", "warn", 1500);
+    }, true);
     void syncMaxGlyph();
     let maxGlyphTimer = 0;
     window.addEventListener("resize", () => {
         clearTimeout(maxGlyphTimer);
         maxGlyphTimer = setTimeout(() => void syncMaxGlyph(), 120);
     });
-    for (const [id, action] of [["minimize", "minimize"], ["maximize", "toggleMaximize"], ["exit", "close"]]) {
-        byId(id).addEventListener("click", async () => {
+    for (const [id, action] of [
+        ["minimize", "minimize"],
+        ["maximize", "toggleMaximize"],
+        ["exit", "close"],
+        ["popout-minimize", "minimize"],
+        ["popout-maximize", "toggleMaximize"],
+        ["popout-close", "close"]
+    ]) {
+        byId(id)?.addEventListener("click", async () => {
             if (id === "exit") {
                 await preferences.flush().catch((error) => log(String(error)));
             }
             try {
                 await nativeWindow[action]();
-                if (id === "maximize") setTimeout(() => void syncMaxGlyph(), 60);
+                if (id === "maximize" || id === "popout-maximize") setTimeout(() => void syncMaxGlyph(), 60);
             } catch (error) { log(String(error)); }
         });
     }
@@ -1643,10 +2262,149 @@ async function start() {
             const box = byId("console-box");
             box.classList.toggle("filter-errors", mode === "errors");
             box.classList.toggle("filter-system", mode === "system");
+            box.classList.toggle("filter-external", mode === "external");
             for (const other of document.querySelectorAll("[data-log-filter]")) {
                 other.classList.toggle("active", other === btn);
             }
         });
+    }
+    const sourcesDialog = byId("console-sources-dialog");
+    const sourcesRows = byId("console-sources-rows");
+    const sourceKindSel = byId("console-source-kind");
+    const sourceNameIn = byId("console-source-name");
+    const sourceTargetIn = byId("console-source-target");
+    const sourceBrowseBtn = byId("console-source-browse");
+    const channelPresets = byId("console-channel-presets");
+
+    function syncSourceKindUi() {
+        const kind = sourceKindSel?.value || "file";
+        if (sourceBrowseBtn) sourceBrowseBtn.hidden = kind !== "file";
+        if (channelPresets) channelPresets.hidden = kind !== "event_channel";
+        if (sourceTargetIn) {
+            sourceTargetIn.placeholder = kind === "file"
+                ? "C:\\path\\to\\app.log"
+                : kind === "event_channel"
+                    ? "Microsoft-Windows-WindowsUpdateClient/Operational"
+                    : "https://host/path/to/live.log";
+        }
+    }
+
+    function renderExternalSources(list) {
+        externalLogSources = Array.isArray(list) ? list : [];
+        syncExternalLogTimer();
+        if (!sourcesRows) return;
+        sourcesRows.replaceChildren();
+        if (!externalLogSources.length) {
+            const tr = document.createElement("tr");
+            const td = element("td", "dashboard-hint", "No external log sources linked yet. Add a local log file, Windows Event Log channel, or URL above.");
+            td.colSpan = 5;
+            tr.append(td);
+            sourcesRows.append(tr);
+            return;
+        }
+        for (const src of externalLogSources) {
+            const tr = document.createElement("tr");
+            const kindLabel = src.kind === "event_channel" ? "Event Log" : src.kind === "url" ? "HTTP URL" : "Log File";
+            const targetTd = element("td", "mod-card-sub mod-mono", src.target);
+            targetTd.dataset.sensitive = "true";
+            targetTd.title = src.target;
+            const statusTd = document.createElement("td");
+            const stPill = element("span", "diag-pill " + (src.enabled ? "diag-ok" : "diag-crit"),
+                src.enabled ? (src.status || "Watching") : "Paused");
+            statusTd.append(stPill);
+            const acts = element("div", "panel-actions");
+            const toggleBtn = actionButton(src.enabled ? "ON" : "OFF", async () => {
+                try {
+                    const updated = await invoke("console_toggle_log_source", { id: src.id, enabled: !src.enabled });
+                    renderExternalSources(updated);
+                    if (!src.enabled) void pollExternalLogSources();
+                } catch (err) { show("console-sources-status", String(err)); }
+            });
+            toggleBtn.className = "diag-pill clickable-pill " + (src.enabled ? "diag-ok" : "diag-crit");
+            const remBtn = actionButton("Remove", async () => {
+                try {
+                    const updated = await invoke("console_remove_log_source", { id: src.id });
+                    renderExternalSources(updated);
+                    show("console-sources-status", `Unlinked ${src.name}.`);
+                } catch (err) { show("console-sources-status", String(err)); }
+            });
+            remBtn.className = "console-clear-btn btn-danger";
+            acts.append(toggleBtn, remBtn);
+            const actTd = document.createElement("td");
+            actTd.append(acts);
+            tr.append(
+                element("td", "", src.name),
+                element("td", "mod-card-sub", kindLabel),
+                targetTd,
+                statusTd,
+                actTd
+            );
+            sourcesRows.append(tr);
+        }
+    }
+
+    async function loadExternalSources(andPoll = false) {
+        try {
+            const list = await invoke("console_log_sources");
+            renderExternalSources(list);
+            if (andPoll && list.some((s) => s.enabled)) {
+                void pollExternalLogSources();
+            }
+        } catch { /* ignore */ }
+    }
+
+    sourceKindSel?.addEventListener("change", syncSourceKindUi);
+    syncSourceKindUi();
+    for (const btn of document.querySelectorAll("[data-channel-preset]")) {
+        btn.addEventListener("click", () => {
+            const [tag, channel] = btn.dataset.channelPreset.split("|");
+            if (sourceNameIn) sourceNameIn.value = tag;
+            if (sourceTargetIn) sourceTargetIn.value = channel;
+        });
+    }
+    sourceBrowseBtn?.addEventListener("click", async () => {
+        try {
+            const picked = await invoke("console_pick_log_file");
+            if (picked && sourceTargetIn) {
+                sourceTargetIn.value = picked;
+                if (sourceNameIn && !sourceNameIn.value.trim()) {
+                    const base = picked.split(/[\\/]/).pop()?.replace(/\.[^.]+$/, "") || "";
+                    sourceNameIn.value = base.slice(0, 12);
+                }
+            }
+        } catch (err) { show("console-sources-status", String(err)); }
+    });
+    byId("console-add-source-form")?.addEventListener("submit", async (ev) => {
+        ev.preventDefault();
+        const kind = sourceKindSel?.value || "file";
+        const name = sourceNameIn?.value.trim() || "";
+        const target = sourceTargetIn?.value.trim() || "";
+        if (!target) return;
+        show("console-sources-status", "Linking log source…");
+        try {
+            const updated = await invoke("console_add_log_source", { name, kind, target });
+            renderExternalSources(updated);
+            if (sourceNameIn) sourceNameIn.value = "";
+            if (sourceTargetIn) sourceTargetIn.value = "";
+            show("console-sources-status", "Linked — live tailing new log entries.");
+            showToast("External log source linked", "ok", 2000);
+            void pollExternalLogSources();
+        } catch (err) {
+            show("console-sources-status", String(err));
+            showToast(String(err), "crit", 3200);
+        }
+    });
+    byId("console-sources-btn")?.addEventListener("click", async () => {
+        if (!sourcesDialog || sourcesDialog.open) return;
+        show("console-sources-status", "");
+        syncSourceKindUi();
+        sourcesDialog.showModal();
+        await loadExternalSources(false);
+    });
+    byId("console-sources-close-x")?.addEventListener("click", () => sourcesDialog.close());
+    byId("console-sources-done")?.addEventListener("click", () => sourcesDialog.close());
+    if (!panels.kind || panels.card === "console") {
+        void loadExternalSources(true);
     }
     byId("clear-logs").addEventListener("click", () => {
         byId("console-box").replaceChildren();
@@ -1738,7 +2496,7 @@ async function start() {
     for (const region of [headerDeck, byId("popout-toolbar")]) {
         region.addEventListener("contextmenu", (event) => {
             const control = event.target.closest("button, a, input, select, textarea");
-            if (event.defaultPrevented || (control && !["minimize", "maximize", "exit"].includes(control.id))) return;
+            if (event.defaultPrevented || (control && !["minimize", "maximize", "exit", "popout-minimize", "popout-maximize", "popout-close"].includes(control.id))) return;
             event.preventDefault();
             void showWindowMenu({ x: event.clientX, y: event.clientY });
         });
