@@ -2600,13 +2600,10 @@ fn run_configure_install(args: &[String]) -> Result<(), String> {
     if let Some(flag) = onboarding_completed {
         changes.onboarding_completed = Some(flag);
     }
-    let effective_startup = startup.unwrap_or(existing.general.start_with_windows);
     let effective_admin = run_as_admin.unwrap_or(existing.general.run_as_admin);
     if let Some(flag) = startup {
         changes.start_with_windows = Some(flag);
-    }
-    if startup.is_some() || (effective_startup && run_as_admin.is_some()) {
-        app_settings::set_startup_for_current(effective_startup, effective_admin)?;
+        app_settings::set_startup_for_current(flag, effective_admin)?;
     }
 
     store
@@ -3074,18 +3071,53 @@ fn main() {
                 )
             };
             let store = Arc::new(preferences::Store::open(directory, legacy_directory));
-            if !state.smoke_test && store.state().settings.modules.uninstalled.is_none()
-                && let Some(enabled) = read_installed_modules_manifest()
-            {
-                let modules = preferences::Modules {
-                    disabled: store.state().settings.modules.disabled,
-                    uninstalled: Some(preferences::INSTALLED_MODULES.iter()
-                        .filter(|id| !enabled.iter().any(|module| module == **id))
-                        .map(|id| (*id).to_owned()).collect()),
-                };
-                let mut changes = preferences::Changes::default();
-                changes.modules = Some(modules);
-                store.update(changes, |_| ())?;
+            if !state.smoke_test {
+                if let Some(dir) = store.directory()
+                    && let Some(defaults) = preferences::read_install_defaults(dir)
+                {
+                    let mut changes = preferences::Changes::default();
+                    if defaults.apply_manifest
+                        && let Some(enabled) = read_installed_modules_manifest()
+                    {
+                        changes.modules = Some(preferences::Modules {
+                            disabled: store.state().settings.modules.disabled,
+                            uninstalled: Some(
+                                preferences::INSTALLED_MODULES
+                                    .iter()
+                                    .filter(|id| !enabled.iter().any(|m| m.eq_ignore_ascii_case(id)))
+                                    .map(|id| (*id).to_owned())
+                                    .collect(),
+                            ),
+                        });
+                    }
+                    if let Some(v) = defaults.low_memory_mode {
+                        changes.low_memory_mode = Some(v);
+                    }
+                    if let Some(v) = defaults.run_as_admin {
+                        changes.run_as_admin = Some(v);
+                    }
+                    if let Some(v) = defaults.start_with_windows {
+                        changes.start_with_windows = Some(v);
+                    }
+                    let _ = store.update(changes, |_| ());
+                    let _ = std::fs::remove_file(dir.join(preferences::INSTALL_DEFAULTS_FILE));
+                } else if store.state().settings.modules.uninstalled.is_none()
+                    && let Some(enabled) = read_installed_modules_manifest()
+                {
+                    let modules = preferences::Modules {
+                        disabled: store.state().settings.modules.disabled,
+                        uninstalled: Some(
+                            preferences::INSTALLED_MODULES
+                                .iter()
+                                .filter(|id| !enabled.iter().any(|module| module == **id))
+                                .map(|id| (*id).to_owned())
+                                .collect(),
+                        ),
+                    };
+                    let mut changes = preferences::Changes::default();
+                    changes.modules = Some(modules);
+                    store.update(changes, |_| ())?;
+                }
             }
             state.hardware_modules.initialize(&store.state().settings.modules);
             let data_dir = store.directory().map(std::path::Path::to_path_buf);
@@ -3136,16 +3168,6 @@ fn main() {
             }
             if !state.smoke_test {
                 state.sensors.start();
-                if native::elevated()
-                    && initial.general.start_with_windows
-                    && initial.general.run_as_admin
-                {
-                    thread::spawn(|| {
-                        if !app_settings::has_startup_task() {
-                            let _ = app_settings::set_startup_for_current(true, true);
-                        }
-                    });
-                }
             }
             if let Some(window) = app.get_webview_window("main") {
                 if !state.smoke_test && !narrow_smoke {

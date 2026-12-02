@@ -59,6 +59,10 @@ pub enum RepairAction {
     DismRestoreHealth,
     SafeTempCleanup,
     OpenDefender,
+    OpenDefenderExclusions,
+    OpenRansomwareProtection,
+    OpenProtectionHistory,
+    AppInstallDir,
     OpenHostsFolder,
     OpenHostsNotepad,
 }
@@ -488,6 +492,33 @@ pub fn run_repair(action: RepairAction) -> Result<String, String> {
             crate::dashboard_actions::shell_open("windowsdefender://threatsettings", None, false)
                 .or_else(|_| crate::dashboard_actions::shell_open("windowsdefender:", None, false))?;
             Ok("Opened Windows Security.".into())
+        }
+        RepairAction::OpenDefenderExclusions => {
+            crate::dashboard_actions::shell_open("windowsdefender://exclusions/", None, false)
+                .or_else(|_| {
+                    crate::dashboard_actions::shell_open("windowsdefender://threatsettings", None, false)
+                })
+                .or_else(|_| crate::dashboard_actions::shell_open("windowsdefender:", None, false))?;
+            Ok("Opened Windows Security Exclusions.".into())
+        }
+        RepairAction::OpenRansomwareProtection => {
+            crate::dashboard_actions::shell_open("windowsdefender://ransomwareprotection/", None, false)
+                .or_else(|_| crate::dashboard_actions::shell_open("windowsdefender://threat/", None, false))
+                .or_else(|_| crate::dashboard_actions::shell_open("windowsdefender:", None, false))?;
+            Ok("Opened Windows Security Controlled Folder Access.".into())
+        }
+        RepairAction::OpenProtectionHistory => {
+            crate::dashboard_actions::shell_open("windowsdefender://history/", None, false)
+                .or_else(|_| crate::dashboard_actions::shell_open("windowsdefender://threat/", None, false))
+                .or_else(|_| crate::dashboard_actions::shell_open("windowsdefender:", None, false))?;
+            Ok("Opened Windows Security Protection History.".into())
+        }
+        RepairAction::AppInstallDir => {
+            let dir = std::env::current_exe()
+                .ok()
+                .and_then(|p| p.parent().map(|d| d.to_string_lossy().into_owned()))
+                .ok_or_else(|| "Could not resolve RustCoreWatch install folder.".to_owned())?;
+            Ok(dir)
         }
         RepairAction::OpenHostsFolder => {
             crate::dashboard_actions::open_directory(&sysdir.join(r"drivers\etc"))?;

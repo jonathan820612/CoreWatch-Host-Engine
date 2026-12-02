@@ -153,6 +153,19 @@ pub fn catalog() -> Vec<CatalogApp> {
             &[r"%ProgramFiles%\PowerShell\7\pwsh.exe"]),
         spec("GitHub.cli", "GitHub CLI (gh)", "Developer", "Official GitHub command-line workflow tool", false,
             &["github cli"], &[], &[]),
+        spec("GitHub.GitLFS", "Git LFS", "Developer", "Git Large File Storage for 3D models, audio & game assets", false,
+            &["git lfs"], &[], &[]),
+        spec("GitHub.GitHubDesktop", "GitHub Desktop", "Developer", "Visual Git & Git LFS desktop client", false,
+            &["github desktop"], &["GitHubDesktop.exe"],
+            &[r"%LOCALAPPDATA%\GitHubDesktop\GitHubDesktop.exe"]),
+        spec("Kitware.CMake", "CMake", "Developer", "Cross-platform C/C++ build generator for GDExtension & native engines", false,
+            &["cmake"], &[], &[r"%ProgramFiles%\CMake\bin\cmake.exe"]),
+        spec("Microsoft.VisualStudio.2022.Community", "Visual Studio Community 2022", "Developer", "Full C++ & C# IDE for Unreal, Unity & Godot GDExtension", false,
+            &["visual studio community 2022"], &["devenv.exe"],
+            &[r"%ProgramFiles%\Microsoft Visual Studio\2022\Community\Common7\IDE\devenv.exe"]),
+        spec("JetBrains.Toolbox", "JetBrains Toolbox", "Developer", "Manager for Rider, CLion, RustRover & JetBrains IDEs", false,
+            &["jetbrains toolbox"], &["jetbrains-toolbox.exe"],
+            &[r"%LOCALAPPDATA%\JetBrains\Toolbox\bin\jetbrains-toolbox.exe"]),
         spec("Docker.DockerDesktop", "Docker Desktop", "Developer", "Containers and Kubernetes for Windows", false,
             &["docker desktop"], &["Docker Desktop.exe"],
             &[r"%ProgramFiles%\Docker\Docker\Docker Desktop.exe"]),
@@ -168,6 +181,55 @@ pub fn catalog() -> Vec<CatalogApp> {
             &["ripgrep"], &[], &[]),
         spec("ajeetdsouza.zoxide", "zoxide", "Developer", "Smarter cd command for terminals", false,
             &["zoxide"], &[], &[]),
+        // Game Dev (Godot Ecosystem, Engines, Art, Level & Graphics Debuggers)
+        spec("GodotEngine.GodotEngine", "Godot Engine", "Game Dev", "Open-source 2D & 3D cross-platform game engine (GDScript)", false,
+            &["godot engine"], &["Godot.exe", "godot.exe"],
+            &[r"%LOCALAPPDATA%\Microsoft\WinGet\Links\godot.exe"]),
+        spec("GodotEngine.GodotEngine.Mono", "Godot Engine (.NET / C#)", "Game Dev", "Godot Engine edition with C# and .NET scripting support", false,
+            &["godot engine (mono)", "godot engine .net"], &["Godot_mono.exe", "godot_mono.exe"], &[]),
+        spec("GodotLauncher.Launcher", "Godot Launcher", "Game Dev", "Manage multiple Godot versions, export templates & projects", false,
+            &["godot launcher"], &["Godot Launcher.exe"],
+            &[r"%LOCALAPPDATA%\Programs\godot-launcher\Godot Launcher.exe"]),
+        spec("OramaInteractive.Pixelorama", "Pixelorama", "Game Dev", "Open-source 2D sprite & pixel-art animator built in Godot", false,
+            &["pixelorama"], &["Pixelorama.exe"], &[]),
+        spec("RodZill4.MaterialMaker", "Material Maker", "Game Dev", "Procedural PBR texture & shader authoring tool built in Godot", false,
+            &["material maker"], &["material_maker.exe"], &[]),
+        spec("Unity.UnityHub", "Unity Hub", "Game Dev", "Unity game engine version manager & project launcher", false,
+            &["unity hub"], &["Unity Hub.exe"],
+            &[r"%ProgramFiles%\Unity Hub\Unity Hub.exe"]),
+        spec("Love2d.Love2d", "LÖVE (Love2D)", "Game Dev", "Fast open-source Lua 2D indie game framework", false,
+            &["love", "löve"], &["love.exe"],
+            &[r"%ProgramFiles%\LOVE\love.exe"]),
+        spec("GDevelop.GDevelop", "GDevelop", "Game Dev", "Open-source visual & JavaScript 2D/3D game engine", false,
+            &["gdevelop"], &["GDevelop 5.exe", "GDevelop.exe"],
+            &[r"%LOCALAPPDATA%\Programs\gdevelop\GDevelop 5.exe"]),
+        spec("BlenderFoundation.Blender", "Blender", "Game Dev", "Open-source 3D modeling, rigging, animation & rendering suite", false,
+            &["blender"], &["blender.exe"],
+            &[r"%ProgramFiles%\Blender Foundation\Blender\blender.exe"]),
+        spec("JannisX11.Blockbench", "Blockbench", "Game Dev", "Low-poly 3D modeler & texture painter for indie games", false,
+            &["blockbench"], &["Blockbench.exe"],
+            &[r"%LOCALAPPDATA%\Programs\Blockbench\Blockbench.exe"]),
+        spec("KDE.Krita", "Krita", "Game Dev", "Open-source digital painting, concept art & 2D texture studio", false,
+            &["krita"], &["krita.exe"],
+            &[r"%ProgramFiles%\Krita (x64)\bin\krita.exe"]),
+        spec("Inkscape.Inkscape", "Inkscape", "Game Dev", "Open-source SVG vector art editor for game UI & icons", false,
+            &["inkscape"], &["inkscape.exe"],
+            &[r"%ProgramFiles%\Inkscape\bin\inkscape.exe"]),
+        spec("Tiled.Tiled", "Tiled Map Editor", "Game Dev", "Flexible 2D tilemap & level editor for Godot, Unity & indie engines", false,
+            &["tiled"], &["tiled.exe"],
+            &[r"%ProgramFiles%\Tiled\tiled.exe"]),
+        spec("deepnight.LDtk", "LDtk (Level Designer Toolkit)", "Game Dev", "Modern 2D level editor with native Godot & Unity importers", false,
+            &["ldtk"], &["LDtk.exe"],
+            &[r"%LOCALAPPDATA%\Programs\ldtk\LDtk.exe"]),
+        spec("BaldurKarlsson.RenderDoc", "RenderDoc", "Game Dev", "Stand-alone Vulkan, Direct3D & OpenGL graphics frame debugger", false,
+            &["renderdoc"], &["qrenderdoc.exe"],
+            &[r"%ProgramFiles%\RenderDoc\qrenderdoc.exe"]),
+        spec("LMMS.LMMS", "LMMS", "Game Dev", "Open-source DAW for game music, chiptunes & sound synthesis", false,
+            &["lmms"], &["lmms.exe"],
+            &[r"%ProgramFiles%\LMMS\lmms.exe"]),
+        spec("ItchIo.Itch", "itch.io", "Game Dev", "Indie game store, game jam hub & Godot showcase client", false,
+            &["itch"], &["itch.exe"],
+            &[r"%LOCALAPPDATA%\itch\itch.exe"]),
         // Runtimes
         spec("Rustlang.Rustup", "Rustup (Rust Toolchain)", "Runtimes", "Official Rust compiler and Cargo installer", false,
             &["rustup"], &[], &[r"%USERPROFILE%\.cargo\bin\rustup.exe"]),
@@ -183,39 +245,27 @@ pub fn catalog() -> Vec<CatalogApp> {
             &["go programming language"], &[], &[r"%ProgramFiles%\Go\bin\go.exe"]),
         spec("Microsoft.DotNet.SDK.9", ".NET 9 SDK", "Runtimes", "Microsoft .NET 9 runtime and SDK", false,
             &[".net sdk 9", "microsoft .net sdk 9"], &[], &[]),
+        spec("Microsoft.DotNet.SDK.8", ".NET 8 SDK (LTS)", "Runtimes", "Long-term support .NET 8 SDK used by Godot .NET & C# tooling", false,
+            &[".net sdk 8", "microsoft .net sdk 8"], &[], &[]),
         spec("Microsoft.VCRedist.2015+.x64", "Visual C++ 2015–2022 (x64)", "Runtimes", "Essential C++ runtime libraries for apps & games", true,
             &["visual c++ 2015-2022 redistributable (x64)", "visual c++ v14 redistributable (x64)"], &[], &[]),
         spec("Microsoft.VCRedist.2015+.x86", "Visual C++ 2015–2022 (x86)", "Runtimes", "32-bit Visual C++ runtime libraries", false,
             &["visual c++ 2015-2022 redistributable (x86)", "visual c++ v14 redistributable (x86)"], &[], &[]),
-        // Utilities & Hardware
+        // Utilities & Companion Drivers
         spec("7zip.7zip", "7-Zip", "Utilities", "High-compression open-source file archiver", true,
             &["7-zip"], &["7zFM.exe"], &[r"%ProgramFiles%\7-Zip\7zFM.exe"]),
-        spec("voidtools.Everything", "Everything Search", "Utilities", "Instant NTFS filename search engine", true,
+        spec("voidtools.Everything", "Everything Search", "Utilities", "Instant NTFS filename search engine", false,
             &["everything"], &["Everything.exe"], &[r"%ProgramFiles%\Everything\Everything.exe"]),
-        spec("AntibodySoftware.WizTree", "WizTree", "Utilities", "High-speed MFT disk space analyzer", false,
-            &["wiztree"], &["WizTree64.exe", "WizTree.exe"], &[r"%ProgramFiles%\WizTree\WizTree64.exe"]),
-        spec("Microsoft.PowerToys", "Microsoft PowerToys", "Utilities", "FancyZones, Color Picker, Run & Windows power utilities", true,
-            &["powertoys"], &["PowerToys.exe"], &[r"%ProgramFiles%\PowerToys\PowerToys.exe", r"%LOCALAPPDATA%\PowerToys\PowerToys.exe"]),
         spec("Notepad++.Notepad++", "Notepad++", "Utilities", "Fast native source & text editor", false,
             &["notepad++"], &["notepad++.exe"], &[r"%ProgramFiles%\Notepad++\notepad++.exe", r"%ProgramFiles(x86)%\Notepad++\notepad++.exe"]),
         spec("ShareX.ShareX", "ShareX", "Utilities", "Screen capture, recording & annotation suite", false,
             &["sharex"], &["ShareX.exe"], &[r"%ProgramFiles%\ShareX\ShareX.exe"]),
         spec("Rufus.Rufus", "Rufus", "Utilities", "Create bootable USB flash drives (Windows/Linux ISOs)", false,
             &["rufus"], &["rufus.exe"], &[]),
-        spec("REALiX.HWiNFO", "HWiNFO64", "Utilities", "Deep hardware sensor & telemetry inspector", false,
-            &["hwinfo"], &["HWiNFO64.exe"], &[r"%ProgramFiles%\HWiNFO64\HWiNFO64.exe"]),
-        spec("CPUID.CPU-Z", "CPU-Z", "Utilities", "Detailed CPU, cache, motherboard & memory specs", false,
-            &["cpu-z", "cpuid cpu-z"], &["cpuz.exe"], &[r"%ProgramFiles%\CPUID\CPU-Z\cpuz.exe"]),
-        spec("TechPowerUp.GPU-Z", "GPU-Z", "Utilities", "Graphics card BIOS, bus & sensor diagnostics", false,
-            &["gpu-z"], &["GPU-Z.exe"], &[r"%ProgramFiles(x86)%\GPU-Z\GPU-Z.exe"]),
-        spec("CrystalDewWorld.CrystalDiskInfo", "CrystalDiskInfo", "Utilities", "SMART disk health and NVMe wear inspector", false,
-            &["crystaldiskinfo"], &["DiskInfo64.exe", "DiskInfoX64.exe"], &[r"%ProgramFiles%\CrystalDiskInfo\DiskInfo64.exe"]),
-        spec("OpenRGB.OpenRGB", "OpenRGB", "Utilities", "Optional external RGB SDK bridge (not required by RustCoreWatch)", false,
-            &["openrgb"], &["OpenRGB.exe"], &[r"%ProgramFiles%\OpenRGB\OpenRGB.exe"]),
-        spec("namazso.PawnIO", "PawnIO Driver", "Utilities", "Signed low-level sensor & SMBus hardware driver", false,
+        spec("namazso.PawnIO", "PawnIO Driver", "Utilities", "Optional signed driver for RustCoreWatch CPU die temps & SMBus RAM RGB", false,
             &["pawnio"], &[], &[r"%ProgramFiles%\PawnIO\PawnIOLib.dll"]),
-        spec("Microsoft.Sysinternals.ProcessExplorer", "Sysinternals Process Explorer", "Utilities", "Advanced handle, DLL & process inspector", false,
-            &["process explorer"], &["procexp64.exe", "procexp.exe"], &[]),
+        spec("ViGEm.ViGEmBus", "ViGEmBus Driver", "Utilities", "Optional signed virtual Xbox 360 driver for RustCoreWatch Gamepad repair bridge", false,
+            &["vigembus", "vigem bus driver", "virtual gamepad emulation bus"], &[], &[]),
         spec("Bitwarden.Bitwarden", "Bitwarden", "Utilities", "Open-source cross-platform password manager", false,
             &["bitwarden"], &["Bitwarden.exe"], &[r"%LOCALAPPDATA%\Programs\Bitwarden\Bitwarden.exe", r"%ProgramFiles%\Bitwarden\Bitwarden.exe"]),
         spec("KeePassXCTeam.KeePassXC", "KeePassXC", "Utilities", "Offline encrypted password vault", false,
@@ -245,8 +295,6 @@ pub fn catalog() -> Vec<CatalogApp> {
             &["vlc media player"], &["vlc.exe"], &[r"%ProgramFiles%\VideoLAN\VLC\vlc.exe", r"%ProgramFiles(x86)%\VideoLAN\VLC\vlc.exe"]),
         spec("OBSProject.OBSStudio", "OBS Studio", "Media", "Open-source streaming & screen recording", false,
             &["obs studio"], &["obs64.exe"], &[r"%ProgramFiles%\obs-studio\bin\64bit\obs64.exe"]),
-        spec("BlenderFoundation.Blender", "Blender", "Media", "Open-source 3D creation & rendering suite", false,
-            &["blender"], &["blender.exe"], &[r"%ProgramFiles%\Blender Foundation\Blender\blender.exe"]),
         spec("GIMP.GIMP", "GIMP", "Media", "GNU Image Manipulation Program", false,
             &["gimp"], &["gimp-2.10.exe", "gimp-3.exe"], &[]),
         spec("Audacity.Audacity", "Audacity", "Media", "Multi-track audio editor and recorder", false,
@@ -268,17 +316,27 @@ pub fn catalog() -> Vec<CatalogApp> {
             &["playnite"], &["Playnite.DesktopApp.exe"], &[r"%LOCALAPPDATA%\Playnite\Playnite.DesktopApp.exe"]),
     ];
 
-    specs
+    let mut items: Vec<CatalogApp> = specs
         .into_iter()
         .map(|s| {
             let matched = installed_list.iter().find(|inst| {
                 let low = inst.name.to_ascii_lowercase();
-                s.match_names.iter().any(|needle| {
-                    if *needle == "git" {
-                        low == "git" || low.starts_with("git ")
-                    } else {
-                        low.contains(needle)
+                s.match_names.iter().any(|needle| match *needle {
+                    "git" => low == "git" || low.starts_with("git "),
+                    "love" | "löve" => {
+                        low == "love"
+                            || low == "löve"
+                            || low.starts_with("love ")
+                            || low.starts_with("löve ")
                     }
+                    "itch" => low == "itch" || low.starts_with("itch ") || low.contains("itch.io"),
+                    "tiled" => low == "tiled" || low.starts_with("tiled "),
+                    "godot engine" => {
+                        low.contains("godot engine")
+                            && !low.contains("mono")
+                            && !low.contains(".net")
+                    }
+                    _ => low.contains(needle),
                 })
             });
 
@@ -324,7 +382,13 @@ pub fn catalog() -> Vec<CatalogApp> {
                 launch_target,
             }
         })
-        .collect()
+        .collect();
+    items.sort_by(|a, b| {
+        a.name
+            .to_ascii_lowercase()
+            .cmp(&b.name.to_ascii_lowercase())
+    });
+    items
 }
 
 pub fn launch_app(target: &str) -> Result<String, String> {
@@ -624,4 +688,45 @@ pub fn install_batch(ids: &[String], manager: Option<&str>) -> Result<String, St
         ids.len(),
         log_lines.join("\n")
     ))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::collections::HashSet;
+
+    #[test]
+    fn curated_catalog_has_unique_valid_ids_godot_gamedev_and_no_direct_competitors() {
+        let items = catalog();
+        let mut seen = HashSet::new();
+        for item in &items {
+            assert!(valid_pkg_id(item.id), "invalid WinGet id: {}", item.id);
+            assert!(seen.insert(item.id), "duplicate WinGet id: {}", item.id);
+        }
+        for expected in [
+            "GodotEngine.GodotEngine",
+            "GodotEngine.GodotEngine.Mono",
+            "GodotLauncher.Launcher",
+            "OramaInteractive.Pixelorama",
+            "RodZill4.MaterialMaker",
+            "Unity.UnityHub",
+            "Tiled.Tiled",
+            "BaldurKarlsson.RenderDoc",
+            "ViGEm.ViGEmBus",
+        ] {
+            assert!(seen.contains(expected), "missing expected package: {expected}");
+        }
+        for removed in [
+            "Microsoft.PowerToys",
+            "AntibodySoftware.WizTree",
+            "CrystalDewWorld.CrystalDiskInfo",
+            "OpenRGB.OpenRGB",
+            "Microsoft.Sysinternals.ProcessExplorer",
+            "REALiX.HWiNFO",
+            "CPUID.CPU-Z",
+            "TechPowerUp.GPU-Z",
+        ] {
+            assert!(!seen.contains(removed), "competitor should be removed: {removed}");
+        }
+    }
 }

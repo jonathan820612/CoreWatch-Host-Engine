@@ -281,35 +281,24 @@ fn set_registry_security(setting: Setting, enabled: bool) -> Result<(), String> 
 }
 
 fn set_defender(setting: Setting, enabled: bool) -> Result<(), String> {
-    let wmi = WMIConnection::with_namespace_path(r"ROOT\Microsoft\Windows\Defender")
-        .map_err(|error| error.to_string())?;
-    let tamper_locked_setting = matches!(
+    if matches!(
         setting,
         Setting::Realtime | Setting::Behavior | Setting::Ioav | Setting::Cloud
-    );
+    ) {
+        return Err(
+            "Core Microsoft Defender protection settings must be changed directly in Windows Security."
+                .into(),
+        );
+    }
+    let wmi = WMIConnection::with_namespace_path(r"ROOT\Microsoft\Windows\Defender")
+        .map_err(|error| error.to_string())?;
     let apply = || -> wmi::WMIResult<()> {
-        if tamper_locked_setting {
-            let status = wmi
-                .exec_query("SELECT * FROM MSFT_MpComputerStatus")?
-                .next()
-                .transpose()?;
-            let tamper = status
-                .as_ref()
-                .and_then(|status| status.get_property("IsTamperProtected").ok());
-            if tamper != Some(Variant::Bool(false)) {
-                return Ok(());
-            }
-        }
         let class = wmi.get_object("MSFT_MpPreference")?;
         let input = class
             .get_method("Set")?
             .ok_or(wmi::WMIError::NullPointerResult)?
             .spawn_instance()?;
         let (property, value) = match setting {
-            Setting::Realtime => ("DisableRealtimeMonitoring", Variant::Bool(!enabled)),
-            Setting::Behavior => ("DisableBehaviorMonitoring", Variant::Bool(!enabled)),
-            Setting::Ioav => ("DisableIOAVProtection", Variant::Bool(!enabled)),
-            Setting::Cloud => ("MAPSReporting", Variant::UI1(if enabled { 2 } else { 0 })),
             Setting::Pua => ("PUAProtection", Variant::UI1(if enabled { 1 } else { 0 })),
             Setting::NetProtection => (
                 "EnableNetworkProtection",
@@ -334,10 +323,6 @@ fn set_defender(setting: Setting, enabled: bool) -> Result<(), String> {
     };
     apply().map_err(|error| format!("Windows Defender rejected the change. {error}"))?;
     let (class, field) = match setting {
-        Setting::Realtime => ("MSFT_MpComputerStatus", "RealTimeProtectionEnabled"),
-        Setting::Behavior => ("MSFT_MpComputerStatus", "BehaviorMonitorEnabled"),
-        Setting::Ioav => ("MSFT_MpComputerStatus", "IoavProtectionEnabled"),
-        Setting::Cloud => ("MSFT_MpPreference", "MAPSReporting"),
         Setting::Pua => ("MSFT_MpPreference", "PUAProtection"),
         Setting::NetProtection => ("MSFT_MpPreference", "EnableNetworkProtection"),
         Setting::ControlledFolder => ("MSFT_MpPreference", "EnableControlledFolderAccess"),

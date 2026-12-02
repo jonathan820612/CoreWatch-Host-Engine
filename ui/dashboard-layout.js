@@ -400,25 +400,47 @@ function createDashboardLayout(save, panels) {
         bindContextMenu(heading, title + " actions", () => {
             const items = [];
             if (panels.card) {
-                items.push({ id: "return", name: "Return to dashboard", run: () => byId("popout-return").click() });
+                items.push({ id: "return", name: "↩ Return to Dashboard", run: () => byId("popout-return").click() });
             } else {
                 const docked = layout.docked.includes(id);
-                items.push(
-                    { id: "popout", name: "Pop out card", run: popOut },
-                    docked ? { id: "grid", name: "Return to grid", run: () => place(id, "grid") }
-                        : { id: "dock", name: "Dock card", run: () => place(id, "dock") },
-                    { id: "collapse", name: layout.collapsed.includes(id) ? "Expand card" : "Collapse card", run: () => toggle("collapsed", id) }
-                );
-                if (!docked && id in layout.heights) {
-                    items.push({ id: "reset-height", name: "Reset card height", run: resetHeight });
+                const wide = layout.wide.includes(id);
+                const collapsed = layout.collapsed.includes(id);
+                const gridOrder = layout.order.filter((cid) => !layout.hidden.includes(cid) && !layout.docked.includes(cid) && !panels.targets.has("card-" + cid));
+                const gridIdx = gridOrder.indexOf(id);
+                items.push({ id: "popout", name: "↗ Pop Out Card", run: popOut });
+                if (!docked) {
+                    items.push({
+                        id: "toggle-width",
+                        name: wide ? "◧ Switch to Half Width" : "↔ Switch to Wide (Full Row)",
+                        run: () => toggle("wide", id)
+                    });
                 }
+                items.push(
+                    docked
+                        ? { id: "grid", name: "↩ Return to Grid", run: () => place(id, "grid") }
+                        : { id: "dock", name: "◫ Dock Card", run: () => place(id, "dock") },
+                    { id: "collapse", name: collapsed ? "▾ Expand Card" : "▴ Collapse Card", run: () => toggle("collapsed", id) }
+                );
+                if (!docked && gridIdx > 0) {
+                    items.push({ id: "move-earlier", name: "↑ Move Card Earlier", run: () => move(id, -1) });
+                }
+                if (!docked && gridIdx >= 0 && gridIdx < gridOrder.length - 1) {
+                    items.push({ id: "move-later", name: "↓ Move Card Later", run: () => move(id, 1) });
+                }
+                if (!docked && id in layout.heights) {
+                    items.push({ id: "reset-height", name: "↕ Reset Card Height", run: resetHeight });
+                }
+                items.push(
+                    { id: "hide-card", name: "🙈 Hide Card", run: () => place(id, "hide") },
+                    { id: "edit-layout", name: "✏️ Dashboard Layout…", run: () => byId("layout-toggle")?.click() }
+                );
             }
             if (id === "console" && (panels.card || !layout.collapsed.includes(id))) {
                 const box = byId("console-box");
                 items.push(
-                    { id: "log-sources", name: "📎 External log sources…", run: () => byId("console-sources-btn")?.click() },
-                    { id: "copy-logs", name: "Copy displayed logs", run: () => byId("copy-logs").click() },
-                    { id: "latest-log", name: "Jump to newest log", run: () => { box.scrollTop = box.scrollHeight; } }
+                    { id: "log-sources", name: "📎 External Log Sources…", run: () => byId("console-sources-btn")?.click() },
+                    { id: "copy-logs", name: "📋 Copy Displayed Logs", run: () => byId("copy-logs").click() },
+                    { id: "latest-log", name: "⬇ Jump to Newest Log", run: () => { box.scrollTop = box.scrollHeight; } }
                 );
             }
             return items;

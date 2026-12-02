@@ -7,7 +7,7 @@ RustCoreWatch evolves from a Windows-first native Rust workstation into a **quie
 - **Quiet by default — zero chirping or nagging**: Never push unsolicited toasts, update nags, or "clean your PC!" popups. Findings surface passively in **Needs Attention** when you open the app; Smart Alerts remain strictly opt-in.
 - **Native Rust controls over OS shell-outs**: Build our own fast, reversible Win32 / Linux native engines rather than bouncing users into OS Settings, Get Help, or third-party cleaners.
 
-Development for `v2.3+` through `v2.5` lives on the **`v2.4-dev`** branch; `v3.0` introduces the cross-platform `corewatch-platform` abstraction layer.
+Development for `v2.3+` through `v3.0` lives on the **`v3.0-dev`** branch; `v3.0` introduces the cross-platform `corewatch-platform` abstraction layer.
 
 ---
 
@@ -26,8 +26,12 @@ Development for `v2.3+` through `v2.5` lives on the **`v2.4-dev`** branch; `v3.0
 
 ---
 
-## `v2.3.0` — Lazy-Mounted Views, Quiet Quick Health & Native Deep Checks *(Active Dev)*
-**Goal**: Cut startup time, WebView2 RAM usage, and fullscreen CSS recalculation cost by **50–70%**, while making core diagnostics answer *"What's wrong and what can I safely do?"* natively on demand.
+## `v2.3.0` — UI Craft, Defender-Clean Security, Lazy Views & Native Deep Checks *(Active Dev — `v2.3.0-beta.5`)*
+**Goal**: Cut startup time, WebView2 RAM usage, and fullscreen CSS recalculation cost by **50–70%**, polish daily usability across `1080×1920` Portrait and desktop monitors, and make core diagnostics answer *"What's wrong and what can I safely do?"* natively on demand.
+- [x] **Game Dev Curated Catalog & Competitor Cleanup (`src/app_installer.rs`)**: Added dedicated **Game Dev** category (Godot Standard + `.NET/C#`, Godot Launcher, Pixelorama, Material Maker, Unity Hub, LÖVE, GDevelop, Blender, Blockbench, Krita, Inkscape, Tiled, LDtk, RenderDoc, LMMS, itch.io) + `Git LFS`, `GitHub Desktop`, `CMake`, `Visual Studio Community 2022`, `JetBrains Toolbox`, `.NET 8 SDK`, and `ViGEmBus` companion driver; removed 8 direct competitors (including Microsoft PowerToys); alphabetical A→Z default sorting and uniform single-line `▶ Launch` buttons.
+- [x] **Windows Defender Behavioral Hardening & Automated Build Audit (`build/Test-DefenderAudit.ps1`)**: Eliminated hidden `schtasks.exe /Create` persistence, hidden `SW_HIDE` Setup child spawns, and core Defender WMI mutation strings; embedded mandatory unexcluded `MpCmdRun` + Defender Event Log audit into `Build-Beta.ps1` and `Build-Msix.ps1`; added safe opt-in Developer Options in `RustCoreWatch.iss` (`ViGEmBus` WinGet install, User `PATH`, Plugins SDK & Diagnostics CLI shortcuts) plus official `windowsdefender://` Exclusions / Folder Guard / Protection History links and 1-click Copy App Folder Path.
+- [x] **Streamer Mode `🔒` Tab Guards & Streamlined Context Menus**: Dashboard-only live censoring (removing awkward tab blurring), `🔒` lock badges next to all sensitive tabs with a `"Streamer mode active"` confirmation dialog before opening/popping out, plus unified right-click context menus across all tabs, dropdown categories, and Dashboard card headers (including **Half Width / Wide (Full Row)**, Pop Out, Dock, Move Earlier/Later, Collapse, Hide).
+- [x] **1080×1920 Portrait Single-Line Headers, Collapsible Sub-Categories & Clickable Version Check**: Project-wide progressive abbreviation engine (`Log Profile Console → Log P. Console → Log P.C. → L.P.C`) preventing awkward multi-line wrapping across Dashboard cards, Log Console, and module toolbars; persistent collapsible sub-categories in **Network** and **Windows Security**; clickable header version pill to check GitHub for updates.
 - [ ] **Frontend Modularization & Idle Budget**:
   - Split tab panels out of monolithic `ui/index.html` into lazy `<template>` fragments mounted only when opened and unmounted when left.
   - Split `ui/style.css` and dynamically load heavy tab JS modules on first open.

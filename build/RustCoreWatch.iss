@@ -50,6 +50,7 @@ OutputBaseFilename=RustCoreWatch-{#MyAppVersion}-Setup
 SetupIconFile=..\icons\icon.ico
 UninstallDisplayIcon={app}\{#MyAppExeName}
 UninstallDisplayName={#MyAppName}
+ChangesEnvironment=yes
 Compression=lzma2/max
 SolidCompression=yes
 WizardStyle=modern dynamic windows11
@@ -137,6 +138,10 @@ Name: "priv_user"; Description: "Standard User mode (Recommended — no UAC prom
 Name: "priv_admin"; Description: "Administrator mode (Auto-elevate — CPU die temps via PawnIO, SMBus RAM RGB & System controls)"; GroupDescription: "Launch Privilege Mode:"; Flags: exclusive unchecked
 Name: "lowmemory"; Description: "Enable Low-Memory Mode (disables WebView2 GPU compositor; saves ~200 MB RAM)"; GroupDescription: "Performance:"; Flags: unchecked
 Name: "installpawnio"; Description: "Install PawnIO signed kernel driver via WinGet (needed for CPU die temps & SMBus RAM RGB)"; GroupDescription: "Hardware Drivers:"; Check: not IsPawnIoInstalled; Flags: unchecked
+Name: "installvigem"; Description: "Install ViGEmBus signed virtual controller driver via WinGet (for Gamepad drift & weak-trigger bridge)"; GroupDescription: "Hardware Drivers:"; Check: not IsVigemInstalled; Flags: unchecked
+Name: "dev_path"; Description: "Add RustCoreWatch folder to User PATH (run --smoke-test, --sensor-status, --rgb-probe from terminal)"; GroupDescription: "Developer Options:"; Flags: unchecked
+Name: "dev_plugins_shortcut"; Description: "Create Start Menu shortcut to the Plugins SDK folder"; GroupDescription: "Developer Options:"; Flags: unchecked
+Name: "dev_diag_shortcut"; Description: "Create Start Menu shortcut for Developer Diagnostics CLI (sensor status & SHA-256 self-check)"; GroupDescription: "Developer Options:"; Flags: unchecked
 
 [Files]
 Source: "{#StageDir}\{#MyAppExeName}"; DestDir: "{app}"; Flags: ignoreversion; Components: core
@@ -152,6 +157,8 @@ Source: "{#StageDir}\pawnio\*"; DestDir: "{app}\pawnio"; Flags: ignoreversion re
 
 [Icons]
 Name: "{group}\{#MyAppName}"; Filename: "{app}\{#MyAppExeName}"; AppUserModelID: "com.corewatch.rust.dashboard"
+Name: "{group}\Plugins SDK Folder"; Filename: "{localappdata}\com.corewatch.rust.dashboard\plugins"; Tasks: dev_plugins_shortcut
+Name: "{group}\Developer Diagnostics CLI"; Filename: "{sys}\WindowsPowerShell\v1.0\powershell.exe"; Parameters: "-NoExit -NoProfile -Command ""Write-Host '=== RustCoreWatch Developer Diagnostics ===' -ForegroundColor Cyan; Get-FileHash -LiteralPath '{app}\{#MyAppExeName}' -Algorithm SHA256 | Format-List; if (Test-Path '{app}\build-info.json') {{ Get-Content '{app}\build-info.json' }; & '{app}\{#MyAppExeName}' --sensor-status | Out-Host"""; WorkingDir: "{app}"; IconFilename: "{app}\{#MyAppExeName}"; Tasks: dev_diag_shortcut
 Name: "{autodesktop}\{#MyAppName}"; Filename: "{app}\{#MyAppExeName}"; Tasks: desktopicon; AppUserModelID: "com.corewatch.rust.dashboard"
 
 [Registry]
@@ -165,6 +172,7 @@ Type: filesandordirs; Name: "{app}\sensors"
 
 [Run]
 Filename: "winget.exe"; Parameters: "install --id namazso.PawnIO --source winget --accept-package-agreements --accept-source-agreements"; StatusMsg: "Installing PawnIO signed kernel driver via WinGet..."; Flags: waituntilterminated runhidden; Tasks: installpawnio; Check: not IsPawnIoInstalled
+Filename: "winget.exe"; Parameters: "install --id ViGEm.ViGEmBus --source winget --accept-package-agreements --accept-source-agreements"; StatusMsg: "Installing ViGEmBus signed virtual controller driver via WinGet..."; Flags: waituntilterminated runhidden; Tasks: installvigem; Check: not IsVigemInstalled
 Filename: "{app}\{#MyAppExeName}"; Description: "Launch RustCoreWatch"; Flags: nowait postinstall skipifsilent
 
 [Code]
@@ -197,6 +205,56 @@ function IsPawnIoInstalled(): Boolean;
 begin
   Result := DirExists(ExpandConstant('{commonpf}\PawnIO')) or
             RegKeyExists(HKLM, 'SYSTEM\CurrentControlSet\Services\PawnIO');
+end;
+
+function IsVigemInstalled(): Boolean;
+begin
+  Result := RegKeyExists(HKLM, 'SYSTEM\CurrentControlSet\Services\ViGEmBus');
+end;
+
+procedure AddDirToUserPath(const Dir: String);
+var
+  CurPath, CleanDir, NewPath: String;
+begin
+  CleanDir := RemoveBackslashUnlessRoot(Trim(Dir));
+  if CleanDir = '' then Exit;
+  if not RegQueryStringValue(HKCU, 'Environment', 'Path', CurPath) then
+    CurPath := '';
+  if Pos(';' + Uppercase(CleanDir) + ';', ';' + Uppercase(CurPath) + ';') > 0 then
+    Exit;
+  if (CurPath <> '') and (CurPath[Length(CurPath)] <> ';') then
+    NewPath := CurPath + ';' + CleanDir
+  else
+    NewPath := CurPath + CleanDir;
+  RegWriteExpandStringValue(HKCU, 'Environment', 'Path', NewPath);
+end;
+
+procedure RemoveDirFromUserPath(const Dir: String);
+var
+  CurPath, CleanDir, Remaining, Entry, OutPath: String;
+  SepPos: Integer;
+begin
+  CleanDir := Uppercase(RemoveBackslashUnlessRoot(Trim(Dir)));
+  if CleanDir = '' then Exit;
+  if not RegQueryStringValue(HKCU, 'Environment', 'Path', CurPath) then Exit;
+  if Pos(';' + CleanDir + ';', ';' + Uppercase(CurPath) + ';') = 0 then Exit;
+  Remaining := CurPath;
+  OutPath := '';
+  while Remaining <> '' do begin
+    SepPos := Pos(';', Remaining);
+    if SepPos > 0 then begin
+      Entry := Trim(Copy(Remaining, 1, SepPos - 1));
+      Delete(Remaining, 1, SepPos);
+    end else begin
+      Entry := Trim(Remaining);
+      Remaining := '';
+    end;
+    if (Entry <> '') and (Uppercase(RemoveBackslashUnlessRoot(Entry)) <> CleanDir) then begin
+      if OutPath <> '' then OutPath := OutPath + ';';
+      OutPath := OutPath + Entry;
+    end;
+  end;
+  RegWriteExpandStringValue(HKCU, 'Environment', 'Path', OutPath);
 end;
 
 function IsStartWithWindowsConfigured(): Boolean;
@@ -235,11 +293,11 @@ begin
 
   StartWithWindowsCheck := TNewCheckBox.Create(WizardForm.FinishedPage);
   StartWithWindowsCheck.Parent := WizardForm.FinishedPage;
-  StartWithWindowsCheck.Caption := 'Start RustCoreWatch automatically with Windows';
+  StartWithWindowsCheck.Caption := 'Start RustCoreWatch automatically with Windows (optional)';
   if IsUpgradeInstall() then
     StartWithWindowsCheck.Checked := IsStartWithWindowsConfigured()
   else
-    StartWithWindowsCheck.Checked := True;
+    StartWithWindowsCheck.Checked := False;
 
   FinishHintLabel := TNewStaticText.Create(WizardForm.FinishedPage);
   FinishHintLabel.Parent := WizardForm.FinishedPage;
@@ -300,33 +358,42 @@ begin
   end;
 end;
 
+function BoolToJson(const Value: Boolean): String;
+begin
+  if Value then Result := 'true' else Result := 'false';
+end;
+
 procedure ApplyInstallConfiguration(const IncludeStartup: Boolean; const StartupEnabled: Boolean; const RunAsAdmin: Boolean);
 var
-  ExePath, Params: String;
-  ResultCode: Integer;
+  ExePath, DataDir, JsonText: String;
 begin
   ExePath := ExpandConstant('{app}\{#MyAppExeName}');
   if not FileExists(ExePath) then Exit;
 
-  Params := '--configure-install --apply-manifest';
-  if WizardIsTaskSelected('lowmemory') then
-    Params := Params + ' --low-memory=true'
-  else
-    Params := Params + ' --low-memory=false';
+  DataDir := ExpandConstant('{localappdata}\com.corewatch.rust.dashboard');
+  ForceDirectories(DataDir);
+  if WizardIsTaskSelected('dev_plugins_shortcut') then
+    ForceDirectories(DataDir + '\plugins');
 
-  if RunAsAdmin then
-    Params := Params + ' --run-as-admin=true'
-  else
-    Params := Params + ' --run-as-admin=false';
+  // Hand off installer choices via install-defaults.json (consumed cleanly on next launch;
+  // avoids spawning a hidden child binary or schtasks.exe during Setup).
+  JsonText := '{' + #13#10 +
+    '  "applyManifest": true,' + #13#10 +
+    '  "lowMemoryMode": ' + BoolToJson(WizardIsTaskSelected('lowmemory')) + ',' + #13#10 +
+    '  "runAsAdmin": ' + BoolToJson(RunAsAdmin);
+  if IncludeStartup then
+    JsonText := JsonText + ',' + #13#10 + '  "startWithWindows": ' + BoolToJson(StartupEnabled);
+  JsonText := JsonText + #13#10 + '}' + #13#10;
+  SaveStringToFile(DataDir + '\install-defaults.json', JsonText, False);
 
   if IncludeStartup then begin
-    if StartupEnabled then
-      Params := Params + ' --startup=true'
-    else
-      Params := Params + ' --startup=false';
+    if StartupEnabled then begin
+      RegDeleteValue(HKCU, 'Software\Microsoft\Windows\CurrentVersion\Explorer\StartupApproved\Run', 'RustCoreWatch');
+      RegWriteStringValue(HKCU, 'Software\Microsoft\Windows\CurrentVersion\Run', 'RustCoreWatch', '"' + ExePath + '" --autostart');
+    end else begin
+      RegDeleteValue(HKCU, 'Software\Microsoft\Windows\CurrentVersion\Run', 'RustCoreWatch');
+    end;
   end;
-
-  Exec(ExePath, Params, '', SW_HIDE, ewWaitUntilTerminated, ResultCode);
 end;
 
 procedure CurStepChanged(CurStep: TSetupStep);
@@ -385,6 +452,9 @@ begin
       '}' + #13#10;
     SaveStringToFile(ExpandConstant('{app}\installed-modules.json'), JsonText, False);
 
+    if WizardIsTaskSelected('dev_path') then
+      AddDirToUserPath(ExpandConstant('{app}'));
+
     // Apply manifest, Low-Memory Mode & Launch Privilege Mode (also handles /VERYSILENT with /STARTUP=0|1 and /ADMIN=0|1)
     if WizardSilent() then begin
       StartupParam := GetSwitchValue('STARTUP');
@@ -394,8 +464,8 @@ begin
       else
         WantAdmin := WizardIsTaskSelected('priv_admin');
       ApplyInstallConfiguration(
-        True,
-        (StartupParam = '') or ((StartupParam <> '0') and (Lowercase(StartupParam) <> 'false')),
+        StartupParam <> '',
+        (StartupParam = '1') or (Lowercase(StartupParam) = 'true'),
         WantAdmin
       );
     end else begin
@@ -419,6 +489,7 @@ var
   ResultCode: Integer;
 begin
   if CurUninstallStep = usPostUninstall then begin
+    RemoveDirFromUserPath(ExpandConstant('{app}'));
     RegDeleteValue(HKCU, 'Software\Microsoft\Windows\CurrentVersion\Run', 'RustCoreWatch');
     if RegKeyExists(HKLM, 'SOFTWARE\Microsoft\Windows NT\CurrentVersion\Schedule\TaskCache\Tree\RustCoreWatch_AutoStart') then
       Exec('schtasks.exe', '/Delete /TN "RustCoreWatch_AutoStart" /F', '', SW_HIDE, ewWaitUntilTerminated, ResultCode);

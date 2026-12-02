@@ -47,9 +47,9 @@ function createDashboardControls() {
         const button = controls.get(key);
         if (!button) return;
         const writing = busy.has(key);
-        const locked = Boolean(value && isTamperLocked(key) && fields.tamper !== "Off");
+        const locked = Boolean(value && isTamperLocked(key));
         const title = !value ? `${label} status is unavailable.` :
-            locked ? "Locked by Windows Tamper Protection — click to open Windows Security." :
+            locked ? "Managed by Windows Security — click to open Windows Security." :
             value === "On" || value === "Mixed" || value === "Audit" ? `Turn off ${label}` : `Turn on ${label}`;
         const caption = writing ? "…" : value ? (locked ? "🔒 " : "") + value.toUpperCase() : null;
         const theme = writing ? "diag-neutral"
@@ -90,8 +90,8 @@ function createDashboardControls() {
         byId(id).addEventListener("click", () => run(key, async () => {
             const current = state(key);
             if (!current) return;
-            if (isTamperLocked(key) && fields.tamper !== "Off") {
-                if (await askDashboard(label, "Windows Tamper Protection locks this setting against external changes. Open Windows Security to manage it directly?", null, 0, "Open Windows Security")) {
+            if (isTamperLocked(key)) {
+                if (await askDashboard(label, "Core Microsoft Defender protections are managed directly in Windows Security. Open Windows Security now?", null, 0, "Open Windows Security")) {
                     await dashboardCommand("security_repair_action", { action: { kind: "open_defender" } }, "Opened Windows Security.");
                 }
                 return;
@@ -115,6 +115,27 @@ function createDashboardControls() {
             await dashboardCommand("security_repair_action", { action: { kind: "open_defender" } }, "Opened Windows Security.");
         }
     });
+
+    byId("btnSecOpenExclusions")?.addEventListener("click", () => run("sec-exclusions", async () => {
+        await dashboardCommand("security_repair_action", { action: { kind: "open_defender_exclusions" } }, "Opened Windows Security Exclusions.");
+    }));
+    byId("btnSecOpenRansomware")?.addEventListener("click", () => run("sec-ransomware", async () => {
+        await dashboardCommand("security_repair_action", { action: { kind: "open_ransomware_protection" } }, "Opened Windows Security Controlled Folder Access.");
+    }));
+    byId("btnSecOpenHistory")?.addEventListener("click", () => run("sec-history", async () => {
+        await dashboardCommand("security_repair_action", { action: { kind: "open_protection_history" } }, "Opened Windows Security Protection History.");
+    }));
+    byId("btnSecCopyAppPath")?.addEventListener("click", () => run("sec-copy-path", async () => {
+        const dir = await dashboardCommand("security_repair_action", { action: { kind: "app_install_dir" } });
+        if (typeof dir === "string" && dir.trim()) {
+            try {
+                await navigator.clipboard.writeText(dir.trim());
+                window.showToast?.(`Copied app folder: ${dir.trim()}`, "ok", 2800);
+            } catch {
+                window.showToast?.(`App folder: ${dir.trim()}`, "info", 3500);
+            }
+        }
+    }));
 
     byId("lblPendingReboot").addEventListener("click", () => run("restart", async () => {
         if (fields.pendingReboot !== "Yes") return;

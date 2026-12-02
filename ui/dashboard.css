@@ -372,6 +372,40 @@ html[data-card-blur="on"] .cw-toast { backdrop-filter: blur(8px); }
 .net-subsection-header span {
     white-space: nowrap;
 }
+.net-subsection-header.is-collapsible {
+    cursor: pointer;
+    user-select: none;
+    border-radius: 4px;
+    padding-inline: 4px;
+    transition: color 0.14s ease, background-color 0.14s ease;
+}
+.net-subsection-header.is-collapsible:hover {
+    color: var(--cw-accent-light);
+    background: rgba(var(--cw-bg-inset-rgb), 0.45);
+}
+.net-subsection-header.is-collapsible:focus-visible {
+    outline: 1px solid var(--cw-accent-soft);
+    outline-offset: 2px;
+}
+.net-subsection-header.is-collapsible::before {
+    content: "▾";
+    display: inline-block;
+    font-size: 10px;
+    line-height: 1;
+    color: var(--cw-accent-soft);
+    transition: transform 0.14s ease;
+    flex-shrink: 0;
+}
+.net-subsection-header.is-collapsible.is-collapsed::before {
+    transform: rotate(-90deg);
+}
+.net-subsection-header.is-collapsible.is-collapsed {
+    opacity: 0.78;
+    margin-bottom: 2px;
+}
+.subsec-collapsed {
+    display: none !important;
+}
 .net-drivers-section {
     display: flex;
     flex-direction: column;
@@ -407,6 +441,29 @@ html[data-card-blur="on"] .cw-toast { backdrop-filter: blur(8px); }
 .net-raw-details { margin-top: 6px; font-size: 10px; color: var(--cw-text-muted); }
 .net-raw-details summary { cursor: pointer; }
 .rust-version { color: var(--cw-accent-soft); font-size: 0.68rem; font-weight: 700; letter-spacing: 0.4px; white-space: nowrap; margin-left: 0.2em; opacity: 0.9; }
+.rust-version-btn {
+    -webkit-app-region: no-drag;
+    background: transparent;
+    border: 1px solid transparent;
+    border-radius: 4px;
+    padding: 1px 6px;
+    cursor: pointer;
+    transition: border-color 0.14s ease, background-color 0.14s ease, color 0.14s ease;
+}
+.rust-version-btn:hover:not(:disabled) {
+    border-color: color-mix(in srgb, var(--cw-accent) 55%, var(--cw-border));
+    background: rgba(var(--cw-bg-inset-rgb), 0.72);
+    color: var(--cw-accent-light);
+    opacity: 1;
+}
+.rust-version-btn:focus-visible {
+    outline: 1px solid var(--cw-accent-soft);
+    outline-offset: 2px;
+}
+.rust-version-btn:disabled {
+    cursor: wait;
+    opacity: 0.65;
+}
 .nightlight-slider-row .nl-range-slider { flex-basis: 0; min-width: 0; margin: 0; }
 .dashboard-grid { min-height: 0; min-width: 0; grid-auto-flow: dense; grid-template-columns: repeat(2, minmax(0, 1fr)); }
 html[data-popout-kind] .app-header-deck,
@@ -496,16 +553,51 @@ html[data-popout-card="console"] #console-box {
     min-height: 0;
     overscroll-behavior: contain;
 }
+.dashboard-card > :is(.card-header-bar, .console-header-row) > h2 {
+    white-space: nowrap;
+    flex-shrink: 0;
+    min-width: 0;
+}
 .dashboard-card > :is(.card-header-bar, .console-header-row) > h2:focus-visible {
     outline: 1px solid var(--cw-accent-soft);
     outline-offset: 2px;
 }
+.log-console-card > .console-header-row {
+    flex-wrap: nowrap;
+    gap: 6px;
+    min-width: 0;
+}
+.log-console-card > .console-header-row.is-abbr-wrap {
+    flex-wrap: wrap;
+}
 .dashboard-card > .console-header-row > .mod-toolbar {
     margin-left: auto;
-    margin-right: 6px;
+    margin-right: 4px;
+    flex-wrap: nowrap;
+    gap: 4px;
+    min-width: 0;
+}
+.log-console-card > .console-header-row.is-abbr-wrap > .mod-toolbar {
+    flex-wrap: wrap;
+}
+.log-console-card > .console-header-row .console-clear-btn,
+.log-console-card > .console-header-row .filter-pill {
+    white-space: nowrap;
+    padding: 2px 7px;
+    flex-shrink: 0;
 }
 .dashboard-card > .console-header-row > .card-edit-controls {
     margin-left: 0;
+    flex-shrink: 0;
+}
+.mod-head h2,
+.console-header-row h2 {
+    white-space: nowrap;
+}
+.is-measuring-abbr,
+.is-measuring-abbr > .mod-toolbar,
+.is-measuring-abbr > .panel-actions {
+    flex-wrap: nowrap !important;
 }
 .dashboard-grid .data-field, .dashboard-grid .data-field-split { line-height: 1.24; margin-bottom: 2px; flex-wrap: wrap; }
 .dashboard-grid .data-field strong { min-width: 0; overflow-wrap: anywhere; }
@@ -790,47 +882,13 @@ html[data-color-scheme="light"] .streamer-mode-btn.is-streamer-on {
     color: #15803d !important;
     border-color: rgba(22, 163, 74, 0.5) !important;
 }
-/* Inline & field-level sensitive data censoring across Dashboard, Settings & all 24+ module tabs */
-html[data-streamer-mode="on"] [data-sensitive="true"],
+/* Streamer Mode: censor sensitive inline & console fields on the Dashboard only.
+   Sensitive module tabs remain readable and are guarded by a 🔒 badge + confirmation dialog. */
+html[data-streamer-mode="on"] #viewDashboardGrid [data-sensitive="true"],
+html[data-streamer-mode="on"] #dashboard-dock [data-sensitive="true"],
+html[data-streamer-mode="on"] #dashboard-attention-bar [data-sensitive="true"],
 html[data-streamer-mode="on"] #dashboard-dns-ipv4,
-html[data-streamer-mode="on"] #dashboard-dns-ipv6,
-html[data-streamer-mode="on"] #netWifiTelemetryBox .net-wifi-v,
-html[data-streamer-mode="on"] #netDiagTargetInput,
-html[data-streamer-mode="on"] #netDiagDnsServer,
-html[data-streamer-mode="on"] #adapterInterfaceContainer .network-adapter-meta,
-html[data-streamer-mode="on"] #adapterInterfaceContainer .network-adapter-ip,
-html[data-streamer-mode="on"] #adapterInterfaceContainer input[type="text"],
-html[data-streamer-mode="on"] #tasks-rows .tasks-subtext,
-html[data-streamer-mode="on"] #disk-map-path,
-html[data-streamer-mode="on"] #disk-map-breadcrumbs,
-html[data-streamer-mode="on"] #disk-map-sel-label,
-html[data-streamer-mode="on"] #disk-map-rows td:first-child,
-html[data-streamer-mode="on"] #startup-rows .mod-card-sub,
-html[data-streamer-mode="on"] #ssh-hosts-grid .mod-mono,
-html[data-streamer-mode="on"] #ssh-hosts-grid .mod-card-sub,
-html[data-streamer-mode="on"] #ssh-certs-rows td:nth-child(1),
-html[data-streamer-mode="on"] #ssh-certs-rows td:nth-child(2),
-html[data-streamer-mode="on"] #viewSshCertsPanel form input,
-html[data-streamer-mode="on"] #viewBackupSyncPanel form input,
-html[data-streamer-mode="on"] #viewBackupSyncPanel .mod-mono,
-html[data-streamer-mode="on"] #viewBackupSyncPanel .mod-card-sub,
-html[data-streamer-mode="on"] #homelab-nodes-grid .mod-mono,
-html[data-streamer-mode="on"] #homelab-nodes-grid .mod-card-sub,
-html[data-streamer-mode="on"] #viewHomelabPanel form input,
-html[data-streamer-mode="on"] #sharing-path-input,
-html[data-streamer-mode="on"] #sharing-rows td:nth-child(3),
-html[data-streamer-mode="on"] #viewSharingPanel .mod-mono,
-html[data-streamer-mode="on"] #org-source-input,
-html[data-streamer-mode="on"] #org-dest-input,
-html[data-streamer-mode="on"] #github-clone-url,
-html[data-streamer-mode="on"] #github-repos-grid .mod-card-sub,
-html[data-streamer-mode="on"] #github-repos-grid .mod-mono,
-html[data-streamer-mode="on"] #jira-config-form input,
-html[data-streamer-mode="on"] #jira-rows td:nth-child(1),
-html[data-streamer-mode="on"] #jira-rows td:nth-child(2),
-html[data-streamer-mode="on"] #jira-rows td:nth-child(5),
-html[data-streamer-mode="on"] #settings-directories input,
-html[data-streamer-mode="on"] #viewPluginsPanel .mod-mono {
+html[data-streamer-mode="on"] #dashboard-dns-ipv6 {
     color: transparent !important;
     text-shadow: 0 0 9px rgba(183, 148, 244, 0.85) !important;
     background: repeating-linear-gradient(
@@ -844,24 +902,34 @@ html[data-streamer-mode="on"] #viewPluginsPanel .mod-mono {
     user-select: none !important;
     filter: blur(4px);
 }
-/* Multi-line output & log blocks that frequently contain IPs, MACs, usernames, or local paths */
-html[data-streamer-mode="on"] #console-box,
-html[data-streamer-mode="on"] #netRoutesContainer pre,
-html[data-streamer-mode="on"] #netArpContainer pre,
-html[data-streamer-mode="on"] #netDiagVisualArea,
-html[data-streamer-mode="on"] #diag-detail-facts,
-html[data-streamer-mode="on"] #diag-detail-message,
-html[data-streamer-mode="on"] #org-preview-pre,
-html[data-streamer-mode="on"] #github-output-pre,
-html[data-streamer-mode="on"] #jira-detail-panel,
-html[data-streamer-mode="on"] #viewBackupSyncPanel pre,
-html[data-streamer-mode="on"] #viewSnapshotsPanel pre {
+html[data-streamer-mode="on"] #viewDashboardGrid #console-box,
+html[data-streamer-mode="on"] #dashboard-dock #console-box {
     filter: blur(6px);
     user-select: none !important;
 }
-html[data-streamer-mode="on"] [data-sensitive="true"]::selection {
+html[data-streamer-mode="on"] #viewDashboardGrid [data-sensitive="true"]::selection,
+html[data-streamer-mode="on"] #dashboard-dock [data-sensitive="true"]::selection {
     background: transparent;
     color: transparent;
+}
+/* Lock icon indicator next to sensitive tabs & menu items while Streamer Mode is active */
+html[data-streamer-mode="on"] .modular-tabs > .tab-btn[data-streamer-sensitive="true"]::after {
+    content: " 🔒";
+    font-size: 0.88em;
+    opacity: 0.9;
+}
+html[data-streamer-mode="on"] .nav-dropdown-trigger[data-streamer-sensitive="true"] .nav-caret::before {
+    content: "🔒 ";
+    font-size: 0.88em;
+    opacity: 0.85;
+}
+html[data-streamer-mode="on"] .nav-menu-item[data-streamer-sensitive="true"]::after {
+    content: "🔒";
+    margin-left: auto;
+    padding-left: 8px;
+    font-size: 0.92em;
+    opacity: 0.88;
+    flex-shrink: 0;
 }
 /* Per-metric visualization styles (Bar, Line Graph, Area Graph, Segmented LED, Minimal) */
 .pagefile-dialog {

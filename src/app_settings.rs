@@ -58,46 +58,11 @@ fn extract_run_exe(value: &str) -> &str {
     }
 }
 
-/// Fast, zero-subprocess check whether the elevated logon Scheduled Task exists.
+/// Fast, zero-subprocess check whether a legacy elevated logon Scheduled Task exists (v2.0–v2.2).
 pub fn has_startup_task() -> bool {
     RegKey::predef(HKEY_LOCAL_MACHINE)
         .open_subkey(TASK_CACHE_TREE)
         .is_ok()
-}
-
-fn create_startup_task(exe: &Path) -> Result<(), String> {
-    use std::os::windows::process::CommandExt;
-    let command = launch_command_for(exe);
-    let output = std::process::Command::new("schtasks.exe")
-        .args([
-            "/Create",
-            "/TN",
-            STARTUP_TASK_NAME,
-            "/TR",
-            &command,
-            "/SC",
-            "ONLOGON",
-            "/RL",
-            "HIGHEST",
-            "/F",
-        ])
-        .creation_flags(CREATE_NO_WINDOW)
-        .output()
-        .map_err(|error| format!("Could not invoke Task Scheduler: {error}"))?;
-    if !output.status.success() {
-        let stderr = String::from_utf8_lossy(&output.stderr).trim().to_owned();
-        let detail = if stderr.is_empty() {
-            String::from_utf8_lossy(&output.stdout).trim().to_owned()
-        } else {
-            stderr
-        };
-        return Err(if detail.is_empty() {
-            "Windows Task Scheduler could not create the elevated logon task.".into()
-        } else {
-            detail
-        });
-    }
-    Ok(())
 }
 
 fn delete_startup_task() -> Result<(), String> {
@@ -113,13 +78,13 @@ fn delete_startup_task() -> Result<(), String> {
     if !output.status.success() && has_startup_task() {
         if !native::elevated() {
             return Err(
-                "Administrator access is required to remove the elevated logon task. Restart as Administrator first."
+                "Administrator access is required to remove the legacy logon task. Restart as Administrator first."
                     .into(),
             );
         }
         let stderr = String::from_utf8_lossy(&output.stderr).trim().to_owned();
         return Err(if stderr.is_empty() {
-            "Windows Task Scheduler could not remove the elevated logon task.".into()
+            "Windows Task Scheduler could not remove the legacy logon task.".into()
         } else {
             stderr
         });
@@ -171,25 +136,20 @@ pub fn startup() -> Result<Startup, String> {
     }
 }
 
-pub fn set_startup_with_mode(exe: &Path, enabled: bool, run_as_admin: bool) -> Result<(), String> {
+pub fn set_startup_with_mode(exe: &Path, enabled: bool, _run_as_admin: bool) -> Result<(), String> {
     let user = RegKey::predef(HKEY_CURRENT_USER);
     let (run, _) = user.create_subkey(RUN).map_err(|error| error.to_string())?;
+    // Clean up any legacy elevated Scheduled Task from v2.0-v2.2 if present (best-effort when non-elevated).
+    if has_startup_task() && native::elevated() {
+        let _ = delete_startup_task();
+    }
     if !enabled {
         ignore_missing(run.delete_value(STARTUP_NAME)).map_err(|error| error.to_string())?;
         delete_startup_task()?;
         return Ok(());
     }
-    if run_as_admin && native::elevated() {
-        // Elevated session: register zero-UAC-prompt logon task and remove HKCU Run to prevent double launch.
-        create_startup_task(exe)?;
-        ignore_missing(run.delete_value(STARTUP_NAME)).map_err(|error| error.to_string())?;
-        return Ok(());
-    }
-    // Standard User mode (or Admin mode selected before elevating): write HKCU Run entry.
-    // If switching from Admin -> Standard User while elevated, clean up any prior elevated task first.
-    if !run_as_admin {
-        delete_startup_task()?;
-    }
+    // Always use standard per-user HKCU Run startup (never hidden schtasks.exe /RL HIGHEST).
+    // When "Start as Administrator" is enabled, RustCoreWatch requests standard UAC elevation on launch.
     if let Ok((approved, _)) = user.create_subkey(APPROVED) {
         ignore_missing(approved.delete_value(STARTUP_NAME)).map_err(|error| error.to_string())?;
     }

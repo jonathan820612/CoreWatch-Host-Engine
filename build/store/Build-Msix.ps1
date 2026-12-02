@@ -26,6 +26,7 @@ param(
 )
 
 $ErrorActionPreference = "Stop"
+$BuildStartedAt = Get-Date
 
 $StoreDir    = $PSScriptRoot
 $BuildDir    = Split-Path -Parent $StoreDir
@@ -187,6 +188,11 @@ if ($Sign) {
     & $signScript -Path $msixPath
 } else {
     Write-Host "[4/4] MSIX packaged unsigned (ready for Microsoft Partner Center Store upload, which re-signs automatically)." -ForegroundColor Green
+}
+
+$auditScript = Join-Path $BuildDir "Test-DefenderAudit.ps1"
+if (Test-Path -LiteralPath $auditScript) {
+    & $auditScript -Paths @($msixPath) -ProjectRoot $ProjectRoot -Since $BuildStartedAt
 }
 
 $hash = (Get-FileHash -Algorithm SHA256 -LiteralPath $msixPath).Hash.ToLower()

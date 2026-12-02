@@ -1236,9 +1236,35 @@ function openAppContextMenu(event) {
         items.push({ id: "select-all", name: "Select all", run: () => { editor.focus(); editor.select(); } });
     }
     if (target.closest("#console-box")) {
-        items.push({ id: "copy-logs", name: "Copy displayed logs", run: () => byId("copy-logs").click() });
+        items.push({ id: "copy-logs", name: "📋 Copy Displayed Logs", run: () => byId("copy-logs").click() });
     }
-    items.push({ id: "refresh", name: "Refresh telemetry", run: () => byId("refresh").click() });
+    const app = window.cwApp;
+    const activeView = app?.getCurrentView?.() || "dashboard";
+    const isPopout = Boolean(app?.isPopout?.());
+    const streamerOn = document.documentElement.dataset.streamerMode === "on";
+    if (isPopout) {
+        items.push(
+            { id: "popout-return-ctx", name: "↩ Return to Dashboard", run: () => byId("popout-return")?.click() },
+            { id: "refresh", name: "↻ Refresh", run: () => app?.refreshCurrentTab?.() || byId("refresh")?.click() }
+        );
+    } else if (activeView !== "dashboard") {
+        items.push(
+            { id: "popout-active-ctx", name: "↗ Pop Out This Tab", run: () => app?.popoutTab?.(activeView) },
+            { id: "refresh", name: "↻ Refresh Tab", run: () => app?.refreshCurrentTab?.() || byId("refresh")?.click() },
+            { id: "go-dashboard-ctx", name: "🏠 Back to Dashboard", run: () => app?.selectView?.("dashboard") },
+            { id: "streamer-ctx", name: streamerOn ? "🎥 Streamer Mode: Turn Off" : "🎥 Streamer Mode: Turn On", run: () => byId("btnStreamerMode")?.click() },
+            { id: "cmdk-ctx", name: "⌘ Command Palette (Ctrl+K)", run: () => app?.openCommandPalette?.() }
+        );
+    } else {
+        items.push(
+            { id: "refresh", name: "↻ Refresh Telemetry", run: () => byId("refresh")?.click() },
+            { id: "edit-layout-ctx", name: "✏️ Edit Dashboard Layout", run: () => byId("layout-toggle")?.click() },
+            { id: "theme-ctx", name: "🎨 Theme & Appearance", run: () => byId("appearance-toggle")?.click() },
+            { id: "streamer-ctx", name: streamerOn ? "🎥 Streamer Mode: Turn Off" : "🎥 Streamer Mode: Turn On", run: () => byId("btnStreamerMode")?.click() },
+            { id: "hud-ctx", name: "🖥️ Toggle Micro-HUD", run: () => byId("btnHeaderHud")?.click() },
+            { id: "cmdk-ctx", name: "⌘ Command Palette (Ctrl+K)", run: () => app?.openCommandPalette?.() }
+        );
+    }
 
     const rect = target.getBoundingClientRect();
     const point = event.type === "contextmenu" && (event.clientX || event.clientY)
@@ -1591,6 +1617,7 @@ async function start() {
         const activeCount = externalLogSources.filter((s) => s.enabled).length;
         const countEl = byId("console-sources-count");
         if (countEl) countEl.textContent = activeCount ? ` (${activeCount})` : "";
+        window.cwApp?.syncAdaptiveLabels?.(true);
         if (!liveConsoleActive && activeCount > 0 && !document.hidden && (currentView === "dashboard" || panels.card === "console")) {
             externalLogTimer = setInterval(() => {
                 if (!liveConsoleActive && !document.hidden && (currentView === "dashboard" || panels.card === "console")) {
@@ -1622,7 +1649,13 @@ async function start() {
             btn.classList.toggle("is-on", next);
             btn.setAttribute("aria-pressed", String(next));
         }
-        if (lbl) lbl.textContent = next ? "Live System: ON" : "Live System: OFF";
+        if (lbl) {
+            lbl.dataset.abbr = next
+                ? "Live System: ON|Live: ON|Live|ON"
+                : "Live System: OFF|Live: OFF|Live|OFF";
+            lbl.textContent = next ? "Live System: ON" : "Live System: OFF";
+            window.cwApp?.syncAdaptiveLabels?.(true);
+        }
         clearInterval(liveConsoleTimer);
         liveConsoleTimer = null;
         if (next) {
@@ -1689,10 +1722,58 @@ async function start() {
         diskmap: "🗺️ Disk Map", devices: "🧩 Devices", organizer: "🗂️ Organizer", thermal: "🌡️ Thermal Lab", plugins: "🧩 Plugins"
     };
 
+    const STREAMER_SENSITIVE_VIEWS = new Set([
+        "network", "tasks", "diagx",
+        "github", "jira", "wsl", "docker", "sshcerts", "homelab",
+        "snapshots", "backupsync", "security",
+        "gamingdevices",
+        "startup", "sharing", "diskmap", "organizer", "plugins"
+    ]);
+    function viewLabel(name) {
+        const entry = views.find(([id]) => id === name);
+        const btn = entry ? byId(entry[1]) : null;
+        return btn?.querySelector("strong")?.textContent?.trim()
+            || shortMenuNames[name]
+            || btn?.textContent?.trim()
+            || name;
+    }
+    function needsStreamerConfirm(name) {
+        return !panels.kind
+            && !smokeModeActive
+            && document.documentElement.dataset.streamerMode === "on"
+            && STREAMER_SENSITIVE_VIEWS.has(name);
+    }
+    async function confirmStreamerSensitiveTab(name, forPopout = false) {
+        if (!needsStreamerConfirm(name)) return true;
+        closeDropdowns();
+        const label = viewLabel(name);
+        const actionWord = forPopout ? "Pop Out Tab" : "Open Tab";
+        return confirmDashboardAction(
+            "Streamer mode active",
+            `"${label}" displays uncensored sensitive system or network information (such as IPs, MACs, hostnames, or local paths) that could be visible on stream.\n\nDo you want to ${forPopout ? "pop out" : "open"} this tab anyway?`,
+            actionWord
+        );
+    }
+    // Tag sensitive tabs & their dropdown category triggers with lock markers for Streamer Mode
+    const sensitiveDropdowns = new Set();
+    for (const [view, button, , , parentDropdown] of views) {
+        if (STREAMER_SENSITIVE_VIEWS.has(view)) {
+            const btn = byId(button);
+            if (btn) btn.dataset.streamerSensitive = "true";
+            if (parentDropdown) sensitiveDropdowns.add(parentDropdown);
+        }
+    }
+    for (const triggerId of sensitiveDropdowns) {
+        const trig = byId(triggerId);
+        if (trig) trig.dataset.streamerSensitive = "true";
+    }
+
     let viewSeq = 0;
-    function popoutTab(name, subview) {
+    async function popoutTab(name, subview, skipStreamerCheck = false) {
         const view = views.find(([id]) => id === name);
         if (!view?.[3]) return;
+        const alreadyOpen = panels.targets.has("tab-" + name);
+        if (!skipStreamerCheck && !alreadyOpen && !(await confirmStreamerSensitiveTab(name, true))) return;
         const button = byId(view[1]);
         return panels.open("tab-" + name, button.querySelector("strong")?.textContent || button.textContent, subview);
     }
@@ -1707,8 +1788,11 @@ async function start() {
             return;
         }
         if (!panels.kind && !inline && panels.targets.has("tab-" + name)) {
-            await popoutTab(name, subview);
+            await popoutTab(name, subview, true);
             return;
+        }
+        if (name !== currentView && needsStreamerConfirm(name)) {
+            if (!(await confirmStreamerSensitiveTab(name, false))) return;
         }
         const seq = ++viewSeq;
         const prevView = currentView;
@@ -1739,6 +1823,7 @@ async function start() {
             }
             if (active && parentDropdown) activeDropdowns.add(parentDropdown);
         }
+        window.cwApp?.syncAdaptiveLabels?.(true);
         for (const [triggerId, [labelId, fallback]] of Object.entries(dropdownDefaults)) {
             const active = activeDropdowns.has(triggerId);
             byId(triggerId)?.classList.toggle("active", active);
@@ -1768,8 +1853,139 @@ async function start() {
         }
     }
 
+    function refreshTabView(name) {
+        if (name === "dashboard") {
+            byId("refresh")?.click();
+            return;
+        }
+        const entry = views.find(([v]) => v === name);
+        const panel = entry ? byId(entry[2]) : null;
+        if (panel && !panel.hidden) {
+            const refreshBtn = panel.querySelector(
+                'button[id*="refresh"], button[id*="rescan"], button[id*="scan"]:not([id*="hw"])'
+            );
+            if (refreshBtn && !refreshBtn.disabled) {
+                refreshBtn.click();
+                return;
+            }
+        }
+        void selectView(name, undefined, true);
+    }
+
+    const adaptiveLastW = new WeakMap();
+    const adaptiveRows = new Set();
+    let adaptiveRaf = 0;
+    function fitAdaptiveRow(row, force = false) {
+        const width = Math.round(row.clientWidth);
+        if (width <= 0 || row.offsetParent === null) return;
+        if (!force && adaptiveLastW.get(row) === width) return;
+        adaptiveLastW.set(row, width);
+        const targets = [...row.querySelectorAll("[data-abbr]")];
+        if (!targets.length) return;
+        const tiersList = targets.map((el) => ({
+            el,
+            tiers: (el.dataset.abbr || "").split("|").map((s) => s.trim()).filter(Boolean)
+        }));
+        const maxTier = Math.max(0, ...tiersList.map((t) => t.tiers.length - 1));
+        const applyTier = (tier) => {
+            for (const { el, tiers } of tiersList) {
+                if (!tiers.length) continue;
+                const idx = Math.min(tier, tiers.length - 1);
+                const nextText = tiers[idx];
+                if (el.textContent !== nextText) el.textContent = nextText;
+                const tipHost = el.closest("button, h2") || el;
+                if (!tipHost.dataset.origTitle && tipHost.title) tipHost.dataset.origTitle = tipHost.title;
+                if (idx > 0) tipHost.title = tipHost.dataset.origTitle || tiers[0];
+                else if (tipHost.dataset.origTitle) tipHost.title = tipHost.dataset.origTitle;
+                else if (tipHost === el) tipHost.removeAttribute("title");
+            }
+        };
+        row.classList.remove("is-abbr-wrap");
+        row.classList.add("is-measuring-abbr");
+        let fits = false;
+        for (let t = 0; t <= maxTier; t++) {
+            applyTier(t);
+            if (row.scrollWidth <= row.clientWidth + 1) {
+                fits = true;
+                break;
+            }
+        }
+        row.classList.remove("is-measuring-abbr");
+        row.classList.toggle("is-abbr-wrap", !fits);
+    }
+    function syncAdaptiveLabels(force = false) {
+        if (adaptiveRaf) cancelAnimationFrame(adaptiveRaf);
+        adaptiveRaf = requestAnimationFrame(() => {
+            adaptiveRaf = 0;
+            for (const row of adaptiveRows) fitAdaptiveRow(row, force);
+        });
+    }
+    function initAdaptiveLabels() {
+        const ro = typeof ResizeObserver !== "undefined"
+            ? new ResizeObserver((entries) => {
+                for (const entry of entries) fitAdaptiveRow(entry.target, false);
+            })
+            : null;
+        for (const row of document.querySelectorAll(".console-header-row, .card-header-bar, .mod-head, .panel-actions")) {
+            if (!row.querySelector("[data-abbr]")) continue;
+            adaptiveRows.add(row);
+            ro?.observe(row);
+        }
+        window.addEventListener("resize", () => syncAdaptiveLabels(false));
+        syncAdaptiveLabels(true);
+    }
+
+    function initCollapsibleSubsections() {
+        const KEY = "cw-collapsed-subsections-v1";
+        let collapsed = new Set();
+        try {
+            const saved = JSON.parse(localStorage.getItem(KEY) || "[]");
+            if (Array.isArray(saved)) collapsed = new Set(saved);
+        } catch {}
+        const persist = () => {
+            try { localStorage.setItem(KEY, JSON.stringify([...collapsed])); } catch {}
+        };
+        for (const hdr of document.querySelectorAll(".net-subsection-header[data-subsec]")) {
+            const id = hdr.dataset.subsec;
+            if (!id) continue;
+            const bodies = [...document.querySelectorAll(`[data-subsec-body="${CSS.escape(id)}"]`)];
+            if (!bodies.length) continue;
+            hdr.setAttribute("role", "button");
+            hdr.tabIndex = 0;
+            const applyState = (isCollapsed) => {
+                hdr.classList.toggle("is-collapsed", isCollapsed);
+                hdr.setAttribute("aria-expanded", String(!isCollapsed));
+                for (const body of bodies) body.classList.toggle("subsec-collapsed", isCollapsed);
+            };
+            applyState(collapsed.has(id));
+            const toggleSubsec = () => {
+                const next = !hdr.classList.contains("is-collapsed");
+                if (next) collapsed.add(id);
+                else collapsed.delete(id);
+                applyState(next);
+                persist();
+                if (!next) syncAdaptiveLabels(true);
+            };
+            hdr.addEventListener("click", toggleSubsec);
+            hdr.addEventListener("keydown", (ev) => {
+                if (ev.key === "Enter" || ev.key === " ") {
+                    ev.preventDefault();
+                    toggleSubsec();
+                }
+            });
+        }
+    }
+    initAdaptiveLabels();
+    initCollapsibleSubsections();
+
     window.cwApp = {
         selectView,
+        popoutTab,
+        syncAdaptiveLabels,
+        getCurrentView: () => currentView,
+        isPopout: () => Boolean(panels.kind),
+        refreshCurrentTab: () => refreshTabView(currentView),
+        openCommandPalette: () => byId("btnCommandPalette")?.click(),
         showToast,
         openSetupWizard: () => preferences.openSetupWizard(0),
         inspectPid: async (pid) => {
@@ -1791,16 +2007,88 @@ async function start() {
         }
     };
 
+    const boundTabButtons = new Set();
     for (const [view, button, , module] of views) {
         const tab = byId(button);
+        if (!tab || boundTabButtons.has(button)) continue;
+        boundTabButtons.add(button);
         tab.addEventListener("click", () => void selectView(view));
-        bindContextMenu(tab, tab.textContent.trim() + " actions", () => {
-            if (panels.targets.has("tab-" + view)) {
-                return [{ id: "focus-tab", name: "Focus pop-out", run: () => popoutTab(view) }];
+        bindContextMenu(tab, viewLabel(view) + " actions", () => {
+            const streamerOn = document.documentElement.dataset.streamerMode === "on";
+            if (!module) {
+                const items = [];
+                if (currentView !== "dashboard") {
+                    items.push({ id: "open-tab", name: "🏠 Open Dashboard", run: () => selectView("dashboard") });
+                }
+                items.push(
+                    { id: "refresh", name: "↻ Refresh Telemetry", run: () => byId("refresh")?.click() },
+                    { id: "edit-layout", name: "✏️ Edit Dashboard Layout", run: () => byId("layout-toggle")?.click() },
+                    { id: "theme-studio", name: "🎨 Theme & Appearance", run: () => byId("appearance-toggle")?.click() },
+                    { id: "streamer-toggle", name: streamerOn ? "🎥 Streamer Mode: Turn Off" : "🎥 Streamer Mode: Turn On", run: () => byId("btnStreamerMode")?.click() },
+                    { id: "hud-toggle", name: "🖥️ Toggle Micro-HUD", run: () => byId("btnHeaderHud")?.click() }
+                );
+                return items;
             }
-            const items = [{ id: "open-tab", name: "Open in dashboard", run: () => selectView(view) }];
-            if (module) items.push({ id: "popout-tab", name: "Pop out tab", run: () => popoutTab(view) });
-            else items.push({ id: "refresh", name: "Refresh telemetry", run: () => byId("refresh").click() });
+            const popped = panels.targets.has("tab-" + view);
+            const items = [];
+            if (popped) {
+                items.push(
+                    { id: "focus-tab", name: "🪟 Focus Pop-Out Window", run: () => popoutTab(view, undefined, true) },
+                    {
+                        id: "return-tab",
+                        name: "↩ Return Tab to Main Window",
+                        run: async () => {
+                            await panels.close("tab-" + view).catch(() => {});
+                            await selectView(view, undefined, true);
+                        }
+                    }
+                );
+            } else {
+                if (currentView !== view) {
+                    items.push({ id: "open-tab", name: "📂 Open in Main Window", run: () => selectView(view) });
+                }
+                items.push({ id: "popout-tab", name: "↗ Pop Out into Window", run: () => popoutTab(view) });
+            }
+            if (currentView === view) {
+                items.push({ id: "refresh-tab", name: "↻ Refresh Tab", run: () => refreshTabView(view) });
+                items.push({ id: "go-dashboard", name: "🏠 Back to Dashboard", run: () => selectView("dashboard") });
+            }
+            items.push({
+                id: "manage-modules",
+                name: "⚙️ Manage Modules in Settings…",
+                run: () => {
+                    byId("preferences-toggle")?.click();
+                    setTimeout(() => document.querySelector('[data-settings-tab="modules"]')?.click(), 30);
+                }
+            });
+            return items;
+        });
+    }
+    for (const [triggerId, menuId] of dropdownPairs.slice(0, 4)) {
+        const trigger = byId(triggerId);
+        if (!trigger) continue;
+        bindContextMenu(trigger, trigger.textContent.trim() + " actions", () => {
+            const activeInGroup = views.find(([v, , , , parent]) => parent === triggerId && v === currentView);
+            const items = [
+                { id: "open-menu", name: "▾ Open Category Menu", run: () => trigger.click() }
+            ];
+            if (activeInGroup) {
+                const v = activeInGroup[0];
+                const lbl = viewLabel(v);
+                items.push(
+                    { id: "popout-tab", name: `↗ Pop Out ${lbl}`, run: () => popoutTab(v) },
+                    { id: "refresh-tab", name: `↻ Refresh ${lbl}`, run: () => refreshTabView(v) },
+                    { id: "go-dashboard", name: "🏠 Back to Dashboard", run: () => selectView("dashboard") }
+                );
+            }
+            items.push({
+                id: "manage-modules",
+                name: "⚙️ Manage Modules in Settings…",
+                run: () => {
+                    byId("preferences-toggle")?.click();
+                    setTimeout(() => document.querySelector('[data-settings-tab="modules"]')?.click(), 30);
+                }
+            });
             return items;
         });
     }
@@ -2528,8 +2816,8 @@ async function start() {
             btn.classList.toggle("active", on);
             btn.setAttribute("aria-pressed", String(on));
             btn.title = on
-                ? "Streamer Mode ON — sensitive info is censored across all tabs (click to disable)"
-                : "Streamer Mode OFF — click to censor IPs, MACs, Hostnames, Paths, SSH, GitHub, Jira & Homelab info";
+                ? "Streamer Mode ON — Dashboard censored & sensitive tabs locked (click to disable)"
+                : "Streamer Mode OFF — click to censor Dashboard info and lock sensitive tabs with a warning";
         }
         if (persist) {
             try { localStorage.setItem(STREAMER_KEY, on ? "1" : "0"); } catch {}
@@ -2540,7 +2828,12 @@ async function start() {
         btn.addEventListener("click", () => {
             const next = document.documentElement.dataset.streamerMode !== "on";
             applyStreamerMode(next, true);
-            showToast(next ? "Streamer Mode ON — sensitive fields censored" : "Streamer Mode OFF", next ? "ok" : "info", 2000);
+            const msg = next
+                ? (STREAMER_SENSITIVE_VIEWS.has(currentView)
+                    ? `Streamer Mode ON — Dashboard censored & sensitive tabs locked (currently on ${viewLabel(currentView)})`
+                    : "Streamer Mode ON — Dashboard censored & sensitive tabs locked")
+                : "Streamer Mode OFF";
+            showToast(msg, next ? "ok" : "info", 2400);
         });
     }
     window.addEventListener("storage", (ev) => {
@@ -2548,11 +2841,12 @@ async function start() {
     });
     document.addEventListener("click", (ev) => {
         if (document.documentElement.dataset.streamerMode !== "on") return;
-        const sensitive = ev.target instanceof Element ? ev.target.closest('[data-sensitive="true"]') : null;
+        const el = ev.target instanceof Element ? ev.target : null;
+        const sensitive = el?.closest('#viewDashboardGrid [data-sensitive="true"], #dashboard-dock [data-sensitive="true"], #dashboard-attention-bar [data-sensitive="true"]');
         if (!sensitive) return;
         ev.preventDefault();
         ev.stopPropagation();
-        showToast("Censored in Streamer Mode", "warn", 1500);
+        showToast("Censored on Dashboard in Streamer Mode", "warn", 1500);
     }, true);
     void syncMaxGlyph();
     document.addEventListener("fullscreenchange", () => void syncMaxGlyph());

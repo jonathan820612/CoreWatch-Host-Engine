@@ -556,7 +556,7 @@ function createExtraModules(invoke) {
     });
 
     // =========================================================================
-    // 5. APP INSTALLER (57 Curated Apps + Instant Filter + Select Essentials)
+    // 5. APP INSTALLER (Curated WinGet Apps + Instant Filter + Select Essentials)
     // =========================================================================
     const selectedPkgIds = new Set();
     let appCatalog = [];
@@ -573,16 +573,18 @@ function createExtraModules(invoke) {
         const grid = byId("appstore-catalog-grid");
         const cat = byId("appstore-cat-filter")?.value || "";
         const q = (byId("appstore-local-filter")?.value || "").trim().toLowerCase();
-        const matches = appCatalog.filter((a) =>
-            (!cat || a.category === cat)
-            && (!q || a.name.toLowerCase().includes(q) || a.description.toLowerCase().includes(q) || a.id.toLowerCase().includes(q) || a.category.toLowerCase().includes(q))
-        );
+        const matches = appCatalog
+            .filter((a) =>
+                (!cat || a.category === cat)
+                && (!q || a.name.toLowerCase().includes(q) || a.description.toLowerCase().includes(q) || a.id.toLowerCase().includes(q) || a.category.toLowerCase().includes(q))
+            )
+            .sort((a, b) => a.name.localeCompare(b.name, undefined, { sensitivity: "base" }));
         const installedCount = appCatalog.filter((a) => a.installed).length;
         grid.replaceChildren();
         for (const app of matches) {
-            const card = element("label", "mod-card" + (selectedPkgIds.has(app.id) ? " is-active" : ""));
+            const card = element("label", "mod-card appstore-card" + (selectedPkgIds.has(app.id) ? " is-active" : ""));
             card.style.cursor = "pointer";
-            const head = element("div", "mod-card-head");
+            const head = element("div", "mod-card-head appstore-card-head");
             const cb = document.createElement("input");
             cb.type = "checkbox";
             cb.checked = selectedPkgIds.has(app.id);
@@ -592,7 +594,7 @@ function createExtraModules(invoke) {
                 card.classList.toggle("is-active", cb.checked);
                 updateBatchBtn();
             });
-            const right = element("span", "panel-actions");
+            const right = element("span", "panel-actions appstore-card-badges");
             if (app.installed) {
                 const instPill = pill("✓ Installed", "ok");
                 if (app.installedVersion) instPill.title = `Installed version: ${app.installedVersion}`;
@@ -601,10 +603,13 @@ function createExtraModules(invoke) {
                 right.append(pill("★", "ok"));
             }
             right.append(pill(app.category, "neutral"), cb);
-            head.append(element("strong", "", app.name), right);
+            head.append(element("strong", "appstore-card-title", app.name), right);
             card.append(head, element("div", "mod-card-sub", app.description));
-            const foot = element("div", "mod-card-head");
-            foot.append(element("div", "mod-card-sub mod-mono", app.installedVersion ? `${app.id} · v${app.installedVersion}` : app.id));
+            const foot = element("div", "mod-card-head appstore-card-foot");
+            const pkgText = app.installedVersion ? `${app.id} · v${app.installedVersion}` : app.id;
+            const pkgLabel = element("div", "mod-card-sub mod-mono appstore-pkg-id", pkgText);
+            pkgLabel.title = pkgText;
+            foot.append(pkgLabel);
             if (app.launchTarget) {
                 const launchBtn = actionButton("▶ Launch", (ev) => {
                     ev.preventDefault();
@@ -619,7 +624,7 @@ function createExtraModules(invoke) {
                             toast(String(err), "crit");
                         });
                 });
-                launchBtn.className = "console-clear-btn btn-accent-action";
+                launchBtn.className = "console-clear-btn btn-accent-action appstore-launch-btn";
                 launchBtn.title = `Launch ${app.name} (${app.launchTarget})`;
                 foot.append(launchBtn);
             }

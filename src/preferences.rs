@@ -422,8 +422,25 @@ impl Default for General {
 
 /// Fast startup read used before WebView2 / single-instance initialization to check
 /// `(low_memory_mode, run_as_admin)` without opening the full Store.
+pub const INSTALL_DEFAULTS_FILE: &str = "install-defaults.json";
+
+#[derive(Debug, Clone, Default, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+pub struct InstallDefaults {
+    pub low_memory_mode: Option<bool>,
+    pub run_as_admin: Option<bool>,
+    pub start_with_windows: Option<bool>,
+    pub apply_manifest: bool,
+}
+
+pub fn read_install_defaults(directory: &Path) -> Option<InstallDefaults> {
+    read_json::<InstallDefaults>(&directory.join(INSTALL_DEFAULTS_FILE))
+        .ok()
+        .flatten()
+}
+
 pub fn read_startup_flags(directory: &Path) -> (bool, bool) {
-    read_json::<Settings>(&directory.join(SETTINGS_FILE))
+    let base = read_json::<Settings>(&directory.join(SETTINGS_FILE))
         .ok()
         .flatten()
         .map(|settings| {
@@ -432,7 +449,14 @@ pub fn read_startup_flags(directory: &Path) -> (bool, bool) {
                 settings.general.run_as_admin,
             )
         })
-        .unwrap_or((false, false))
+        .unwrap_or((false, false));
+    if let Some(defaults) = read_install_defaults(directory) {
+        return (
+            defaults.low_memory_mode.unwrap_or(base.0),
+            defaults.run_as_admin.unwrap_or(base.1),
+        );
+    }
+    base
 }
 
 /// Fast startup read used before WebView2 initialization to check whether Low-Memory Mode is enabled.
