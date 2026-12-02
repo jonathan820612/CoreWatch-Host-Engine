@@ -9,6 +9,7 @@ html[data-window-lock="all"] .app-header-deck { -webkit-app-region: no-drag; }
     align-items: center;
     justify-content: center;
     padding: 0 6px;
+    box-sizing: border-box;
     overflow: hidden;
 }
 .header-clock-marquee {

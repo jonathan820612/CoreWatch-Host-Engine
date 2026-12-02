@@ -58,6 +58,7 @@ mod tasks;
 mod thermal;
 mod thermal_providers;
 mod update_center;
+mod vigem;
 mod window_menu;
 mod wsl;
 
@@ -1402,6 +1403,7 @@ async fn gaming_devices_snapshot(
     if dashboard.smoke_test {
         return Ok(gamepad::GamingDevicesSnapshot {
             devices: Vec::new(),
+            bluetooth_adapters: Vec::new(),
             total: 0,
             controllers_count: 0,
             audio_count: 0,
@@ -1425,6 +1427,68 @@ async fn gamepad_action(
     tauri::async_runtime::spawn_blocking(move || gamepad::execute(action))
         .await
         .map_err(|e| e.to_string())?
+}
+
+fn smoke_vigem_status(profile: vigem::CorrectionProfile) -> vigem::VigemBridgeStatus {
+    vigem::VigemBridgeStatus {
+        vigem_installed: false,
+        active: false,
+        source_slot: profile.source_slot,
+        virtual_slot: None,
+        packets_sent: 0,
+        profile,
+        message: "ViGEmBus bridge disabled during smoke test.".into(),
+    }
+}
+
+#[tauri::command]
+async fn gamepad_vigem_status(
+    dashboard: State<'_, Arc<Dashboard>>,
+) -> Result<vigem::VigemBridgeStatus, String> {
+    if dashboard.smoke_test {
+        return Ok(smoke_vigem_status(vigem::CorrectionProfile::default()));
+    }
+    tauri::async_runtime::spawn_blocking(vigem::bridge_status)
+        .await
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+async fn gamepad_vigem_start(
+    dashboard: State<'_, Arc<Dashboard>>,
+    profile: vigem::CorrectionProfile,
+) -> Result<vigem::VigemBridgeStatus, String> {
+    if dashboard.smoke_test {
+        return Ok(smoke_vigem_status(profile));
+    }
+    tauri::async_runtime::spawn_blocking(move || vigem::start_bridge(profile))
+        .await
+        .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+async fn gamepad_vigem_update(
+    dashboard: State<'_, Arc<Dashboard>>,
+    profile: vigem::CorrectionProfile,
+) -> Result<vigem::VigemBridgeStatus, String> {
+    if dashboard.smoke_test {
+        return Ok(smoke_vigem_status(profile));
+    }
+    tauri::async_runtime::spawn_blocking(move || vigem::update_bridge_profile(profile))
+        .await
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+async fn gamepad_vigem_stop(
+    dashboard: State<'_, Arc<Dashboard>>,
+) -> Result<vigem::VigemBridgeStatus, String> {
+    if dashboard.smoke_test {
+        return Ok(smoke_vigem_status(vigem::CorrectionProfile::default()));
+    }
+    tauri::async_runtime::spawn_blocking(vigem::stop_bridge)
+        .await
+        .map_err(|e| e.to_string())
 }
 
 #[tauri::command]
@@ -2806,6 +2870,10 @@ fn main() {
             gamepad_snapshot,
             gaming_devices_snapshot,
             gamepad_action,
+            gamepad_vigem_status,
+            gamepad_vigem_start,
+            gamepad_vigem_update,
+            gamepad_vigem_stop,
             hud_action,
             scenes_state,
             scenes_action,
@@ -3145,6 +3213,7 @@ fn main() {
                 app.state::<Arc<profiles::ProfileManager>>()
                     .release_keep_awake_on_exit();
                 display_control::cancel_on_exit();
+                vigem::stop_if_running();
             }
         });
 }

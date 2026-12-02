@@ -162,6 +162,18 @@ pub struct GamepadSnapshot {
 
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
+pub struct BluetoothAdapterInfo {
+    pub instance_id: String,
+    pub name: String,
+    pub manufacturer: String,
+    pub status: String,
+    pub enabled: bool,
+    pub has_issue: bool,
+    pub error_code: u64,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
 pub struct GamingWirelessDevice {
     pub id: String,
     pub name: String,
@@ -173,6 +185,7 @@ pub struct GamingWirelessDevice {
     pub xinput_slot: Option<u32>,
     pub audio_endpoint_id: Option<String>,
     pub is_default_audio: bool,
+    pub bluetooth_address: Option<String>,
     pub has_issue: bool,
     pub issue_detail: Option<String>,
 }
@@ -181,6 +194,7 @@ pub struct GamingWirelessDevice {
 #[serde(rename_all = "camelCase")]
 pub struct GamingDevicesSnapshot {
     pub devices: Vec<GamingWirelessDevice>,
+    pub bluetooth_adapters: Vec<BluetoothAdapterInfo>,
     pub total: usize,
     pub controllers_count: usize,
     pub audio_count: usize,
@@ -208,6 +222,31 @@ pub enum GamepadAction {
     SetDefaultAudio {
         endpoint_id: String,
     },
+    AddBluetoothDevice,
+    RemoveBluetoothDevice {
+        address_hex: String,
+    },
+    SetBluetoothAdapter {
+        instance_id: String,
+        op: String, // "enable" | "disable" | "restart" | "remove"
+    },
+    ScanHardwareChanges,
+    ResetWindowsCalibration {
+        vid_pid: Option<String>,
+    },
+    WriteWindowsCalibration {
+        vid_pid: String,
+        lt_max_pct: u8,
+        rt_max_pct: u8,
+        lx_center: f32,
+        ly_center: f32,
+        rx_center: f32,
+        ry_center: f32,
+    },
+    DisableGamepadPowerSaving,
+    OpenSteamController,
+    OpenXboxAccessories,
+    OpenVigemInstall,
 }
 
 fn default_rumble_ms() -> u64 {
@@ -248,6 +287,35 @@ fn decode_battery(btype: u8, blevel: u8) -> (String, String, Option<u8>) {
         _ => ("Unknown", None),
     };
     (t.into(), lvl.into(), pct)
+}
+
+#[derive(Debug, Clone, Copy, Default)]
+pub struct RawXInputGamepad {
+    pub buttons: u16,
+    pub left_trigger: u8,
+    pub right_trigger: u8,
+    pub thumb_lx: i16,
+    pub thumb_ly: i16,
+    pub thumb_rx: i16,
+    pub thumb_ry: i16,
+}
+
+pub fn read_raw_xinput_slot(slot: u32) -> Option<RawXInputGamepad> {
+    if slot >= 4 {
+        return None;
+    }
+    let api = xinput_api()?;
+    let mut st = XInputState::default();
+    let rc = unsafe { (api.get_state)(slot, &mut st) };
+    (rc == 0).then_some(RawXInputGamepad {
+        buttons: st.gamepad.buttons,
+        left_trigger: st.gamepad.left_trigger,
+        right_trigger: st.gamepad.right_trigger,
+        thumb_lx: st.gamepad.thumb_lx,
+        thumb_ly: st.gamepad.thumb_ly,
+        thumb_rx: st.gamepad.thumb_rx,
+        thumb_ry: st.gamepad.thumb_ry,
+    })
 }
 
 pub fn poll_xinput_slots() -> (Option<String>, Vec<XInputSlotState>) {
@@ -618,6 +686,288 @@ pub fn classify_device_category(name: &str, pnp_class: &str, device_id: &str) ->
     None
 }
 
+/// Extracts a 12-hex-digit Bluetooth MAC address from Windows PnP IDs such as
+/// `BTHENUM\DEV_AABBCCDDEEFF\...` or `BTHLE\DEV_AABBCCDDEEFF\...`.
+pub fn extract_bt_address(device_id: &str) -> Option<String> {
+    let up = device_id.to_ascii_uppercase();
+    for marker in ["DEV_", "BTHENUM\\{", "_"] {
+        if let Some(pos) = up.find(marker) {
+            let tail = &up[pos + marker.len()..];
+            let hex: String = tail.chars().take_while(|c| c.is_ascii_hexdigit()).collect();
+            if hex.len() == 12 {
+                return Some(hex);
+            }
+        }
+    }
+    None
+}
+
+fn valid_pnp_instance_id(id: &str) -> bool {
+    let t = id.trim();
+    if t.is_empty() || t.len() > 220 {
+        return false;
+    }
+    let up = t.to_ascii_uppercase();
+    let allowed_prefix = up.starts_with("USB\\")
+        || up.starts_with("PCI\\")
+        || up.starts_with("ACPI\\")
+        || up.starts_with("BTH")
+        || up.starts_with("HID\\");
+    allowed_prefix
+        && t.chars()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '\\' | '&' | '_' | '-' | '.' | '{' | '}'))
+}
+
+fn is_bluetooth_adapter_pnp(name: &str, pnp_class: &str, device_id: &str) -> bool {
+    if !pnp_class.eq_ignore_ascii_case("bluetooth") {
+        return false;
+    }
+    let up_id = device_id.to_ascii_uppercase();
+    let low_name = name.to_ascii_lowercase();
+    if up_id.starts_with("BTHENUM\\") || up_id.starts_with("BTHLE\\") || up_id.starts_with("BTH\\") {
+        return false;
+    }
+    if low_name.contains("enumerator") || low_name.contains("rfcomm") || low_name.contains("avrcp") {
+        return false;
+    }
+    up_id.starts_with("USB\\") || up_id.starts_with("PCI\\") || up_id.starts_with("ACPI\\")
+}
+
+/// Calls Windows native `BluetoothRemoveDevice` from `bthprops.cpl` to cleanly unpair a device.
+fn remove_bluetooth_device_native(address_hex: &str) -> Result<String, String> {
+    let clean: String = address_hex
+        .chars()
+        .filter(|c| c.is_ascii_hexdigit())
+        .collect();
+    if clean.len() != 12 {
+        return Err("Bluetooth MAC address must be 12 hex characters.".into());
+    }
+    let addr_u64 = u64::from_str_radix(&clean, 16)
+        .map_err(|_| "Invalid Bluetooth MAC address format.".to_owned())?;
+
+    type FnBluetoothRemoveDevice = unsafe extern "system" fn(*const u64) -> u32;
+    let wide = crate::native::wide("bthprops.cpl");
+    let module = unsafe {
+        LoadLibraryExW(wide.as_ptr(), ptr::null_mut(), LOAD_LIBRARY_SEARCH_SYSTEM32)
+    };
+    if module.is_null() {
+        return Err("Windows Bluetooth API (bthprops.cpl) is unavailable.".into());
+    }
+    let proc = unsafe { GetProcAddress(module, c"BluetoothRemoveDevice".as_ptr().cast()) }
+        .ok_or("BluetoothRemoveDevice export not found in bthprops.cpl.")?;
+    type RawProc = unsafe extern "system" fn() -> isize;
+    let remove_fn: FnBluetoothRemoveDevice =
+        unsafe { std::mem::transmute::<RawProc, FnBluetoothRemoveDevice>(proc) };
+    let rc = unsafe { remove_fn(&addr_u64) };
+    if rc == 0 {
+        Ok(format!("Unpaired Bluetooth device ({clean})."))
+    } else if rc == 1168 {
+        Err("Bluetooth device is already unpaired or not found.".into())
+    } else {
+        Err(format!(
+            "Windows rejected removing Bluetooth device (Win32 code {rc})."
+        ))
+    }
+}
+
+fn manage_bluetooth_adapter(instance_id: &str, op: &str) -> Result<String, String> {
+    system_controls::require_admin()?;
+    if !valid_pnp_instance_id(instance_id) {
+        return Err("Invalid PnP Bluetooth adapter instance ID.".into());
+    }
+    let (flag, verb) = match op {
+        "enable" => ("/enable-device", "Enabled"),
+        "disable" => ("/disable-device", "Disabled"),
+        "restart" => ("/restart-device", "Restarted"),
+        "remove" => ("/remove-device", "Removed"),
+        _ => return Err("Unknown Bluetooth adapter operation.".into()),
+    };
+    let pnputil = crate::network::system_directory()
+        .map(|d| d.join("pnputil.exe"))
+        .unwrap_or_else(|_| std::path::PathBuf::from("pnputil.exe"));
+    let out = Command::new(pnputil)
+        .args([flag, instance_id.trim()])
+        .creation_flags(CREATE_NO_WINDOW)
+        .output()
+        .map_err(|e| format!("Failed launching pnputil.exe: {e}"))?;
+    if out.status.success() {
+        Ok(format!("{verb} Bluetooth adapter cleanly."))
+    } else {
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        let stdout = String::from_utf8_lossy(&out.stdout);
+        let detail = if !stderr.trim().is_empty() {
+            stderr.trim()
+        } else {
+            stdout.trim()
+        };
+        Err(format!(
+            "pnputil {flag} failed: {}",
+            if detail.is_empty() {
+                "Device busy or reboot required."
+            } else {
+                detail
+            }
+        ))
+    }
+}
+
+fn scan_hardware_changes() -> Result<String, String> {
+    system_controls::require_admin()?;
+    let pnputil = crate::network::system_directory()
+        .map(|d| d.join("pnputil.exe"))
+        .unwrap_or_else(|_| std::path::PathBuf::from("pnputil.exe"));
+    let out = Command::new(pnputil)
+        .arg("/scan-devices")
+        .creation_flags(CREATE_NO_WINDOW)
+        .output()
+        .map_err(|e| format!("Failed launching pnputil.exe: {e}"))?;
+    if out.status.success() {
+        Ok("Scanned for new/reset Bluetooth & USB hardware devices.".into())
+    } else {
+        Err("Hardware scan failed — check Device Manager.".into())
+    }
+}
+
+/// Encodes a 12-byte little-endian DirectInput axis calibration block (`min, center, max`).
+pub fn encode_di_axis_calibration(min: u32, center: u32, max: u32) -> [u8; 12] {
+    let mut out = [0u8; 12];
+    out[0..4].copy_from_slice(&min.to_le_bytes());
+    out[4..8].copy_from_slice(&center.to_le_bytes());
+    out[8..12].copy_from_slice(&max.to_le_bytes());
+    out
+}
+
+fn valid_vid_pid(s: &str) -> bool {
+    let up = s.trim().to_ascii_uppercase();
+    up.len() == 17
+        && up.starts_with("VID_")
+        && up[8..].starts_with("&PID_")
+        && up[4..8].chars().all(|c| c.is_ascii_hexdigit())
+        && up[13..17].chars().all(|c| c.is_ascii_hexdigit())
+}
+
+const DI_CAL_ROOT: &str =
+    r"System\CurrentControlSet\Control\MediaProperties\PrivateProperties\DirectInput";
+
+fn reset_windows_calibration(vid_pid: Option<&str>) -> Result<String, String> {
+    use winreg::{RegKey, enums::HKEY_CURRENT_USER};
+    let hkcu = RegKey::predef(HKEY_CURRENT_USER);
+    let Ok(root) = hkcu.open_subkey_with_flags(DI_CAL_ROOT, winreg::enums::KEY_ALL_ACCESS) else {
+        return Ok("No custom Windows DirectInput calibrations exist (already factory default).".into());
+    };
+    if let Some(vp) = vid_pid {
+        if !valid_vid_pid(vp) {
+            return Err("Invalid controller VID_xxxx&PID_xxxx identifier.".into());
+        }
+        let target = format!("{}\\Calibration", vp.trim().to_ascii_uppercase());
+        let _ = root.delete_subkey_all(&target);
+        return Ok(format!(
+            "Reset Windows DirectInput calibration for {} to factory raw values.",
+            vp.trim().to_ascii_uppercase()
+        ));
+    }
+    let mut cleared = 0usize;
+    let names: Vec<String> = root.enum_keys().flatten().collect();
+    for key_name in names {
+        if key_name.to_ascii_uppercase().starts_with("VID_") {
+            let cal_path = format!("{key_name}\\Calibration");
+            if root.delete_subkey_all(&cal_path).is_ok() {
+                cleared += 1;
+            }
+        }
+    }
+    Ok(format!(
+        "Reset Windows DirectInput calibration on {cleared} controller profile(s) to factory defaults."
+    ))
+}
+
+fn write_windows_calibration(
+    vid_pid: &str,
+    lt_max_pct: u8,
+    rt_max_pct: u8,
+    lx_center: f32,
+    ly_center: f32,
+    rx_center: f32,
+    ry_center: f32,
+) -> Result<String, String> {
+    use winreg::{RegKey, RegValue, enums::{HKEY_CURRENT_USER, REG_BINARY}};
+    if !valid_vid_pid(vid_pid) {
+        return Err("Select or enter a valid controller VID_xxxx&PID_xxxx (e.g. VID_045E&PID_0B12).".into());
+    }
+    let hkcu = RegKey::predef(HKEY_CURRENT_USER);
+    let base = format!(
+        "{}\\{}\\Calibration\\0\\Type\\Axes",
+        DI_CAL_ROOT,
+        vid_pid.trim().to_ascii_uppercase()
+    );
+    let center_u32 = |bias: f32| -> u32 {
+        let clamped = (0.5 + bias.clamp(-0.35, 0.35)) * 65535.0;
+        clamped.round().clamp(1024.0, 64511.0) as u32
+    };
+    let trig_max_u32 = |pct: u8| -> u32 {
+        let p = f32::from(pct.clamp(20, 100)) / 100.0;
+        (p * 65535.0).round() as u32
+    };
+    let axes: [(u32, [u8; 12]); 6] = [
+        (0, encode_di_axis_calibration(0, center_u32(lx_center), 65535)),
+        (1, encode_di_axis_calibration(0, center_u32(ly_center), 65535)),
+        (2, encode_di_axis_calibration(0, trig_max_u32(lt_max_pct) / 2, trig_max_u32(lt_max_pct))),
+        (3, encode_di_axis_calibration(0, center_u32(rx_center), 65535)),
+        (4, encode_di_axis_calibration(0, center_u32(ry_center), 65535)),
+        (5, encode_di_axis_calibration(0, trig_max_u32(rt_max_pct) / 2, trig_max_u32(rt_max_pct))),
+    ];
+    for (idx, bytes) in axes {
+        let (sub, _) = hkcu
+            .create_subkey(format!("{base}\\{idx}"))
+            .map_err(|e| format!("Could not write calibration key: {e}"))?;
+        let val = RegValue {
+            vtype: REG_BINARY,
+            bytes: std::borrow::Cow::Borrowed(&bytes),
+        };
+        sub.set_raw_value("Calibration", &val)
+            .map_err(|e| format!("Could not write axis {idx} calibration: {e}"))?;
+    }
+    Ok(format!(
+        "Wrote custom DirectInput calibration for {} (LT max {}%, RT max {}%). Reconnect controller or restart game to apply.",
+        vid_pid.trim().to_ascii_uppercase(),
+        lt_max_pct.clamp(20, 100),
+        rt_max_pct.clamp(20, 100)
+    ))
+}
+
+fn disable_gamepad_power_saving() -> Result<String, String> {
+    system_controls::require_admin()?;
+    let powercfg = crate::network::system_directory()
+        .map(|d| d.join("powercfg.exe"))
+        .unwrap_or_else(|_| std::path::PathBuf::from("powercfg.exe"));
+    // Disable USB selective suspend on current power plan (AC & DC) to prevent wireless dongle/controller dropouts
+    let _ = Command::new(&powercfg)
+        .args([
+            "/SETACVALUEINDEX",
+            "SCHEME_CURRENT",
+            "2a737441-1930-4402-8d77-b2bebba308a3",
+            "48e6b7a6-50f5-4782-a5d4-53bb8f07e226",
+            "0",
+        ])
+        .creation_flags(CREATE_NO_WINDOW)
+        .output();
+    let _ = Command::new(&powercfg)
+        .args([
+            "/SETDCVALUEINDEX",
+            "SCHEME_CURRENT",
+            "2a737441-1930-4402-8d77-b2bebba308a3",
+            "48e6b7a6-50f5-4782-a5d4-53bb8f07e226",
+            "0",
+        ])
+        .creation_flags(CREATE_NO_WINDOW)
+        .output();
+    let _ = Command::new(&powercfg)
+        .args(["/SETACTIVE", "SCHEME_CURRENT"])
+        .creation_flags(CREATE_NO_WINDOW)
+        .output();
+    Ok("Disabled USB Selective Suspend on active power plan (prevents controller & Bluetooth dongle dropouts).".into())
+}
+
 pub fn gaming_devices_snapshot() -> GamingDevicesSnapshot {
     // Run Bluetooth battery probe, audio endpoint enumeration, XInput poll, and filtered PnP WMI
     // concurrently so Gaming & Wireless Device Manager loads in a fraction of the time!
@@ -677,6 +1027,7 @@ pub fn gaming_devices_snapshot() -> GamingDevicesSnapshot {
             xinput_slot: Some(s.slot),
             audio_endpoint_id: None,
             is_default_audio: false,
+            bluetooth_address: None,
             has_issue: s.battery_percent.is_some_and(|p| p <= 20),
             issue_detail: s
                 .battery_percent
@@ -717,6 +1068,7 @@ pub fn gaming_devices_snapshot() -> GamingDevicesSnapshot {
                     xinput_slot: None,
                     audio_endpoint_id: Some(a.id),
                     is_default_audio: a.default,
+                    bluetooth_address: None,
                     has_issue: false,
                     issue_detail: None,
                 });
@@ -724,8 +1076,34 @@ pub fn gaming_devices_snapshot() -> GamingDevicesSnapshot {
         }
     }
 
-    // 3. PnP Hardware (Controllers, Gaming Peripherals, Bluetooth Earbuds, Paired Phones)
+    // 3. PnP Hardware (Bluetooth Adapters + Controllers, Gaming Peripherals, Earbuds, Phones)
+    let mut bluetooth_adapters: Vec<BluetoothAdapterInfo> = Vec::new();
+    let mut seen_adapters = std::collections::HashSet::new();
     for (name, pnp_class, device_id, manufacturer, cm_err) in &pnp_rows {
+        let cm_err = *cm_err;
+        if is_bluetooth_adapter_pnp(name, pnp_class, device_id)
+            && seen_adapters.insert(device_id.to_ascii_uppercase())
+        {
+            let enabled = cm_err != 22;
+            let has_issue = cm_err != 0;
+            let status = if cm_err == 0 {
+                "Active / OK".to_owned()
+            } else if cm_err == 22 {
+                "Disabled (Code 22)".to_owned()
+            } else {
+                format!("Driver Fault (Code {cm_err})")
+            };
+            bluetooth_adapters.push(BluetoothAdapterInfo {
+                instance_id: device_id.clone(),
+                name: name.clone(),
+                manufacturer: manufacturer.clone(),
+                status,
+                enabled,
+                has_issue,
+                error_code: cm_err,
+            });
+            continue;
+        }
         let Some(cat) = classify_device_category(name, pnp_class, device_id) else {
             continue;
         };
@@ -733,7 +1111,6 @@ pub fn gaming_devices_snapshot() -> GamingDevicesSnapshot {
         if !seen_names.insert(low.clone()) {
             continue;
         }
-        let cm_err = *cm_err;
         let has_issue = cm_err != 0;
         let status = if cm_err == 0 {
             "Connected / OK".to_owned()
@@ -759,6 +1136,7 @@ pub fn gaming_devices_snapshot() -> GamingDevicesSnapshot {
             .iter()
             .find(|(k, _)| k.contains(low.as_str()) || low.contains(k.as_str()))
             .map(|(_, v)| v.clone());
+        let bt_addr = extract_bt_address(device_id);
 
         devices_list.push(GamingWirelessDevice {
             id: device_id.clone(),
@@ -771,6 +1149,7 @@ pub fn gaming_devices_snapshot() -> GamingDevicesSnapshot {
             xinput_slot: None,
             audio_endpoint_id: audio_hit.as_ref().map(|(id, _)| id.clone()),
             is_default_audio: audio_hit.as_ref().is_some_and(|(_, def)| *def),
+            bluetooth_address: bt_addr,
             has_issue,
             issue_detail: has_issue.then(|| format!("PnP ConfigManager Error Code {cm_err}")),
         });
@@ -782,6 +1161,7 @@ pub fn gaming_devices_snapshot() -> GamingDevicesSnapshot {
         if seen_names.insert(low) {
             let cat = classify_device_category(&p.name, "Bluetooth", "BTHENUM\\DEV_")
                 .unwrap_or("bluetooth");
+            let bt_addr = extract_bt_address(&p.instance_id);
             devices_list.push(GamingWirelessDevice {
                 id: p.instance_id,
                 name: p.name,
@@ -793,6 +1173,7 @@ pub fn gaming_devices_snapshot() -> GamingDevicesSnapshot {
                 xinput_slot: None,
                 audio_endpoint_id: None,
                 is_default_audio: false,
+                bluetooth_address: bt_addr,
                 has_issue: p.battery_percent <= 15,
                 issue_detail: (p.battery_percent <= 15)
                     .then(|| format!("Low battery ({}%).", p.battery_percent)),
@@ -809,15 +1190,18 @@ pub fn gaming_devices_snapshot() -> GamingDevicesSnapshot {
         _ => 4,
     };
     devices_list.sort_by(|a, b| order(&a.category).cmp(&order(&b.category)).then(a.name.cmp(&b.name)));
+    bluetooth_adapters.sort_by(|a, b| a.name.cmp(&b.name));
 
     let total = devices_list.len();
     let controllers_count = devices_list.iter().filter(|d| d.category == "controller").count();
     let audio_count = devices_list.iter().filter(|d| d.category == "audio").count();
     let phones_count = devices_list.iter().filter(|d| d.category == "phone").count();
-    let issues_count = devices_list.iter().filter(|d| d.has_issue).count();
+    let issues_count = devices_list.iter().filter(|d| d.has_issue).count()
+        + bluetooth_adapters.iter().filter(|a| a.has_issue).count();
 
     GamingDevicesSnapshot {
         devices: devices_list,
+        bluetooth_adapters,
         total,
         controllers_count,
         audio_count,
@@ -893,6 +1277,63 @@ pub fn execute(action: GamepadAction) -> Result<String, String> {
             devices::set_default_audio_output(&endpoint_id)?;
             Ok("Switched default Windows audio output device.".into())
         }
+        GamepadAction::AddBluetoothDevice => {
+            let wizard = crate::network::system_directory()
+                .map(|d| d.join("DevicePairingWizard.exe"))
+                .ok();
+            if let Some(exe) = wizard
+                && exe.is_file()
+                && Command::new(exe).spawn().is_ok()
+            {
+                return Ok("Opened Windows Bluetooth Add Device Wizard.".into());
+            }
+            dashboard_actions::shell_open("ms-settings:bluetooth", None, false)?;
+            Ok("Opened Windows Bluetooth pairing settings.".into())
+        }
+        GamepadAction::RemoveBluetoothDevice { address_hex } => {
+            remove_bluetooth_device_native(&address_hex)
+        }
+        GamepadAction::SetBluetoothAdapter { instance_id, op } => {
+            manage_bluetooth_adapter(&instance_id, &op)
+        }
+        GamepadAction::ScanHardwareChanges => scan_hardware_changes(),
+        GamepadAction::ResetWindowsCalibration { vid_pid } => {
+            reset_windows_calibration(vid_pid.as_deref())
+        }
+        GamepadAction::WriteWindowsCalibration {
+            vid_pid,
+            lt_max_pct,
+            rt_max_pct,
+            lx_center,
+            ly_center,
+            rx_center,
+            ry_center,
+        } => write_windows_calibration(
+            &vid_pid,
+            lt_max_pct,
+            rt_max_pct,
+            lx_center,
+            ly_center,
+            rx_center,
+            ry_center,
+        ),
+        GamepadAction::DisableGamepadPowerSaving => disable_gamepad_power_saving(),
+        GamepadAction::OpenSteamController => {
+            dashboard_actions::shell_open("steam://open/settings/controller", None, false)?;
+            Ok("Opened Steam Controller Settings.".into())
+        }
+        GamepadAction::OpenXboxAccessories => {
+            dashboard_actions::shell_open("xboxaccessories://", None, false)?;
+            Ok("Opened Microsoft Xbox Accessories app.".into())
+        }
+        GamepadAction::OpenVigemInstall => {
+            dashboard_actions::shell_open(
+                "https://github.com/nefarius/ViGEmBus/releases/latest",
+                None,
+                false,
+            )?;
+            Ok("Opened official ViGEmBus driver release page.".into())
+        }
     }
 }
 
@@ -966,5 +1407,21 @@ mod tests {
         assert!(xi_ms < 250, "XInput poll took too long: {xi_ms}ms");
         assert!(hid_ms < 1000, "HID gamepad scan took too long: {hid_ms}ms");
         assert!(aud_ms < 500, "Audio endpoint enumeration took too long: {aud_ms}ms");
+    }
+
+    #[test]
+    fn parses_bt_mac_validates_pnp_and_encodes_calibration() {
+        assert_eq!(
+            extract_bt_address(r"BTHENUM\DEV_AABBCCDDEEFF\8&123456&0&BLUETOOTHDEVICE_AABBCCDDEEFF"),
+            Some("AABBCCDDEEFF".into())
+        );
+        assert!(valid_pnp_instance_id(r"USB\VID_8087&PID_0032\5&12345&0&14"));
+        assert!(!valid_pnp_instance_id("USB\\BAD;whoami"));
+        assert!(valid_vid_pid("VID_045E&PID_0B12"));
+        assert!(!valid_vid_pid("VID_BAD"));
+        let cal = encode_di_axis_calibration(0, 32767, 38010);
+        assert_eq!(u32::from_le_bytes(cal[0..4].try_into().unwrap()), 0);
+        assert_eq!(u32::from_le_bytes(cal[4..8].try_into().unwrap()), 32767);
+        assert_eq!(u32::from_le_bytes(cal[8..12].try_into().unwrap()), 38010);
     }
 }

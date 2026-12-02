@@ -1458,35 +1458,74 @@ async function start() {
         };
         let clockSyncRaf = 0;
         let isCentered = false;
+        let lastStagePadRight = "";
+        const setStagePadRight = (stageEl, value) => {
+            if (!stageEl || value === lastStagePadRight) return;
+            lastStagePadRight = value;
+            stageEl.style.paddingRight = value;
+        };
+        const sameHeaderRow = (a, b) =>
+            a.height > 0 && b.height > 0 && a.top < b.bottom - 4 && a.bottom > b.top + 4;
         const syncClockCenter = () => {
             clockSyncRaf = 0;
             const clockEl = byId("headerClockMarquee");
+            const stageEl = headerDeck.querySelector(".header-center-stage");
             const leftEl = headerDeck.querySelector(".header-left-group");
             const tabsEl = headerDeck.querySelector(".modular-tabs");
             const rightEl = headerDeck.querySelector(".header-right-group");
-            if (!clockEl || !leftEl || !tabsEl || !rightEl) return;
+            if (!clockEl || !stageEl || !leftEl || !tabsEl || !rightEl) return;
             const deckRect = headerDeck.getBoundingClientRect();
             if (deckRect.width <= 0) return;
-            const clockW = clockEl.offsetWidth;
+            const leftRect = leftEl.getBoundingClientRect();
+            const tabsRect = tabsEl.getBoundingClientRect();
+            const rightRect = rightEl.getBoundingClientRect();
+            const clockW = Math.max(clockEl.offsetWidth, clockEl.scrollWidth);
+            const tabsOnRow1 = sameHeaderRow(tabsRect, leftRect);
+            const rightOnRow1 = sameHeaderRow(rightRect, leftRect);
+
+            if (!rightOnRow1) {
+                // Right controls wrapped onto a lower tier: keep clock in Row 1 flow
+                // (prevents row-wrap oscillation) and balance right padding so it sits at true 50% center.
+                isCentered = false;
+                clockEl.classList.remove("is-true-center", "is-true-center-top");
+                const canRejoinRow1 = (leftRect.width + clockW + rightRect.width + 56) <= deckRect.width;
+                if (canRejoinRow1) {
+                    if (lastStagePadRight !== "") {
+                        setStagePadRight(stageEl, "");
+                        scheduleClockSync();
+                    }
+                    return;
+                }
+                const stageRect = stageEl.getBoundingClientRect();
+                const basePad = 6;
+                const idealPadRight = Math.round(
+                    (stageRect.left - deckRect.left) - (deckRect.right - stageRect.right) + basePad
+                );
+                const maxPadRight = Math.max(basePad, Math.floor(stageRect.width - basePad - clockW - 4));
+                const padRight = Math.max(basePad, Math.min(idealPadRight, maxPadRight));
+                setStagePadRight(stageEl, `${padRight}px`);
+                return;
+            }
+
+            setStagePadRight(stageEl, "");
             const centerX = deckRect.left + deckRect.width * 0.5;
             const compact = window.innerWidth <= 1120;
             // 16px hysteresis prevents oscillation at boundary widths
             const pad = (compact ? 6 : 10) + (isCentered ? 0 : 8);
             const halfW = clockW * 0.5 + pad;
-            const twoTier = window.innerWidth <= 1379;
-            const leftRect = leftEl.getBoundingClientRect();
-            const leftBound = twoTier
-                ? leftRect.right
-                : Math.max(leftRect.right, tabsEl.getBoundingClientRect().right);
-            const rightBound = rightEl.getBoundingClientRect().left;
+            const leftBound = tabsOnRow1
+                ? Math.max(leftRect.right, tabsRect.right)
+                : leftRect.right;
+            const rightBound = rightRect.left;
             const fitsCenter = clockW > 0 && (centerX - halfW) >= leftBound && (centerX + halfW) <= rightBound;
             isCentered = fitsCenter;
-            if (fitsCenter && twoTier) {
+            const multiRow = !tabsOnRow1;
+            if (fitsCenter && multiRow) {
                 const rowMidY = (leftRect.top - deckRect.top) + leftRect.height * 0.5;
                 clockEl.style.setProperty("--hcm-top-y", `${Math.round(rowMidY)}px`);
             }
-            clockEl.classList.toggle("is-true-center", fitsCenter && !twoTier);
-            clockEl.classList.toggle("is-true-center-top", fitsCenter && twoTier);
+            clockEl.classList.toggle("is-true-center", fitsCenter && !multiRow);
+            clockEl.classList.toggle("is-true-center-top", fitsCenter && multiRow);
         };
         const scheduleClockSync = () => {
             if (!clockSyncRaf) clockSyncRaf = requestAnimationFrame(syncClockCenter);
@@ -1495,7 +1534,10 @@ async function start() {
         syncClockCenter();
         window.addEventListener("resize", scheduleClockSync);
         if (typeof ResizeObserver !== "undefined") {
-            new ResizeObserver(syncHeaderHeight).observe(headerDeck);
+            new ResizeObserver(() => {
+                syncHeaderHeight();
+                scheduleClockSync();
+            }).observe(headerDeck);
         }
     }
 

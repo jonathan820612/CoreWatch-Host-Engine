@@ -39,6 +39,9 @@ impl HardwareModules {
         if !modules.available("thermal") && self.thermal.swap(false, Ordering::AcqRel) {
             app.state::<Arc<thermal::ThermalEngine>>().stop();
         }
+        if !modules.available("gamepad") {
+            crate::vigem::stop_if_running();
+        }
     }
 }
 

@@ -1562,6 +1562,75 @@
                 <strong>🩺 Automated Controller Diagnostics</strong>
                 <pre id="gp-diag-findings" class="mod-pre"></pre>
             </div>
+            <div class="mod-card">
+                <div class="mod-card-head">
+                    <strong>🛠️ Software Calibration, Drift/Trigger Repair &amp; Virtual Controller Bridge</strong>
+                    <span id="gp-vigem-badge" class="diag-pill diag-neutral">Checking ViGEmBus…</span>
+                </div>
+                <div class="mod-card-sub">Fix weak triggers (e.g. 58% max → 100%), resting stick drift, and switch chatter via native Windows DirectInput Calibration or the optional 250 Hz ViGEmBus Virtual Xbox 360 Bridge.</div>
+                <div class="panel-actions">
+                    <button id="gp-cal-autofill" class="console-clear-btn btn-accent-action" type="button">🎯 Auto-Fill from Measured Drift &amp; Peaks</button>
+                    <button id="gp-cal-reset-sliders" class="console-clear-btn" type="button">↺ Reset Sliders</button>
+                    <span id="gp-cal-centers" class="mod-card-sub">Resting bias: L(0.00, 0.00) · R(0.00, 0.00)</span>
+                </div>
+                <div class="gp-cal-grid">
+                    <label class="gp-cal-field">
+                        <span>Left Deadzone <strong id="gp-cal-ldz-val">6%</strong></span>
+                        <input id="gp-cal-ldz" type="range" min="0" max="45" value="6">
+                    </label>
+                    <label class="gp-cal-field">
+                        <span>Right Deadzone <strong id="gp-cal-rdz-val">6%</strong></span>
+                        <input id="gp-cal-rdz" type="range" min="0" max="45" value="6">
+                    </label>
+                    <label class="gp-cal-field">
+                        <span>LT Min / Max <strong id="gp-cal-lt-range-val">0% – 100%</strong></span>
+                        <div class="gp-dual-range">
+                            <input id="gp-cal-lt-min" type="range" min="0" max="50" value="0" aria-label="Left Trigger minimum percent">
+                            <input id="gp-cal-lt-max" type="range" min="20" max="100" value="100" aria-label="Left Trigger maximum percent">
+                        </div>
+                    </label>
+                    <label class="gp-cal-field">
+                        <span>RT Min / Max <strong id="gp-cal-rt-range-val">0% – 100%</strong></span>
+                        <div class="gp-dual-range">
+                            <input id="gp-cal-rt-min" type="range" min="0" max="50" value="0" aria-label="Right Trigger minimum percent">
+                            <input id="gp-cal-rt-max" type="range" min="20" max="100" value="100" aria-label="Right Trigger maximum percent">
+                        </div>
+                    </label>
+                    <label class="gp-cal-field">
+                        <span>Anti-Deadzone <strong id="gp-cal-adz-val">0%</strong></span>
+                        <input id="gp-cal-adz" type="range" min="0" max="30" value="0">
+                    </label>
+                    <label class="gp-cal-field">
+                        <span>Button Debounce <strong id="gp-cal-debounce-val">30 ms</strong></span>
+                        <input id="gp-cal-debounce" type="range" min="0" max="60" value="30">
+                    </label>
+                </div>
+                <div class="gp-preview-strip" aria-live="polite">
+                    <span id="gp-prev-lt" class="mod-kpi-chip">LT: <strong>0% → 0%</strong></span>
+                    <span id="gp-prev-rt" class="mod-kpi-chip">RT: <strong>0% → 0%</strong></span>
+                    <span id="gp-prev-ls" class="mod-kpi-chip">LS: <strong>0.0% → 0.0%</strong></span>
+                    <span id="gp-prev-rs" class="mod-kpi-chip">RS: <strong>0.0% → 0.0%</strong></span>
+                </div>
+                <div class="gp-bridge-box">
+                    <div id="gp-vigem-msg" class="mod-card-sub">System-wide virtual Xbox 360 bridge standby.</div>
+                    <div class="panel-actions">
+                        <button id="gp-vigem-start" class="console-clear-btn btn-accent-action" type="button">▶ Start Virtual Bridge (250 Hz)</button>
+                        <button id="gp-vigem-update" class="console-clear-btn" type="button" disabled>↻ Apply Live</button>
+                        <button id="gp-vigem-stop" class="console-clear-btn btn-danger" type="button" disabled>■ Stop Bridge</button>
+                        <button id="gp-vigem-install" class="console-clear-btn" type="button" hidden>⬇ Install ViGEmBus Driver</button>
+                    </div>
+                </div>
+                <div class="gp-tools-row">
+                    <select id="gp-cal-vidpid" class="tab-sort-select" aria-label="Target HID controller VID and PID">
+                        <option value="">Auto-detect HID Controller (Rescan HID)</option>
+                    </select>
+                    <button id="gp-win-cal-write" class="console-clear-btn" type="button" title="Write custom trigger range & stick centers to Windows DirectInput registry">💾 Write Windows Calibration</button>
+                    <button id="gp-win-cal-reset" class="console-clear-btn" type="button" title="Reset Windows DirectInput registry calibration to factory defaults">🧹 Reset Calibration</button>
+                    <button id="gp-usb-power-fix" class="console-clear-btn" type="button" title="Disable USB Selective Suspend on active power plan (Admin)">⚡ Disable USB Power Saving</button>
+                    <button id="gp-open-steam" class="console-clear-btn" type="button">🎮 Steam Controller</button>
+                    <button id="gp-open-xbox" class="console-clear-btn" type="button">❎ Xbox Accessories</button>
+                </div>
+            </div>
         </div>
     </section>
 
@@ -1571,6 +1640,8 @@
             <div class="mod-toolbar">
                 <input id="gd-search" class="tab-search-input" aria-label="Filter gaming and wireless devices" placeholder="Filter controllers, earbuds, phones…">
                 <button id="gd-refresh-btn" class="console-clear-btn btn-accent-action" type="button">↻ Rescan Devices</button>
+                <button id="gd-add-bt" class="console-clear-btn btn-accent-action" type="button" title="Launch Windows Bluetooth Device Pairing Wizard">➕ Add Bluetooth Device</button>
+                <button id="gd-scan-hw" class="console-clear-btn" type="button" title="Scan for Plug-and-Play Bluetooth / USB hardware changes (Admin)">🔍 Scan Hardware</button>
                 <button id="gd-open-bt" class="console-clear-btn" type="button">📡 Bluetooth</button>
                 <button id="gd-open-sound" class="console-clear-btn" type="button">🔊 Sound</button>
                 <button id="gd-open-phonelink" class="console-clear-btn" type="button">📱 Phone Link</button>
@@ -1589,6 +1660,14 @@
             <button type="button" class="mod-filter-pill" data-gd-filter="bluetooth">📡 Bluetooth</button>
         </div>
         <div class="mod-scroll">
+            <div id="gd-bt-adapters-card" class="mod-card" style="margin-bottom:10px;">
+                <div class="mod-card-head">
+                    <strong>📡 Bluetooth Adapters &amp; USB Dongles</strong>
+                    <span id="gd-bt-adapters-count" class="diag-pill diag-neutral">0 radios</span>
+                </div>
+                <div class="mod-card-sub">Enable, disable, restart, or uninstall onboard and USB Bluetooth radio adapters (Admin required for adapter actions).</div>
+                <div id="gd-bt-adapters-grid" class="mod-grid" style="margin-top:6px;"></div>
+            </div>
             <div id="gd-devices-grid" class="mod-grid"></div>
         </div>
     </section>
