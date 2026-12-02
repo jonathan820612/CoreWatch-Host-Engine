@@ -280,6 +280,17 @@ html[data-dashboard-maximized="on"][data-card-blur="on"]:has(#viewDashboardGrid:
     backdrop-filter: none;
     background-color: rgba(var(--cw-bg-surface-rgb), max(0.92, var(--cw-surface-alpha)));
 }
+/* Low-Memory Mode (--disable-gpu): skip CPU Skia blur bitmaps & high-frequency bar transitions. */
+html[data-low-memory="on"] .dashboard-live-fill,
+html[data-low-memory="on"] .track-fill { transition: none !important; }
+html[data-low-memory="on"] .dashboard-card { contain: layout style paint; }
+html[data-low-memory="on"] :is(.app-header-deck, .dashboard-card, .popout-header-deck, .cw-toast, .tab-view-panel, dialog, [popover], .cw-context-menu, .nav-dropdown-menu) {
+    backdrop-filter: none !important;
+    -webkit-backdrop-filter: none !important;
+}
+html[data-low-memory="on"][data-card-blur="on"] :is(.app-header-deck, .dashboard-card, .popout-header-deck) {
+    background-color: rgba(var(--cw-bg-surface-rgb), max(0.92, var(--cw-surface-alpha)));
+}
 .track-fill.bar-warn { background-color: #d69e2e !important; }
 .track-fill.bar-crit { background-color: #e53e3e !important; }
 .text-state-ok { color: #68d391; }

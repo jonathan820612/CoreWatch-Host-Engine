@@ -938,6 +938,69 @@ pub fn trim_working_set() {
     }
 }
 
+/// Flushes unused paged working-set pages for the Rust host process AND all descendant
+/// `msedgewebview2.exe` child processes spawned by this instance (browser, renderer,
+/// network/utility helpers), without touching any other application's WebView2 instances.
+pub fn trim_process_tree_working_sets() {
+    trim_working_set();
+    use windows_sys::Win32::{
+        Foundation::{CloseHandle, INVALID_HANDLE_VALUE},
+        System::Threading::{OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION},
+    };
+    const TH32CS_SNAPPROCESS: u32 = 0x0000_0002;
+    const PROCESS_SET_QUOTA: u32 = 0x0000_0100;
+    let self_pid = std::process::id();
+    let snapshot = unsafe { CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0) };
+    if snapshot.is_null() || snapshot == INVALID_HANDLE_VALUE {
+        return;
+    }
+    let mut entry: ProcessEntry32W = unsafe { mem::zeroed() };
+    entry.dw_size = mem::size_of::<ProcessEntry32W>() as u32;
+    let mut procs: Vec<(u32, u32, bool)> = Vec::new();
+    unsafe {
+        if Process32FirstW(snapshot, &mut entry) != 0 {
+            loop {
+                let name = utf16(&entry.sz_exe_file);
+                let is_wv2 = name.eq_ignore_ascii_case("msedgewebview2.exe");
+                procs.push((entry.th32_process_id, entry.th32_parent_process_id, is_wv2));
+                if Process32NextW(snapshot, &mut entry) == 0 {
+                    break;
+                }
+            }
+        }
+        CloseHandle(snapshot);
+    }
+    // BFS over descendants of our PID so both the WebView2 browser and its child renderer/utility
+    // processes are trimmed.
+    let mut frontier = vec![self_pid];
+    let mut visited = vec![self_pid];
+    let mut to_trim = Vec::new();
+    while let Some(parent) = frontier.pop() {
+        for &(pid, ppid, is_wv2) in &procs {
+            if ppid == parent && pid != 0 && !visited.contains(&pid) {
+                visited.push(pid);
+                frontier.push(pid);
+                if is_wv2 {
+                    to_trim.push(pid);
+                }
+            }
+        }
+    }
+    for pid in to_trim {
+        unsafe {
+            let handle = OpenProcess(
+                PROCESS_SET_QUOTA | PROCESS_QUERY_LIMITED_INFORMATION,
+                0,
+                pid,
+            );
+            if !handle.is_null() {
+                let _ = SetProcessWorkingSetSize(handle, usize::MAX, usize::MAX);
+                CloseHandle(handle);
+            }
+        }
+    }
+}
+
 /// Sums working-set bytes of running processes matching any name in `targets_lower_no_ext`
 /// (case-insensitive, `.exe` suffix stripped) without allocating a full `sysinfo::System`.
 pub fn process_memory_sum_by_names(targets_lower_no_ext: &[&str]) -> u64 {

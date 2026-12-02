@@ -252,7 +252,8 @@ function createDiskMap(invoke) {
         const rect = map.getBoundingClientRect();
         const width = Math.max(10, Math.floor(rect.width));
         const height = Math.max(10, Math.floor(rect.height));
-        const dpr = Math.min(2, window.devicePixelRatio || 1);
+        const maxDpr = document.documentElement.dataset.lowMemory === "on" ? 1 : 2;
+        const dpr = Math.min(maxDpr, window.devicePixelRatio || 1);
         if (canvas.width !== Math.floor(width * dpr) || canvas.height !== Math.floor(height * dpr)) {
             canvas.width = Math.floor(width * dpr);
             canvas.height = Math.floor(height * dpr);
@@ -699,6 +700,7 @@ function createDiskMap(invoke) {
             if (tooltip) tooltip.hidden = true;
             cancelEvict();
             if (!scanning && result) {
+                const evictDelayMs = document.documentElement.dataset.lowMemory === "on" ? 3000 : 30000;
                 evictTimer = setTimeout(() => {
                     evictTimer = 0;
                     if (scanning || !byId("viewDiskMapPanel")?.hidden) return;
@@ -718,7 +720,7 @@ function createDiskMap(invoke) {
                         card.classList.remove("active");
                     }
                     invoke("disk_map_clear").catch(() => {});
-                }, 30000);
+                }, evictDelayMs);
             }
         }
     };

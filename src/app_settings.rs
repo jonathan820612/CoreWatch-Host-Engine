@@ -283,6 +283,7 @@ pub fn tray(app: &AppHandle) -> tauri::Result<()> {
 
 fn restore(app: &AppHandle) {
     if let Some(window) = app.get_webview_window("main") {
+        crate::webview_mem::resume(&window);
         let _ = window.show();
         let _ = window.unminimize();
         let _ = window.set_focus();

@@ -484,6 +484,7 @@ function createDiagnosticsView(invoke) {
         if (!visible) {
             cancelEvict();
             if (!live && report) {
+                const evictDelayMs = document.documentElement.dataset.lowMemory === "on" ? 3000 : 30000;
                 evictTimer = setTimeout(() => {
                     evictTimer = 0;
                     if (active || live || running) return;
@@ -492,7 +493,7 @@ function createDiagnosticsView(invoke) {
                     exportButton.disabled = true;
                     eventRows.replaceChildren();
                     invoke("diagnostics_clear").catch(() => {});
-                }, 30000);
+                }, evictDelayMs);
             }
             return;
         }

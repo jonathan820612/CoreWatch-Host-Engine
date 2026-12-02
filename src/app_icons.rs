@@ -8,11 +8,42 @@ use std::{
     ffi::c_void,
     path::Path,
     ptr,
-    sync::{Mutex, OnceLock},
+    sync::{
+        Mutex, OnceLock,
+        atomic::{AtomicBool, Ordering},
+    },
 };
 
 pub const ICON_SCHEME: &str = "corewatch-icon";
-const CACHE_LIMIT: usize = 512;
+const CACHE_LIMIT_NORMAL: usize = 512;
+const CACHE_LIMIT_LOW_MEM: usize = 64;
+
+static LOW_MEMORY: AtomicBool = AtomicBool::new(false);
+
+pub fn set_low_memory(enabled: bool) {
+    LOW_MEMORY.store(enabled, Ordering::Release);
+    if enabled {
+        clear_cache();
+    }
+}
+
+fn cache_limit() -> usize {
+    if LOW_MEMORY.load(Ordering::Acquire) {
+        CACHE_LIMIT_LOW_MEM
+    } else {
+        CACHE_LIMIT_NORMAL
+    }
+}
+
+/// Evicts cached extracted shell icons (called on tray minimize or Low-Memory reconfiguration).
+pub fn clear_cache() {
+    if let Some(cache) = ICON_CACHE.get()
+        && let Ok(mut guard) = cache.lock()
+    {
+        guard.clear();
+        guard.shrink_to_fit();
+    }
+}
 
 #[repr(C)]
 struct ShFileInfoW {
@@ -338,7 +369,7 @@ pub fn serve_icon(request: &tauri::http::Request<Vec<u8>>) -> tauri::http::Respo
 
     let extracted = extract_icon_ico(Path::new(raw_path.trim()));
     if let Ok(mut guard) = cache.lock() {
-        if guard.len() >= CACHE_LIMIT {
+        if guard.len() >= cache_limit() {
             guard.clear();
         }
         guard.insert(key, extracted.clone());
@@ -370,5 +401,15 @@ mod tests {
             assert!(ico.len() > 64);
             assert_eq!(&ico[0..6], &[0, 0, 1, 0, 1, 0]);
         }
+    }
+
+    #[test]
+    fn low_memory_mode_tightens_icon_cache_limit() {
+        let prev = LOW_MEMORY.load(Ordering::Acquire);
+        set_low_memory(false);
+        assert_eq!(cache_limit(), CACHE_LIMIT_NORMAL);
+        set_low_memory(true);
+        assert_eq!(cache_limit(), CACHE_LIMIT_LOW_MEM);
+        set_low_memory(prev);
     }
 }

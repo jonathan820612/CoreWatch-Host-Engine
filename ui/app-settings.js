@@ -13,7 +13,7 @@ function createAppSettings(core, save, modulesChanged, status, onOpenWizard) {
         ["minimizeToTrayOnClose", "Minimize to tray on EXIT", "Keep Smart Alerts & RGB Thermal running when clicking EXIT."],
         ["confirmDestructiveActions", "Confirm before destructive actions", "Show a confirmation dialog before restarts, kills, wipes, or resets."],
         ["autoCheckCoreWatchUpdates", "Auto-check for updates", "Check GitHub releases automatically in the background on launch."],
-        ["lowMemoryMode", "Low-Memory Mode (Disable WebView2 GPU)", "Disables Chromium's GPU compositor process to save ~180–225 MB RAM (restart required)."]
+        ["lowMemoryMode", "Low-Memory Mode (Disable WebView2 GPU)", "Disables WebView2 GPU compositor, sets WebView2 low-memory target, caps V8/cache/DOM buffers, and disables software blur (~180–260 MB RAM saved; restart required)."]
     ];
     const paths = [
         ["projectsRoot", "projects", "Default Git / Projects root", "Scanned by GitHub Manager for local repositories."],
@@ -524,6 +524,15 @@ function createAppSettings(core, save, modulesChanged, status, onOpenWizard) {
     async function initialize() {
         try {
             catalog = await invoke({ kind: "catalog" });
+            const lowMem = Boolean(catalog.lowMemoryActive);
+            document.documentElement.dataset.lowMemory = lowMem ? "on" : "off";
+            if (bootLowMemoryMode === null && typeof catalog.lowMemoryActive === "boolean") {
+                bootLowMemoryMode = lowMem;
+            }
+            if (lowMem) {
+                const box = byId("console-box");
+                while (box && box.childElementCount > 80) box.firstElementChild.remove();
+            }
             const hdrVer = byId("header-version");
             if (hdrVer) hdrVer.textContent = formatHeaderVersion(catalog.version);
             byId("settings-version").textContent = `RustCoreWatch v${catalog.version} · Native Rust + WebView2`;

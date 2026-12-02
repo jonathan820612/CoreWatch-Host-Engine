@@ -59,6 +59,7 @@ mod thermal;
 mod thermal_providers;
 mod update_center;
 mod vigem;
+mod webview_mem;
 mod window_menu;
 mod wsl;
 
@@ -115,6 +116,7 @@ struct Dashboard {
     details: Mutex<Option<(u64, Arc<details::Details>)>>,
     schedule: (Mutex<Schedule>, Condvar),
     smoke_test: bool,
+    low_memory_active: bool,
     rendered: AtomicBool,
     testing_network: AtomicBool,
     window_shown: AtomicBool,
@@ -282,10 +284,11 @@ impl Dashboard {
             self.schedule.1.notify_all();
             drop(state);
             if minimized {
-                // Evict heavy on-demand caches and release unused Rust working set pages in tray.
+                // Evict heavy on-demand caches and release unused host + WebView2 working-set pages.
                 self.disk_scan.clear();
                 let _ = lock_or_recover(&self.diagnostics_report).take();
-                native::trim_working_set();
+                app_icons::clear_cache();
+                native::trim_process_tree_working_sets();
             }
         }
     }
@@ -315,15 +318,29 @@ impl Dashboard {
     }
 
     fn observe_windows(&self, app: &tauri::AppHandle, background_watchdog: bool, exclude: Option<&str>) {
-        let main_visible = app.get_webview_window("main").is_some_and(|window| {
+        let main_win = app.get_webview_window("main");
+        let main_visible = main_win.as_ref().is_some_and(|window| {
             window.is_visible().unwrap_or(false) && !window.is_minimized().unwrap_or(true)
         });
         let visible = main_visible || popouts::visible(app, exclude);
         if visible {
             self.window_shown.store(true, Ordering::Release);
+            if !self.smoke_test
+                && main_visible
+                && let Some(ref window) = main_win
+            {
+                webview_mem::resume(window);
+            }
         }
         if self.window_shown.load(Ordering::Acquire) {
             self.minimize(!visible, background_watchdog);
+            if !visible
+                && !self.smoke_test
+                && let Some(ref window) = main_win
+                && !window.is_visible().unwrap_or(true)
+            {
+                webview_mem::suspend_if_hidden(window);
+            }
         }
     }
 
@@ -588,6 +605,7 @@ async fn settings_action(
     use app_settings::Picker;
     let store = store.inner().clone();
     let smoke = dashboard.smoke_test;
+    let low_memory_active = dashboard.low_memory_active;
     let owner = window.hwnd().map_err(|error| error.to_string())?.0 as isize;
     tauri::async_runtime::spawn_blocking(move || {
         let dirs = store.state().settings.directories;
@@ -619,6 +637,7 @@ async fn settings_action(
                     "version": env!("CARGO_PKG_VERSION"),
                     "elevated": native::elevated(),
                     "hasLegacySettings": has_legacy,
+                    "lowMemoryActive": low_memory_active,
                     "smoke": smoke,
                     "smokeDiskRoot": smoke_disk_root
                 }))
@@ -2667,7 +2686,37 @@ fn acquire_single_instance(handoff: bool) -> Option<SingleInstanceGuard> {
     None
 }
 
-fn configure_webview2_memory_args(smoke_test: bool, force_low_memory: bool) {
+fn build_webview2_memory_args(low_memory: bool) -> String {
+    // Tier 1 (always on, zero UI tradeoff): strip unused Edge/Chromium subsystems, cap renderer
+    // count, disable shader disk cache, extensions, spellcheck, sync, and background pings.
+    let mut flags = String::from(
+        "--disable-features=msSmartScreenProtection,msWebOOUI,msEdgeReadingView,Translate,MediaRouter \
+         --disable-gpu-shader-disk-cache \
+         --renderer-process-limit=1 \
+         --disable-background-networking \
+         --no-pings \
+         --disable-extensions \
+         --disable-component-update \
+         --disable-sync \
+         --disable-spell-checking",
+    );
+    // Tier 2 (Settings -> General -> Low-Memory Mode, or --low-memory CLI flag):
+    // disables Chromium's dedicated GPU compositor process, caps V8 heap + disk/media caches,
+    // and prefers memory efficiency over throughput (~180-260 MB RAM saved).
+    if low_memory {
+        flags.push_str(
+            " --disable-gpu \
+              --disable-gpu-compositing \
+              --process-per-site \
+              --disk-cache-size=1048576 \
+              --media-cache-size=1048576 \
+              --js-flags=\"--max-old-space-size=128 --optimize-for-size\"",
+        );
+    }
+    flags
+}
+
+fn configure_webview2_memory_args(smoke_test: bool, force_low_memory: bool) -> bool {
     let low_memory = force_low_memory
         || (!smoke_test
             && std::env::var_os("LOCALAPPDATA")
@@ -2676,20 +2725,7 @@ fn configure_webview2_memory_args(smoke_test: bool, force_low_memory: bool) {
                 })
                 .is_some_and(|dir| preferences::read_low_memory_mode(&dir)));
 
-    // Tier 1 (always on, zero UI tradeoff): strip unused Edge features, cap renderer count,
-    // disable shader disk cache and background networking/pings.
-    let mut flags = String::from(
-        "--disable-features=msSmartScreenProtection,msWebOOUI,msEdgeReadingView,Translate,MediaRouter \
-         --disable-gpu-shader-disk-cache \
-         --renderer-process-limit=1 \
-         --disable-background-networking \
-         --no-pings",
-    );
-    // Tier 2 (togglable in Settings -> General -> Low-Memory Mode, or --low-memory CLI flag):
-    // disables Chromium's dedicated GPU compositor process, saving ~180-225 MB RAM.
-    if low_memory {
-        flags.push_str(" --disable-gpu --disable-gpu-compositing");
-    }
+    let flags = build_webview2_memory_args(low_memory);
     let existing = std::env::var("WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS").unwrap_or_default();
     let merged = if existing.trim().is_empty() {
         flags
@@ -2699,7 +2735,18 @@ fn configure_webview2_memory_args(smoke_test: bool, force_low_memory: bool) {
     // SAFETY: Called once at the start of `main()` before spawning any worker threads or WebView2.
     unsafe {
         std::env::set_var("WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS", merged);
+        // Isolate smoke-test WebView2 user-data folders so tests never collide (HRESULT 0x800700AA)
+        // with a live RustCoreWatch instance running different browser flags on the same machine.
+        if smoke_test && std::env::var_os("WEBVIEW2_USER_DATA_FOLDER").is_none() {
+            let folder = std::env::temp_dir().join(if low_memory {
+                "RustCoreWatch-smoke-lowmem"
+            } else {
+                "RustCoreWatch-smoke"
+            });
+            std::env::set_var("WEBVIEW2_USER_DATA_FOLDER", folder);
+        }
     }
+    low_memory
 }
 
 fn main() {
@@ -2810,9 +2857,11 @@ fn main() {
             None => return,
         }
     };
-    configure_webview2_memory_args(smoke_test, force_low_memory);
+    let low_memory_active = configure_webview2_memory_args(smoke_test, force_low_memory);
+    app_icons::set_low_memory(low_memory_active);
     let state = Arc::new(Dashboard {
         smoke_test,
+        low_memory_active,
         ..Default::default()
     });
     tauri::Builder::default()
@@ -3152,6 +3201,9 @@ fn main() {
             app.manage(jira_mgr);
             if let Some(window) = app.get_webview_window("main") {
                 window_menu::install(&window)?;
+                if state.low_memory_active {
+                    webview_mem::set_memory_usage_target(&window, true);
+                }
             }
             let tray_ready = app_settings::tray(app.handle())
                 .map_err(|error| eprintln!("CoreWatch tray: {error}"))
@@ -3196,6 +3248,8 @@ fn main() {
                     if maximized_smoke {
                         window.maximize()?;
                     }
+                } else {
+                    webview_mem::suspend_if_hidden(&window);
                 }
             }
             hud_win32::init(state.clone());
@@ -3238,4 +3292,28 @@ fn main() {
                 vigem::stop_if_running();
             }
         });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::build_webview2_memory_args;
+
+    #[test]
+    fn webview2_memory_args_include_tier1_and_conditional_low_memory_flags() {
+        let normal = build_webview2_memory_args(false);
+        assert!(normal.contains("--renderer-process-limit=1"));
+        assert!(normal.contains("--disable-extensions"));
+        assert!(normal.contains("--disable-spell-checking"));
+        assert!(!normal.contains("--disable-gpu "));
+        assert!(!normal.contains("--js-flags="));
+
+        let low = build_webview2_memory_args(true);
+        assert!(low.contains("--disable-gpu"));
+        assert!(low.contains("--disable-gpu-compositing"));
+        assert!(low.contains("--disk-cache-size=1048576"));
+        assert!(low.contains("--media-cache-size=1048576"));
+        assert!(low.contains("--process-per-site"));
+        assert!(low.contains("--js-flags=\"--max-old-space-size=128 --optimize-for-size\""));
+        assert!(!low.contains("--disable-software-rasterizer"));
+    }
 }

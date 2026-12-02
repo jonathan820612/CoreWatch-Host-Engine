@@ -948,6 +948,12 @@ function createGamepadLab(invoke) {
 
     return {
         showGamepad(vis) { setGamepadVisible(vis); },
-        loadGamingDevices() { return loadGamingDevices(); }
+        loadGamingDevices() { return loadGamingDevices(); },
+        leaveGamingDevices() {
+            if (document.documentElement.dataset.lowMemory === "on") {
+                gamingDevicesData = null;
+                byId("gd-devices-grid")?.replaceChildren();
+            }
+        }
     };
 }

@@ -897,6 +897,10 @@ function badge(id, caption, enabled, title, theme) {
     if (title) byId(id).title = title;
 }
 
+function consoleMaxRows() {
+    return document.documentElement.dataset.lowMemory === "on" ? 80 : 400;
+}
+
 function log(message) {
     const box = byId("console-box");
     if (!box) return;
@@ -907,7 +911,8 @@ function log(message) {
         : /saved|updated|connected|finished|copied|applied|restored|flushed|synced/i.test(text) ? "log-ok" : "";
     const line = element("div", cls, "[" + new Date().toLocaleTimeString() + "] " + text);
     box.append(line);
-    if (box.childElementCount > 400) box.firstElementChild.remove();
+    const limit = consoleMaxRows();
+    while (box.childElementCount > limit) box.firstElementChild.remove();
     if (stick) box.scrollTop = box.scrollHeight;
 }
 
@@ -930,7 +935,8 @@ function appendLiveSystemLog(entry) {
         document.createTextNode(String(entry.message || ""))
     );
     box.append(row);
-    if (box.childElementCount > 400) box.firstElementChild.remove();
+    const limit = consoleMaxRows();
+    while (box.childElementCount > limit) box.firstElementChild.remove();
     if (stick) box.scrollTop = box.scrollHeight;
 }
 
@@ -1801,6 +1807,7 @@ async function start() {
             if (prevView === "diskmap") diskMap.leave?.();
             if (prevView === "thermal") thermalLab.leave?.();
             if (prevView === "gamepad") gamepadLab?.showGamepad(false);
+            if (prevView === "gamingdevices") gamepadLab?.leaveGamingDevices?.();
             modulesHub.leave?.(prevView);
             extraModules.leave?.(prevView);
         }
