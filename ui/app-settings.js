@@ -368,7 +368,7 @@ function createAppSettings(core, save, modulesChanged, status, onOpenWizard) {
     }
 
     byId("settings-check-update").addEventListener("click", () => checkUpdates(true));
-    for (const [id, kind] of [["settings-data-folder", "open_data"], ["settings-open-releases", "open_releases"]]) {
+    for (const [id, kind] of [["settings-data-folder", "open_data"], ["settings-open-releases", "open_releases"], ["settings-open-kofi", "open_kofi"]]) {
         byId(id).addEventListener("click", () => invoke({ kind }).catch(report));
     }
 

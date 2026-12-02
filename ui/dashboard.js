@@ -31,7 +31,6 @@ const SVG_NS = "http://www.w3.org/2000/svg";
 const METRIC_STYLE_KEY = "cw-metric-styles-v1";
 const METRIC_STYLES = [
     ["bar", "▬ Bar (Default)"],
-    ["line", "📈 Line Graph"],
     ["area", "⛰️ Area Graph"],
     ["segmented", "▮▮ Segmented LED"],
     ["minimal", "◷ Minimal (Compact)"]
@@ -53,6 +52,7 @@ const metricVizNodes = new Map();
 
 function metricStyle(key) {
     const s = metricStyles[key];
+    if (s === "line") return "area";
     return METRIC_STYLES.some(([id]) => id === s) ? s : "bar";
 }
 
@@ -96,11 +96,15 @@ function initMetricVisualizers() {
         svg.append(areaA, lineA, dotA);
         let areaB = null, lineB = null;
         if (cfg.buffer === "net") {
+            const divider = document.createElementNS(SVG_NS, "line");
+            divider.setAttribute("x1", "120"); divider.setAttribute("x2", "120");
+            divider.setAttribute("y1", "0"); divider.setAttribute("y2", "40");
+            divider.setAttribute("class", "cw-chart-divider");
             areaB = document.createElementNS(SVG_NS, "polygon");
             areaB.setAttribute("class", "cw-chart-area");
             lineB = document.createElementNS(SVG_NS, "polyline");
             lineB.setAttribute("class", "cw-chart-line");
-            svg.append(areaB, lineB);
+            svg.append(divider, areaB, lineB);
         }
         chartWrap.append(svg);
 
@@ -179,26 +183,29 @@ function renderMetricViz(key) {
             }
             return;
         }
-        const plot = (values, poly, area, color) => {
+        // Mirrored Area Graphs matching the RX (left-end) and TX (right-end) bar anchors:
+        // RX grows & plots from left edge (x = 0 -> 119); TX grows & plots from right edge (x = 240 -> 121).
+        const halfW = 119;
+        const plotMirrored = (values, poly, area, color, fromRight) => {
             if (values.length < 2) { poly.setAttribute("points", ""); area.setAttribute("points", ""); return; }
-            const step = w / (SPARK_MAX - 1);
-            const offset = (SPARK_MAX - values.length) * step;
-            const coords = values.map((v, i) => [
-                (offset + i * step).toFixed(1),
-                (h - 3 - Math.min(1, Math.max(0, v / maxV)) * (h - 6)).toFixed(1)
-            ]);
-            poly.setAttribute("stroke", color);
-            poly.setAttribute("points", coords.map((p) => p.join(",")).join(" "));
-            if (style === "area") {
-                area.setAttribute("fill", color);
-                area.setAttribute("points", `${coords[0][0]},${h} ${coords.map((p) => p.join(",")).join(" ")} ${coords[coords.length - 1][0]},${h}`);
-            } else {
-                area.setAttribute("points", "");
+            const step = halfW / (SPARK_MAX - 1);
+            const coords = [];
+            // Newest sample sits at the outer edge (x = 0 for RX, x = 240 for TX), trailing toward center
+            for (let i = 0; i < values.length; i++) {
+                const v = values[values.length - 1 - i];
+                const x = fromRight ? (w - i * step) : (i * step);
+                const y = h - 2 - Math.min(1, Math.max(0, v / maxV)) * (h - 5);
+                coords.push([x.toFixed(1), y.toFixed(1)]);
             }
+            const pts = coords.map((p) => p.join(",")).join(" ");
+            poly.setAttribute("stroke", color);
+            poly.setAttribute("points", pts);
+            area.setAttribute("fill", color);
+            area.setAttribute("points", `${coords[0][0]},${h} ${pts} ${coords[coords.length - 1][0]},${h}`);
         };
         dotA.setAttribute("r", "0");
-        plot(rx, lineA, areaA, "#4299e1");
-        plot(tx, lineB, areaB, "#b794f4");
+        plotMirrored(rx, lineA, areaA, "#4299e1", false);
+        plotMirrored(tx, lineB, areaB, "#b794f4", true);
         return;
     }
 
@@ -376,13 +383,23 @@ function percent(used, total) {
     return total > 0 ? used * 100 / total : 0;
 }
 
+function updateTelemetryFill(fill, value) {
+    const clamped = Math.round(Math.min(100, Math.max(0, value || 0)) * 10) / 10;
+    const key = String(clamped);
+    if (fill.dataset.lastPct !== key) {
+        fill.dataset.lastPct = key;
+        fill.style.transform = `scaleX(${clamped / 100})`;
+    }
+    return clamped;
+}
+
 function bar(id, value, dynamicLoad = false) {
-    const clamped = Math.min(100, Math.max(0, value || 0));
-    const el = byId(id);
-    el.style.width = clamped + "%";
+    const fill = byId(id);
+    if (!fill) return;
+    const clamped = updateTelemetryFill(fill, value);
     if (dynamicLoad) {
-        el.classList.toggle("bar-crit", clamped >= 90);
-        el.classList.toggle("bar-warn", clamped >= 75 && clamped < 90);
+        fill.classList.toggle("bar-crit", clamped >= 90);
+        fill.classList.toggle("bar-warn", clamped >= 75 && clamped < 90);
     }
 }
 
@@ -450,26 +467,33 @@ function renderLive(live) {
     show("lblNetTx", rate(live.traffic?.tx));
     bar("barNetRx", rateBar(live.traffic?.rx));
     bar("barNetTx", rateBar(live.traffic?.tx));
+    const dashVisible = !document.hidden && !byId("viewDashboardGrid")?.hidden;
     if (live.cpu_percent != null) {
         pushSpark("cpu", live.cpu_percent);
-        renderSingleSpark("sparkCpu", sparkBuffers.cpu, live.cpu_percent >= 85 ? "#f56565" : live.cpu_percent >= 65 ? "#ecc94b" : "var(--cw-accent-soft)");
-        renderMetricViz("hw-cpu");
+        if (dashVisible) {
+            renderSingleSpark("sparkCpu", sparkBuffers.cpu, live.cpu_percent >= 85 ? "#f56565" : live.cpu_percent >= 65 ? "#ecc94b" : "var(--cw-accent-soft)");
+            renderMetricViz("hw-cpu");
+        }
     }
     if (live.ram && live.ram.total > 0) {
         const ramPct = percent(live.ram.used, live.ram.total);
         pushSpark("ram", ramPct);
-        renderSingleSpark("sparkRam", sparkBuffers.ram, ramPct >= 85 ? "#f56565" : ramPct >= 70 ? "#ecc94b" : "#38b2ac");
-        renderMetricViz("hw-ram");
+        if (dashVisible) {
+            renderSingleSpark("sparkRam", sparkBuffers.ram, ramPct >= 85 ? "#f56565" : ramPct >= 70 ? "#ecc94b" : "#38b2ac");
+            renderMetricViz("hw-ram");
+        }
     }
     if (pagefile && pagefile.total > 0) {
         pushSpark("pagefile", percent(pagefile.used, pagefile.total));
-        renderMetricViz("hw-pagefile");
+        if (dashVisible) renderMetricViz("hw-pagefile");
     }
     if (live.traffic) {
         pushSpark("rx", live.traffic.rx || 0);
         pushSpark("tx", live.traffic.tx || 0);
-        renderNetSpark();
-        renderMetricViz("net-bandwidth");
+        if (dashVisible) {
+            renderNetSpark();
+            renderMetricViz("net-bandwidth");
+        }
     }
 }
 
@@ -478,6 +502,10 @@ function element(tag, className, text) {
     node.className = className;
     if (text != null) node.textContent = text;
     return node;
+}
+
+function updateText(node, value) {
+    if (node.textContent !== value) node.textContent = value;
 }
 
 const volumeRows = new Map();
@@ -501,7 +529,7 @@ function createVolumeRow(mount) {
     entry.usage = element("span", "storage-data-numeric-text");
     header.append(drive, entry.usage);
     const track = element("div", "track-bg");
-    entry.fill = element("div", "track-fill");
+    entry.fill = element("div", "track-fill dashboard-live-fill");
     track.append(entry.fill);
     const footer = element("div", "storage-diag-footer");
     const badges = element("div", "storage-diag-badges");
@@ -544,19 +572,19 @@ function renderVolumes(volumes) {
         volumeRows.set(volume.mount, entry);
         entry.volume = volume;
         entry.map.hidden = !diskMapAvailable || !mapEligible(volume);
-        entry.icon.textContent = volume.removable ? "🟢 " : "🏷️ ";
-        entry.title.textContent = (volume.label || "Local Disk") + " (" + volume.mount.slice(0, 2) + ")";
+        updateText(entry.icon, volume.removable ? "🟢 " : "🏷️ ");
+        updateText(entry.title, (volume.label || "Local Disk") + " (" + volume.mount.slice(0, 2) + ")");
         entry.title.className = "drive-title " + (volume.removable ? "text-removable" : "text-local");
         entry.drive.title = `Rename ${entry.title.textContent}`;
         const usedPercent = percent(volume.used, volume.total);
-        entry.usage.textContent = gib(volume.used) + " / " + gib(volume.total) + " (" + Math.round(usedPercent) + "%)";
-        entry.fill.style.width = Math.min(100, usedPercent) + "%";
+        updateText(entry.usage, gib(volume.used) + " / " + gib(volume.total) + " (" + Math.round(usedPercent) + "%)");
+        updateTelemetryFill(entry.fill, usedPercent);
         entry.fill.style.backgroundColor = volume.removable ? "#9f7aea" : "";
         entry.fill.classList.toggle("bar-crit", usedPercent >= 95);
         entry.fill.classList.toggle("bar-warn", usedPercent >= 85 && usedPercent < 95);
         const wear = volume.wear_percent;
         const temp = volume.temperature_c;
-        entry.health.textContent = [volume.health ?? "SMART N/A", wear == null ? null : `${wear}% Wear`, temp == null ? null : `${temp}°C`].filter(Boolean).join(" · ");
+        updateText(entry.health, [volume.health ?? "SMART N/A", wear == null ? null : `${wear}% Wear`, temp == null ? null : `${temp}°C`].filter(Boolean).join(" · "));
         entry.health.className = "diag-pill " + (volume.health === "Unhealthy" || wear >= 90 ? "diag-crit"
             : volume.health === "Warning" || wear >= 70 ? "diag-warn" : volume.health === "Healthy" ? "diag-ok" : "diag-neutral");
         entry.health.title = [volume.disk_name, volume.health && `Health ${volume.health}`, wear != null && `Wear ${wear}%`,
@@ -566,11 +594,11 @@ function renderVolumes(volumes) {
         const active = volume.active_percent;
         const latency = volume.latency_ms;
         const activity = [active != null && `${active}%`, latency != null && `${latency.toFixed(1)}ms`].filter(Boolean).join(" · ");
-        entry.activity.textContent = "I/O " + (activity || "—");
+        updateText(entry.activity, "I/O " + (activity || "—"));
         entry.activity.className = "diag-pill " + (active >= 90 || latency >= 35 ? "diag-crit" : active >= 70 || latency >= 15 ? "diag-warn" : "diag-neutral");
         entry.activity.title = [active != null && `Active time ${active}%`, latency != null && `Average transfer latency ${latency.toFixed(2)} ms`,
             volume.queue_length != null && `Queue length ${volume.queue_length.toFixed(1)}`].filter(Boolean).join(" · ") || "Waiting for Windows disk counters.";
-        entry.kind.textContent = [volume.drive_type, volume.kind, volume.filesystem].filter(Boolean).join(" · ");
+        updateText(entry.kind, [volume.drive_type, volume.kind, volume.filesystem].filter(Boolean).join(" · "));
         if (entry.row !== cursor) container.insertBefore(entry.row, cursor);
         cursor = entry.row.nextElementSibling;
     }
@@ -583,11 +611,11 @@ function renderDisplays(next) {
     const picker = byId("selMonitorPicker");
     const prior = picker.value;
     displays = next;
-    const options = next.map((display, index) => new Option(
-        "Display " + (index + 1) + " – " + display.name + (display.primary ? " (Primary)" : ""), display.id
-    ));
-    const signature = JSON.stringify(options.map((option) => [option.value, option.text]));
+    const signature = JSON.stringify(next.map(({ id, name, primary }) => [id, name, primary]));
     if (picker.dataset.signature !== signature) {
+        const options = next.map((display, index) => new Option(
+            "Display " + (index + 1) + " – " + display.name + (display.primary ? " (Primary)" : ""), display.id
+        ));
         picker.dataset.signature = signature;
         picker.replaceChildren(...(options.length ? options : [new Option("No displays detected", "")]));
         picker.disabled = !options.length;
@@ -737,8 +765,10 @@ function renderDetails(details, isSmoke = false) {
     if (fields.gpuLoad != null && Number.isFinite(Number(fields.gpuLoad))) {
         const g = Number(fields.gpuLoad);
         pushSpark("gpu", g);
-        renderSingleSpark("sparkGpu", sparkBuffers.gpu, g >= 85 ? "#f56565" : g >= 65 ? "#ecc94b" : "#9f7aea");
-        renderMetricViz("hw-gpu");
+        if (!document.hidden && !byId("viewDashboardGrid")?.hidden) {
+            renderSingleSpark("sparkGpu", sparkBuffers.gpu, g >= 85 ? "#f56565" : g >= 65 ? "#ecc94b" : "#9f7aea");
+            renderMetricViz("hw-gpu");
+        }
     }
     show("lblGpuPower", fields.gpuPower == null ? null : fields.gpuPower + " W");
     const vram = fields.vramUsed == null ? null : Number(fields.vramUsed);
@@ -753,14 +783,104 @@ function renderDetails(details, isSmoke = false) {
         renderMetricViz("hw-vram");
     }
     const hasVCache = /\b\w*X3D\b/i.test(byId("lblCpuModel").textContent);
-    byId("cpuCacheContainer").replaceChildren(...["L1", "L2", "L3"].map((level) => {
-        const value = fields[level.toLowerCase()];
-        const vCache = level === "L3" && hasVCache && value;
-        return element("span", `cache-tag${vCache ? " highlight-x3d" : ""}`, level + ": " + (value ?? unavailable) + (vCache ? " (3D V-Cache)" : ""));
-    }));
+    const cpuCache = byId("cpuCacheContainer");
+    const cacheSignature = JSON.stringify([fields.l1, fields.l2, fields.l3, hasVCache]);
+    if (cpuCache.dataset.signature !== cacheSignature) {
+        cpuCache.dataset.signature = cacheSignature;
+        cpuCache.replaceChildren(...["L1", "L2", "L3"].map((level) => {
+            const value = fields[level.toLowerCase()];
+            const vCache = level === "L3" && hasVCache && value;
+            return element("span", `cache-tag${vCache ? " highlight-x3d" : ""}`, level + ": " + (value ?? unavailable) + (vCache ? " (3D V-Cache)" : ""));
+        }));
+    }
     renderVolumes(details.volumes);
     renderDisplays(details.displays);
     renderAdapters(details.adapters, fields.elevation === "Administrator");
+    renderAttentionBar(details);
+}
+
+let lastAttentionSig = "";
+let lastAttentionCount = 0;
+function renderAttentionBar(details) {
+    const barEl = byId("dashboard-attention-bar");
+    const itemsEl = byId("dashboard-attention-items");
+    if (!barEl || !itemsEl || !details) return;
+    const fields = details.fields || {};
+    const items = [];
+    if (fields.throttle && fields.throttle !== "None reported") {
+        const crit = /thermal|prochot|critical/i.test(fields.throttle);
+        items.push({
+            sev: crit ? "crit" : "warn",
+            label: `🌡️ ${fields.throttle}`,
+            tip: fields.throttleDetail || "Open Thermal & Cooling Lab",
+            run: () => void window.cwApp?.selectView?.("thermal")
+        });
+    }
+    if (fields.pendingReboot === "Yes") {
+        items.push({
+            sev: "warn",
+            label: "🔄 Reboot Pending",
+            tip: "Windows has updates or servicing waiting for a restart",
+            run: () => byId("lblPendingReboot")?.click()
+        });
+    }
+    if (details.dns_uplink === false) {
+        items.push({
+            sev: "crit",
+            label: "📡 Connectivity Issue",
+            tip: "No active DNS/gateway uplink detected — open Network Manager",
+            run: () => void window.cwApp?.selectView?.("network")
+        });
+    }
+    for (const vol of details.volumes || []) {
+        if (vol.drive_type === "Local Volume" && vol.total > 0) {
+            const usedPct = Math.round((vol.used / vol.total) * 100);
+            if (usedPct >= 92) {
+                items.push({
+                    sev: usedPct >= 97 ? "crit" : "warn",
+                    label: `💾 ${vol.mount} ${usedPct}% full`,
+                    tip: "Inspect largest files in Disk Map",
+                    run: () => void window.cwApp?.selectView?.("diskmap", vol.mount)
+                });
+            }
+        }
+        if (vol.health && !/healthy|ok|unknown/i.test(vol.health)) {
+            items.push({
+                sev: "crit",
+                label: `⚠ ${vol.mount} Health: ${vol.health}`,
+                tip: "Check drive SMART health and run diagnostics",
+                run: () => void window.cwApp?.selectView?.("diagx")
+            });
+        }
+    }
+    if (latestCrash && latestCrash.timestamp) {
+        const crashMs = Date.parse(latestCrash.timestamp);
+        const within7Days = Number.isFinite(crashMs) && (Date.now() - crashMs) < 7 * 86400_000;
+        if (within7Days) {
+            items.push({
+                sev: "crit",
+                label: `🩺 Recent Crash: ${latestCrash.title || "Kernel Event"}`,
+                tip: "Inspect crash record in UltimaDiagX",
+                run: () => void window.cwApp?.selectView?.("diagx", latestCrash.key)
+            });
+        }
+    }
+    lastAttentionCount = items.length;
+    const sig = items.map((i) => `${i.sev}:${i.label}`).join("|");
+    if (sig !== lastAttentionSig) {
+        lastAttentionSig = sig;
+        const hasCrit = items.some((i) => i.sev === "crit");
+        barEl.classList.toggle("is-crit", hasCrit);
+        itemsEl.replaceChildren(...items.map((item) => {
+            const btn = element("button", `attention-pill sev-${item.sev}`, item.label);
+            btn.type = "button";
+            btn.title = item.tip;
+            btn.addEventListener("click", item.run);
+            return btn;
+        }));
+    }
+    const onDash = !byId("viewDashboardGrid")?.hidden;
+    barEl.hidden = !onDash || items.length === 0;
 }
 
 function tint(id, style) {
@@ -1227,6 +1347,7 @@ async function start() {
     }
 
     byId("corewatch-project").addEventListener("click", () => dashboardCommand("settings_action", { action: { kind: "open_project" } }));
+    byId("header-kofi-btn")?.addEventListener("click", () => dashboardCommand("settings_action", { action: { kind: "open_kofi" } }));
     initMetricVisualizers();
     networkView = createNetworkView(invoke);
     dashboardNetwork = createDashboardNetwork(invoke, { autoDns: !panels.kind });
@@ -1326,13 +1447,56 @@ async function start() {
     });
 
     const headerDeck = document.querySelector(".app-header-deck");
-    if (headerDeck && typeof ResizeObserver !== "undefined") {
+    if (headerDeck) {
+        let lastHeaderBottom = 0;
         const syncHeaderHeight = () => {
             const bottom = Math.ceil(headerDeck.getBoundingClientRect().bottom);
-            if (bottom > 0) document.documentElement.style.setProperty("--cw-header-height", bottom + "px");
+            if (bottom > 0 && bottom !== lastHeaderBottom) {
+                lastHeaderBottom = bottom;
+                document.documentElement.style.setProperty("--cw-header-height", bottom + "px");
+            }
+        };
+        let clockSyncRaf = 0;
+        let isCentered = false;
+        const syncClockCenter = () => {
+            clockSyncRaf = 0;
+            const clockEl = byId("headerClockMarquee");
+            const leftEl = headerDeck.querySelector(".header-left-group");
+            const tabsEl = headerDeck.querySelector(".modular-tabs");
+            const rightEl = headerDeck.querySelector(".header-right-group");
+            if (!clockEl || !leftEl || !tabsEl || !rightEl) return;
+            const deckRect = headerDeck.getBoundingClientRect();
+            if (deckRect.width <= 0) return;
+            const clockW = clockEl.offsetWidth;
+            const centerX = deckRect.left + deckRect.width * 0.5;
+            const compact = window.innerWidth <= 1120;
+            // 16px hysteresis prevents oscillation at boundary widths
+            const pad = (compact ? 6 : 10) + (isCentered ? 0 : 8);
+            const halfW = clockW * 0.5 + pad;
+            const twoTier = window.innerWidth <= 1379;
+            const leftRect = leftEl.getBoundingClientRect();
+            const leftBound = twoTier
+                ? leftRect.right
+                : Math.max(leftRect.right, tabsEl.getBoundingClientRect().right);
+            const rightBound = rightEl.getBoundingClientRect().left;
+            const fitsCenter = clockW > 0 && (centerX - halfW) >= leftBound && (centerX + halfW) <= rightBound;
+            isCentered = fitsCenter;
+            if (fitsCenter && twoTier) {
+                const rowMidY = (leftRect.top - deckRect.top) + leftRect.height * 0.5;
+                clockEl.style.setProperty("--hcm-top-y", `${Math.round(rowMidY)}px`);
+            }
+            clockEl.classList.toggle("is-true-center", fitsCenter && !twoTier);
+            clockEl.classList.toggle("is-true-center-top", fitsCenter && twoTier);
+        };
+        const scheduleClockSync = () => {
+            if (!clockSyncRaf) clockSyncRaf = requestAnimationFrame(syncClockCenter);
         };
         syncHeaderHeight();
-        new ResizeObserver(syncHeaderHeight).observe(headerDeck);
+        syncClockCenter();
+        window.addEventListener("resize", scheduleClockSync);
+        if (typeof ResizeObserver !== "undefined") {
+            new ResizeObserver(syncHeaderHeight).observe(headerDeck);
+        }
     }
 
     byId("dialog-cancel-btn")?.addEventListener("click", () => {
@@ -1459,7 +1623,7 @@ async function start() {
         for (const [, button, , module] of views) {
             if (module) byId(button).hidden = disabled.includes(module);
         }
-        for (const [triggerId, menuId] of dropdownPairs.slice(0, 3)) {
+        for (const [triggerId, menuId] of dropdownPairs.slice(0, 4)) {
             const anyVisible = [...byId(menuId).querySelectorAll(".nav-menu-item")].some((b) => !b.hidden);
             byId(triggerId).parentElement.hidden = !anyVisible;
         }
@@ -1515,6 +1679,8 @@ async function start() {
             extraModules.leave?.(prevView);
         }
         currentView = name;
+        const attBar = byId("dashboard-attention-bar");
+        if (attBar) attBar.hidden = name !== "dashboard" || lastAttentionCount === 0;
         byId("popout-active-tab").hidden = Boolean(panels.kind) || name === "dashboard";
         syncLiveConsoleTimer();
         preferences.viewChanged(name === "dashboard");
@@ -1681,6 +1847,8 @@ async function start() {
         { cat: "Theme", label: "🎨 Theme: Cyberpunk Neon", hint: "Magenta & cyan neon accents", run: () => preferences.applyThemePreset("cyberpunk") },
         { cat: "Theme", label: "🎨 Theme: Emerald Matrix", hint: "Deep forest green palette", run: () => preferences.applyThemePreset("emerald") },
         { cat: "Theme", label: "🎨 Theme: Aurora Borealis", hint: "Teal & northern lights purple", run: () => preferences.applyThemePreset("aurora") },
+        { cat: "Theme", label: "🎨 Theme: Blossom Pulse", hint: "Obsidian black, soft sakura pink & #009dff electric blue", run: () => preferences.applyThemePreset("blossom") },
+        { cat: "Theme", label: "🎨 Theme: Gilded Plum", hint: "Royal plum velvet, champagne gold & sage mint", run: () => preferences.applyThemePreset("gildedplum") },
         { cat: "Theme", label: "☀️ Theme: Daylight Slate", hint: "Crisp light mode theme", run: () => preferences.applyThemePreset("daylight") }
     ];
     let cmdVisible = [];
@@ -2172,14 +2340,118 @@ async function start() {
         if (!nativeWindow.isMaximized) return;
         try {
             const maximized = await nativeWindow.isMaximized();
+            if (!panels.kind) {
+                document.documentElement.dataset.dashboardMaximized = maximized || document.fullscreenElement ? "on" : "off";
+            }
             for (const btn of [maxBtn, popoutMaxBtn]) {
                 if (!btn) continue;
-                btn.textContent = maximized ? "❐" : "□";
+                updateText(btn, maximized ? "❐" : "□");
                 btn.title = maximized ? "Restore window" : "Maximize window";
             }
         } catch { /* ignore */ }
     };
     byId("minimize").title = "Minimize window";
+    // Center Header System Local Time & Zero-Idle-FPS Cycling Ticker (12h/24h toggle, zero-IPC, pauses when hidden)
+    (() => {
+        const btn = byId("headerClockMarquee");
+        const timeEl = byId("hcmTime");
+        const slotEl = byId("hcmTickerSlot");
+        if (!btn || !timeEl) return;
+        const CLOCK_24H_KEY = "cw-header-clock-24h";
+        let use24h = false;
+        try { use24h = localStorage.getItem(CLOCK_24H_KEY) === "1"; } catch {}
+        let lastDateKey = "";
+        let tickerSlides = ["LOCAL SYSTEM TIME"];
+        let slideIndex = 0;
+
+        const formatTz = (now) => {
+            const offsetMin = -now.getTimezoneOffset();
+            const sign = offsetMin >= 0 ? "+" : "-";
+            const absMin = Math.abs(offsetMin);
+            const hh = Math.floor(absMin / 60);
+            const mm = absMin % 60;
+            const utc = `UTC${sign}${hh}${mm ? ":" + String(mm).padStart(2, "0") : ""}`;
+            try {
+                const parts = new Intl.DateTimeFormat(undefined, { timeZoneName: "short" }).formatToParts(now);
+                const shortTz = parts.find((p) => p.type === "timeZoneName")?.value || "";
+                return shortTz && !shortTz.startsWith("GMT") ? `${shortTz} (${utc})` : utc;
+            } catch {
+                return utc;
+            }
+        };
+
+        const timeDigits = document.createTextNode("--:--:--");
+        const ampmSpan = document.createElement("span");
+        ampmSpan.className = "hcm-ampm";
+        timeEl.replaceChildren(timeDigits, ampmSpan);
+
+        const renderClock = () => {
+            const now = new Date();
+            const h24 = now.getHours();
+            const m = String(now.getMinutes()).padStart(2, "0");
+            const s = String(now.getSeconds()).padStart(2, "0");
+            if (use24h) {
+                timeDigits.nodeValue = `${String(h24).padStart(2, "0")}:${m}:${s}`;
+                ampmSpan.textContent = "";
+            } else {
+                const h12 = h24 % 12 || 12;
+                timeDigits.nodeValue = `${String(h12).padStart(2, "0")}:${m}:${s}`;
+                ampmSpan.textContent = h24 >= 12 ? "PM" : "AM";
+            }
+            const dateKey = `${now.getFullYear()}-${now.getMonth()}-${now.getDate()}-${now.getTimezoneOffset()}`;
+            if (dateKey !== lastDateKey && slotEl) {
+                lastDateKey = dateKey;
+                const dateStr = now.toLocaleDateString(undefined, { weekday: "short", month: "short", day: "numeric", year: "numeric" });
+                const tzStr = formatTz(now);
+                tickerSlides = [dateStr, tzStr, "LOCAL SYSTEM TIME"];
+                slideIndex = 0;
+                slotEl.textContent = tickerSlides[0];
+            }
+        };
+
+        let tickerTimer = 0;
+        let fadeTimer = 0;
+        let hovered = false;
+        btn.addEventListener("mouseenter", () => { hovered = true; });
+        btn.addEventListener("mouseleave", () => { hovered = false; });
+
+        const advanceTicker = () => {
+            if (!slotEl || hovered || document.hidden || tickerSlides.length < 2) return;
+            slotEl.classList.add("is-fading");
+            clearTimeout(fadeTimer);
+            fadeTimer = setTimeout(() => {
+                slideIndex = (slideIndex + 1) % tickerSlides.length;
+                slotEl.textContent = tickerSlides[slideIndex];
+                slotEl.classList.remove("is-fading");
+            }, 240);
+        };
+
+        btn.addEventListener("click", () => {
+            use24h = !use24h;
+            try { localStorage.setItem(CLOCK_24H_KEY, use24h ? "1" : "0"); } catch {}
+            renderClock();
+            showToast(`Header clock set to ${use24h ? "24-hour" : "12-hour"} format.`, "info", 1800);
+        });
+
+        let clockTimer = 0;
+        const startClockTimer = () => {
+            if (clockTimer || document.hidden) return;
+            renderClock();
+            clockTimer = setInterval(renderClock, 1000);
+            if (!tickerTimer) tickerTimer = setInterval(advanceTicker, 5500);
+        };
+        const stopClockTimer = () => {
+            if (clockTimer) { clearInterval(clockTimer); clockTimer = 0; }
+            if (tickerTimer) { clearInterval(tickerTimer); tickerTimer = 0; }
+            clearTimeout(fadeTimer);
+        };
+        startClockTimer();
+        document.addEventListener("visibilitychange", () => {
+            if (document.hidden) stopClockTimer();
+            else startClockTimer();
+        });
+    })();
+
     const hudBtn = byId("btnHeaderHud");
     if (hudBtn) {
         const syncHudBtn = (st) => {
@@ -2241,6 +2513,7 @@ async function start() {
         showToast("Censored in Streamer Mode", "warn", 1500);
     }, true);
     void syncMaxGlyph();
+    document.addEventListener("fullscreenchange", () => void syncMaxGlyph());
     let maxGlyphTimer = 0;
     window.addEventListener("resize", () => {
         clearTimeout(maxGlyphTimer);
@@ -2456,6 +2729,10 @@ async function start() {
             show("net-jitter", result.jitter_ms?.toFixed(1));
             show("net-download", result.download_mbps?.toFixed(1));
             show("net-upload", result.upload_mbps?.toFixed(1));
+            const emptyNote = byId("speed-metrics-empty");
+            const metricsPanel = byId("speed-metrics-panel");
+            if (emptyNote) emptyNote.hidden = true;
+            if (metricsPanel) metricsPanel.hidden = false;
             const tintSpeed = (id, v, warn, crit) => {
                 const el = byId(id);
                 if (!el) return;
@@ -2473,7 +2750,7 @@ async function start() {
             showToast("Network mesh test failed", "crit");
         } finally {
             button.disabled = false;
-            button.textContent = "Test Mesh";
+            button.textContent = "Run connection test";
         }
     });
 
@@ -2549,17 +2826,23 @@ async function start() {
     let smokeSent = false;
     let pollInterval = 500;
     let pollTimer = 0;
-    function schedulePoll(delay = pollInterval) {
+    let pollInFlight = false;
+    function schedulePoll(delay) {
         clearTimeout(pollTimer);
         pollTimer = 0;
-        if (!document.hidden) {
+        if (!document.hidden && !pollInFlight) {
+            // Keep the native collectors at the configured rate and give the maximized
+            // Dashboard's WebView extra time for input and painting between refreshes.
+            const maximizedDashboard = document.documentElement.dataset.dashboardMaximized === "on"
+                && !byId("viewDashboardGrid").hidden;
             pollTimer = setTimeout(() => {
                 pollTimer = 0;
                 void poll();
-            }, delay);
+            }, delay ?? Math.max(pollInterval, maximizedDashboard ? 500 : 0));
         }
     }
     document.addEventListener("visibilitychange", () => {
+        document.documentElement.dataset.pageHidden = document.hidden ? "on" : "off";
         syncLiveConsoleTimer();
         if (document.hidden) {
             clearTimeout(pollTimer);
@@ -2569,11 +2852,15 @@ async function start() {
         }
     });
     async function poll() {
-        if (document.hidden) return;
+        if (document.hidden || pollInFlight) return;
+        pollInFlight = true;
         try {
             const sample = await invoke("snapshot", { after: revision });
             if (!panels.kind && sample.smokeTest) smokeModeActive = true;
-            pollInterval = sample.pollIntervalMs;
+            if (sample.pollIntervalMs !== pollInterval) {
+                pollInterval = sample.pollIntervalMs;
+                document.documentElement.style.setProperty("--cw-bar-transition", Math.round(pollInterval * 0.88) + "ms");
+            }
             modulesHub.updateAlertBell(sample.unreadAlerts || 0);
             if (sample.live) renderLive(sample.live);
             if (sample.details) {
@@ -2609,7 +2896,24 @@ async function start() {
                 && byId("storageVolumeContainer").querySelector(".storage-tight-row")) {
                 smokeSent = true;
                 try {
-                    await verifyDashboardPreferences(tauri.core, preferences, tauri.event);
+                    const maximized = await nativeWindow.isMaximized();
+                    if (maximized) {
+                        await syncMaxGlyph();
+                        const root = document.documentElement;
+                        const previousBlur = root.dataset.cardBlur;
+                        root.dataset.cardBlur = "on";
+                        try {
+                            const card = byId("viewDashboardGrid").querySelector(".dashboard-card");
+                            if (root.dataset.dashboardMaximized !== "on" || getComputedStyle(card).backdropFilter !== "none"
+                                || getComputedStyle(byId("barCpuLoad")).transitionDuration !== "0s") {
+                                throw new Error("Maximized Dashboard did not reduce rendering effects.");
+                            }
+                        } finally {
+                            if (previousBlur === undefined) delete root.dataset.cardBlur;
+                            else root.dataset.cardBlur = previousBlur;
+                        }
+                    }
+                    await verifyDashboardPreferences(tauri.core, preferences, tauri.event, maximized);
                     const initialWidth = document.body.style.width;
                     document.body.style.width = "2800px";
                     try {
@@ -2875,8 +3179,8 @@ async function start() {
                     }
                     byId("settings-open-wizard").click();
                     const wizard = byId("cwSetupWizard");
-                    if (!wizard.open || wizard.querySelectorAll("[data-wizard-theme]").length !== 10) {
-                        throw new Error("Setup Wizard Step 1 did not render all 10 theme presets.");
+                    if (!wizard.open || wizard.querySelectorAll("[data-wizard-theme]").length !== appearancePalettes.length) {
+                        throw new Error(`Setup Wizard Step 1 did not render all ${appearancePalettes.length} theme presets.`);
                     }
                     byId("cwWizardNext").click();
                     if (wizard.querySelectorAll("[data-wizard-layout]").length !== 4 || wizard.querySelectorAll(".cw-wizard-card-row").length !== fullDashboardLayout.order.length) {
@@ -2909,6 +3213,8 @@ async function start() {
             if (smokeModeActive) {
                 invoke("finish_dashboard_smoke", { error: "poll() error: " + String(error) }).catch(() => {});
             }
+        } finally {
+            pollInFlight = false;
         }
         schedulePoll();
     }

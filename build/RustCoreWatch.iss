@@ -105,6 +105,11 @@ Name: "tabs\ops\backupsync"; Description: "Backup & Folder Sync Manager"; Types:
 Name: "tabs\ops\battery"; Description: "Battery & Wireless Peripherals"; Types: full essentials
 Name: "tabs\ops\security"; Description: "Security & Repair Toolkit"; Types: full essentials itpro
 
+Name: "tabs\gaming"; Description: "Gaming & RGB"; Types: full essentials gamer developer
+Name: "tabs\gaming\gamepad"; Description: "Gamepad & Controller Diagnostics Lab"; Types: full essentials gamer developer
+Name: "tabs\gaming\gamingdevices"; Description: "Gaming & Wireless Device Manager (Controllers, Earbuds, Phones)"; Types: full essentials gamer developer
+Name: "tabs\gaming\rgbstudio"; Description: "RGB Lighting Studio (Direct USB HID / NVAPI / SMBus)"; Types: full essentials gamer developer
+
 Name: "tabs\system"; Description: "System & Hardware"; Types: full essentials gamer developer itpro
 Name: "tabs\system\profiles"; Description: "System Profiles & Modes"; Types: full essentials gamer developer itpro
 Name: "tabs\system\startup"; Description: "Startup Apps Manager"; Types: full essentials gamer developer itpro
@@ -114,8 +119,8 @@ Name: "tabs\system\appstore"; Description: "App Installer & Launcher"; Types: fu
 Name: "tabs\system\diskmap"; Description: "Disk Map (Visual Treemap)"; Types: full essentials gamer developer itpro
 Name: "tabs\system\devices"; Description: "Devices & Drivers Tree"; Types: full itpro
 Name: "tabs\system\organizer"; Description: "File Organizer"; Types: full essentials
-Name: "tabs\system\rgbstudio"; Description: "RGB Lighting Studio (Direct USB HID / NVAPI / SMBus)"; Types: full essentials gamer developer
 Name: "tabs\system\thermal"; Description: "Thermal & Cooling Lab (Temps, AIO/Pump, Fan Control & Health Diagnostics)"; Types: full essentials gamer developer itpro
+Name: "tabs\system\plugins"; Description: "Plugins & Extension SDK (Native Rust & PowerShell Extensions)"; Types: full essentials gamer developer itpro
 
 ; Optional Companion Tools & Hardware Sensor Helper
 Name: "extras"; Description: "Optional Hardware Sensors & Companion Tools"; Types: full essentials gamer developer itpro
@@ -357,10 +362,13 @@ begin
     AppendModuleIfSelected('tabs\system\apps', 'apps', ModList, NotFirst);
     AppendModuleIfSelected('tabs\system\appstore', 'appstore', ModList, NotFirst);
     AppendModuleIfSelected('tabs\system\diskmap', 'diskmap', ModList, NotFirst);
+    AppendModuleIfSelected('tabs\gaming\gamepad', 'gamepad', ModList, NotFirst);
+    AppendModuleIfSelected('tabs\gaming\gamingdevices', 'gamingdevices', ModList, NotFirst);
+    AppendModuleIfSelected('tabs\gaming\rgbstudio', 'rgbstudio', ModList, NotFirst);
     AppendModuleIfSelected('tabs\system\devices', 'devices', ModList, NotFirst);
     AppendModuleIfSelected('tabs\system\organizer', 'organizer', ModList, NotFirst);
-    AppendModuleIfSelected('tabs\system\rgbstudio', 'rgbstudio', ModList, NotFirst);
     AppendModuleIfSelected('tabs\system\thermal', 'thermal', ModList, NotFirst);
+    AppendModuleIfSelected('tabs\system\plugins', 'plugins', ModList, NotFirst);
 
     if not WizardIsComponentSelected('extras\sensors') then
       DelTree(ExpandConstant('{app}\sensors'), True, True, True);

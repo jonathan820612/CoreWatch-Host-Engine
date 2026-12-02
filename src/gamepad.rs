@@ -26,7 +26,7 @@ use std::{
 use windows_sys::Win32::{
     Foundation::{CloseHandle, HANDLE, INVALID_HANDLE_VALUE},
     Storage::FileSystem::{CreateFileW, FILE_SHARE_READ, FILE_SHARE_WRITE, OPEN_EXISTING},
-    System::LibraryLoader::{GetProcAddress, LoadLibraryW},
+    System::LibraryLoader::{GetProcAddress, LOAD_LIBRARY_SEARCH_SYSTEM32, LoadLibraryExW},
 };
 use wmi::WMIConnection;
 
@@ -90,7 +90,9 @@ fn xinput_api() -> Option<&'static XInputApi> {
         .get_or_init(|| {
             for dll in ["xinput1_4.dll", "xinput1_3.dll", "xinput9_1_0.dll"] {
                 let wide = crate::native::wide(dll);
-                let module = unsafe { LoadLibraryW(wide.as_ptr()) };
+                let module = unsafe {
+                    LoadLibraryExW(wide.as_ptr(), ptr::null_mut(), LOAD_LIBRARY_SEARCH_SYSTEM32)
+                };
                 if module.is_null() {
                     continue;
                 }
@@ -448,7 +450,7 @@ fn scan_hid_controllers() -> Vec<HidControllerInfo> {
             }
             let mut attrs: HIDD_ATTRIBUTES = std::mem::zeroed();
             attrs.Size = std::mem::size_of::<HIDD_ATTRIBUTES>() as u32;
-            let mut is_gamepad = path_low.contains("ig_");
+            let mut is_gamepad = false;
             let mut preparsed: isize = 0;
             if HidD_GetPreparsedData(handle, &mut preparsed) && preparsed != 0 {
                 let mut caps: HIDP_CAPS = std::mem::zeroed();
@@ -617,21 +619,46 @@ pub fn classify_device_category(name: &str, pnp_class: &str, device_id: &str) ->
 }
 
 pub fn gaming_devices_snapshot() -> GamingDevicesSnapshot {
-    let _com = ComApartment::enter();
-    let cimv2 = WMIConnection::new().ok();
+    // Run Bluetooth battery probe, audio endpoint enumeration, XInput poll, and filtered PnP WMI
+    // concurrently so Gaming & Wireless Device Manager loads in a fraction of the time!
+    let (bt_peripherals, xslots, audio_res, pnp_rows) = thread::scope(|s| {
+        let h_bt = s.spawn(battery::bluetooth_peripherals_cached);
+        let h_xi = s.spawn(poll_xinput_slots);
+        let h_audio = s.spawn(devices::audio_devices);
+        let h_pnp = s.spawn(|| {
+            let _com = ComApartment::enter();
+            let cimv2 = WMIConnection::new().ok();
+            let raw = rows(
+                cimv2.as_ref(),
+                "SELECT Name, PNPClass, Manufacturer, DeviceID, ConfigManagerErrorCode, Status FROM Win32_PnPEntity WHERE Name IS NOT NULL AND (PNPClass='HIDClass' OR PNPClass='Bluetooth' OR PNPClass='AudioEndpoint' OR PNPClass='Mouse' OR PNPClass='Keyboard' OR PNPClass='WPD' OR PNPClass='XboxComposite')",
+            );
+            raw.iter()
+                .filter_map(|row| {
+                    let name = text(row, "Name")?.to_owned();
+                    let pnp_class = text(row, "PNPClass").unwrap_or("").to_owned();
+                    let device_id = text(row, "DeviceID").unwrap_or("").to_owned();
+                    let manufacturer = text(row, "Manufacturer").unwrap_or("Generic").to_owned();
+                    let cm_err = number(row, "ConfigManagerErrorCode").unwrap_or(0);
+                    Some((name, pnp_class, device_id, manufacturer, cm_err))
+                })
+                .collect::<Vec<_>>()
+        });
+        let bt = h_bt.join().unwrap_or_default();
+        let (_, xi) = h_xi.join().unwrap_or((None, Vec::new()));
+        let aud = h_audio.join().unwrap_or_else(|_| Err("Audio scan failed".into()));
+        let pnp = h_pnp.join().unwrap_or_default();
+        (bt, xi, aud, pnp)
+    });
 
     let mut devices_list: Vec<GamingWirelessDevice> = Vec::new();
     let mut seen_names = std::collections::HashSet::new();
 
-    // Grab Bluetooth peripheral battery percentages from existing battery engine
-    let bt_snap = battery::snapshot();
     let mut bt_batteries: HashMap<String, u8> = HashMap::new();
-    for p in &bt_snap.peripherals {
+    for p in &bt_peripherals {
         bt_batteries.insert(p.name.to_ascii_lowercase(), p.battery_percent);
     }
 
     // 1. Live XInput Controllers
-    let (_, xslots) = poll_xinput_slots();
     for s in &xslots {
         let name = format!("XInput Gamepad (Slot {})", s.slot + 1);
         seen_names.insert(name.to_ascii_lowercase());
@@ -660,7 +687,7 @@ pub fn gaming_devices_snapshot() -> GamingDevicesSnapshot {
 
     // 2. Audio Endpoints (Earbuds, Headsets, Speakers — with 1-click Set Default Output!)
     let mut audio_map: HashMap<String, (String, bool)> = HashMap::new();
-    if let Ok(audio_list) = devices::audio_devices() {
+    if let Ok(audio_list) = audio_res {
         for a in audio_list.outputs {
             let low = a.name.to_ascii_lowercase();
             audio_map.insert(low.clone(), (a.id.clone(), a.default));
@@ -698,16 +725,7 @@ pub fn gaming_devices_snapshot() -> GamingDevicesSnapshot {
     }
 
     // 3. PnP Hardware (Controllers, Gaming Peripherals, Bluetooth Earbuds, Paired Phones)
-    let pnp_rows = rows(
-        cimv2.as_ref(),
-        "SELECT Name, PNPClass, Manufacturer, DeviceID, ConfigManagerErrorCode, Status FROM Win32_PnPEntity WHERE Name IS NOT NULL",
-    );
-    for row in &pnp_rows {
-        let Some(name) = text(row, "Name") else {
-            continue;
-        };
-        let pnp_class = text(row, "PNPClass").unwrap_or("");
-        let device_id = text(row, "DeviceID").unwrap_or("");
+    for (name, pnp_class, device_id, manufacturer, cm_err) in &pnp_rows {
         let Some(cat) = classify_device_category(name, pnp_class, device_id) else {
             continue;
         };
@@ -715,7 +733,7 @@ pub fn gaming_devices_snapshot() -> GamingDevicesSnapshot {
         if !seen_names.insert(low.clone()) {
             continue;
         }
-        let cm_err = number(row, "ConfigManagerErrorCode").unwrap_or(0);
+        let cm_err = *cm_err;
         let has_issue = cm_err != 0;
         let status = if cm_err == 0 {
             "Connected / OK".to_owned()
@@ -743,12 +761,12 @@ pub fn gaming_devices_snapshot() -> GamingDevicesSnapshot {
             .map(|(_, v)| v.clone());
 
         devices_list.push(GamingWirelessDevice {
-            id: device_id.to_owned(),
-            name: name.to_owned(),
+            id: device_id.clone(),
+            name: name.clone(),
             category: cat.into(),
             connection,
             status,
-            manufacturer: text(row, "Manufacturer").unwrap_or("Generic").to_owned(),
+            manufacturer: manufacturer.clone(),
             battery_percent: bat,
             xinput_slot: None,
             audio_endpoint_id: audio_hit.as_ref().map(|(id, _)| id.clone()),
@@ -759,7 +777,7 @@ pub fn gaming_devices_snapshot() -> GamingDevicesSnapshot {
     }
 
     // 4. Add any remaining Bluetooth battery peripherals that didn't match a PnP row
-    for p in bt_snap.peripherals {
+    for p in bt_peripherals {
         let low = p.name.to_ascii_lowercase();
         if seen_names.insert(low) {
             let cat = classify_device_category(&p.name, "Bluetooth", "BTHENUM\\DEV_")
@@ -818,7 +836,10 @@ pub fn execute(action: GamepadAction) -> Result<String, String> {
         } => set_rumble(slot, left_pct, right_pct, duration_ms),
         GamepadAction::StopAllRumble => Ok(stop_all_rumble()),
         GamepadAction::OpenJoyCpl => {
-            Command::new("control.exe")
+            let exe = crate::network::system_directory()
+                .map(|d| d.join("control.exe"))
+                .unwrap_or_else(|_| std::path::PathBuf::from("control.exe"));
+            Command::new(exe)
                 .arg("joy.cpl")
                 .creation_flags(CREATE_NO_WINDOW)
                 .spawn()
@@ -838,7 +859,10 @@ pub fn execute(action: GamepadAction) -> Result<String, String> {
             Ok("Opened Windows Phone Link.".into())
         }
         GamepadAction::OpenDeviceManager => {
-            Command::new("mmc.exe")
+            let exe = crate::network::system_directory()
+                .map(|d| d.join("mmc.exe"))
+                .unwrap_or_else(|_| std::path::PathBuf::from("mmc.exe"));
+            Command::new(exe)
                 .arg("devmgmt.msc")
                 .creation_flags(CREATE_NO_WINDOW)
                 .spawn()
@@ -847,11 +871,14 @@ pub fn execute(action: GamepadAction) -> Result<String, String> {
         }
         GamepadAction::RestartBluetoothService => {
             system_controls::require_admin()?;
-            let _ = Command::new("net.exe")
+            let net = crate::network::system_directory()
+                .map(|d| d.join("net.exe"))
+                .unwrap_or_else(|_| std::path::PathBuf::from("net.exe"));
+            let _ = Command::new(&net)
                 .args(["stop", "bthserv"])
                 .creation_flags(CREATE_NO_WINDOW)
                 .output();
-            let out = Command::new("net.exe")
+            let out = Command::new(&net)
                 .args(["start", "bthserv"])
                 .creation_flags(CREATE_NO_WINDOW)
                 .output()
@@ -908,5 +935,36 @@ mod tests {
         assert_eq!(norm_axis(-32768), -1.0);
         assert_eq!(decode_battery(1, 0).2, Some(100));
         assert_eq!(decode_battery(2, 1).2, Some(25));
+    }
+
+    #[test]
+    fn gamepad_snapshot_and_audio_endpoints_stay_fast() {
+        let t0 = std::time::Instant::now();
+        let _xi = poll_xinput_slots();
+        let xi_ms = t0.elapsed().as_millis();
+
+        let t1 = std::time::Instant::now();
+        let _hid = gamepad_snapshot(true);
+        let hid_ms = t1.elapsed().as_millis();
+
+        let t2 = std::time::Instant::now();
+        let _aud = devices::audio_devices();
+        let aud_ms = t2.elapsed().as_millis();
+
+        let t3 = std::time::Instant::now();
+        let gd_cold = gaming_devices_snapshot();
+        let gd_cold_ms = t3.elapsed().as_millis();
+
+        let t4 = std::time::Instant::now();
+        let gd_warm = gaming_devices_snapshot();
+        let gd_warm_ms = t4.elapsed().as_millis();
+
+        eprintln!(
+            "PERF AUDIT: xinput={xi_ms}ms | hid={hid_ms}ms | audio={aud_ms}ms | gaming_devices(cold, {} devs)={gd_cold_ms}ms | gaming_devices(warm, {} devs)={gd_warm_ms}ms",
+            gd_cold.total, gd_warm.total
+        );
+        assert!(xi_ms < 250, "XInput poll took too long: {xi_ms}ms");
+        assert!(hid_ms < 1000, "HID gamepad scan took too long: {hid_ms}ms");
+        assert!(aud_ms < 500, "Audio endpoint enumeration took too long: {aud_ms}ms");
     }
 }

@@ -380,7 +380,7 @@ function enablePanelDrag(panel, options = {}) {
     });
 }
 
-async function verifyDashboardPreferences(core, preferences, events) {
+async function verifyDashboardPreferences(core, preferences, events, maximized) {
     const require = (condition, message) => {
         if (!condition) throw new Error(message);
     };
@@ -442,8 +442,8 @@ async function verifyDashboardPreferences(core, preferences, events) {
     require(menu.matches(":popover-open") && menu.querySelector('[data-dropdown-value="move_window"]')
         && menu.querySelector('[data-dropdown-value="close-window"]'),
         "The native Windows menu event did not open the CoreWatch window commands.");
-    require(menu.querySelector('[data-dropdown-value="restore"]').disabled,
-        "Restore was available for an already restored window.");
+    require(menu.querySelector('[data-dropdown-value="restore"]').disabled === !maximized,
+        "The Restore command did not reflect the window state.");
     escape();
 
     const consoleCard = grid.querySelector('[data-card-id="console"]');

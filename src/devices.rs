@@ -180,6 +180,10 @@ pub fn set_default_audio_output(endpoint_id: &str) -> Result<(), String> {
     use std::ffi::c_void;
     use windows::core::{GUID, HRESULT, IUnknown, PCWSTR};
 
+    if endpoint_id.trim().is_empty() || endpoint_id.contains('\0') {
+        return Err("Invalid audio endpoint identifier.".into());
+    }
+
     // CLSID_CPolicyConfigClient {870af99c-171d-4f9e-af0d-e63df40c2bc9}
     const CLSID_POLICY_CONFIG: GUID = GUID::from_u128(0x870af99c_171d_4f9e_af0d_e63df40c2bc9);
     // IID_IPolicyConfig {f8679f50-850a-41cf-9c72-430f290290c8}

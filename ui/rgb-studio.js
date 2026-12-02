@@ -605,22 +605,20 @@ function createRgbStudio(invoke) {
         void run({ kind: "set_profile_sync", enabled: ev.currentTarget.checked, bindings: null });
     });
 
-    // Live-follow Theme Studio accent whenever ThemeSync effect is active (coalesced)
+    // Live-follow Theme Studio accent whenever ThemeSync effect is active (debounced & non-blocking)
+    let themeSyncTimer = 0;
     window.addEventListener("cw-theme-changed", (ev) => {
-        if (!moduleEnabled) return;
+        if (!moduleEnabled || !loaded) return;
         const accent = ev.detail?.accent;
         if (!/^#[0-9a-f]{6}$/i.test(accent)) return;
-        if (!loaded) {
-            void refreshState(true).then(() => {
-                if (moduleEnabled && state?.config?.effect === "theme_sync") {
-                    void run({ kind: "sync_theme_accent", accent_hex: accent }, true, true);
-                }
-            }).catch(() => {});
-            return;
-        }
-        if (state?.config?.effect === "theme_sync") {
-            void run({ kind: "sync_theme_accent", accent_hex: accent }, true, true);
-        }
+        if (state?.config?.effect !== "theme_sync") return;
+        clearTimeout(themeSyncTimer);
+        themeSyncTimer = setTimeout(() => {
+            themeSyncTimer = 0;
+            if (moduleEnabled && loaded && state?.config?.effect === "theme_sync") {
+                void run({ kind: "sync_theme_accent", accent_hex: accent }, true, true);
+            }
+        }, 160);
     });
 
     return {

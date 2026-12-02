@@ -90,7 +90,19 @@ pub fn guard<R: Runtime>(
     handler: impl Fn(Invoke<R>) -> bool + Send + Sync + 'static,
 ) -> impl Fn(Invoke<R>) -> bool + Send + Sync + 'static {
     move |invoke| {
-        if let Some(id) = command_module(invoke.message.command()) {
+        let cmd = invoke.message.command();
+        if cmd == "gamepad_action" {
+            let webview = invoke.message.webview();
+            let store = webview.state::<Arc<preferences::Store>>();
+            if !store.module_available("gamepad") && !store.module_available("gamingdevices") {
+                invoke
+                    .resolver
+                    .reject("Install Gamepad Lab or Gaming Devices from Settings to use this.");
+                return true;
+            }
+            return handler(invoke);
+        }
+        if let Some(id) = command_module(cmd) {
             let webview = invoke.message.webview();
             if !webview
                 .state::<Arc<preferences::Store>>()

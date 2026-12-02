@@ -15,7 +15,7 @@ use std::{
     process::Command,
     sync::{
         Arc, Condvar, Mutex,
-        atomic::{AtomicBool, Ordering},
+        atomic::{AtomicBool, AtomicU64, Ordering},
     },
     thread,
     time::{Duration, Instant},
@@ -1083,6 +1083,8 @@ struct RgbInner {
     live_color: RgbColor,
     live_cpu_temp: Option<f64>,
     live_gpu_temp: Option<f64>,
+    smoothed_cpu_temp: Option<f64>,
+    smoothed_gpu_temp: Option<f64>,
     last_pushed_frame: Option<(RgbEffect, RgbColor, u8)>,
     alert_flash_until: Option<Instant>,
     diagnostic_json: Option<String>,
@@ -1198,6 +1200,8 @@ pub struct RgbEngine {
     stop: AtomicBool,
     scanning: AtomicBool,
     needs_thermal: AtomicBool,
+    atomic_cpu_temp: AtomicU64,
+    atomic_gpu_temp: AtomicU64,
     smoke_test: bool,
 }
 
@@ -1279,6 +1283,8 @@ impl RgbEngine {
                 live_color: initial_color,
                 live_cpu_temp: None,
                 live_gpu_temp: None,
+                smoothed_cpu_temp: None,
+                smoothed_gpu_temp: None,
                 last_pushed_frame: None,
                 alert_flash_until: None,
                 diagnostic_json: None,
@@ -1289,6 +1295,8 @@ impl RgbEngine {
             stop: AtomicBool::new(false),
             scanning: AtomicBool::new(false),
             needs_thermal: AtomicBool::new(initial_needs_thermal),
+            atomic_cpu_temp: AtomicU64::new(f64::NAN.to_bits()),
+            atomic_gpu_temp: AtomicU64::new(f64::NAN.to_bits()),
             smoke_test,
         });
         if !smoke_test {
@@ -1344,10 +1352,10 @@ impl RgbEngine {
         drop(old_handles);
 
         let bundle = scan_all_native_hardware();
+        let mut guard = self.lock_inner();
         if self.stop.load(Ordering::Acquire) {
             return;
         }
-        let mut guard = self.lock_inner();
         guard.direct_hid = bundle.direct_hid;
         guard.direct_hid_status = bundle.direct_hid_status;
         guard.direct_nvapi = bundle.direct_nvapi;
@@ -1405,8 +1413,8 @@ impl RgbEngine {
 
     pub fn stop(&self) {
         self.stop.store(true, Ordering::Release);
-        self.wake.notify_all();
         let mut guard = self.lock_inner();
+        self.wake.notify_all();
         guard.win11_handles.clear();
         guard.direct_hid.clear();
         guard.direct_nvapi.clear();
@@ -1416,15 +1424,13 @@ impl RgbEngine {
     }
 
     pub fn update_telemetry(&self, cpu_temp: Option<f64>, gpu_temp: Option<f64>) {
-        let mut guard = self.lock_inner();
-        let changed = guard.live_cpu_temp != cpu_temp || guard.live_gpu_temp != gpu_temp;
-        guard.live_cpu_temp = cpu_temp;
-        guard.live_gpu_temp = gpu_temp;
-        if changed
-            && matches!(
-                guard.config.effect,
-                RgbEffect::ThermalCpu | RgbEffect::ThermalGpu
-            )
+        // Lock-free atomic update so the main telemetry thread NEVER blocks on RGB HID/SMBus I/O!
+        let cpu_bits = cpu_temp.unwrap_or(f64::NAN).to_bits();
+        let gpu_bits = gpu_temp.unwrap_or(f64::NAN).to_bits();
+        let prev_cpu = self.atomic_cpu_temp.swap(cpu_bits, Ordering::AcqRel);
+        let prev_gpu = self.atomic_gpu_temp.swap(gpu_bits, Ordering::AcqRel);
+        if (prev_cpu != cpu_bits || prev_gpu != gpu_bits)
+            && self.needs_thermal.load(Ordering::Acquire)
         {
             self.wake.notify_one();
         }
@@ -1504,8 +1510,14 @@ impl RgbEngine {
             config: guard.config.clone(),
             presets,
             live_color_hex: default_hex,
-            live_cpu_temp: guard.live_cpu_temp,
-            live_gpu_temp: guard.live_gpu_temp,
+            live_cpu_temp: {
+                let v = f64::from_bits(self.atomic_cpu_temp.load(Ordering::Acquire));
+                (!v.is_nan()).then_some(v).or(guard.live_cpu_temp)
+            },
+            live_gpu_temp: {
+                let v = f64::from_bits(self.atomic_gpu_temp.load(Ordering::Acquire));
+                (!v.is_nan()).then_some(v).or(guard.live_gpu_temp)
+            },
             engine_running: has_devices && guard.config.effect.is_animated(),
             diagnostic_json: guard.diagnostic_json.clone(),
             message: guard.message.clone(),
@@ -2055,10 +2067,33 @@ impl RgbEngine {
                     return;
                 }
                 let now = Instant::now();
-                let dt = now.saturating_duration_since(last_tick).as_secs_f32();
+                let dt = now
+                    .saturating_duration_since(last_tick)
+                    .as_secs_f32()
+                    .clamp(0.0, 0.10);
                 last_tick = now;
                 let speed_factor = 0.25 + (guard.config.speed as f32 / 100.0) * 2.2;
-                guard.phase = (guard.phase + dt * speed_factor) % 1000.0;
+                // 36.0 is an exact multiple of 2.0 (18 full 2π breathing/pulse cycles)
+                // and 6.0 (6 full 360° rainbow cycles) so wrapping has zero visual seam.
+                guard.phase = (guard.phase + dt * speed_factor) % 36.0;
+                // Sync latest lock-free temperatures into RgbInner + smooth EMA for Thermal Reactive
+                let cur_cpu = f64::from_bits(engine.atomic_cpu_temp.load(Ordering::Acquire));
+                let cur_gpu = f64::from_bits(engine.atomic_gpu_temp.load(Ordering::Acquire));
+                guard.live_cpu_temp = (!cur_cpu.is_nan()).then_some(cur_cpu);
+                guard.live_gpu_temp = (!cur_gpu.is_nan()).then_some(cur_gpu);
+                let alpha = (1.0 - (-dt * 4.5).exp()) as f64;
+                if let Some(target_cpu) = guard.live_cpu_temp {
+                    guard.smoothed_cpu_temp = Some(match guard.smoothed_cpu_temp {
+                        Some(cur) => cur + (target_cpu - cur) * alpha,
+                        None => target_cpu,
+                    });
+                }
+                if let Some(target_gpu) = guard.live_gpu_temp {
+                    guard.smoothed_gpu_temp = Some(match guard.smoothed_gpu_temp {
+                        Some(cur) => cur + (target_gpu - cur) * alpha,
+                        None => target_gpu,
+                    });
+                }
                 let flash_remaining_ms = match guard.alert_flash_until {
                     Some(until) if now < until => Some(until.saturating_duration_since(now).as_millis()),
                     Some(_) => {
@@ -2080,22 +2115,39 @@ impl RgbEngine {
                     guard.live_color = compute_master_color(&guard);
                 }
                 push_frame_locked(&mut guard, flashing);
-                let sleep_ms = if flashing {
-                    180
+                // Deadline-compensated pacing with a guaranteed 20ms lock-release window
+                // so UI commands (rgb_state / rgb_action) are never starved behind HID/SMBus I/O.
+                let target_frame = if flashing {
+                    Duration::from_millis(160)
                 } else {
                     match guard.config.effect {
-                        RgbEffect::ThermalCpu | RgbEffect::ThermalGpu => 300,
-                        _ => 65,
+                        RgbEffect::ThermalCpu | RgbEffect::ThermalGpu => Duration::from_millis(80),
+                        _ => Duration::from_millis(40),
                     }
                 };
+                let remaining = target_frame
+                    .saturating_sub(now.elapsed())
+                    .max(Duration::from_millis(20));
                 let (next_guard, _) = engine
                     .wake
-                    .wait_timeout(guard, Duration::from_millis(sleep_ms))
+                    .wait_timeout(guard, remaining)
                     .unwrap_or_else(|e| e.into_inner());
                 drop(next_guard);
             }
         });
     }
+}
+
+fn smooth_breath_amp(phase: f32) -> f32 {
+    let wave = ((phase * std::f32::consts::PI).sin() * 0.5 + 0.5).clamp(0.0, 1.0);
+    let smooth = wave * wave * (3.0 - 2.0 * wave);
+    // Perceptual gamma curve (~1.8) removes visible brightness stepping at low LED levels
+    0.08 + 0.92 * smooth.powf(1.8)
+}
+
+fn smooth_pulse_t(phase: f32) -> f32 {
+    let wave = ((phase * std::f32::consts::PI).sin() * 0.5 + 0.5).clamp(0.0, 1.0);
+    wave * wave * (3.0 - 2.0 * wave)
 }
 
 fn compute_master_color(guard: &RgbInner) -> RgbColor {
@@ -2117,24 +2169,23 @@ fn compute_master_color(guard: &RgbInner) -> RgbColor {
             .scale(brightness),
         RgbEffect::Blackout => RgbColor::BLACK,
         RgbEffect::Breathing => {
-            let wave = (guard.phase * std::f32::consts::PI).sin() * 0.5 + 0.5;
-            let amp = 0.12 + 0.88 * wave;
+            let amp = smooth_breath_amp(guard.phase);
             primary.scale(((brightness as f32) * amp).round() as u8)
         }
         RgbEffect::DualPulse => {
-            let wave = (guard.phase * std::f32::consts::PI).sin() * 0.5 + 0.5;
-            primary.lerp(secondary, wave).scale(brightness)
+            let t = smooth_pulse_t(guard.phase);
+            primary.lerp(secondary, t).scale(brightness)
         }
         RgbEffect::Rainbow => {
             let hue = (guard.phase * 60.0) % 360.0;
             RgbColor::from_hsv(hue, 1.0, (brightness as f32) / 100.0)
         }
         RgbEffect::ThermalCpu => {
-            let temp = guard.live_cpu_temp.unwrap_or(42.0);
+            let temp = guard.smoothed_cpu_temp.or(guard.live_cpu_temp).unwrap_or(42.0);
             RgbColor::from_temperature(temp).scale(brightness)
         }
         RgbEffect::ThermalGpu => {
-            let temp = guard.live_gpu_temp.unwrap_or(42.0);
+            let temp = guard.smoothed_gpu_temp.or(guard.live_gpu_temp).unwrap_or(42.0);
             RgbColor::from_temperature(temp).scale(brightness)
         }
     }
@@ -2160,24 +2211,23 @@ fn compute_unscaled_color_and_brightness(guard: &RgbInner) -> (RgbColor, u8) {
         ),
         RgbEffect::Blackout => (RgbColor::BLACK, 0),
         RgbEffect::Breathing => {
-            let wave = (guard.phase * std::f32::consts::PI).sin() * 0.5 + 0.5;
-            let amp = 0.12 + 0.88 * wave;
+            let amp = smooth_breath_amp(guard.phase);
             (primary, ((brightness as f32) * amp).round() as u8)
         }
         RgbEffect::DualPulse => {
-            let wave = (guard.phase * std::f32::consts::PI).sin() * 0.5 + 0.5;
-            (primary.lerp(secondary, wave), brightness)
+            let t = smooth_pulse_t(guard.phase);
+            (primary.lerp(secondary, t), brightness)
         }
         RgbEffect::Rainbow => {
             let hue = (guard.phase * 60.0) % 360.0;
             (RgbColor::from_hsv(hue, 1.0, 1.0), brightness)
         }
         RgbEffect::ThermalCpu => (
-            RgbColor::from_temperature(guard.live_cpu_temp.unwrap_or(42.0)),
+            RgbColor::from_temperature(guard.smoothed_cpu_temp.or(guard.live_cpu_temp).unwrap_or(42.0)),
             brightness,
         ),
         RgbEffect::ThermalGpu => (
-            RgbColor::from_temperature(guard.live_gpu_temp.unwrap_or(42.0)),
+            RgbColor::from_temperature(guard.smoothed_gpu_temp.or(guard.live_gpu_temp).unwrap_or(42.0)),
             brightness,
         ),
     }

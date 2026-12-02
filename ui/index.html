@@ -42,7 +42,7 @@
         <div class="header-left-group" data-tauri-drag-region>
             <button id="corewatch-project" class="icon-square-frame" type="button" aria-label="Open RustCoreWatch on GitHub" title="Open CoreWatch on GitHub (https://github.com/jonathan820612/CoreWatch-Host-Engine)"><img src="icon-64.png" class="header-corner-brand" alt="" draggable="false"></button>
             <span class="header-brand-title" data-tauri-drag-region>RUSTCOREWATCH</span>
-            <small id="header-version" class="rust-version" data-tauri-drag-region>v2.0.6</small>
+            <small id="header-version" class="rust-version" data-tauri-drag-region>v2.1.0</small>
             <button id="cmd-palette-toggle" class="tab-btn nav-cmdk-btn" type="button" title="Quick Command Palette (Ctrl+K)" aria-label="Quick Command Palette">⌘ <span class="nav-btn-label">Ctrl+K</span></button>
         </div>
         <nav class="modular-tabs" aria-label="RustCoreWatch views">
@@ -104,7 +104,16 @@
                 </div>
             </div>
         </nav>
-        <div class="header-drag-space" data-tauri-drag-region></div>
+        <div class="header-drag-space header-center-stage" data-tauri-drag-region>
+            <button id="headerClockMarquee" class="header-clock-marquee" type="button" title="System Local Time — Click to toggle 12h / 24h format" aria-label="System Local Time">
+                <span class="hcm-pulse" aria-hidden="true"></span>
+                <span class="hcm-time" id="hcmTime">--:--:--</span>
+                <span class="hcm-divider" aria-hidden="true"></span>
+                <span class="hcm-ticker" aria-hidden="true">
+                    <span class="hcm-ticker-slot" id="hcmTickerSlot">LOCAL SYSTEM TIME</span>
+                </span>
+            </button>
+        </div>
         <div class="header-right-group">
             <span id="status" role="status">Starting telemetry…</span>
             <div class="nav-dropdown nav-mode-dropdown" id="navModePillDropdown">
@@ -123,6 +132,7 @@
             <button id="refresh" class="tab-btn" type="button" aria-label="Refresh telemetry" title="Refresh telemetry">↻</button>
             <button id="lock-window" class="tab-btn nav-lock-btn" type="button" aria-label="Cycle window lock mode" title="Window Unlocked — Click to lock position">🔓</button>
             <button id="pin" class="tab-btn nav-pin-btn" type="button" aria-label="Keep CoreWatch on top" aria-pressed="false" title="Keep CoreWatch on top">📌</button>
+            <button id="header-kofi-btn" class="tab-btn nav-kofi-btn" type="button" aria-label="Support RustCoreWatch on Ko-fi" title="Support RustCoreWatch on Ko-fi (ko-fi.com/rustcorewatch)"><svg class="kofi-icon-svg" viewBox="0 0 24 24" width="14" height="14" aria-hidden="true"><path fill="currentColor" d="M3.5 6.5h12.2c.6 0 1 .4 1 1v1.1h1.1c2 0 3.7 1.5 3.7 3.5s-1.7 3.5-3.7 3.5h-1.2c-.4 2.1-2.2 3.7-4.5 3.7H7.9C5.5 19.3 3.5 17.3 3.5 14.9V6.5zm13.2 4v3.2h1.1c.9 0 1.7-.7 1.7-1.6s-.8-1.6-1.7-1.6h-1.1z"/><path fill="#ff5e5b" d="M10.1 15.8c-.2 0-.4-.1-.5-.2l-2.3-2.2c-.8-.7-.8-2 0-2.7.7-.7 1.9-.7 2.6 0l.2.2.2-.2c.7-.7 1.9-.7 2.6 0 .8.7.8 2 0 2.7l-2.3 2.2c-.1.1-.3.2-.5.2z"/></svg></button>
             <button id="preferences-toggle" class="tab-btn nav-settings-btn" type="button" aria-label="Settings" aria-controls="preferences-panel" aria-expanded="false" title="Application Settings (Ctrl+,)">⚙️</button>
             <button id="minimize" class="tab-btn window-control" type="button" aria-label="Minimize">−</button>
             <button id="maximize" class="tab-btn window-control" type="button" aria-label="Maximize or restore">□</button>
@@ -144,6 +154,10 @@
             <button id="popout-close" class="exit-system-btn popout-close-btn" type="button" aria-label="Close pop-out" title="Close pop-out and return to dashboard">✕</button>
         </div>
     </header>
+    <div id="dashboard-attention-bar" class="dashboard-attention-bar" role="region" aria-label="Items needing attention" hidden>
+        <span class="attention-bar-title">⚠ Needs Attention</span>
+        <div id="dashboard-attention-items" class="attention-bar-items"></div>
+    </div>
     <div id="viewDashboardGrid" class="dashboard-grid">
         
         <!-- HARDWARE METRICS CONTAINER -->
@@ -157,7 +171,7 @@
                     <span class="metric-meta-right"><svg id="sparkCpu" class="cw-sparkline" viewBox="0 0 56 14" aria-hidden="true"></svg><span id="lblCpuLoad">—</span></span>
                 </div>
                 <div class="track-bg">
-                    <div id="barCpuLoad" class="track-fill"></div>
+                    <div id="barCpuLoad" class="track-fill dashboard-live-fill"></div>
                 </div>
                 <div class="hardware-metric-footer-row hardware-cpu-footer">
                     <div class="cache-badge-deck">
@@ -175,7 +189,7 @@
                     <span class="metric-meta-right"><svg id="sparkGpu" class="cw-sparkline" viewBox="0 0 56 14" aria-hidden="true"></svg><span id="lblGpuLoad">—</span></span>
                 </div>
                 <div class="track-bg">
-                    <div id="barGpuLoad" class="track-fill"></div>
+                    <div id="barGpuLoad" class="track-fill dashboard-live-fill"></div>
                 </div>
                 <div class="hardware-metric-footer-row" style="margin-top: 4px;">
                     <div class="driver-tag tight-tag" id="lblGpuDriver">Driver Version</div>
@@ -191,7 +205,7 @@
                         <span id="lblGpuVram">—</span>
                     </div>
                     <div class="track-bg track-bg-thin">
-                        <div id="barGpuVram" class="track-fill vram-fill"></div>
+                        <div id="barGpuVram" class="track-fill vram-fill dashboard-live-fill"></div>
                     </div>
                 </div>
             </div>
@@ -203,7 +217,7 @@
                     <span class="metric-meta-right"><svg id="sparkRam" class="cw-sparkline" viewBox="0 0 56 14" aria-hidden="true"></svg><span id="lblRamUsage">—</span></span>
                 </div>
                 <div class="track-bg">
-                    <div id="barRamUsage" class="track-fill"></div>
+                    <div id="barRamUsage" class="track-fill dashboard-live-fill"></div>
                 </div>
                 <div class="metric-cache-matrix-row" style="margin-top: 6px;">
                     <span class="cache-title-label">Cache Matrix:</span>
@@ -222,7 +236,7 @@
                     <button type="button" id="lblPagefileUsage" class="value-action clickable-value" title="Click to configure Windows virtual memory / pagefile size">—</button>
                 </div>
                 <div class="track-bg">
-                    <div id="barPagefileUsage" class="track-fill"></div>
+                    <div id="barPagefileUsage" class="track-fill dashboard-live-fill"></div>
                 </div>
             </div>
 
@@ -356,7 +370,8 @@
                 </div>
             </div>
             <div class="speedtest-wrapper-deck" data-metric-key="net-speedtest">
-                <div class="speed-metrics-panel">
+                <div id="speed-metrics-empty" class="speed-metrics-empty">Check latency, jitter, packet loss &amp; throughput</div>
+                <div id="speed-metrics-panel" class="speed-metrics-panel" hidden>
                     <div class="speed-data-node">Latency: <strong id="net-latency">—</strong> ms</div>
                     <div class="speed-data-node">Jitter: <strong id="net-jitter">—</strong> ms</div>
                     <div class="speed-data-node">Loss: <strong id="net-failures">—</strong> %</div>
@@ -364,7 +379,7 @@
                     <div class="speed-data-node">Upload: <strong id="net-upload">—</strong> Mbps</div>
                 </div>
                 <button id="test-network" type="button" class="speed-execute-action-btn"
-                    title="Run Cloudflare ICMP and HTTPS checks using roughly 5 MiB of data">Test Mesh</button>
+                    title="Run Cloudflare ICMP and HTTPS checks using roughly 5 MiB of data">Run connection test</button>
             </div>
 
             <!-- Bandwidth Pipeline Activity -->
@@ -380,8 +395,8 @@
                 <div class="activity-track-chassis">
                     <div class="track-bg-half download-static-bg"></div>
                     <div class="track-bg-half upload-static-bg"></div>
-                    <div id="barNetRx" class="download-dynamic-fill"></div>
-                    <div id="barNetTx" class="upload-dynamic-fill"></div>
+                    <div id="barNetRx" class="download-dynamic-fill dashboard-live-fill"></div>
+                    <div id="barNetTx" class="upload-dynamic-fill dashboard-live-fill"></div>
                 </div>
             </div>
         </div>
@@ -1819,7 +1834,7 @@
                     <div class="settings-about-cell"><span>RGB Engine</span><strong>Standalone HID/NVAPI/SMBus</strong></div>
                 </div>
                 <p id="settings-update-status" class="dashboard-hint" role="status"></p>
-                <div class="panel-actions"><button class="console-clear-btn" id="settings-check-update" type="button">Check for Updates</button><button class="console-clear-btn" id="settings-open-releases" type="button">Release Notes</button><button class="console-clear-btn" id="settings-data-folder" type="button">Open Data Folder</button></div>
+                <div class="panel-actions"><button class="console-clear-btn" id="settings-check-update" type="button">Check for Updates</button><button class="console-clear-btn" id="settings-open-releases" type="button">Release Notes</button><button class="console-clear-btn" id="settings-data-folder" type="button">Open Data Folder</button><button class="console-clear-btn settings-kofi-btn" id="settings-open-kofi" type="button" title="Support RustCoreWatch on Ko-fi (https://ko-fi.com/rustcorewatch)"><svg class="kofi-icon-svg" viewBox="0 0 24 24" width="13" height="13" aria-hidden="true"><path fill="currentColor" d="M3.5 6.5h12.2c.6 0 1 .4 1 1v1.1h1.1c2 0 3.7 1.5 3.7 3.5s-1.7 3.5-3.7 3.5h-1.2c-.4 2.1-2.2 3.7-4.5 3.7H7.9C5.5 19.3 3.5 17.3 3.5 14.9V6.5zm13.2 4v3.2h1.1c.9 0 1.7-.7 1.7-1.6s-.8-1.6-1.7-1.6h-1.1z"/><path fill="#ff5e5b" d="M10.1 15.8c-.2 0-.4-.1-.5-.2l-2.3-2.2c-.8-.7-.8-2 0-2.7.7-.7 1.9-.7 2.6 0l.2.2.2-.2c.7-.7 1.9-.7 2.6 0 .8.7.8 2 0 2.7l-2.3 2.2c-.1.1-.3.2-.5.2z"/></svg> Support on Ko-fi</button></div>
             </fieldset>
             <div class="panel-actions">
                 <button id="settings-open-wizard" type="button" class="console-clear-btn btn-accent-action">✨ Re-run Setup Wizard…</button>

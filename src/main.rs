@@ -570,6 +570,7 @@ enum SettingsAction {
     InstallUpdate,
     OpenReleases,
     OpenProject,
+    OpenKofi,
     ThemeImport,
     ThemeExport { theme: Box<preferences::Theme> },
     Wallpaper,
@@ -643,6 +644,10 @@ async fn settings_action(
             SettingsAction::OpenReleases => { app_settings::open_releases()?; Ok(serde_json::Value::Null) }
             SettingsAction::OpenProject => {
                 dashboard_actions::shell_open("https://github.com/jonathan820612/CoreWatch-Host-Engine", None, false)?;
+                Ok(serde_json::Value::Null)
+            }
+            SettingsAction::OpenKofi => {
+                dashboard_actions::shell_open("https://ko-fi.com/rustcorewatch", None, false)?;
                 Ok(serde_json::Value::Null)
             }
             SettingsAction::ThemeImport => {
@@ -2707,6 +2712,7 @@ fn main() {
     }
     let smoke_test = all_args.iter().any(|a| a == "--smoke-test");
     let narrow_smoke = smoke_test && all_args.iter().any(|a| a == "--narrow");
+    let maximized_smoke = smoke_test && all_args.iter().any(|a| a == "--maximized");
     let handoff = all_args
         .iter()
         .any(|a| a == "--elevated" || a == "--relaunch");
@@ -2926,10 +2932,11 @@ fn main() {
                     || !window.is_visible().unwrap_or(true);
                 if !skip {
                     let lock = *lock_or_recover(&state.window_lock_mode);
+                    let locked_position = *lock_or_recover(&state.locked_position);
                     if matches!(
                         lock,
                         preferences::WindowLockMode::Position | preferences::WindowLockMode::All
-                    ) && let Some(locked) = *lock_or_recover(&state.locked_position)
+                    ) && let Some(locked) = locked_position
                         && (pos.x != locked.x || pos.y != locked.y)
                     {
                         let _ = window.set_position(locked);
@@ -3064,10 +3071,11 @@ fn main() {
                 if native::elevated()
                     && initial.general.start_with_windows
                     && initial.general.run_as_admin
-                    && !app_settings::has_startup_task()
                 {
                     thread::spawn(|| {
-                        let _ = app_settings::set_startup_for_current(true, true);
+                        if !app_settings::has_startup_task() {
+                            let _ = app_settings::set_startup_for_current(true, true);
+                        }
                     });
                 }
             }
@@ -3095,6 +3103,9 @@ fn main() {
                     .map_err(std::io::Error::other)?;
                 if !start_in_tray {
                     window.show()?;
+                    if maximized_smoke {
+                        window.maximize()?;
+                    }
                 }
             }
             hud_win32::init(state.clone());

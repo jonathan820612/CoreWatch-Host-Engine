@@ -162,6 +162,38 @@ pub fn snapshot() -> BatterySnapshot {
     }
 }
 
+pub fn bluetooth_peripherals_cached() -> Vec<PeripheralBattery> {
+    use std::sync::{
+        Mutex, OnceLock,
+        atomic::{AtomicBool, Ordering},
+    };
+    use std::time::{Duration, Instant};
+
+    type BtCache = Mutex<Option<(Instant, Vec<PeripheralBattery>)>>;
+    static CACHE: OnceLock<BtCache> = OnceLock::new();
+    static REFRESHING: AtomicBool = AtomicBool::new(false);
+
+    let lock = CACHE.get_or_init(|| Mutex::new(None));
+    let (cached, stale) = if let Ok(guard) = lock.lock() {
+        match *guard {
+            Some((ts, ref list)) => (list.clone(), ts.elapsed() >= Duration::from_secs(20)),
+            None => (Vec::new(), true),
+        }
+    } else {
+        (Vec::new(), false)
+    };
+    if stale && !REFRESHING.swap(true, Ordering::AcqRel) {
+        std::thread::spawn(move || {
+            let fresh = scan_bluetooth_peripherals();
+            if let Ok(mut guard) = CACHE.get_or_init(|| Mutex::new(None)).lock() {
+                *guard = Some((Instant::now(), fresh));
+            }
+            REFRESHING.store(false, Ordering::Release);
+        });
+    }
+    cached
+}
+
 fn scan_bluetooth_peripherals() -> Vec<PeripheralBattery> {
     let Ok(sysdir) = crate::network::system_directory() else {
         return Vec::new();

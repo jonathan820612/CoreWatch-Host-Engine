@@ -259,6 +259,8 @@ impl Theme {
             "synthwave",
             "aurora",
             "daylight",
+            "blossom",
+            "gildedplum",
             "custom",
         ]
         .contains(&self.preset_id.as_str())
@@ -347,6 +349,7 @@ pub const INSTALLED_MODULES: &[&str] = &[
     "gamingdevices",
     "rgbstudio",
     "thermal",
+    "plugins",
 ];
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

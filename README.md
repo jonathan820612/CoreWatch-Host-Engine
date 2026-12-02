@@ -57,15 +57,22 @@ For a release described as signed, verify that the signature status is `Valid` a
 
 ---
 
-## Highlights in RustCoreWatch v2.0
+## Highlights in RustCoreWatch v2.1
 
-- **Hybrid Native Hardware Sensor & Thermal Engine**: Direct Rust AMD Ryzen SMN (`Tctl/Tdie`, CCD, RAPL) and Intel Core MSR/RAPL CPU telemetry (synchronized with `Global\Access_PCI`), direct NVML GPU telemetry & fan control, native Win32 USB HID AIO drivers (**NZXT Kraken**, **Aquacomputer**, **Corsair**), and the proven optional **LibreHardwareMonitor** helper for full motherboard SuperIO fan header PWM control and NVMe/SATA SMART drive temperatures.
-- **Always-On-Top Micro-HUD (`🖥️ HUD`)**: Toggle a compact, draggable, frameless overlay from the header bar or `Ctrl+K` with live CPU, GPU, RAM, and Network telemetry, Win32 opacity cycling (`92% / 76% / 58% / 100%`), compact strip / vertical card toggle, and click-through lock mode.
-- **Unified Automation Scenes**: Chain **Power Plan + Thermal Cooling Preset + RGB Studio Mode + Micro-HUD + Alert Mute** into 1-click Scenes (*Focus Workstation*, *Gaming Overdrive*, *Silent Night*, *Max Benchmark*, plus custom scenes) with automatic process-launch/exit triggers.
-- **Remote Fleet / Homelab Companion Agent (`corewatch-agent.exe`)**: Lightweight headless Rust HTTP telemetry daemon (`--port 9177`, Bearer token auth) feeding live CPU, RAM, Disk, Network RX/TX, and Top Processes into the Homelab & Remote Fleet Monitor.
-- **SHA-256 Verified Auto-Updater & WinGet Manifests**: 1-click in-app update download, cryptographic `SHA-256` verification against `SHA256SUMS.txt`, and ready-to-submit WinGet 1.6 manifests under [`manifests/winget/`](manifests/winget/).
-- **Custom Plugins & Extension SDK**: Add your own custom telemetry cards and automation scripts in any language without recompiling RustCoreWatch (see below).
-- **Refined Desktop Polish**: Native Windows `.exe`/`.lnk` program icons in **Startup Apps** and **Tasks & Ports → Processes**, installed-app detection + **1-click Launch** in **App Installer**, and full-height **vertically resizable** tables and cards across all modules.
+- **🎮 Dedicated Gaming Category (`🎮 Gaming ▾`)**:
+  - **Gamepad & Controller Diagnostics Lab**: Live XInput + Win32 HID + W3C Gamepad telemetry with dual-stick drift & 360° circularity visualizers, analog trigger travel checks, button switch chatter (< 35 ms) detection, polling rate (Hz) meter, XInput dual-motor rumble tester, and 1-click `joy.cpl` calibration.
+  - **Gaming & Wireless Device Manager**: Unified view for wired & wireless controllers, joysticks/HOTAS, gaming peripherals, wireless earbuds & headsets (with live Bluetooth battery % and **1-click Default Audio Output switching** via native Core Audio `IPolicyConfig`), and paired phones with Phone Link shortcuts.
+  - **RGB Lighting Studio** moved into `🎮 Gaming ▾` with upgraded **~25–30 FPS deadline-compensated animations**, perceptual gamma-corrected Breathing, smoothstep Dual Pulse, seamless Rainbow wrapping, thermal EMA glide, lock-free telemetry updates, and USB HID packet deduplication.
+- **Dashboard Quick Health & Visual Polish**:
+  - **⚠ Needs Attention Banner**: Surfaces active CPU throttling, pending reboots, low disk space / drive health alerts, connectivity loss, and recent crashes (< 7 days) in one collapsible bar at the top of Dashboard.
+  - **Zero-Idle-FPS Centered Local Clock Ticker**: Always dead-center on the top app bar with 12h/24h click toggle and zero continuous fullscreen GPU swapchain churn.
+  - **Crisp Mirrored RX/TX Area Graphs & New Theme Presets**: `non-scaling-stroke` SVG area graphs (Receive anchored left, Transmit anchored right), smooth Eco/Balanced/Fast bar transitions, **`Segoe UI Variable`** control typography, and two new presets (**Blossom Pulse** & **Gilded Plum**).
+- **Native Rust `.rs` Plugin SDK & Externalized PawnIO Modules**: Auto-compiled native Rust `.rs` plugins alongside PowerShell/Python/Node plugins, plus externalized `pawnio/` driver blobs (0 threats in Windows Defender).
+- **Hybrid Native Hardware Sensor & Thermal Engine**: Direct Rust AMD Ryzen SMN (`Tctl/Tdie`, CCD, RAPL) and Intel Core MSR/RAPL CPU telemetry (synchronized with `Global\Access_PCI` + `Global\Access_ISABus`), direct NVML GPU telemetry & fan control, native Win32 USB HID AIO drivers (**NZXT Kraken**, **Aquacomputer**, **Corsair**), and optional **LibreHardwareMonitor** helper for motherboard SuperIO PWM control.
+- **Always-On-Top Native Win32 Micro-HUD (`🖥️ HUD`)**, **Unified Automation Scenes**, **SHA-256 Verified Auto-Updater**, and **Microsoft Store MSIX Packaging** (`build/store/Build-Msix.ps1`).
+
+> [!NOTE]
+> Looking ahead to `v2.2` → `v2.4` (lazy-mounted UI views, Core + Feature Packs, official `.rs` plugins, and on-demand elevation)? See [**ROADMAP.md**](ROADMAP.md).
 
 ---
 
@@ -155,7 +162,7 @@ cargo build --locked
 
 ---
 
-## Key Features (Dashboard + 25 Native Rust Modules + Plugins SDK + Micro-HUD + Floating Disk Partitioner)
+## Key Features (Dashboard + 28 Native Rust Modules + Plugins SDK + Micro-HUD + Floating Disk Partitioner)
 
 ### Live Telemetry Dashboard (`📟 Dashboard`)
 - **Hardware Metrics**: Real-time CPU load, boost clock, thermal/power throttle badge, 20s inline SVG sparklines, L1/L2/L3 Cache Matrix (including AMD 3D V-Cache), GPU load/power/temp/VRAM, RAM & Pagefile commitment, and live Top Resource Consumer inspector.
@@ -184,10 +191,11 @@ Standalone native Rust hardware lighting engine with parallel bus discovery, aut
 - **🧭 Tasks & Ports**: Native Win32 SCM service enumeration (~15 ms), live process CPU/RAM/handles with native program icons, TCP/UDP sockets with port service hints, PID cross-linking, and sortable columns.
 - **🩺 UltimaDiagX 2.0**: Parallel 10-channel Event Log scan, **8-Subsystem Health Matrix**, **8 automated Root-Cause Findings**, **45+ Event ID & 40+ Stop Code / NTSTATUS / HRESULT KB** with `ntdll.dll` fallback, pure-Rust **BSOD `.dmp` header parser**, 24-bucket timeline histogram, `±5m Nearby` correlation filter, and epoch-aware Mark Solved persistence.
 
-### Grouped Module Suites (`💻 Dev & Work ▾`, `🛡️ Ops & Guard ▾`, `🧰 System ▾`)
+### Grouped Module Suites (`💻 Dev & Work ▾`, `🛡️ Ops & Guard ▾`, `🎮 Gaming ▾`, `🧰 System ▾`)
+- **🎮 Gaming**: **Gamepad & Controller Lab** (XInput + HID + W3C live stick drift/circularity, trigger travel, chatter detector, Hz polling & dual-motor rumble), **Gaming & Wireless Devices** (wired/wireless controllers, earbuds & headsets with battery % + 1-click default audio output switch, paired phones + Phone Link), and **RGB Lighting Studio**.
 - **💻 Dev & Work**: **GitHub Manager** (parallel scan, ahead/behind, `Pull All`, native WinHTTP releases), **Jira Manager** (DPAPI-encrypted tokens, WinHTTP REST v3/v2, JQL presets, live Issue Inspector & Status Transitions), **WSL Manager** (`vmmem` RAM, VHDX sizes, Explorer `\\wsl.localhost`, WSL 1↔2, non-destructive 12-key `.wslconfig` merge), **Docker & Dev Services** (containers, images, native SCM dev services), **SSH & Certificates** (`~/.ssh/config` + `ProxyJump` + ED25519 keygen + native `crypt32.dll` cert auditor ~1 ms), **Homelab & Remote Fleet Monitor** (`corewatch-agent` live telemetry + parallel HTTP/HTTPS/ICMP/TCP probes + 1-click SSH/RDP/Web launchers).
 - **🛡️ Ops & Guard**: **Smart Alerts & Watchdog** (tray watchdog, mute toggle, RGB alert flash), **Unified Update Center** (parallel WinGet/PS7/RustCoreWatch checks + SHA-256 verified auto-updater + batch upgrades + pin/ignore), **System Snapshots & Diff** (parallel 6-domain capture including Signed Drivers + color-coded visual diff cards), **Backup & Folder Sync** (Robocopy dry-run/incremental/mirror with system-path guardrails & exclude presets), **Battery & Wireless Peripherals**, **Security & Repair** (Posture Score `/100`, TPM/RDP/PATH audit, `%TEMP%` bloat cleaner, SFC/DISM/Winsock/IP reset).
-- **🧰 System**: **System Profiles & Automation Scenes**, **Startup Apps** (native program icons, broken target detection & HKLM admin badges), **SMB Sharing Center** (1-click UNC copy & folder picker), **Installed Apps** (User vs. System filter & sortable footprint), **App Installer** (57 curated WinGet apps with installed detection, 1-click Launch, `⭐ Essentials` preset & live catalog search), **Disk Map 2.0** (multithreaded Win32 `FindFirstFileExW` scanner + HiDPI 2-level Canvas squarified treemap + 0 ms cached drill-down + safe Recycle Bin), **Devices & Drivers** (PnP left-join showing Code 1–52 / driverless faults), **File Organizer** (known-folder chips, recursive/dedupe, dry-run & 1-click undo), **RGB Lighting Studio**, **Thermal & Cooling Lab**, and **Plugins & Extension SDK**.
+- **🧰 System**: **System Profiles & Automation Scenes**, **Startup Apps** (native program icons, broken target detection & HKLM admin badges), **SMB Sharing Center** (1-click UNC copy & folder picker), **App Manager** (unified Installed Apps + 57 curated WinGet catalog with installed detection, 1-click Launch & package manager controls), **Disk Map 2.0** (multithreaded Win32 `FindFirstFileExW` scanner + HiDPI 2-level Canvas squarified treemap + 0 ms cached drill-down + safe Recycle Bin), **Devices & Drivers** (PnP left-join showing Code 1–52 / driverless faults), **File Organizer** (known-folder chips, recursive/dedupe, dry-run & 1-click undo), **Thermal & Cooling Lab**, and **Plugins & Extension SDK** (`.rs` + PowerShell/Python).
 
 ---
 
@@ -200,12 +208,14 @@ CoreWatch-Host-Engine/
 ├── build.rs                     # Tauri v2 build script
 ├── tauri.conf.json              # Tauri window, CSP & bundle configuration
 ├── prepare-sensors.ps1          # Stages optional LibreHardwareMonitor sensor helper
-├── src/                         # 53 native Rust backend modules + src/bin/corewatch_agent.rs
-├── ui/                          # Modular HTML, CSS, Micro-HUD overlay, Canvas treemap & ES frontend
-├── assets/pawnio/               # Signed PawnIO SMN/MSR/LpcIO/SMBus kernel blobs + LGPL license
-├── capabilities/                # Tauri v2 security capabilities (main + micro-hud)
+├── src/                         # Native Rust backend modules + Win32 Micro-HUD + Gamepad/Audio/RGB/Thermal engines
+├── ui/                          # Modular HTML, CSS, Canvas treemap & ES frontend
+├── assets/pawnio/               # Externalized signed PawnIO SMN/MSR/LpcIO/SMBus kernel blobs + LGPL license
+├── build/store/                 # Microsoft Store MSIX packaging script (Build-Msix.ps1)
+├── capabilities/                # Tauri v2 security capabilities
 ├── manifests/winget/            # WinGet 1.6 package manifests (sync with -UpdateWinGet)
 ├── docs/                        # Architecture specs, module catalog & PLUGIN-SDK.md
+├── ROADMAP.md                   # v2.1 → v2.4 modular architecture & lightweight engine roadmap
 ├── icons/                       # Multi-resolution Windows app icon
 ├── images/                      # Showcase cover & branding assets
 └── legacy-powershell/           # Archived Legacy PowerShell Edition (v0.9.3 EoL — bug fixes only)

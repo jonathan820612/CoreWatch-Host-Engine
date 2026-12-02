@@ -464,6 +464,22 @@
       ],
       "installerTypes": ["full", "essentials", "gamer", "itpro", "developer"],
       "defaultEnabled": true
+    },
+    {
+      "id": "plugins",
+      "name": "Plugins & Extension SDK",
+      "shortName": "Plugins",
+      "icon": "🧩",
+      "group": "System & Administration",
+      "navSlot": "system",
+      "tabButtonId": "tabPlugins",
+      "panelId": "viewPluginsPanel",
+      "description": "Community modules, native Rust (.rs) auto-compiled plugins, custom PowerShell telemetry scripts, and 1-click starter generators.",
+      "files": [
+        "src\\plugins.rs"
+      ],
+      "installerTypes": ["full", "essentials", "gamer", "itpro", "developer"],
+      "defaultEnabled": true
     }
   ]
 }

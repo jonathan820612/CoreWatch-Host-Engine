@@ -17,7 +17,9 @@ const appearancePalettes = [
     ["crimson", "Crimson Ops", ["#141014", "#211820", "#181218", "#332331", "#442d40", "#66405f", "#be123c", "#f43f5e", "#fda4af", "#fff1f2", "#fecdd3", "#bca0a8"]],
     ["synthwave", "Synthwave Sunset", ["#110b1f", "#1b1230", "#140d24", "#2b1c47", "#3e2763", "#653d99", "#ea580c", "#fb7185", "#fbbf24", "#fff7ed", "#fed7aa", "#c4b5fd"]],
     ["aurora", "Aurora Borealis", ["#07121b", "#0f202e", "#0a1722", "#183247", "#1f445e", "#2e6487", "#0891b2", "#2dd4bf", "#c084fc", "#ecfeff", "#bae6fd", "#88b4cc"]],
-    ["daylight", "Daylight Slate", ["#e2e8f0", "#ffffff", "#f1f5f9", "#e2e8f0", "#cbd5e1", "#94a3b8", "#2563eb", "#1d4ed8", "#0284c7", "#0f172a", "#334155", "#64748b"]]
+    ["daylight", "Daylight Slate", ["#e2e8f0", "#ffffff", "#f1f5f9", "#e2e8f0", "#cbd5e1", "#94a3b8", "#2563eb", "#1d4ed8", "#0284c7", "#0f172a", "#334155", "#64748b"]],
+    ["blossom", "Blossom Pulse", ["#08090d", "#10121a", "#0b0c12", "#191c28", "#2a2238", "#443459", "#009dff", "#f472b6", "#5cc8ff", "#f1f5ff", "#f9c6e0", "#8f9bb8"]],
+    ["gildedplum", "Gilded Plum", ["#100c14", "#1a1320", "#130e18", "#271d30", "#3a2b47", "#59436c", "#d4a24c", "#f3cf7a", "#6ee7b7", "#faf6f0", "#e2d6c8", "#a393b0"]]
 ];
 
 function paletteColors(colors) {

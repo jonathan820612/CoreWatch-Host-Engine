@@ -223,8 +223,14 @@ function createGamepadLab(invoke) {
         };
     }
 
+    let lastRenderKey = "";
+    let xinputInFlight = false;
+    let hidScanQueued = false;
+
     function updateFrame() {
         if (!activeGamepadView) return;
+        rafId = requestAnimationFrame(updateFrame);
+        if (document.hidden) return;
         const inp = readActiveInput();
 
         // Polling rate Hz measurement
@@ -240,6 +246,10 @@ function createGamepadLab(invoke) {
             lastPacketTime = now;
             lastPacketSig = inp.sig;
         }
+        const renderKey = `${inp.connected ? 1 : 0}|${inp.name}|${inp.source}|${inp.batteryText}|${inp.sig}|${deadzonePct}|${trails.L.length}|${trails.R.length}`;
+        if (renderKey === lastRenderKey) return;
+        lastRenderKey = renderKey;
+
         const avgDt = pollDeltas.length ? pollDeltas.reduce((a, b) => a + b, 0) / pollDeltas.length : 0;
         const hz = avgDt > 0 ? Math.round(1000 / avgDt) : 0;
 
@@ -332,14 +342,17 @@ function createGamepadLab(invoke) {
             }
             diagEl.textContent = notes.join("\n");
         }
-
-        rafId = requestAnimationFrame(updateFrame);
     }
 
     async function pollXInputBackend(includeHid = false) {
+        hidScanQueued ||= includeHid;
+        if (document.hidden || xinputInFlight) return;
+        const scanHid = hidScanQueued;
+        hidScanQueued = false;
+        xinputInFlight = true;
         try {
-            lastXInput = await invoke("gamepad_snapshot", { includeHid });
-            if (includeHid && lastXInput?.hidControllers) {
+            lastXInput = await invoke("gamepad_snapshot", { includeHid: scanHid });
+            if (scanHid && lastXInput?.hidControllers) {
                 const hidBox = byId("gp-hid-list");
                 if (hidBox) {
                     hidBox.replaceChildren();
@@ -352,16 +365,20 @@ function createGamepadLab(invoke) {
                     }
                 }
             }
-        } catch { /* ignore */ }
+        } catch { /* ignore */ } finally {
+            xinputInFlight = false;
+            if (activeGamepadView && hidScanQueued) void pollXInputBackend();
+        }
     }
 
     function setGamepadVisible(vis) {
         activeGamepadView = Boolean(vis);
+        lastRenderKey = "";
         if (rafId) { cancelAnimationFrame(rafId); rafId = null; }
         if (xinputTimer) { clearInterval(xinputTimer); xinputTimer = null; }
         if (activeGamepadView) {
             void pollXInputBackend(true);
-            xinputTimer = setInterval(() => { if (activeGamepadView) void pollXInputBackend(false); }, 150);
+            xinputTimer = setInterval(() => { if (activeGamepadView && !document.hidden) void pollXInputBackend(false); }, 150);
             rafId = requestAnimationFrame(updateFrame);
         }
     }
@@ -378,7 +395,7 @@ function createGamepadLab(invoke) {
     byId("gp-reset-btn")?.addEventListener("click", resetDiagnostics);
     byId("gp-rescan-btn")?.addEventListener("click", () => {
         void pollXInputBackend(true);
-        toast("Rescanned XInput & HID controllers", "info");
+        toast("Refreshing XInput & HID controllers…", "info");
     });
 
     async function runGpAction(action) {
@@ -509,13 +526,18 @@ function createGamepadLab(invoke) {
         }
     }
 
+    let gamingDevicesInFlight = false;
     async function loadGamingDevices() {
+        if (gamingDevicesInFlight) return;
+        gamingDevicesInFlight = true;
         show("gd-status", "Scanning wired & wireless controllers, gaming peripherals, earbuds & phones…");
         try {
             gamingDevicesData = await invoke("gaming_devices_snapshot");
             renderGamingDevices();
         } catch (err) {
             show("gd-status", String(err));
+        } finally {
+            gamingDevicesInFlight = false;
         }
     }
 

@@ -526,19 +526,17 @@ pub struct SensorBridge(Arc<SensorState>);
 impl SensorBridge {
     pub fn start(&self) {
         let mut slot = self.0.worker.lock().unwrap_or_else(|e| e.into_inner());
-        if slot.is_some() {
-            return;
-        }
-        // Pure-Rust v2.0 Engine: when PawnIO CPU sensors + NVML are available, zero .NET helper
-        // subprocess is needed (~50 MB RAM saved, <1ms native reads!). Only fall back to an
-        // optional staged helper if pure-Rust CPU/GPU sensors aren't available.
-        let pure_rust_cpu_ok =
-            !crate::native::elevated() || crate::hw_sensors::read_native_cpu().ok().flatten().is_some();
-        if (pure_rust_cpu_ok && nvml_available()) || helper_path().is_none() {
+        if slot.is_some() || self.0.stopping.load(Ordering::Acquire) || helper_path().is_none() {
             return;
         }
         let readings = self.clone();
         *slot = Some(thread::spawn(move || {
+            // Probing a native driver can block, so keep it off the window thread.
+            let pure_rust_cpu_ok = !crate::native::elevated()
+                || crate::hw_sensors::read_native_cpu().ok().flatten().is_some();
+            if pure_rust_cpu_ok && nvml_available() {
+                return;
+            }
             while !readings.0.stopping.load(Ordering::Acquire) {
                 if readings.0.paused.load(Ordering::Acquire) {
                     readings.wait_while_paused();
@@ -578,13 +576,18 @@ impl SensorBridge {
     }
 
     pub fn pause(&self, paused: bool) {
-        self.0.paused.store(paused, Ordering::Release);
-        self.0.wake.notify_all();
+        let _guard = self.0.wake_lock.lock().unwrap_or_else(|e| e.into_inner());
+        if self.0.paused.swap(paused, Ordering::AcqRel) != paused {
+            self.0.wake.notify_all();
+        }
     }
 
     pub fn stop(&self) {
-        self.0.stopping.store(true, Ordering::Release);
-        self.0.wake.notify_all();
+        {
+            let _guard = self.0.wake_lock.lock().unwrap_or_else(|e| e.into_inner());
+            self.0.stopping.store(true, Ordering::Release);
+            self.0.wake.notify_all();
+        }
         let handle = self
             .0
             .worker

@@ -277,6 +277,7 @@ pub struct GigabyteFusion2Device {
     cal_strip1: u32,
     strip_builtin_enabled: Option<bool>,
     argb_len_configured: bool,
+    last_onboard_color: Option<RgbColor>,
 }
 
 fn gigabyte_parse_cal_order(cal: u32) -> (usize, usize, usize) {
@@ -477,6 +478,7 @@ impl GigabyteFusion2Device {
             cal_strip1,
             strip_builtin_enabled: None,
             argb_len_configured: false,
+            last_onboard_color: None,
         };
 
         // Match OpenRGB's safe initialization sequence (does NOT erase calibration or flash):
@@ -537,6 +539,7 @@ impl GigabyteFusion2Device {
     }
 
     pub fn set_solid_all(&mut self, color: RgbColor, brightness_pct: u8) -> Result<(), String> {
+        self.last_onboard_color = None;
         // Using hardware Static mode on D_LED1/D_LED2 (indices 5 & 6) + onboard LEDs (0..=7)
         // reliably lights EVERY LED on any ARGB fan hub or strip regardless of LED count!
         self.set_strip_builtin(true)?;
@@ -560,12 +563,15 @@ impl GigabyteFusion2Device {
         self.set_strip_builtin(false)?;
         let val = (brightness_pct.min(100) as f32) / 100.0;
         let master = RgbColor::from_hsv((phase * 60.0) % 360.0, 1.0, val);
-        // Onboard single-LED zones follow master hue
-        for led_idx in [0u8, 1, 2, 3, 4, 7] {
-            let pkt = gigabyte_build_effect_packet(led_idx, FUSION2_EFFECT_STATIC, master, 255, 50);
-            let _ = self.handle.set_feature(&pkt);
+        // Onboard single-LED zones follow master hue (skip redundant 7-packet burst when color unchanged)
+        if self.last_onboard_color != Some(master) {
+            for led_idx in [0u8, 1, 2, 3, 4, 7] {
+                let pkt = gigabyte_build_effect_packet(led_idx, FUSION2_EFFECT_STATIC, master, 255, 50);
+                let _ = self.handle.set_feature(&pkt);
+            }
+            let _ = self.apply_all();
+            self.last_onboard_color = Some(master);
         }
-        let _ = self.apply_all();
         // Addressable ARGB headers get smooth per-LED rainbow wave
         let strip_colors: Vec<RgbColor> = (0..32)
             .map(|i| {
@@ -985,6 +991,7 @@ pub struct RazerHidDevice {
     pub single_color: bool,
     win11_conflict: bool,
     last_applied: Option<RazerAppliedState>,
+    last_brightness: Option<u8>,
     transaction_id: u8,
     led_id: u8,
     max_brightness: u8,
@@ -1095,6 +1102,7 @@ impl RazerHidDevice {
                 single_color,
                 win11_conflict,
                 last_applied: None,
+                last_brightness: None,
                 transaction_id: tid,
                 led_id,
                 max_brightness: max_b,
@@ -1175,8 +1183,11 @@ impl RazerHidDevice {
         if self.last_applied == Some(desired) {
             return Ok(());
         }
-        let _ = self.set_brightness(clamped);
-        thread::sleep(Duration::from_millis(4));
+        if self.last_brightness != Some(clamped) {
+            let _ = self.set_brightness(clamped);
+            self.last_brightness = Some(clamped);
+            thread::sleep(Duration::from_millis(if self.single_color { 4 } else { 2 }));
+        }
         let storage = self.storage_byte();
         if self.single_color {
             for &led in self.target_led_ids() {
@@ -1220,8 +1231,11 @@ impl RazerHidDevice {
         if self.last_applied == Some(desired) {
             return Ok(());
         }
-        let _ = self.set_brightness(clamped);
-        thread::sleep(Duration::from_millis(4));
+        if self.last_brightness != Some(clamped) {
+            let _ = self.set_brightness(clamped);
+            self.last_brightness = Some(clamped);
+            thread::sleep(Duration::from_millis(if self.single_color { 4 } else { 2 }));
+        }
         let storage = self.storage_byte();
         for &led in self.target_led_ids() {
             self.send(
@@ -1304,6 +1318,7 @@ impl RazerHidDevice {
         if self.last_applied == Some(RazerAppliedState::Off) {
             return Ok(());
         }
+        self.last_brightness = Some(0);
         let storage = self.storage_byte();
         let leds = self.target_led_ids();
         if !leds.is_empty() {
@@ -1328,7 +1343,11 @@ impl RazerHidDevice {
             return self.set_static(c, brightness_pct);
         }
         self.last_applied = None;
-        let _ = self.set_brightness(brightness_pct);
+        let clamped = brightness_pct.min(100);
+        if self.last_brightness != Some(clamped) {
+            let _ = self.set_brightness(clamped);
+            self.last_brightness = Some(clamped);
+        }
         let cols = self.cols.min(24) as usize;
         for row in 0..self.rows {
             let mut args = Vec::with_capacity(5 + cols * 3);
