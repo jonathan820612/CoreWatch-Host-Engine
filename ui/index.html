@@ -23,17 +23,17 @@
         <div class="header-left-group" data-tauri-drag-region>
             <button id="corewatch-project" class="icon-square-frame" type="button" aria-label="Open RustCoreWatch on GitHub" title="Open CoreWatch on GitHub (https://github.com/jonathan820612/CoreWatch-Host-Engine)"><img src="icon-64.png" class="header-corner-brand" alt="" draggable="false"></button>
             <span class="header-brand-title" data-tauri-drag-region>RUSTCOREWATCH</span>
-            <button id="header-version" class="rust-version rust-version-btn" type="button" title="Click to check for RustCoreWatch updates" aria-label="RustCoreWatch version — click to check for updates">v2.3.0</button>
+            <button id="header-version" class="rust-version rust-version-btn" type="button" title="Click to check for RustCoreWatch updates" aria-label="RustCoreWatch version — click to check for updates">v2.3.0-beta.9</button>
             <button id="cmd-palette-toggle" class="tab-btn nav-cmdk-btn" type="button" title="Quick Command Palette (Ctrl+K)" aria-label="Quick Command Palette">⌘ <span class="nav-btn-label">Ctrl+K</span></button>
         </div>
         <nav class="modular-tabs" aria-label="RustCoreWatch views">
-            <button id="tabDashboard" class="tab-btn active" type="button" aria-controls="viewDashboardGrid" aria-pressed="true">📟 Dashboard</button>
-            <button id="tabNetwork" class="tab-btn" type="button" aria-controls="viewNetworkManagerPanel" aria-pressed="false">📡 Network</button>
-            <button id="tabTasksPorts" class="tab-btn" type="button" aria-controls="viewTasksPortsPanel" aria-pressed="false">🧭 Tasks &amp; Ports</button>
-            <button id="tabUltimaDiagX" class="tab-btn" type="button" aria-controls="viewUltimaDiagXPanel" aria-pressed="false">🩺 UltimaDiagX</button>
+            <button id="tabDashboard" class="tab-btn active" type="button" aria-controls="viewDashboardGrid" aria-pressed="true" title="Dashboard">📟 <span class="nav-label-full">Dashboard</span><span class="nav-label-short" aria-hidden="true">Dash</span></button>
+            <button id="tabNetwork" class="tab-btn" type="button" aria-controls="viewNetworkManagerPanel" aria-pressed="false" title="Network Manager">📡 <span class="nav-label-full">Network</span><span class="nav-label-short" aria-hidden="true">Net</span></button>
+            <button id="tabTasksPorts" class="tab-btn" type="button" aria-controls="viewTasksPortsPanel" aria-pressed="false" title="Tasks &amp; Ports">🧭 <span class="nav-label-full">Tasks &amp; Ports</span><span class="nav-label-short" aria-hidden="true">Tasks</span></button>
+            <button id="tabUltimaDiagX" class="tab-btn" type="button" aria-controls="viewUltimaDiagXPanel" aria-pressed="false" title="UltimaDiagX Diagnostics">🩺 <span class="nav-label-full">UltimaDiagX</span><span class="nav-label-short" aria-hidden="true">DiagX</span></button>
             <div class="nav-dropdown" id="navDevDropdown">
                 <button id="tabDevMenu" class="tab-btn nav-dropdown-trigger" type="button" aria-haspopup="true" aria-expanded="false" title="Developer &amp; Infrastructure Tools">
-                    <span id="lblDevMenuText">💻 Dev &amp; Work</span> <span class="nav-caret">▾</span>
+                    <span id="lblDevMenuText"><span class="nav-label-full">💻 Dev &amp; Work</span><span class="nav-label-short" aria-hidden="true">💻 Dev</span></span> <span class="nav-caret">▾</span>
                 </button>
                 <div class="nav-dropdown-menu" id="navDevMenu" role="menu">
                     <button id="tabGitHubManager" class="nav-menu-item" type="button" role="menuitem"><span class="nav-mi-icon">🐙</span><span class="nav-mi-body"><strong>GitHub Manager</strong><small>Local Git repos, VS Code/Terminal launcher, clone &amp; releases</small></span></button>
@@ -46,7 +46,7 @@
             </div>
             <div class="nav-dropdown" id="navOpsDropdown">
                 <button id="tabOpsMenu" class="tab-btn nav-dropdown-trigger" type="button" aria-haspopup="true" aria-expanded="false" title="Protection, Updates, Backups, Power &amp; Security">
-                    <span id="lblOpsMenuText">🛡️ Ops &amp; Guard</span> <span class="nav-caret">▾</span>
+                    <span id="lblOpsMenuText"><span class="nav-label-full">🛡️ Ops &amp; Guard</span><span class="nav-label-short" aria-hidden="true">🛡️ Ops</span></span> <span class="nav-caret">▾</span>
                 </button>
                 <div class="nav-dropdown-menu" id="navOpsMenu" role="menu">
                     <button id="tabSmartAlerts" class="nav-menu-item" type="button" role="menuitem"><span class="nav-mi-icon">🔔</span><span class="nav-mi-body"><strong>Smart Alerts &amp; Watchdog</strong><small>Thermal, RAM, storage &amp; network rules + toasts</small></span></button>
@@ -59,7 +59,7 @@
             </div>
             <div class="nav-dropdown" id="navGamingDropdown">
                 <button id="tabGamingMenu" class="tab-btn nav-dropdown-trigger" type="button" aria-haspopup="true" aria-expanded="false" title="Gaming, Controllers, Wireless Peripherals &amp; RGB">
-                    <span id="lblGamingMenuText">🎮 Gaming</span> <span class="nav-caret">▾</span>
+                    <span id="lblGamingMenuText"><span class="nav-label-full">🎮 Gaming</span><span class="nav-label-short" aria-hidden="true">🎮 Game</span></span> <span class="nav-caret">▾</span>
                 </button>
                 <div class="nav-dropdown-menu" id="navGamingMenu" role="menu">
                     <button id="tabGamepadLab" class="nav-menu-item" type="button" role="menuitem"><span class="nav-mi-icon">🎮</span><span class="nav-mi-body"><strong>Gamepad &amp; Controller Lab</strong><small>Live stick drift, circularity, trigger travel, chatter, Hz &amp; rumble diagnostics</small></span></button>
@@ -69,7 +69,7 @@
             </div>
             <div class="nav-dropdown" id="navSystemDropdown">
                 <button id="tabSystemMenu" class="tab-btn nav-dropdown-trigger" type="button" aria-haspopup="true" aria-expanded="false" title="System &amp; Administration Tools">
-                    <span id="lblSystemMenuText">🧰 System</span> <span class="nav-caret">▾</span>
+                    <span id="lblSystemMenuText"><span class="nav-label-full">🧰 System</span><span class="nav-label-short" aria-hidden="true">🧰 Sys</span></span> <span class="nav-caret">▾</span>
                 </button>
                 <div class="nav-dropdown-menu" id="navSystemMenu" role="menu">
                     <button id="tabProfiles" class="nav-menu-item" type="button" role="menuitem"><span class="nav-mi-icon">⚡</span><span class="nav-mi-body"><strong>System Profiles &amp; Modes</strong><small>Normal, Work, Gaming, Streaming, Night &amp; custom</small></span></button>
@@ -117,6 +117,7 @@
             <button id="preferences-toggle" class="tab-btn nav-settings-btn" type="button" aria-label="Settings" aria-controls="preferences-panel" aria-expanded="false" title="Application Settings (Ctrl+,)">⚙️</button>
             <button id="minimize" class="tab-btn window-control" type="button" aria-label="Minimize">−</button>
             <button id="maximize" class="tab-btn window-control" type="button" aria-label="Maximize or restore">□</button>
+            <button id="fullscreen" class="tab-btn window-control" type="button" aria-label="Toggle Full Screen (F11)" aria-pressed="false" title="Full Screen (F11)">⛶</button>
             <button id="exit" class="exit-system-btn" type="button" aria-label="Exit CoreWatch">⏻<span class="nav-btn-label"> EXIT</span></button>
         </div>
     </header>
@@ -132,6 +133,7 @@
             <button id="popout-pin" class="tab-btn nav-pin-btn" type="button" aria-label="Keep pop-out on top" aria-pressed="false" title="Keep pop-out on top">📌</button>
             <button id="popout-minimize" class="tab-btn window-control" type="button" aria-label="Minimize" title="Minimize window">−</button>
             <button id="popout-maximize" class="tab-btn window-control" type="button" aria-label="Maximize or restore" title="Maximize window">□</button>
+            <button id="popout-fullscreen" class="tab-btn window-control" type="button" aria-label="Toggle Full Screen (F11)" aria-pressed="false" title="Full Screen (F11)">⛶</button>
             <button id="popout-close" class="exit-system-btn popout-close-btn" type="button" aria-label="Close pop-out" title="Close pop-out and return to dashboard">✕</button>
         </div>
     </header>
@@ -1954,6 +1956,7 @@
                     <label class="cw-font-card"><input type="radio" name="cwFontSize" value="large"><span class="cw-font-sample cw-font-sample-lg">Aa</span><strong>Large</strong><small>112%</small></label>
                     <label class="cw-font-card"><input type="radio" name="cwFontSize" value="xlarge"><span class="cw-font-sample cw-font-sample-xl">Aa</span><strong>Extra Large</strong><small>124%</small></label>
                 </div>
+                <p class="dashboard-hint">Sets the default text scale across the app. You can also customize font size, typeface, spacing, and surface style for any individual Dashboard card by right-clicking its title bar or clicking <strong>Aa</strong> in the Layout drawer.</p>
             </fieldset>
             <fieldset class="dashboard-option-group"><legend>About</legend>
                 <div id="settings-version">RustCoreWatch</div>
@@ -2364,6 +2367,64 @@
             </div>
             <button id="hudSetupDoneBtn" type="button" class="console-clear-btn btn-accent-action">Done</button>
         </footer>
+    </dialog>
+    <dialog id="card-style-dialog" class="dashboard-dialog card-style-dialog" aria-labelledby="card-style-title">
+        <div class="card-style-head">
+            <h3 id="card-style-title">Card Font &amp; Style</h3>
+            <p id="card-style-subtitle" class="dashboard-hint">Customize typography, spacing, and visual styling for this card only.</p>
+        </div>
+        <div class="card-style-grid">
+            <label class="card-style-field">
+                <span>Font Size</span>
+                <select id="card-style-scale">
+                    <option value="">Inherit Global</option>
+                    <option value="0.82">Extra Small (82%)</option>
+                    <option value="0.9">Small (90%)</option>
+                    <option value="1">Normal (100%)</option>
+                    <option value="1.14">Large (114%)</option>
+                    <option value="1.28">Extra Large (128%)</option>
+                </select>
+            </label>
+            <label class="card-style-field">
+                <span>Typeface</span>
+                <select id="card-style-font">
+                    <option value="">Inherit Default</option>
+                    <option value="mono">Monospace (Cascadia / Consolas)</option>
+                    <option value="condensed">Condensed Compact</option>
+                    <option value="bold">Bold High-Contrast</option>
+                </select>
+            </label>
+            <label class="card-style-field">
+                <span>Spacing / Density</span>
+                <select id="card-style-density">
+                    <option value="">Default Spacing</option>
+                    <option value="compact">Compact (Tighter Rows)</option>
+                    <option value="roomy">Roomy (Extra Breathing Room)</option>
+                </select>
+            </label>
+            <label class="card-style-field">
+                <span>Surface &amp; Border Style</span>
+                <select id="card-style-surface">
+                    <option value="">Default Theme Card</option>
+                    <option value="accent">Accent Border &amp; Glow</option>
+                    <option value="minimal">Minimal / Flat</option>
+                    <option value="solid">Solid High-Contrast</option>
+                </select>
+            </label>
+            <label class="card-style-field card-style-field-wide">
+                <span>Header Style</span>
+                <select id="card-style-header">
+                    <option value="">Standard Header</option>
+                    <option value="compact">Compact Header Bar</option>
+                </select>
+            </label>
+        </div>
+        <div class="panel-actions card-style-actions">
+            <button id="card-style-reset" class="console-clear-btn" type="button">Reset Card</button>
+            <button id="card-style-apply-all" class="console-clear-btn" type="button">Apply to All Cards</button>
+            <button id="card-style-reset-all" class="console-clear-btn" type="button">Reset All</button>
+            <button id="card-style-done" class="console-clear-btn btn-accent-action" type="button">Done</button>
+        </div>
     </dialog>
     <div id="cwToastStack" class="cw-toast-stack" aria-live="polite" aria-atomic="false"></div>
 </body>

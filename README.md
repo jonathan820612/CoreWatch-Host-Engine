@@ -57,7 +57,12 @@ For a release described as signed, verify that the signature status is `Valid` a
 
 ---
 
-## Highlights in RustCoreWatch `v2.3.0-beta.8` *(Pre-Release on `v3.0-dev`)*
+## Highlights in RustCoreWatch `v2.3.0-beta.9` *(Pre-Release on `v3.0-dev`)*
+
+- **⛶ Borderless Full Screen Mode, Adaptive Header & Per-Card Typography (`src/window_menu.rs`, `ui/dashboard.js`, `ui/dashboard-layout.js`)**:
+  - **Full Screen Mode (`F11`)**: Press `F11` (or use the new `⛶` header/pop-out button, Window Commands menu, or `Ctrl+K` Command Palette) to toggle borderless fullscreen (`Esc` exits cleanly when no dialog or menu is open).
+  - **Responsive Adaptive Command Header**: `ResizeObserver`-measured progressive header density (`full → compact → abbreviated → two-tier`) prevents awkward 1080p maximized header wrapping while keeping buttons identical at wider viewports and preserving the centered local clock and clickable 3-state **Live Telemetry** control.
+  - **Per-Card Font Sizing & Style Controls**: Customize **Font Size** (`82%` XS to `128%` XL), **Typeface** (`Monospace`, `Condensed`, `Bold High-Contrast`), **Spacing Density** (`Compact`, `Roomy`), **Surface & Border Style** (`Accent Glow`, `Minimal`, `Solid`), and **Compact Header** per Dashboard card via title-bar right-click (`🎨 Card font & style…`) or the Layout drawer `Aa` button — persisted locally and synced live to pop-out windows.
 
 - **🟢🟡🔴 Clickable 3-State Live Telemetry Control & Privacy Policy (`src/main.rs`, `ui/dashboard.js`, `PRIVACY.md`)**:
   - Click the header **Live Telemetry** pill to cycle **`Live telemetry` (Green)** → **`Telemetry paused` (Yellow — 0% collector CPU, gauges frozen, sensor helper warm for instant resume)** → **`Telemetry off` (Red — stops collectors & sensor helper, evicts scan/icon/PnP caches, trims host + WebView2 RAM)**, or right-click to jump directly to any mode.

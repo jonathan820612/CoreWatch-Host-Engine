@@ -172,28 +172,7 @@ button, input, select {
     min-width: 0;
 }
 
-/* Adaptive 2-Tier Command Header for Portrait HD (1080x1920) and <= 1379px widths */
-@media (max-width: 1379px) {
-    .header-brand-title {
-        display: inline-flex;
-    }
-    .header-right-group {
-        order: 2;
-    }
-    .modular-tabs {
-        order: 3;
-        flex: 1 0 100%;
-        justify-content: center;
-        gap: 6px;
-        padding-top: 6px;
-        border-top: 1px solid var(--cw-border);
-    }
-    .modular-tabs > .tab-btn,
-    .modular-tabs > .nav-dropdown > .tab-btn {
-        font-size: calc(11px * var(--cw-header-font-scale, 1));
-        padding: 5px 10px;
-    }
-}
+/* Measured progressive header density is controlled via [data-header-density] in dashboard.css */
 
 @media (max-width: 760px) {
     .nav-btn-label {

@@ -143,3 +143,20 @@ pub fn window_menu_action(window: WebviewWindow, action: WindowMenuAction) -> Re
     }
     Ok(())
 }
+
+#[tauri::command]
+pub fn window_is_fullscreen(window: WebviewWindow) -> Result<bool, String> {
+    window.is_fullscreen().map_err(|error| error.to_string())
+}
+
+#[tauri::command]
+pub fn toggle_window_fullscreen(
+    window: WebviewWindow,
+    fullscreen: Option<bool>,
+) -> Result<bool, String> {
+    let target = fullscreen.unwrap_or_else(|| !window.is_fullscreen().unwrap_or(false));
+    window
+        .set_fullscreen(target)
+        .map_err(|error| error.to_string())?;
+    Ok(target)
+}

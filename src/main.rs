@@ -3398,6 +3398,8 @@ fn main() {
             popouts::navigate_main_dashboard,
             window_menu::window_menu_state,
             window_menu::window_menu_action,
+            window_menu::window_is_fullscreen,
+            window_menu::toggle_window_fullscreen,
             settings_action,
             diagnostics_scan,
             diagnostics_event,

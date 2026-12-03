@@ -1779,6 +1779,7 @@ async function start() {
         }
     });
 
+    let scheduleHeaderFit = () => {};
     const headerDeck = document.querySelector(".app-header-deck");
     if (headerDeck) {
         let lastHeaderBottom = 0;
@@ -1792,6 +1793,9 @@ async function start() {
         let clockSyncRaf = 0;
         let isCentered = false;
         let lastStagePadRight = "";
+        let lastFitWidth = 0;
+        let lastDensity = "";
+        let fittingHeader = false;
         const setStagePadRight = (stageEl, value) => {
             if (!stageEl || value === lastStagePadRight) return;
             lastStagePadRight = value;
@@ -1799,6 +1803,35 @@ async function start() {
         };
         const sameHeaderRow = (a, b) =>
             a.height > 0 && b.height > 0 && a.top < b.bottom - 4 && a.bottom > b.top + 4;
+        const fitHeaderDensity = (force = false) => {
+            if (fittingHeader) return;
+            const deckWidth = Math.floor(headerDeck.clientWidth);
+            if (deckWidth <= 0) return;
+            if (!force && lastDensity && Math.abs(deckWidth - lastFitWidth) < 4) return;
+            fittingHeader = true;
+            try {
+                lastFitWidth = deckWidth;
+                const clockEl = byId("headerClockMarquee");
+                if (clockEl) {
+                    clockEl.classList.remove("is-true-center", "is-true-center-top");
+                }
+                setStagePadRight(headerDeck.querySelector(".header-center-stage"), "");
+                let chosen = "two-tier";
+                for (const mode of ["full", "compact", "abbreviated"]) {
+                    headerDeck.dataset.headerDensity = mode;
+                    if (headerDeck.scrollWidth <= headerDeck.clientWidth + 1) {
+                        chosen = mode;
+                        break;
+                    }
+                }
+                if (headerDeck.dataset.headerDensity !== chosen) {
+                    headerDeck.dataset.headerDensity = chosen;
+                }
+                lastDensity = chosen;
+            } finally {
+                fittingHeader = false;
+            }
+        };
         const syncClockCenter = () => {
             clockSyncRaf = 0;
             const clockEl = byId("headerClockMarquee");
@@ -1863,14 +1896,39 @@ async function start() {
         const scheduleClockSync = () => {
             if (!clockSyncRaf) clockSyncRaf = requestAnimationFrame(syncClockCenter);
         };
+        let headerFitRaf = 0;
+        let pendingForceFit = false;
+        scheduleHeaderFit = (force = false) => {
+            if (force) pendingForceFit = true;
+            if (headerFitRaf) return;
+            headerFitRaf = requestAnimationFrame(() => {
+                headerFitRaf = 0;
+                const shouldForce = pendingForceFit;
+                pendingForceFit = false;
+                fitHeaderDensity(shouldForce);
+                syncHeaderHeight();
+                syncClockCenter();
+            });
+        };
+        fitHeaderDensity(true);
         syncHeaderHeight();
         syncClockCenter();
-        window.addEventListener("resize", scheduleClockSync);
+        window.addEventListener("resize", () => scheduleHeaderFit(false));
         if (typeof ResizeObserver !== "undefined") {
-            new ResizeObserver(() => {
-                syncHeaderHeight();
-                scheduleClockSync();
-            }).observe(headerDeck);
+            new ResizeObserver(() => scheduleHeaderFit(false)).observe(headerDeck);
+        }
+        if (typeof MutationObserver !== "undefined") {
+            new MutationObserver((mutations) => {
+                if (fittingHeader) return;
+                const relevant = mutations.some((m) =>
+                    m.attributeName === "hidden"
+                    || m.attributeName === "data-font-size"
+                    || m.attributeName === "style"
+                );
+                if (relevant) scheduleHeaderFit(true);
+            }).observe(headerDeck, { attributes: true, attributeFilter: ["hidden"], subtree: true });
+            new MutationObserver(() => scheduleHeaderFit(true))
+                .observe(document.documentElement, { attributes: true, attributeFilter: ["data-font-size", "style"] });
         }
     }
 
@@ -2011,10 +2069,10 @@ async function start() {
     }, panels);
 
     const dropdownDefaults = {
-        tabDevMenu: ["lblDevMenuText", "💻 Dev & Work"],
-        tabOpsMenu: ["lblOpsMenuText", "🛡️ Ops & Guard"],
-        tabGamingMenu: ["lblGamingMenuText", "🎮 Gaming"],
-        tabSystemMenu: ["lblSystemMenuText", "🧰 System"]
+        tabDevMenu: ["lblDevMenuText", "💻 Dev & Work", "💻 Dev"],
+        tabOpsMenu: ["lblOpsMenuText", "🛡️ Ops & Guard", "🛡️ Ops"],
+        tabGamingMenu: ["lblGamingMenuText", "🎮 Gaming", "🎮 Game"],
+        tabSystemMenu: ["lblSystemMenuText", "🧰 System", "🧰 Sys"]
     };
     const shortMenuNames = {
         github: "🐙 GitHub", jira: "📋 Jira", wsl: "🐧 WSL", docker: "🐳 Docker", sshcerts: "🔐 SSH", homelab: "🌐 Homelab",
@@ -2136,12 +2194,26 @@ async function start() {
             if (active && parentDropdown) activeDropdowns.add(parentDropdown);
         }
         window.cwApp?.syncAdaptiveLabels?.(true);
-        for (const [triggerId, [labelId, fallback]] of Object.entries(dropdownDefaults)) {
+        for (const [triggerId, [labelId, fallbackFull, fallbackShort]] of Object.entries(dropdownDefaults)) {
             const active = activeDropdowns.has(triggerId);
             byId(triggerId)?.classList.toggle("active", active);
             const labelEl = byId(labelId);
-            if (labelEl) labelEl.textContent = active && shortMenuNames[name] ? shortMenuNames[name] : fallback;
+            if (labelEl) {
+                const activeFull = active && shortMenuNames[name] ? shortMenuNames[name] : fallbackFull;
+                const activeShort = active && shortMenuNames[name]
+                    ? shortMenuNames[name].replace(/^(\S+\s+\S+).*$/, "$1")
+                    : fallbackShort;
+                const fullSpan = labelEl.querySelector(".nav-label-full");
+                const shortSpan = labelEl.querySelector(".nav-label-short");
+                if (fullSpan && shortSpan) {
+                    fullSpan.textContent = activeFull;
+                    shortSpan.textContent = activeShort;
+                } else {
+                    labelEl.textContent = activeFull;
+                }
+            }
         }
+        scheduleHeaderFit(true);
         try {
             if (name === "tasks") {
                 const t = await ensureTasksView();
@@ -2340,6 +2412,7 @@ async function start() {
         selectView,
         popoutTab,
         syncAdaptiveLabels,
+        scheduleHeaderFit: (force = true) => scheduleHeaderFit(force),
         getCurrentView: () => currentView,
         isPopout: () => Boolean(panels.kind),
         refreshCurrentTab: () => refreshTabView(currentView),
@@ -2525,6 +2598,7 @@ async function start() {
         { cat: "Window", label: "✏️ Customize Dashboard Layout", hint: "Cards, Dock, Opacity", run: () => { void selectView("dashboard").then(() => preferences.openPanel("layout")); } },
         { cat: "Window", label: "🔒 Cycle Window Lock Mode", hint: "Unlocked → Position → Position & Size", run: () => void preferences.cycleLockMode() },
         { cat: "Window", label: "📌 Toggle Always on Top", hint: "Pin or unpin CoreWatch above other windows", run: () => void preferences.togglePin() },
+        { cat: "Window", label: "⛶ Toggle Full Screen (F11)", hint: "Borderless fullscreen mode (F11 · Esc to exit)", run: () => void toggleWindowFullscreen() },
         { cat: "Window", label: "◫ Toggle Telemetry Dock", hint: "Open/close right-edge docked frames drawer", run: () => preferences.toggleDock() },
         // Font Sizes
         { cat: "Font", label: "Aa Font Size: Small (88%)", hint: "Compact high-density typography", run: () => preferences.setFontSize("small") },
@@ -3040,12 +3114,71 @@ async function start() {
     });
     const maxBtn = byId("maximize");
     const popoutMaxBtn = byId("popout-maximize");
+    const fsBtn = byId("fullscreen");
+    const popoutFsBtn = byId("popout-fullscreen");
+    let isWindowFullscreen = false;
+    const syncFullscreenUi = async (forced) => {
+        try {
+            const active = typeof forced === "boolean"
+                ? forced
+                : await invoke("window_is_fullscreen").catch(() =>
+                    nativeWindow.isFullscreen?.().catch(() => Boolean(document.fullscreenElement))
+                );
+            isWindowFullscreen = Boolean(active);
+            document.documentElement.dataset.fullscreen = isWindowFullscreen ? "on" : "off";
+            if (!panels.kind && isWindowFullscreen) {
+                document.documentElement.dataset.dashboardMaximized = "on";
+            }
+            for (const btn of [fsBtn, popoutFsBtn]) {
+                if (!btn) continue;
+                btn.setAttribute("aria-pressed", String(isWindowFullscreen));
+                btn.title = isWindowFullscreen ? "Exit Full Screen (F11 / Esc)" : "Full Screen (F11)";
+                updateText(btn, "⛶");
+            }
+        } catch { /* ignore */ }
+    };
+    const toggleWindowFullscreen = async (targetState) => {
+        try {
+            const nextState = await invoke(
+                "toggle_window_fullscreen",
+                targetState === undefined ? {} : { fullscreen: Boolean(targetState) }
+            ).catch(async () => {
+                const current = await nativeWindow.isFullscreen?.().catch(() => isWindowFullscreen);
+                const next = targetState === undefined ? !current : Boolean(targetState);
+                await nativeWindow.setFullscreen?.(next);
+                return next;
+            });
+            await syncFullscreenUi(Boolean(nextState));
+            await syncMaxGlyph();
+        } catch (error) {
+            showToast("Full Screen toggle failed: " + String(error), "warn");
+        }
+    };
+    fsBtn?.addEventListener("click", () => void toggleWindowFullscreen());
+    popoutFsBtn?.addEventListener("click", () => void toggleWindowFullscreen());
+    document.addEventListener("keydown", (event) => {
+        if (event.key === "F11" && !event.ctrlKey && !event.altKey && !event.metaKey) {
+            event.preventDefault();
+            if (!event.repeat) void toggleWindowFullscreen();
+            return;
+        }
+        if (
+            event.key === "Escape"
+            && isWindowFullscreen
+            && !event.defaultPrevented
+            && !event.repeat
+            && !document.querySelector("dialog[open], [popover]:popover-open, .nav-dropdown.open")
+        ) {
+            event.preventDefault();
+            void toggleWindowFullscreen(false);
+        }
+    });
     const syncMaxGlyph = async () => {
         if (!nativeWindow.isMaximized) return;
         try {
             const maximized = await nativeWindow.isMaximized();
             if (!panels.kind) {
-                document.documentElement.dataset.dashboardMaximized = maximized || document.fullscreenElement ? "on" : "off";
+                document.documentElement.dataset.dashboardMaximized = maximized || isWindowFullscreen || document.fullscreenElement ? "on" : "off";
             }
             for (const btn of [maxBtn, popoutMaxBtn]) {
                 if (!btn) continue;
@@ -3252,12 +3385,19 @@ async function start() {
         ev.stopPropagation();
         showToast("Censored on Dashboard in Streamer Mode", "warn", 1500);
     }, true);
+    void syncFullscreenUi();
     void syncMaxGlyph();
-    document.addEventListener("fullscreenchange", () => void syncMaxGlyph());
+    document.addEventListener("fullscreenchange", () => {
+        void syncFullscreenUi();
+        void syncMaxGlyph();
+    });
     let maxGlyphTimer = 0;
     window.addEventListener("resize", () => {
         clearTimeout(maxGlyphTimer);
-        maxGlyphTimer = setTimeout(() => void syncMaxGlyph(), 120);
+        maxGlyphTimer = setTimeout(() => {
+            void syncFullscreenUi();
+            void syncMaxGlyph();
+        }, 120);
     });
     let exitInProgress = false;
     const exitBtn = byId("exit");
@@ -3303,7 +3443,10 @@ async function start() {
             } catch (error) { log(String(error)); }
         });
     }
-    const setStatus = (message) => show("status", message);
+    const setStatus = (message) => {
+        show("status", message);
+        scheduleHeaderFit(true);
+    };
     let telemetryMode = "live";
     let partitionerPaused = false;
     let telemetryLiveConsoleResume = false;
@@ -3641,6 +3784,11 @@ async function start() {
             run: () => dashboardCommand("window_menu_action", { action: id })
         }));
         items.push({
+            id: "fullscreen",
+            name: isWindowFullscreen ? "Exit Full Screen (F11)" : "Full Screen (F11)",
+            run: () => void toggleWindowFullscreen()
+        });
+        items.push({
             id: "close-window", name: "Close",
             run: () => panels.kind ? nativeWindow.close() : byId("exit").click()
         });
@@ -3658,7 +3806,7 @@ async function start() {
     for (const region of [headerDeck, byId("popout-toolbar")]) {
         region.addEventListener("contextmenu", (event) => {
             const control = event.target.closest("button, a, input, select, textarea");
-            if (event.defaultPrevented || (control && !["minimize", "maximize", "exit", "popout-minimize", "popout-maximize", "popout-close"].includes(control.id))) return;
+            if (event.defaultPrevented || (control && !["minimize", "maximize", "fullscreen", "exit", "popout-minimize", "popout-maximize", "popout-fullscreen", "popout-close"].includes(control.id))) return;
             event.preventDefault();
             void showWindowMenu({ x: event.clientX, y: event.clientY });
         });

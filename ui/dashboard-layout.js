@@ -75,6 +75,129 @@ function createDashboardLayout(save, panels) {
     let activeDrag = null;
     let isEditing = false;
 
+    const CARD_STYLES_KEY = "cw-card-styles-v1";
+    const loadCardStyles = () => {
+        try {
+            const parsed = JSON.parse(localStorage.getItem(CARD_STYLES_KEY) || "{}");
+            return parsed && typeof parsed === "object" && !Array.isArray(parsed) ? parsed : {};
+        } catch {
+            return {};
+        }
+    };
+    const saveCardStyles = (styles) => {
+        try { localStorage.setItem(CARD_STYLES_KEY, JSON.stringify(styles)); } catch {}
+    };
+    let cardStyles = loadCardStyles();
+    const hasCustomCardStyle = (cfg) => Boolean(
+        cfg && (cfg.fontScale || cfg.font || cfg.density || cfg.surface || cfg.header)
+    );
+    const applyCardStyle = (card, id) => {
+        if (!card) return;
+        const cfg = cardStyles[id] || {};
+        if (cfg.fontScale) card.style.setProperty("--cw-font-scale", String(cfg.fontScale));
+        else card.style.removeProperty("--cw-font-scale");
+        if (cfg.font) card.dataset.cardFont = cfg.font;
+        else delete card.dataset.cardFont;
+        if (cfg.density) card.dataset.cardDensity = cfg.density;
+        else delete card.dataset.cardDensity;
+        if (cfg.surface) card.dataset.cardSurface = cfg.surface;
+        else delete card.dataset.cardSurface;
+        if (cfg.header) card.dataset.cardHeader = cfg.header;
+        else delete card.dataset.cardHeader;
+        const styleBtn = controls.get(id)?.styleBtn;
+        if (styleBtn) {
+            const custom = hasCustomCardStyle(cfg);
+            styleBtn.classList.toggle("has-custom", custom);
+            styleBtn.setAttribute("aria-pressed", String(custom));
+        }
+    };
+    const applyAllCardStyles = () => {
+        for (const [id, card] of cards) applyCardStyle(card, id);
+    };
+
+    const styleDialog = byId("card-style-dialog");
+    const styleTitleEl = byId("card-style-title");
+    const styleScaleSel = byId("card-style-scale");
+    const styleFontSel = byId("card-style-font");
+    const styleDensitySel = byId("card-style-density");
+    const styleSurfaceSel = byId("card-style-surface");
+    const styleHeaderSel = byId("card-style-header");
+    let activeStyleCardId = null;
+    const syncStyleDialogFields = (id) => {
+        const cfg = cardStyles[id] || {};
+        if (styleScaleSel) styleScaleSel.value = cfg.fontScale ? String(cfg.fontScale) : "";
+        if (styleFontSel) styleFontSel.value = cfg.font || "";
+        if (styleDensitySel) styleDensitySel.value = cfg.density || "";
+        if (styleSurfaceSel) styleSurfaceSel.value = cfg.surface || "";
+        if (styleHeaderSel) styleHeaderSel.value = cfg.header || "";
+    };
+    const openCardStyleDialog = (id) => {
+        const card = cards.get(id);
+        if (!card || !styleDialog) return;
+        activeStyleCardId = id;
+        if (styleTitleEl) styleTitleEl.textContent = "Card Font & Style — " + (card.dataset.cardTitle || id);
+        syncStyleDialogFields(id);
+        if (!styleDialog.open) styleDialog.showModal();
+    };
+    const readStyleFields = () => ({
+        fontScale: styleScaleSel?.value || "",
+        font: styleFontSel?.value || "",
+        density: styleDensitySel?.value || "",
+        surface: styleSurfaceSel?.value || "",
+        header: styleHeaderSel?.value || ""
+    });
+    const commitActiveCardStyle = () => {
+        if (!activeStyleCardId) return;
+        const nextCfg = readStyleFields();
+        const nextAll = { ...cardStyles };
+        if (hasCustomCardStyle(nextCfg)) nextAll[activeStyleCardId] = nextCfg;
+        else delete nextAll[activeStyleCardId];
+        cardStyles = nextAll;
+        saveCardStyles(cardStyles);
+        applyCardStyle(cards.get(activeStyleCardId), activeStyleCardId);
+    };
+    for (const sel of [styleScaleSel, styleFontSel, styleDensitySel, styleSurfaceSel, styleHeaderSel]) {
+        sel?.addEventListener("change", commitActiveCardStyle);
+    }
+    byId("card-style-reset")?.addEventListener("click", () => {
+        if (!activeStyleCardId) return;
+        const nextAll = { ...cardStyles };
+        delete nextAll[activeStyleCardId];
+        cardStyles = nextAll;
+        saveCardStyles(cardStyles);
+        syncStyleDialogFields(activeStyleCardId);
+        applyCardStyle(cards.get(activeStyleCardId), activeStyleCardId);
+        window.showToast?.("Reset card font & style to defaults", "info", 1800);
+    });
+    byId("card-style-apply-all")?.addEventListener("click", () => {
+        const cfg = readStyleFields();
+        const nextAll = {};
+        if (hasCustomCardStyle(cfg)) {
+            for (const id of cards.keys()) nextAll[id] = { ...cfg };
+        }
+        cardStyles = nextAll;
+        saveCardStyles(cardStyles);
+        applyAllCardStyles();
+        window.showToast?.("Applied style settings to all Dashboard cards", "ok", 2000);
+    });
+    byId("card-style-reset-all")?.addEventListener("click", () => {
+        cardStyles = {};
+        saveCardStyles(cardStyles);
+        if (activeStyleCardId) syncStyleDialogFields(activeStyleCardId);
+        applyAllCardStyles();
+        window.showToast?.("Reset all Dashboard cards to global defaults", "info", 1800);
+    });
+    byId("card-style-done")?.addEventListener("click", () => styleDialog?.close());
+    styleDialog?.addEventListener("click", (ev) => {
+        if (ev.target === styleDialog) styleDialog.close();
+    });
+    window.addEventListener("storage", (ev) => {
+        if (ev.key !== CARD_STYLES_KEY) return;
+        cardStyles = loadCardStyles();
+        applyAllCardStyles();
+        if (activeStyleCardId && styleDialog?.open) syncStyleDialogFields(activeStyleCardId);
+    });
+
     const empty = element("div", "dashboard-empty");
     empty.append(element("p", "", "All dashboard cards are hidden."),
         actionButton("Show all cards on grid", () => change({ ...layout, hidden: [], docked: [] })));
@@ -431,9 +554,13 @@ function createDashboardLayout(save, panels) {
                     items.push({ id: "reset-height", name: "↕ Reset Card Height", run: resetHeight });
                 }
                 items.push(
+                    { id: "card-style", name: "🎨 Card font & style…", run: () => openCardStyleDialog(id) },
                     { id: "hide-card", name: "🙈 Hide Card", run: () => place(id, "hide") },
                     { id: "edit-layout", name: "✏️ Dashboard Layout…", run: () => byId("layout-toggle")?.click() }
                 );
+            }
+            if (panels.card) {
+                items.push({ id: "card-style", name: "🎨 Card font & style…", run: () => openCardStyleDialog(id) });
             }
             if (id === "console" && (panels.card || !layout.collapsed.includes(id))) {
                 const box = byId("console-box");
@@ -571,15 +698,16 @@ function createDashboardLayout(save, panels) {
             .map(([location, label]) => [location,
                 controlButton(label, label + " " + title, location === "popout" ? popOut : () => place(id, location), "frame-location")]);
         const rowWidth = controlButton("Half", "Toggle width for " + title, () => toggle("wide", id));
+        const styleBtn = controlButton("Aa", "Font & style for " + title, () => openCardStyleDialog(id), "layout-card-style-btn");
         const up = controlButton("▲", "Move " + title + " up", () => move(id, -1));
         const down = controlButton("▼", "Move " + title + " down", () => move(id, 1));
         const options = element("div", "layout-row-controls");
         const locationBar = element("span", "layout-placements");
         locationBar.append(...placements.map(([, button]) => button));
-        options.append(locationBar, up, down, rowWidth);
+        options.append(locationBar, styleBtn, up, down, rowWidth);
         row.append(element("strong", "", title), options);
         list.append(row);
-        controls.set(id, { row, placements, rowWidth, up, down, collapse, dockCollapse, width });
+        controls.set(id, { row, placements, rowWidth, styleBtn, up, down, collapse, dockCollapse, width });
 
         const keys = new Set([...card.querySelectorAll("[data-metric-key]")].map((node) => node.dataset.metricKey));
         if (!keys.size) continue;
@@ -597,6 +725,7 @@ function createDashboardLayout(save, panels) {
 
     byId("reset-dashboard-layout").addEventListener("click", () => change(fullDashboardLayout));
     apply(fullDashboardLayout);
+    applyAllCardStyles();
     return {
         apply,
         syncPopouts: () => apply(layout),
