@@ -191,6 +191,50 @@ async fn diagnostics_mark(
 }
 
 #[tauri::command]
+async fn diagnostics_mark_batch(
+    store: State<'_, Arc<preferences::Store>>,
+    keys: Vec<event_log::Key>,
+    solved: bool,
+) -> Result<Vec<event_log::Key>, String> {
+    let valid: Vec<event_log::Key> = keys
+        .into_iter()
+        .filter(diagnostics::valid_key)
+        .take(512)
+        .collect();
+    if valid.is_empty() {
+        return Ok(store.state().settings.diagx_dismissed);
+    }
+    let store = store.inner().clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        let mut changes = preferences::Changes::default();
+        changes.diagnostic_marks_batch = Some((valid, solved));
+        store
+            .update(changes, |_| ())
+            .map(|state| state.diagx_dismissed)
+            .map_err(|error| error.to_string())
+    })
+    .await
+    .map_err(|error| error.to_string())?
+}
+
+#[tauri::command]
+async fn diagnostics_restore_all(
+    store: State<'_, Arc<preferences::Store>>,
+) -> Result<Vec<event_log::Key>, String> {
+    let store = store.inner().clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        let mut changes = preferences::Changes::default();
+        changes.diagnostic_restore_all = true;
+        store
+            .update(changes, |_| ())
+            .map(|state| state.diagx_dismissed)
+            .map_err(|error| error.to_string())
+    })
+    .await
+    .map_err(|error| error.to_string())?
+}
+
+#[tauri::command]
 fn diagnostics_clear(dashboard: State<'_, Arc<Dashboard>>) {
     if lock_or_recover(&dashboard.diagnostics_report)
         .take()
@@ -236,6 +280,7 @@ async fn diagnostics_export(
     window: tauri::WebviewWindow,
     dashboard: State<'_, Arc<Dashboard>>,
     store: State<'_, Arc<preferences::Store>>,
+    redacted: Option<bool>,
 ) -> Result<Option<String>, String> {
     if dashboard.smoke_test {
         return Err("File exports are disabled during smoke tests.".into());
@@ -245,6 +290,7 @@ async fn diagnostics_export(
         .ok_or("Run a diagnostics scan first.")?;
     let settings = store.state().settings;
     let owner = window.hwnd().map_err(|error| error.to_string())?.0 as isize;
+    let redact = redacted.unwrap_or(false);
     tauri::async_runtime::spawn_blocking(move || {
         let Some(path) = app_settings::pick(
             owner,
@@ -254,8 +300,11 @@ async fn diagnostics_export(
         else {
             return Ok(None);
         };
-        let report = diagnostics::markdown(&report, &settings.diagx_dismissed);
-        app_settings::write_export(&path, report.as_bytes())?;
+        let mut md = diagnostics::markdown(&report, &settings.diagx_dismissed);
+        if redact {
+            md = diagnostics::redact_markdown(&md);
+        }
+        app_settings::write_export(&path, md.as_bytes())?;
         Ok(Some(path.to_string_lossy().into_owned()))
     })
     .await
@@ -3101,6 +3150,8 @@ fn main() {
             diagnostics_scan,
             diagnostics_event,
             diagnostics_mark,
+            diagnostics_mark_batch,
+            diagnostics_restore_all,
             diagnostics_clear,
             diagnostics_code,
             diagnostics_open_dump,

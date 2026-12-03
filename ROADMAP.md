@@ -55,8 +55,9 @@ Development for `v2.3+` through `v3.0` lives on the **`v3.0-dev`** branch; `v3.0
 - [ ] **Smarter Native Disk Map**:
   - Lead with largest offenders and expected recoverable space ahead of the treemap, with safe Recycle preview.
   - Native Win32 cloud-file attribute awareness (`FILE_ATTRIBUTE_RECALL_ON_DATA_ACCESS` / offline stubs) so OneDrive online-only files are distinguished from real local disk usage, paired with inline SMART/drive-health warnings.
-- [ ] **Plain-English Crash Brief on UltimaDiagX**:
-  - Concise top-of-panel **"Why did my PC restart?"** verdict card (evidence strength, likely driver/subsystem, safe next steps) with 1-click expansion into raw events, stop codes, crash dumps, and redacted report export.
+- [x] **Plain-English Crash Brief & Right-Click Context Controls on UltimaDiagX (`src/diagnostics.rs`, `ui/diagnostics.js`)**:
+  - Concise top-of-panel **"Why did my PC restart?"** verdict card (evidence strength, likely driver/subsystem, safe next steps, 1-click crash inspection, `±5m` correlation, stop code translation, and redacted brief copy).
+  - Full right-click context menus across UltimaDiagX timeline rows, subsystem tiles, root-cause findings, recurring signatures, channels, crash dumps, and header/synopsis (single & atomic bulk **Mark Solved / Restore**, provider/ID filtering, code translation, and full/redacted Markdown report export) plus live subsystem matrix score updates and single-line `1080×1920` Portrait headers.
 
 ---
 

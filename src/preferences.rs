@@ -660,6 +660,10 @@ pub struct Changes {
     pub hud: Option<HudConfig>,
     #[serde(skip)]
     pub diagnostic_mark: Option<(crate::event_log::Key, bool)>,
+    #[serde(skip)]
+    pub diagnostic_marks_batch: Option<(Vec<crate::event_log::Key>, bool)>,
+    #[serde(skip)]
+    pub diagnostic_restore_all: bool,
 }
 
 impl Changes {
@@ -723,6 +727,18 @@ impl Changes {
             if solved {
                 settings.diagx_dismissed.push(key);
             }
+        }
+        if let Some((keys, solved)) = self.diagnostic_marks_batch {
+            let key_set: HashSet<&crate::event_log::Key> = keys.iter().collect();
+            settings
+                .diagx_dismissed
+                .retain(|current| !key_set.contains(current));
+            if solved {
+                settings.diagx_dismissed.extend(keys);
+            }
+        }
+        if self.diagnostic_restore_all {
+            settings.diagx_dismissed.clear();
         }
         settings.normalize();
     }

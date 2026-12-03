@@ -587,14 +587,14 @@
     </template>
     <template id="tpl-viewUltimaDiagXPanel">
     <section id="viewUltimaDiagXPanel" class="tab-view-panel tasks-panel diag-panel" hidden aria-labelledby="diag-title">
-        <header class="tasks-header">
-            <h2 id="diag-title">🩺 UltimaDiagX · System Diagnostics &amp; Crash Analysis</h2>
-            <div class="panel-actions">
-                <button type="button" id="diag-open-ev" class="console-clear-btn" title="Open Windows Event Viewer">Event Viewer</button>
-                <button type="button" id="diag-open-rel" class="console-clear-btn" title="Open Windows Reliability Monitor">Reliability Mon</button>
-                <button type="button" id="diag-live" class="console-clear-btn" aria-pressed="false">Live Watch: OFF</button>
-                <button type="button" id="diag-export" class="console-clear-btn" disabled>Export Report</button>
-                <button type="button" id="diag-refresh" class="console-clear-btn btn-accent-action">Run Scan</button>
+        <header class="tasks-header console-header-row">
+            <h2 id="diag-title" data-abbr="🩺 UltimaDiagX · System Diagnostics &amp; Crash Analysis|🩺 UltimaDiagX · Diagnostics|🩺 UltimaDiagX|🩺 DiagX">🩺 UltimaDiagX · System Diagnostics &amp; Crash Analysis</h2>
+            <div class="panel-actions diag-header-actions">
+                <button type="button" id="diag-open-ev" class="console-clear-btn" title="Open Windows Event Viewer" data-abbr="Event Viewer|EvtVwr|EV">Event Viewer</button>
+                <button type="button" id="diag-open-rel" class="console-clear-btn" title="Open Windows Reliability Monitor" data-abbr="Reliability Mon|Reliability|Rel">Reliability Mon</button>
+                <button type="button" id="diag-live" class="console-clear-btn" aria-pressed="false" data-abbr="Live Watch: OFF|Live: OFF|Live">Live Watch: OFF</button>
+                <button type="button" id="diag-export" class="console-clear-btn" disabled title="Left-click: Export full report · Right-click header: Export redacted report" data-abbr="Export Report|Export|Exp">Export Report</button>
+                <button type="button" id="diag-refresh" class="console-clear-btn btn-accent-action" data-abbr="Run Scan|Scan">Run Scan</button>
             </div>
         </header>
         <div class="diag-controls">
@@ -616,6 +616,7 @@
                 <div id="diag-histogram" class="diag-histogram" aria-label="Event density timeline"></div>
             </div>
         </div>
+        <section id="diag-crash-brief" class="diag-crash-brief" hidden aria-label="Why did my PC restart crash brief"></section>
         <div id="diag-matrix" class="diag-matrix" aria-label="8-Subsystem Health Matrix"></div>
         <div id="diag-findings" class="diag-findings" hidden aria-label="Automated root-cause findings"></div>
         <div class="diag-tools">

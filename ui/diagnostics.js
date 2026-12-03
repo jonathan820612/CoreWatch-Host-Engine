@@ -1,6 +1,10 @@
 "use strict";
 
 function createDiagnosticsView(invoke) {
+    const panel = byId("viewUltimaDiagXPanel");
+    const header = panel?.querySelector(":scope > header");
+    const synopsisEl = panel?.querySelector(".diag-synopsis");
+    const crashBriefEl = byId("diag-crash-brief");
     const hours = byId("diag-hours");
     const warnings = byId("diag-warnings");
     const benign = byId("diag-benign");
@@ -35,6 +39,7 @@ function createDiagnosticsView(invoke) {
     let nearbyCenterMs = null;
     let sortKey = "time";
     let sortDir = -1;
+    let lastShownEvents = [];
     const dismissedFindings = new Set();
 
     const signature = (key) => `${key.channel}|${key.record}|${key.time_ms}`;
@@ -46,12 +51,97 @@ function createDiagnosticsView(invoke) {
     function setMarks(keys) {
         markKeys = keys || [];
         marks = new Set(markKeys.map(signature));
-        if (restoreAllBtn) restoreAllBtn.hidden = !markKeys.length;
+        if (restoreAllBtn) {
+            restoreAllBtn.hidden = !markKeys.length;
+            if (markKeys.length) restoreAllBtn.textContent = `↩ Restore Solved (${markKeys.length})`;
+        }
     }
 
     function closeDetail() {
         selected = null;
         detail.hidden = true;
+        for (const tr of eventRows.querySelectorAll("tr.is-selected")) tr.classList.remove("is-selected");
+    }
+
+    async function copyText(text, label = "Copied to clipboard") {
+        try {
+            await navigator.clipboard.writeText(text);
+            status.textContent = label + ".";
+            window.showToast?.(label, "ok", 1700);
+        } catch {
+            status.textContent = "The clipboard is unavailable.";
+        }
+    }
+
+    async function markBatch(keys, solvedState, toastMsg) {
+        if (!keys.length) return;
+        try {
+            const next = await invoke("diagnostics_mark_batch", { keys, solved: solvedState });
+            setMarks(next);
+            renderSummary();
+            renderEvents();
+            if (selected) inspect(selected);
+            if (toastMsg) window.showToast?.(toastMsg, "ok", 2200);
+        } catch (err) {
+            status.textContent = String(err);
+            window.showToast?.(String(err), "crit");
+        }
+    }
+
+    async function restoreAllSolved() {
+        if (!markKeys.length) return;
+        if (restoreAllBtn) restoreAllBtn.disabled = true;
+        try {
+            const next = await invoke("diagnostics_restore_all");
+            setMarks(next);
+            renderSummary();
+            renderEvents();
+            if (selected) inspect(selected);
+            window.showToast?.("All solved events restored", "ok", 2000);
+        } catch (err) {
+            status.textContent = String(err);
+        } finally {
+            if (restoreAllBtn) restoreAllBtn.disabled = false;
+        }
+    }
+
+    async function exportReport(redacted = false) {
+        if (!report) return;
+        exportButton.disabled = true;
+        try {
+            const saved = await invoke("diagnostics_export", { redacted });
+            if (saved) {
+                status.textContent = `${redacted ? "Redacted report" : "Report"} saved to ${saved}`;
+                window.showToast?.(redacted ? "Redacted diagnostics report exported" : "Diagnostics report exported", "ok");
+            }
+        } catch (error) {
+            status.textContent = String(error);
+        } finally {
+            exportButton.disabled = false;
+        }
+    }
+
+    function resetAllFilters() {
+        search.value = "";
+        level.value = "";
+        channel.value = "";
+        subsystemFilter = "";
+        nearbyCenterMs = null;
+        renderMatrix();
+        renderEvents();
+    }
+
+    function evictCacheNow() {
+        if (running) return;
+        report = null;
+        lastShownEvents = [];
+        closeDetail();
+        if (crashBriefEl) { crashBriefEl.hidden = true; crashBriefEl.replaceChildren(); }
+        exportButton.disabled = true;
+        eventRows.replaceChildren();
+        status.textContent = "Diagnostics cache cleared. Click Run Scan to collect fresh Windows events.";
+        invoke("diagnostics_clear").catch(() => {});
+        window.showToast?.("Diagnostics cache cleared", "info", 1600);
     }
 
     async function translateAndReveal(codeText) {
@@ -77,6 +167,10 @@ function createDiagnosticsView(invoke) {
     function inspect(event, focus = false) {
         selected = event;
         detail.hidden = false;
+        const sig = signature(event.key);
+        for (const tr of eventRows.querySelectorAll("tr")) {
+            tr.classList.toggle("is-selected", tr.dataset.eventSig === sig);
+        }
         show("diag-detail-title", title(event));
         show("diag-detail-facts", `${time(event.key.time_ms)} · ${event.key.channel} · ${severity(event.level)} · Record ${event.key.record}`);
         show("diag-detail-summary", event.summary ?? "");
@@ -98,7 +192,7 @@ function createDiagnosticsView(invoke) {
             }));
         }
         show("diag-detail-message", event.message ?? "Windows has no formatted message for this event.");
-        mark.textContent = marks.has(signature(event.key)) ? "Restore Event" : "Mark Solved";
+        mark.textContent = marks.has(sig) ? "Restore Event" : "Mark Solved";
         if (focus) byId("diag-detail-close").focus({ preventScroll: true });
     }
 
@@ -132,6 +226,70 @@ function createDiagnosticsView(invoke) {
         if (relPen) parts.push(`−${relPen} rel`);
         const formula = `Score breakdown: ${parts.join(" ")} = ${score}${solvedCount ? ` (${solvedCount} solved excluded)` : ""}`;
         return { score, grade, crit, err, warn, benignCount, solvedCount, formula };
+    }
+
+    function renderCrashBrief() {
+        if (!crashBriefEl) return;
+        const brief = report?.crash_brief;
+        const solvedCrash = brief?.crash_key && marks.has(signature(brief.crash_key));
+        if (!brief || (solvedCrash && !solved.checked)) {
+            crashBriefEl.hidden = true;
+            crashBriefEl.replaceChildren();
+            return;
+        }
+        const evLow = brief.evidence_strength === "Low";
+        const evHigh = brief.evidence_strength === "High";
+        crashBriefEl.hidden = false;
+        crashBriefEl.className = "diag-crash-brief" + (evLow ? " ev-low" : "");
+
+        const head = element("div", "diag-crash-brief-head");
+        const h3 = element("h3", "", `💥 Why Did My PC Restart? — ${brief.headline}`);
+        const badges = element("div", "diag-crash-brief-badges");
+        badges.append(
+            element("span", `diag-pill ${evHigh ? "diag-crit" : evLow ? "diag-neutral" : "diag-warn"}`, `Evidence: ${brief.evidence_strength}`),
+            element("span", "diag-pill diag-neutral", brief.subsystem)
+        );
+        head.append(h3, badges);
+
+        const meta = element("div", "diag-crash-brief-meta",
+            `Culprit: ${brief.culprit}${brief.time_ms ? ` · ${time(brief.time_ms)}` : ""}`);
+        const verdict = element("p", "diag-crash-brief-verdict", brief.verdict);
+        const steps = element("ol", "diag-crash-brief-steps");
+        for (const step of brief.next_steps || []) steps.append(element("li", "", step));
+
+        const acts = element("div", "panel-actions");
+        if (brief.crash_key) {
+            acts.append(actionButton("🔍 Inspect Crash Event", () => void focusCrash(brief.crash_key)));
+        }
+        if (brief.time_ms) {
+            acts.append(actionButton("🕐 Nearby (±5m)", () => {
+                nearbyCenterMs = brief.time_ms;
+                subsystemFilter = "";
+                channel.value = "";
+                level.value = "";
+                renderMatrix();
+                renderEvents();
+            }));
+        }
+        if (brief.stop_hex || brief.stop_code) {
+            acts.append(actionButton(`📖 Translate ${brief.stop_code || brief.stop_hex}`, () => void translateAndReveal(brief.stop_hex || brief.stop_code)));
+        }
+        acts.append(actionButton("📋 Copy Brief", () => {
+            const text = [
+                `RustCoreWatch UltimaDiagX Crash Brief`,
+                `Headline: ${brief.headline}`,
+                `Evidence: ${brief.evidence_strength} · Subsystem: ${brief.subsystem}`,
+                `Culprit: ${brief.culprit}`,
+                `Verdict: ${brief.verdict}`,
+                ...(brief.next_steps || []).map((s, i) => `${i + 1}. ${s}`)
+            ].join("\n");
+            void copyText(text, "Crash brief copied");
+        }));
+        if (brief.crash_key && !solvedCrash) {
+            acts.append(actionButton("✓ Mark Crash Solved", () => void markBatch([brief.crash_key], true, "Crash event marked as solved")));
+        }
+
+        crashBriefEl.replaceChildren(head, meta, verdict, steps, acts);
     }
 
     function renderHistogram() {
@@ -169,20 +327,71 @@ function createDiagnosticsView(invoke) {
     function renderMatrix() {
         if (!matrixEl || !report) return;
         const subs = report.subsystems || [];
+        // Recompute live counts excluding solved & benign events so solving immediately heals the tile.
+        const liveCounts = new Map(subs.map((s) => [s.name, { critical: 0, errors: 0, warnings: 0, solved: 0 }]));
+        for (const ev of report.events) {
+            const name = ev.subsystem || ev.category;
+            const bucket = liveCounts.get(name);
+            if (!bucket) continue;
+            if (marks.has(signature(ev.key))) { bucket.solved++; continue; }
+            if (ev.benign) continue;
+            if (ev.level === 1) bucket.critical++;
+            else if (ev.level === 2) bucket.errors++;
+            else if (ev.level === 3) bucket.warnings++;
+        }
+
         matrixEl.replaceChildren(...subs.map((s) => {
+            const c = liveCounts.get(s.name) || { critical: 0, errors: 0, warnings: 0, solved: 0 };
+            const st = c.critical > 0 ? "Critical" : c.errors >= 3 ? "Degraded" : (c.errors > 0 || c.warnings >= 4) ? "Advisory" : "Healthy";
             const tile = document.createElement("button");
             tile.type = "button";
-            tile.className = `diag-subsys-tile st-${s.status.toLowerCase()}` + (subsystemFilter === s.name ? " active" : "");
+            tile.className = `diag-subsys-tile st-${st.toLowerCase()}` + (subsystemFilter === s.name ? " active" : "");
             const top = element("div", "diag-subsys-top");
-            top.append(element("span", "", `${s.icon} ${s.name}`), element("span", "", s.status));
-            const meta = element("div", "diag-subsys-meta", `${s.critical}C · ${s.errors}E · ${s.warnings}W`);
+            top.append(element("span", "", `${s.icon} ${s.name}`), element("span", "", st));
+            const meta = element("div", "diag-subsys-meta", `${c.critical}C · ${c.errors}E · ${c.warnings}W${c.solved ? ` · ${c.solved}✓` : ""}`);
             tile.append(top, meta);
-            tile.title = `Filter timeline to ${s.name}`;
+            tile.title = `Left-click: Filter timeline to ${s.name} · Right-click: Bulk solve or restore`;
             tile.addEventListener("click", () => {
                 subsystemFilter = subsystemFilter === s.name ? "" : s.name;
                 renderMatrix();
                 renderEvents();
             });
+            if (typeof bindContextMenu === "function") {
+                bindContextMenu(tile, `${s.name} subsystem actions`, () => {
+                    const openKeys = report.events
+                        .filter((e) => !e.benign && (e.subsystem || e.category) === s.name && !marks.has(signature(e.key)))
+                        .map((e) => e.key);
+                    const solvedKeys = report.events
+                        .filter((e) => (e.subsystem || e.category) === s.name && marks.has(signature(e.key)))
+                        .map((e) => e.key);
+                    const items = [
+                        {
+                            id: "filter-sub",
+                            name: subsystemFilter === s.name ? `✕ Clear ${s.name} Filter` : `🔎 Filter Timeline to ${s.name}`,
+                            run: () => {
+                                subsystemFilter = subsystemFilter === s.name ? "" : s.name;
+                                renderMatrix();
+                                renderEvents();
+                            }
+                        }
+                    ];
+                    if (openKeys.length) {
+                        items.push({
+                            id: "solve-sub",
+                            name: `✓ Mark All ${s.name} Issues Solved (${openKeys.length})`,
+                            run: () => void markBatch(openKeys, true, `Marked ${openKeys.length} ${s.name} issue(s) solved`)
+                        });
+                    }
+                    if (solvedKeys.length) {
+                        items.push({
+                            id: "restore-sub",
+                            name: `↩ Restore Solved in ${s.name} (${solvedKeys.length})`,
+                            run: () => void markBatch(solvedKeys, false, `Restored ${solvedKeys.length} ${s.name} event(s)`)
+                        });
+                    }
+                    return items;
+                });
+            }
             return tile;
         }));
     }
@@ -217,6 +426,28 @@ function createDiagnosticsView(invoke) {
                 element("p", "diag-fix-box", `💡 ${f.recommended_fix}`),
                 actions
             );
+            if (typeof bindContextMenu === "function") {
+                bindContextMenu(card, `${f.title} actions`, () => {
+                    const subKeys = report.events
+                        .filter((e) => !e.benign && (e.subsystem || e.category) === f.subsystem && !marks.has(signature(e.key)))
+                        .map((e) => e.key);
+                    const items = [
+                        { id: "flt", name: `🔎 Filter to ${f.subsystem}`, run: () => { subsystemFilter = f.subsystem; renderMatrix(); renderEvents(); } }
+                    ];
+                    if (subKeys.length) {
+                        items.push({
+                            id: "solve-rel",
+                            name: `✓ Mark Related ${f.subsystem} Events Solved (${subKeys.length})`,
+                            run: () => void markBatch(subKeys, true, `Marked ${subKeys.length} related event(s) solved`)
+                        });
+                    }
+                    items.push(
+                        { id: "copy", name: "📋 Copy Finding & Fix", run: () => void copyText(`${f.title} (${f.subsystem})\n${f.detail}\nRecommended Fix: ${f.recommended_fix}`, "Finding copied") },
+                        { id: "dismiss", name: "🙈 Dismiss Finding Card", run: () => { dismissedFindings.add(f.id); renderFindings(); } }
+                    );
+                    return items;
+                });
+            }
             return card;
         }));
     }
@@ -238,6 +469,7 @@ function createDiagnosticsView(invoke) {
             ["Errors", liveScore.err],
             ["Warnings", liveScore.warn],
             ["Benign", liveScore.benignCount],
+            ["Solved", liveScore.solvedCount],
             ["Reliability", report.reliability_index == null ? "—" : `${report.reliability_index.toFixed(1)} / 10`],
             ["WER · 7d", report.wer_recent ?? "—"]
         ];
@@ -247,18 +479,61 @@ function createDiagnosticsView(invoke) {
             return chip;
         }));
 
-        byId("diag-channels").replaceChildren(...report.channels.map((entry) =>
-            element("li", "", `${entry.name} · ${entry.count} records${entry.error ? ` · ${entry.error}` : entry.limited ? " · Record limit reached" : ""}`)
-        ));
+        byId("diag-channels").replaceChildren(...report.channels.map((entry) => {
+            const li = element("li", "", `${entry.name} · ${entry.count} records${entry.error ? ` · ${entry.error}` : entry.limited ? " · Record limit reached" : ""}`);
+            if (typeof bindContextMenu === "function") {
+                bindContextMenu(li, `${entry.name} channel actions`, () => {
+                    const chKeys = report.events
+                        .filter((e) => !e.benign && e.key.channel === entry.name && !marks.has(signature(e.key)))
+                        .map((e) => e.key);
+                    const items = [
+                        { id: "flt-ch", name: `🔎 Filter to ${entry.name}`, run: () => { channel.value = entry.name; renderEvents(); } },
+                        { id: "all-ch", name: "Show All Channels", run: () => { channel.value = ""; renderEvents(); } }
+                    ];
+                    if (chKeys.length) {
+                        items.push({
+                            id: "solve-ch",
+                            name: `✓ Mark All Open in Channel Solved (${chKeys.length})`,
+                            run: () => void markBatch(chKeys, true, `Marked ${chKeys.length} event(s) in ${entry.name} solved`)
+                        });
+                    }
+                    return items;
+                });
+            }
+            return li;
+        }));
 
         const recItems = report.recurring.length ? report.recurring.map((entry) => {
             const li = element("li", "");
             const btn = actionButton(`${entry.provider} · ${entry.event_id} (${entry.count}×)`, () => {
-                search.value = String(entry.event_id);
+                search.value = `${entry.provider} ${entry.event_id}`;
                 renderEvents();
             });
             btn.className = "diag-event-link";
             li.append(btn);
+            if (typeof bindContextMenu === "function") {
+                bindContextMenu(li, `${entry.provider} · ${entry.event_id} actions`, () => {
+                    const matchKeys = report.events
+                        .filter((e) => e.provider === entry.provider && e.event_id === entry.event_id && !marks.has(signature(e.key)))
+                        .map((e) => e.key);
+                    const items = [
+                        { id: "flt-rec", name: `🔎 Filter to ${entry.provider} · ${entry.event_id}`, run: () => { search.value = `${entry.provider} ${entry.event_id}`; renderEvents(); } }
+                    ];
+                    if (matchKeys.length) {
+                        items.push({
+                            id: "solve-rec",
+                            name: `✓ Mark All ${matchKeys.length} Occurrences Solved`,
+                            run: () => void markBatch(matchKeys, true, `Marked ${matchKeys.length} occurrence(s) solved`)
+                        });
+                    }
+                    items.push({
+                        id: "copy-rec",
+                        name: "📋 Copy Signature",
+                        run: () => void copyText(`${entry.provider} · Event ${entry.event_id} (${entry.count}×) — ${entry.summary}`, "Recurring signature copied")
+                    });
+                    return items;
+                });
+            }
             return li;
         }) : [element("li", "", "No repeated event signatures.")];
         byId("diag-recurring").replaceChildren(...recItems);
@@ -277,6 +552,26 @@ function createDiagnosticsView(invoke) {
             });
             locBtn.className = "console-clear-btn";
             li.append(locBtn);
+            if (typeof bindContextMenu === "function") {
+                bindContextMenu(li, `${dump.name} dump actions`, () => {
+                    const items = [
+                        {
+                            id: "open-dump",
+                            name: "📁 Locate Dump in Explorer",
+                            run: () => void invoke("diagnostics_open_dump", { path: dump.path }).catch((err) => { status.textContent = String(err); })
+                        }
+                    ];
+                    if (dump.stop_hex || dump.stop_code) {
+                        items.push({
+                            id: "xlate-stop",
+                            name: `📖 Translate Stop Code (${dump.stop_code || dump.stop_hex})`,
+                            run: () => void translateAndReveal(dump.stop_hex || dump.stop_code)
+                        });
+                    }
+                    items.push({ id: "copy-path", name: "📋 Copy Dump Path", run: () => void copyText(dump.path, "Dump path copied") });
+                    return items;
+                });
+            }
             return li;
         }) : [element("li", "", "No accessible crash dumps found.")];
         byId("diag-dumps").replaceChildren(...dumpItems);
@@ -284,6 +579,7 @@ function createDiagnosticsView(invoke) {
         const choice = channel.value;
         channel.replaceChildren(new Option("All channels", ""), ...report.channels.map((entry) => new Option(entry.name, entry.name)));
         channel.value = choice;
+        renderCrashBrief();
         renderHistogram();
         renderMatrix();
         renderFindings();
@@ -296,6 +592,94 @@ function createDiagnosticsView(invoke) {
             const key = th.dataset.sort;
             th.textContent = labels[key] + (key === sortKey ? (sortDir < 0 ? " ▼" : " ▲") : "");
         }
+    }
+
+    function buildEventContextMenu(event) {
+        const sig = signature(event.key);
+        const isSolved = marks.has(sig);
+        const subName = event.subsystem || event.category;
+        const matchingOpen = report.events
+            .filter((e) => e.provider === event.provider && e.event_id === event.event_id && !marks.has(signature(e.key)))
+            .map((e) => e.key);
+        const matchingSolved = report.events
+            .filter((e) => e.provider === event.provider && e.event_id === event.event_id && marks.has(signature(e.key)))
+            .map((e) => e.key);
+        const subOpen = report.events
+            .filter((e) => !e.benign && (e.subsystem || e.category) === subName && !marks.has(signature(e.key)))
+            .map((e) => e.key);
+
+        const items = [
+            { id: "inspect", name: "🔍 Inspect Full Event Details", run: () => inspect(event, true) },
+            {
+                id: "toggle-solve",
+                name: isSolved ? "↩ Restore Solved Event" : "✓ Mark Event as Solved",
+                run: () => void markBatch([event.key], !isSolved, isSolved ? "Event restored" : "Event marked as solved")
+            }
+        ];
+        if (!isSolved && matchingOpen.length > 1) {
+            items.push({
+                id: "solve-matching",
+                name: `✓ Solve All Matching (${event.provider} · ${event.event_id}) (${matchingOpen.length})`,
+                run: () => void markBatch(matchingOpen, true, `Marked ${matchingOpen.length} matching events solved`)
+            });
+        } else if (isSolved && matchingSolved.length > 1) {
+            items.push({
+                id: "restore-matching",
+                name: `↩ Restore All Matching (${matchingSolved.length})`,
+                run: () => void markBatch(matchingSolved, false, `Restored ${matchingSolved.length} matching events`)
+            });
+        }
+        if (subOpen.length > 1) {
+            items.push({
+                id: "solve-sub",
+                name: `✓ Solve All in ${subName} (${subOpen.length})`,
+                run: () => void markBatch(subOpen, true, `Marked ${subOpen.length} ${subName} events solved`)
+            });
+        }
+        items.push(
+            {
+                id: "nearby",
+                name: "🕐 Show Nearby Events (±5m)",
+                run: () => {
+                    nearbyCenterMs = event.key.time_ms;
+                    subsystemFilter = "";
+                    channel.value = "";
+                    level.value = "";
+                    renderMatrix();
+                    renderEvents();
+                }
+            },
+            {
+                id: "filter-prov",
+                name: `🔎 Filter by Provider (${event.provider})`,
+                run: () => { search.value = event.provider; renderEvents(); }
+            },
+            {
+                id: "filter-id",
+                name: `🔎 Filter by Event ID (${event.event_id})`,
+                run: () => { search.value = String(event.event_id); renderEvents(); }
+            }
+        );
+        for (const hex of (event.extracted_codes || []).slice(0, 2)) {
+            items.push({
+                id: `xlate-${hex}`,
+                name: `📖 Translate Code ${hex}`,
+                run: () => void translateAndReveal(hex)
+            });
+        }
+        items.push(
+            {
+                id: "copy-sum",
+                name: "📋 Copy Event Summary",
+                run: () => void copyText(`${title(event)} · ${severity(event.level)} · ${time(event.key.time_ms)} · ${event.summary || ""}`, "Event summary copied")
+            },
+            {
+                id: "copy-full",
+                name: "📋 Copy Full Event Details",
+                run: () => void copyText(`${title(event)}\n${time(event.key.time_ms)} · ${event.key.channel} · ${severity(event.level)} · Record ${event.key.record}\n${event.message ?? event.summary ?? ""}`, "Full event details copied")
+            }
+        );
+        return items;
     }
 
     function renderEvents() {
@@ -327,8 +711,13 @@ function createDiagnosticsView(invoke) {
             if (sortKey === "subsystem") return sortDir * (a.subsystem || a.category).localeCompare(b.subsystem || b.category);
             return sortDir * (a.key.time_ms - b.key.time_ms);
         });
+        lastShownEvents = shown;
+        const selectedSig = selected ? signature(selected.key) : null;
         eventRows.replaceChildren(...shown.map((event) => {
-            const tr = element("tr", marks.has(signature(event.key)) ? "diag-solved" : "");
+            const sig = signature(event.key);
+            const cls = [marks.has(sig) ? "diag-solved" : "", selectedSig === sig ? "is-selected" : ""].filter(Boolean).join(" ");
+            const tr = element("tr", cls);
+            tr.dataset.eventSig = sig;
             const eventButton = actionButton(title(event), () => inspect(event));
             eventButton.className = "diag-event-link clickable-value";
             const provider = element("td", "tasks-main-cell");
@@ -336,11 +725,63 @@ function createDiagnosticsView(invoke) {
             const tone = element("td", "");
             tone.append(element("span", `diag-pill ${color(event.level)}`, severity(event.level)));
             tr.append(element("td", "", time(event.key.time_ms)), tone, provider, element("td", "", event.subsystem || event.category));
+            if (typeof bindContextMenu === "function") {
+                bindContextMenu(tr, `${title(event)} actions`, () => buildEventContextMenu(event));
+            }
             return tr;
         }));
         if (scroll) scroll.scrollTop = scrollTop;
-        status.textContent = `${shown.length} of ${report.events.length} events · Scanned ${time(report.time_ms)}`;
+        status.textContent = `${shown.length} of ${report.events.length} events · Scanned ${time(report.time_ms)} · Right-click any row or tile to solve, filter, or copy`;
     }
+
+    function bindPanelContextMenus() {
+        if (typeof bindContextMenu !== "function") return;
+        const panelMenu = () => {
+            const items = [{ id: "rescan", name: "↻ Run Diagnostic Scan Now", run: () => void scan() }];
+            const hasFilters = Boolean(search.value || level.value || channel.value || subsystemFilter || nearbyCenterMs != null);
+            if (hasFilters) {
+                items.push({ id: "reset-flt", name: "🧹 Reset All Filters", run: resetAllFilters });
+            }
+            if (report) {
+                const openVisible = lastShownEvents
+                    .filter((e) => !e.benign && !marks.has(signature(e.key)))
+                    .map((e) => e.key);
+                const openWarnings = report.events
+                    .filter((e) => !e.benign && e.level === 3 && !marks.has(signature(e.key)))
+                    .map((e) => e.key);
+                if (openVisible.length) {
+                    items.push({
+                        id: "solve-visible",
+                        name: `✓ Mark All Visible Issues Solved (${openVisible.length})`,
+                        run: () => void markBatch(openVisible, true, `Marked ${openVisible.length} visible issue(s) solved`)
+                    });
+                }
+                if (openWarnings.length) {
+                    items.push({
+                        id: "solve-warnings",
+                        name: `✓ Dismiss All Warnings (${openWarnings.length})`,
+                        run: () => void markBatch(openWarnings, true, `Dismissed ${openWarnings.length} warning(s)`)
+                    });
+                }
+                if (markKeys.length) {
+                    items.push({
+                        id: "restore-all",
+                        name: `↩ Restore All Solved Marks (${markKeys.length})`,
+                        run: () => void restoreAllSolved()
+                    });
+                }
+                items.push(
+                    { id: "exp-full", name: "📄 Export Full Markdown Report…", run: () => void exportReport(false) },
+                    { id: "exp-redacted", name: "🔒 Export Redacted Report (Safe to Share)…", run: () => void exportReport(true) },
+                    { id: "evict", name: "🗑️ Clear & Evict Cached Scan", run: evictCacheNow }
+                );
+            }
+            return items;
+        };
+        if (header) bindContextMenu(header, "UltimaDiagX actions", panelMenu);
+        if (synopsisEl) bindContextMenu(synopsisEl, "UltimaDiagX synopsis actions", panelMenu);
+    }
+    bindPanelContextMenus();
 
     function schedule() {
         clearTimeout(timer);
@@ -383,7 +824,10 @@ function createDiagnosticsView(invoke) {
     }
 
     for (const input of [hours, warnings]) input.addEventListener("change", scan);
-    for (const input of [level, channel, benign, solved]) input.addEventListener("change", renderEvents);
+    for (const input of [level, channel, benign, solved]) input.addEventListener("change", () => {
+        renderCrashBrief();
+        renderEvents();
+    });
     search.addEventListener("input", renderEvents);
     refresh.addEventListener("click", scan);
     byId("diag-open-ev")?.addEventListener("click", () => void invoke("diagnostics_launch_tool", { kind: "eventvwr" }).catch((e) => { status.textContent = String(e); }));
@@ -407,40 +851,22 @@ function createDiagnosticsView(invoke) {
         else { sortKey = key; sortDir = key === "time" ? -1 : 1; }
         renderEvents();
     });
-    restoreAllBtn?.addEventListener("click", async () => {
-        if (!markKeys.length) return;
-        restoreAllBtn.disabled = true;
-        try {
-            let latest = markKeys;
-            for (const key of [...markKeys]) {
-                latest = await invoke("diagnostics_mark", { key, solved: false });
-            }
-            setMarks(latest);
-            renderSummary();
-            renderEvents();
-            window.showToast?.("All solved events restored", "ok");
-        } catch (err) {
-            status.textContent = String(err);
-        } finally {
-            restoreAllBtn.disabled = false;
-        }
-    });
+    restoreAllBtn?.addEventListener("click", () => void restoreAllSolved());
     byId("diag-detail-close").addEventListener("click", closeDetail);
     liveButton.addEventListener("click", () => {
         live = !live;
         liveButton.setAttribute("aria-pressed", String(live));
-        liveButton.textContent = `Live Watch: ${live ? "ON" : "OFF"}`;
+        const stateText = live ? "ON" : "OFF";
+        liveButton.dataset.abbr = `Live Watch: ${stateText}|Live: ${stateText}|Live`;
+        liveButton.textContent = `Live Watch: ${stateText}`;
+        window.cwApp?.syncAdaptiveLabels?.(true);
         if (live) void scan();
         else schedule();
     });
     document.addEventListener("visibilitychange", schedule);
-    byId("diag-detail-copy").addEventListener("click", async () => {
+    byId("diag-detail-copy").addEventListener("click", () => {
         if (!selected) return;
-        try {
-            await navigator.clipboard.writeText(`${title(selected)}\n${time(selected.key.time_ms)} · ${selected.key.channel}\n${selected.message ?? selected.summary ?? ""}`);
-            status.textContent = "Event copied.";
-            window.showToast?.("Event details copied", "ok", 1600);
-        } catch { status.textContent = "The clipboard is unavailable."; }
+        void copyText(`${title(selected)}\n${time(selected.key.time_ms)} · ${selected.key.channel}\n${selected.message ?? selected.summary ?? ""}`, "Event details copied");
     });
     mark.addEventListener("click", async () => {
         if (!selected || mark.disabled) return;
@@ -454,17 +880,7 @@ function createDiagnosticsView(invoke) {
         } catch (error) { status.textContent = String(error); }
         finally { mark.disabled = false; }
     });
-    exportButton.addEventListener("click", async () => {
-        exportButton.disabled = true;
-        try {
-            const saved = await invoke("diagnostics_export");
-            if (saved) {
-                status.textContent = `Report saved to ${saved}`;
-                window.showToast?.("Diagnostics report exported", "ok");
-            }
-        } catch (error) { status.textContent = String(error); }
-        finally { exportButton.disabled = false; }
-    });
+    exportButton.addEventListener("click", () => void exportReport(false));
     byId("diag-code-form").addEventListener("submit", async (event) => {
         event.preventDefault();
         await translateAndReveal(byId("diag-code-input").value);
@@ -489,7 +905,9 @@ function createDiagnosticsView(invoke) {
                     evictTimer = 0;
                     if (active || live || running) return;
                     report = null;
+                    lastShownEvents = [];
                     closeDetail();
+                    if (crashBriefEl) { crashBriefEl.hidden = true; crashBriefEl.replaceChildren(); }
                     exportButton.disabled = true;
                     eventRows.replaceChildren();
                     invoke("diagnostics_clear").catch(() => {});

@@ -137,8 +137,10 @@ html[data-card-blur="on"] #dashboard-dock { backdrop-filter: blur(10px); }
 #dock-cards { grid-template-columns: minmax(0, 1fr); align-content: start; }
 #dock-cards > [data-card-id] { grid-column: 1 / -1 !important; }
 #dock-cards .network-matrix-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-.dock-card-controls { display: none; align-items: center; gap: 4px; margin-left: auto; }
+.dock-card-controls { display: none; align-items: center; gap: 4px; margin-left: auto; flex-shrink: 0; }
 #dock-cards .dock-card-controls { display: inline-flex; }
+#dock-cards .dock-card-controls .card-ctrl-btn { display: inline-flex !important; }
+#dock-cards .card-edit-controls { display: none !important; }
 .layout-edit-mode .card-header-bar,
 .layout-edit-mode .console-header-row { cursor: grab; }
 .side-dock-pull-tab {

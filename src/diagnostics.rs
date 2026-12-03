@@ -57,12 +57,27 @@ pub struct Report {
     channels: Vec<Channel>,
     subsystems: Vec<SubsystemHealth>,
     findings: Vec<Finding>,
+    crash_brief: Option<CrashBrief>,
     pub events: Vec<Event>,
     pub last_crash: Option<Record>,
     recurring: Vec<Signature>,
     dumps: Vec<Dump>,
     reliability_index: Option<f64>,
     wer_recent: Option<usize>,
+}
+
+#[derive(Serialize)]
+pub struct CrashBrief {
+    headline: String,
+    verdict: String,
+    evidence_strength: &'static str,
+    subsystem: &'static str,
+    culprit: String,
+    next_steps: Vec<&'static str>,
+    time_ms: Option<u64>,
+    stop_code: Option<String>,
+    stop_hex: Option<String>,
+    crash_key: Option<Key>,
 }
 
 #[derive(Default, Serialize)]
@@ -606,6 +621,7 @@ pub fn scan(options: Options) -> Result<Report, String> {
             .iter()
             .any(|channel| channel.error.is_none() || channel.count > 0),
     );
+    let crash_brief = synthesize_crash_brief(&events, last_crash.as_ref(), &dumps);
     Ok(Report {
         hours: options.hours,
         time_ms: epoch_ms(SystemTime::now()).unwrap_or_default(),
@@ -615,6 +631,7 @@ pub fn scan(options: Options) -> Result<Report, String> {
         channels,
         subsystems,
         findings,
+        crash_brief,
         events,
         last_crash,
         recurring,
@@ -622,6 +639,180 @@ pub fn scan(options: Options) -> Result<Report, String> {
         reliability_index: reliability_idx,
         wer_recent,
     })
+}
+
+fn synthesize_crash_brief(
+    events: &[Event],
+    last_crash: Option<&Record>,
+    dumps: &[Dump],
+) -> Option<CrashBrief> {
+    let kernel_dump = dumps.iter().find(|d| d.kind.starts_with("Kernel"));
+    let whea_ev = events
+        .iter()
+        .find(|e| !e.benign && e.subsystem == "Hardware / WHEA");
+    let gpu_tdr = events
+        .iter()
+        .find(|e| !e.benign && e.subsystem == "Graphics / GPU");
+    let storage_ev = events
+        .iter()
+        .find(|e| !e.benign && e.subsystem == "Storage & Disk" && e.record.level <= 2);
+
+    if last_crash.is_none() && kernel_dump.is_none() && whea_ev.is_none() {
+        return None;
+    }
+
+    let crash_time = last_crash
+        .map(|r| r.key.time_ms)
+        .or_else(|| kernel_dump.and_then(|d| d.time_ms))
+        .or_else(|| whea_ev.map(|e| e.record.key.time_ms));
+    let crash_key = last_crash
+        .map(|r| r.key.clone())
+        .or_else(|| whea_ev.map(|e| e.record.key.clone()));
+
+    // 1. Highest-evidence case: Kernel BSOD dump with parsed Stop Code
+    if let Some(dump) = kernel_dump
+        && let Some(stop_code) = dump.stop_code.clone()
+    {
+        let (subsystem, fix_first) = if stop_code.contains("WHEA")
+            || stop_code.contains("CLOCK_WATCHDOG")
+        {
+            (
+                "Hardware / WHEA",
+                "Reset any CPU undervolt/Curve Optimizer or RAM XMP/EXPO overclock to stock and update BIOS.",
+            )
+        } else if stop_code.contains("VIDEO_") {
+            (
+                "Graphics / GPU",
+                "Clean-install GPU drivers with DDU, verify GPU power cables, and check GPU temperatures.",
+            )
+        } else if stop_code.contains("NTFS")
+            || stop_code.contains("INPAGE")
+            || stop_code.contains("STORE")
+        {
+            (
+                "Storage & Disk",
+                "Inspect SSD SMART health & firmware in RustCoreWatch Storage, and run chkdsk /scan.",
+            )
+        } else if stop_code.contains("MEMORY") || stop_code.contains("PAGE_FAULT") {
+            (
+                "Hardware / WHEA",
+                "Run Windows Memory Diagnostic / MemTest86 and test RAM modules at JEDEC defaults.",
+            )
+        } else {
+            (
+                "Kernel & Power",
+                "Update recently installed kernel drivers (GPU, NIC, chipset, or anti-cheat) and run SFC /scannow.",
+            )
+        };
+        return Some(CrashBrief {
+            headline: format!("Windows stopped with BSOD {stop_code}"),
+            verdict: format!(
+                "A kernel crash dump ({}) recorded stop code {stop_code}. This points directly to a kernel-mode fault in {subsystem}.",
+                dump.name
+            ),
+            evidence_strength: "High",
+            subsystem,
+            culprit: format!("{stop_code} ({})", dump.name),
+            next_steps: vec![
+                fix_first,
+                "Click 'Nearby (±5m)' to inspect driver or hardware warnings logged right before the crash.",
+                "Export a redacted report if sharing with hardware or driver support.",
+            ],
+            time_ms: crash_time,
+            stop_code: Some(stop_code),
+            stop_hex: dump.stop_hex.clone(),
+            crash_key,
+        });
+    }
+
+    // 2. Hardware / WHEA fault correlated with restart
+    if let Some(whea) = whea_ev {
+        return Some(CrashBrief {
+            headline: "Hardware / WHEA fault detected near restart".into(),
+            verdict: "Windows logged a CPU, cache, RAM, or PCIe WHEA hardware error. Hardware faults commonly cause sudden reboots without writing a full crash dump.".into(),
+            evidence_strength: "High",
+            subsystem: "Hardware / WHEA",
+            culprit: format!("{} · Event {}", whea.record.provider, whea.record.event_id),
+            next_steps: vec![
+                "Test at stock CPU voltage/clocks (disable Curve Optimizer / PBO / XMP temporarily).",
+                "Check CPU & motherboard VRM temperatures in Thermal Lab and update BIOS microcode.",
+                "Inspect the WHEA event details for Processor Core / PCIe Root Port IDs.",
+            ],
+            time_ms: crash_time,
+            stop_code: None,
+            stop_hex: None,
+            crash_key,
+        });
+    }
+
+    // 3. Unexpected power loss / Kernel-Power 41
+    if let Some(crash) = last_crash {
+        let is_kp41 = crash.event_id == 41
+            && crash
+                .provider
+                .eq_ignore_ascii_case("Microsoft-Windows-Kernel-Power");
+        if is_kp41 {
+            let (evidence, subsystem, culprit, verdict, first_step) = if let Some(gpu) = gpu_tdr {
+                (
+                    "Moderate",
+                    "Graphics / GPU",
+                    format!("KP-41 + {} (Event {})", gpu.record.provider, gpu.record.event_id),
+                    "Windows rebooted unexpectedly (Kernel-Power 41) alongside graphics driver timeout/reset events, suggesting a GPU hang, driver crash, or transient GPU power spike.",
+                    "Clean-install GPU drivers, check PCIe power connectors (separate PSU rails), and monitor GPU temps/power.",
+                )
+            } else if let Some(disk) = storage_ev {
+                (
+                    "Moderate",
+                    "Storage & Disk",
+                    format!("KP-41 + {} (Event {})", disk.record.provider, disk.record.event_id),
+                    "Windows rebooted unexpectedly (Kernel-Power 41) alongside disk/storage controller errors, pointing to an NVMe/SATA dropout or system drive stall.",
+                    "Check SSD SMART wear/health, update NVMe firmware, and reseat M.2/SATA cables.",
+                )
+            } else {
+                (
+                    "Low",
+                    "Kernel & Power",
+                    "Kernel-Power 41 (No accompanying BSOD dump)".into(),
+                    "Windows recorded an unexpected power loss or forced reset (Kernel-Power 41) without a preceding BSOD stop code. This happens after a hard power-button reset, AC/UPS outage, PSU trip, or instant CPU/RAM instability.",
+                    "If this was a manual hard reset, you can right-click the KP-41 event and Mark Solved. Otherwise check PSU cables, UPS/wall power, and CPU/RAM stability.",
+                )
+            };
+            return Some(CrashBrief {
+                headline: "Unexpected restart detected (Kernel-Power 41)".into(),
+                verdict: verdict.into(),
+                evidence_strength: evidence,
+                subsystem,
+                culprit,
+                next_steps: vec![
+                    first_step,
+                    "Use 'Nearby (±5m)' to check whether any driver warning preceded the reboot.",
+                    "Enable Small Memory Dumps in Windows Startup & Recovery if dumps are missing.",
+                ],
+                time_ms: Some(crash.key.time_ms),
+                stop_code: None,
+                stop_hex: None,
+                crash_key: Some(crash.key.clone()),
+            });
+        }
+        return Some(CrashBrief {
+            headline: format!("System crash event: {} ({})", crash.provider, crash.event_id),
+            verdict: "Windows logged a critical crash or bugcheck event in the System log. Inspect the full event record below for exact stop parameters and faulting module names.".into(),
+            evidence_strength: "Moderate",
+            subsystem: "Kernel & Power",
+            culprit: format!("{} · Event {}", crash.provider, crash.event_id),
+            next_steps: vec![
+                "Inspect the crash event details and click any extracted 0x error codes to translate them.",
+                "Use 'Nearby (±5m)' to see what drivers or services failed immediately beforehand.",
+                "Run SFC /scannow and DISM from Security & Repair if crashes repeat.",
+            ],
+            time_ms: Some(crash.key.time_ms),
+            stop_code: None,
+            stop_hex: None,
+            crash_key: Some(crash.key.clone()),
+        });
+    }
+
+    None
 }
 
 fn synthesize_findings(events: &[Event], dumps: &[Dump]) -> Vec<Finding> {
@@ -1122,7 +1313,7 @@ pub fn translate(input: &str) -> Result<Code, String> {
 pub fn markdown(report: &Report, dismissed: &[Key]) -> String {
     use std::fmt::Write;
     let mut out = format!(
-        "# CoreWatch Rust · UltimaDiagX\n\n{} · Last {} hours\n\n",
+        "# RustCoreWatch · UltimaDiagX\n\n{} · Last {} hours\n\n",
         event_log::utc(report.time_ms),
         report.hours
     );
@@ -1143,6 +1334,21 @@ pub fn markdown(report: &Report, dismissed: &[Key]) -> String {
         report.counts.warnings,
         report.counts.benign
     );
+    if let Some(brief) = &report.crash_brief {
+        let _ = writeln!(
+            out,
+            "## Why Did My PC Restart? (Crash Brief)\n\n- **Headline**: {}\n- **Evidence Strength**: {}\n- **Subsystem / Culprit**: {} ({})\n- **Verdict**: {}\n",
+            cell(&brief.headline),
+            brief.evidence_strength,
+            brief.subsystem,
+            cell(&brief.culprit),
+            cell(&brief.verdict)
+        );
+        for step in &brief.next_steps {
+            let _ = writeln!(out, "  - {}", cell(step));
+        }
+        out.push('\n');
+    }
     if !report.findings.is_empty() {
         out.push_str("## Root-Cause Findings\n\n");
         for f in &report.findings {
@@ -1254,6 +1460,95 @@ pub fn markdown(report: &Report, dismissed: &[Key]) -> String {
     out
 }
 
+/// Redacts local usernames, machine hostname, and IPv4 addresses from exported diagnostic
+/// reports so users can share them safely on forums, Discord, or GitHub issues.
+pub fn redact_markdown(raw: &str) -> String {
+    let mut out = raw.to_owned();
+    if let Ok(host) = std::env::var("COMPUTERNAME")
+        && host.len() >= 3
+    {
+        out = replace_case_insensitive(&out, &host, "<REDACTED-HOST>");
+    }
+    if let Ok(user) = std::env::var("USERNAME")
+        && user.len() >= 2
+    {
+        let needle_win = format!(r"\Users\{user}");
+        out = replace_case_insensitive(&out, &needle_win, r"\Users\<REDACTED>");
+        let needle_slash = format!("/Users/{user}");
+        out = replace_case_insensitive(&out, &needle_slash, "/Users/<REDACTED>");
+    }
+    redact_ipv4_literals(&out)
+}
+
+fn replace_case_insensitive(haystack: &str, needle: &str, replacement: &str) -> String {
+    if needle.is_empty() {
+        return haystack.to_owned();
+    }
+    let lower_h = haystack.to_ascii_lowercase();
+    let lower_n = needle.to_ascii_lowercase();
+    let mut out = String::with_capacity(haystack.len());
+    let mut cursor = 0;
+    while let Some(pos) = lower_h[cursor..].find(&lower_n) {
+        let abs = cursor + pos;
+        out.push_str(&haystack[cursor..abs]);
+        out.push_str(replacement);
+        cursor = abs + needle.len();
+    }
+    out.push_str(&haystack[cursor..]);
+    out
+}
+
+fn redact_ipv4_literals(text: &str) -> String {
+    let bytes = text.as_bytes();
+    let mut out = String::with_capacity(text.len());
+    let mut i = 0;
+    while i < bytes.len() {
+        if bytes[i].is_ascii_digit() && (i == 0 || !bytes[i - 1].is_ascii_alphanumeric()) {
+            let start = i;
+            let mut octets = 0u8;
+            let mut valid = true;
+            let mut j = i;
+            while octets < 4 {
+                let o_start = j;
+                while j < bytes.len() && bytes[j].is_ascii_digit() && j - o_start < 3 {
+                    j += 1;
+                }
+                if j == o_start {
+                    valid = false;
+                    break;
+                }
+                if text[o_start..j].parse::<u16>().is_ok_and(|v| v <= 255) {
+                    octets += 1;
+                    if octets < 4 {
+                        if j < bytes.len() && bytes[j] == b'.' {
+                            j += 1;
+                        } else {
+                            valid = false;
+                            break;
+                        }
+                    }
+                } else {
+                    valid = false;
+                    break;
+                }
+            }
+            let end_ok = j >= bytes.len() || (!bytes[j].is_ascii_alphanumeric() && bytes[j] != b'.');
+            if valid && octets == 4 && end_ok {
+                let matched = &text[start..j];
+                if matched != "127.0.0.1" && matched != "0.0.0.0" {
+                    out.push_str("<REDACTED-IP>");
+                    i = j;
+                    continue;
+                }
+            }
+        }
+        let ch = text[i..].chars().next().unwrap();
+        out.push(ch);
+        i += ch.len_utf8();
+    }
+    out
+}
+
 fn cell(text: &str) -> String {
     text.split_whitespace()
         .collect::<Vec<_>>()
@@ -1309,5 +1604,19 @@ mod tests {
             cell("<tag> | [action]"),
             "&lt;tag&gt; &#124; &#91;action&#93;"
         );
+        assert_eq!(
+            redact_ipv4_literals("Host 192.168.1.42 failed (loopback 127.0.0.1 ok, v10.0.26200.8037)"),
+            "Host <REDACTED-IP> failed (loopback 127.0.0.1 ok, v10.0.26200.8037)"
+        );
+        let kp41 = Record {
+            key: Key { channel: "System".into(), record: 99, time_ms: 5000 },
+            provider: "Microsoft-Windows-Kernel-Power".into(),
+            event_id: 41,
+            level: 1,
+            message: None,
+        };
+        let brief = synthesize_crash_brief(&[], Some(&kp41), &[]).expect("KP-41 crash brief");
+        assert!(brief.headline.contains("Kernel-Power 41"));
+        assert_eq!(brief.evidence_strength, "Low");
     }
 }
