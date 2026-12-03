@@ -89,6 +89,8 @@ pub struct Layout {
     order: Vec<String>,
     #[serde(alias = "wideCards")]
     wide: Vec<String>,
+    #[serde(default, alias = "quarterCards")]
+    quarter: Vec<String>,
     #[serde(alias = "hiddenCards")]
     hidden: Vec<String>,
     #[serde(alias = "collapsedCards")]
@@ -105,6 +107,7 @@ impl Default for Layout {
         Self {
             order: CARDS.iter().map(|&id| id.to_owned()).collect(),
             wide: vec!["network".into(), "security".into(), "console".into()],
+            quarter: Vec::new(),
             hidden: Vec::new(),
             collapsed: Vec::new(),
             hidden_metrics: Vec::new(),
@@ -138,6 +141,8 @@ impl Layout {
             }
         }
         retain_unique(&mut self.wide, CARDS);
+        retain_unique(&mut self.quarter, CARDS);
+        self.quarter.retain(|id| !self.wide.contains(id));
         retain_unique(&mut self.hidden, CARDS);
         retain_unique(&mut self.collapsed, CARDS);
         retain_unique(&mut self.hidden_metrics, METRICS);
@@ -1262,5 +1267,22 @@ mod tests {
         let reloaded = Store::open(Some(path.path().into()), None).state().settings;
         assert!(reloaded.general.run_as_admin);
         assert!(reloaded.general.onboarding_completed);
+    }
+
+    #[test]
+    fn quarter_cards_persist_uniquely_and_stay_mutually_exclusive_with_wide() {
+        let mut layout = Layout {
+            wide: vec!["network".into(), "console".into()],
+            quarter: vec![
+                "hardware".into(),
+                "identity".into(),
+                "hardware".into(),
+                "network".into(),
+                "nonexistent".into(),
+            ],
+            ..Layout::default()
+        };
+        layout.normalize();
+        assert_eq!(layout.quarter, ["hardware", "identity"]);
     }
 }

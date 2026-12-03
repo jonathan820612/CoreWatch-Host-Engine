@@ -404,6 +404,9 @@ button, input, select {
     grid-column: 1 / -1 !important;
 }
 .dashboard-card.card-half {
+    grid-column: span 2 !important;
+}
+.dashboard-card.card-quarter {
     grid-column: span 1 !important;
 }
 .dashboard-card.card-hidden {
@@ -457,11 +460,11 @@ button, input, select {
     object-fit: contain;
 }
 
-/* Explicit layout rule forcing the full container frame to stretch wide across both columns */
+/* Explicit layout rule forcing wide panels to default full row unless overridden by layout manager */
 .wide-sub-console {
-    grid-column: span 2 !important; 
+    grid-column: 1 / -1;
     background-color: rgba(var(--cw-bg-surface-rgb), var(--cw-surface-alpha));
-    border: 1px solid var(--cw-border); 
+    border: 1px solid var(--cw-border);
     padding: 8px 8px;
     line-height: 1;
     text-align: center;
@@ -1810,7 +1813,8 @@ html[data-color-scheme="light"] .hardware-stat-tag.diag-purple {
     }
     .wide-sub-console,
     .dashboard-card.card-wide,
-    .dashboard-card.card-half {
+    .dashboard-card.card-half,
+    .dashboard-card.card-quarter {
         grid-column: 1 / -1 !important;
     }
 }

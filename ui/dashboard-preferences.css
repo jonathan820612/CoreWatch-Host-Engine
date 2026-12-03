@@ -58,17 +58,36 @@ button:focus-visible, summary:focus-visible, select:focus-visible, input:focus-v
 .layout-card-list { padding: 0; margin: 0; list-style: none; display: grid; gap: 4px; }
 .layout-card-row {
     display: flex;
-    flex-wrap: wrap;
-    justify-content: space-between;
-    align-items: center;
-    column-gap: 8px;
-    row-gap: 5px;
+    flex-direction: column;
+    align-items: stretch;
+    gap: 6px;
     background: var(--cw-bg-inset);
     border: 1px solid var(--cw-border);
-    padding: 6px 7px;
+    padding: 7px 8px;
+    border-radius: 3px;
 }
-.layout-card-row strong { font-size: calc(11px * var(--cw-font-scale, 1)); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
-.layout-row-controls { display: flex; align-items: center; gap: 5px; margin-left: auto; flex-shrink: 0; }
+.layout-card-row strong {
+    display: block;
+    width: 100%;
+    font-size: calc(11px * var(--cw-font-scale, 1));
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    min-width: 0;
+}
+.layout-row-controls {
+    display: flex;
+    align-items: center;
+    justify-content: flex-end;
+    flex-wrap: wrap;
+    gap: 5px;
+    width: 100%;
+    margin-left: 0;
+}
+.layout-row-width-btn {
+    min-width: 52px;
+    text-align: center;
+}
 .layout-card-option { display: inline-flex; gap: 4px; align-items: center; color: var(--cw-text-secondary); font-size: calc(10px * var(--cw-font-scale, 1)); }
 .layout-card-option input { margin: 0; }
 .layout-row-controls .card-ctrl-btn:disabled { cursor: default; opacity: 0.45; }

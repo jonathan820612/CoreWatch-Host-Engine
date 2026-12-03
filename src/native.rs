@@ -1,11 +1,18 @@
 use serde::Serialize;
-use std::{collections::HashMap, mem, net::Ipv4Addr, ptr, slice};
+use std::{
+    collections::{BTreeSet, HashMap},
+    mem,
+    net::Ipv4Addr,
+    ptr, slice,
+    sync::OnceLock,
+};
 use windows_sys::Win32::{
-    Foundation::{LocalFree, RECT},
+    Foundation::{LPARAM, LocalFree, RECT},
     Graphics::Gdi::{
-        DEVMODEW, DISPLAY_DEVICE_ACTIVE, DISPLAY_DEVICE_PRIMARY_DEVICE, DISPLAY_DEVICEW, DMDO_90,
-        DMDO_180, DMDO_270, ENUM_CURRENT_SETTINGS, EnumDisplayDevicesW, EnumDisplayMonitors,
-        EnumDisplaySettingsW, GetMonitorInfoW, HDC, HMONITOR, MONITORINFOEXW,
+        DEFAULT_CHARSET, DEVMODEW, DISPLAY_DEVICE_ACTIVE, DISPLAY_DEVICE_PRIMARY_DEVICE,
+        DISPLAY_DEVICEW, DMDO_90, DMDO_180, DMDO_270, ENUM_CURRENT_SETTINGS, EnumDisplayDevicesW,
+        EnumDisplayMonitors, EnumDisplaySettingsW, EnumFontFamiliesExW, GetDC, GetMonitorInfoW,
+        HDC, HMONITOR, LOGFONTW, MONITORINFOEXW, ReleaseDC, TEXTMETRICW,
     },
     NetworkManagement::{
         IpHelper::{
@@ -1138,9 +1145,52 @@ pub fn process_memory_sum_by_names(targets_lower_no_ext: &[&str]) -> u64 {
     total_bytes
 }
 
+unsafe extern "system" fn enum_font_proc(
+    lpelfe: *const LOGFONTW,
+    _lpntme: *const TEXTMETRICW,
+    _font_type: u32,
+    lparam: LPARAM,
+) -> i32 {
+    if lpelfe.is_null() || lparam == 0 {
+        return 1;
+    }
+    let set = unsafe { &mut *(lparam as *mut BTreeSet<String>) };
+    let name = utf16(unsafe { &(*lpelfe).lfFaceName }).trim().to_string();
+    if !name.is_empty() && !name.starts_with('@') {
+        set.insert(name);
+    }
+    1
+}
+
+/// Returns sorted, deduplicated Windows font family names installed on this machine.
+pub fn installed_font_families() -> Vec<String> {
+    static LOCAL_FONTS: OnceLock<Vec<String>> = OnceLock::new();
+    LOCAL_FONTS
+        .get_or_init(|| {
+            let mut set = BTreeSet::new();
+            let hdc = unsafe { GetDC(ptr::null_mut()) };
+            if !hdc.is_null() {
+                let mut lf: LOGFONTW = unsafe { mem::zeroed() };
+                lf.lfCharSet = DEFAULT_CHARSET;
+                unsafe {
+                    EnumFontFamiliesExW(
+                        hdc,
+                        &lf,
+                        Some(enum_font_proc),
+                        (&mut set as *mut BTreeSet<String>) as LPARAM,
+                        0,
+                    );
+                    ReleaseDC(ptr::null_mut(), hdc);
+                }
+            }
+            set.into_iter().collect()
+        })
+        .clone()
+}
+
 #[cfg(test)]
 mod tests {
-    use super::{mask_from_prefix, memory_usage};
+    use super::{installed_font_families, mask_from_prefix, memory_usage};
 
     #[test]
     fn subnet_mask_handles_boundary_and_non_octet_prefixes() {
@@ -1154,5 +1204,13 @@ mod tests {
     fn global_memory_usage_reports_nonzero_physical_ram() {
         let (used, total) = memory_usage().expect("GlobalMemoryStatusEx");
         assert!(total > 0 && used <= total);
+    }
+
+    #[test]
+    fn installed_font_families_returns_sorted_unique_non_vertical_names() {
+        let fonts = installed_font_families();
+        assert!(!fonts.is_empty(), "expected at least one installed Windows font");
+        assert!(fonts.iter().all(|name| !name.is_empty() && !name.starts_with('@')));
+        assert!(fonts.windows(2).all(|pair| pair[0] < pair[1]));
     }
 }

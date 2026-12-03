@@ -633,6 +633,11 @@ fn refresh(state: State<'_, Arc<Dashboard>>) {
 }
 
 #[tauri::command]
+fn list_local_fonts() -> Vec<String> {
+    native::installed_font_families()
+}
+
+#[tauri::command]
 fn dashboard_preferences(
     window: tauri::Window,
     dashboard: State<'_, Arc<Dashboard>>,
@@ -3400,6 +3405,7 @@ fn main() {
             window_menu::window_menu_action,
             window_menu::window_is_fullscreen,
             window_menu::toggle_window_fullscreen,
+            list_local_fonts,
             settings_action,
             diagnostics_scan,
             diagnostics_event,

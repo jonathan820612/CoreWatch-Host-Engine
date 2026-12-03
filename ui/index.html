@@ -2371,34 +2371,41 @@
     <dialog id="card-style-dialog" class="dashboard-dialog card-style-dialog" aria-labelledby="card-style-title">
         <div class="card-style-head">
             <h3 id="card-style-title">Card Font &amp; Style</h3>
-            <p id="card-style-subtitle" class="dashboard-hint">Customize typography, spacing, and visual styling for this card only.</p>
+            <p id="card-style-subtitle" class="dashboard-hint">Customize font, scale, line spacing, and surface styling for this card only.</p>
         </div>
         <div class="card-style-grid">
             <label class="card-style-field">
                 <span>Font Size</span>
                 <select id="card-style-scale">
                     <option value="">Inherit Global</option>
-                    <option value="0.82">Extra Small (82%)</option>
-                    <option value="0.9">Small (90%)</option>
-                    <option value="1">Normal (100%)</option>
-                    <option value="1.14">Large (114%)</option>
-                    <option value="1.28">Extra Large (128%)</option>
+                    <option value="1.3">XL — 130%</option>
+                    <option value="1.15">L — 115%</option>
+                    <option value="1">Normal — 100%</option>
+                    <option value="0.85">S — 85%</option>
+                    <option value="0.7">XS — 70%</option>
                 </select>
             </label>
             <label class="card-style-field">
-                <span>Typeface</span>
+                <span>Local Font</span>
+                <select id="card-style-family">
+                    <option value="">Default (Theme Font)</option>
+                </select>
+            </label>
+            <label class="card-style-field">
+                <span>Typeface / Style</span>
                 <select id="card-style-font">
                     <option value="">Inherit Default</option>
-                    <option value="mono">Monospace (Cascadia / Consolas)</option>
-                    <option value="condensed">Condensed Compact</option>
+                    <option value="mono">Monospace (Code / Tabular)</option>
+                    <option value="condensed">Condensed</option>
                     <option value="bold">Bold High-Contrast</option>
+                    <option value="italic">Italic</option>
                 </select>
             </label>
             <label class="card-style-field">
                 <span>Spacing / Density</span>
                 <select id="card-style-density">
                     <option value="">Default Spacing</option>
-                    <option value="compact">Compact (Tighter Rows)</option>
+                    <option value="compact">Compact (Tight Line Spacing)</option>
                     <option value="roomy">Roomy (Extra Breathing Room)</option>
                 </select>
             </label>
@@ -2411,13 +2418,20 @@
                     <option value="solid">Solid High-Contrast</option>
                 </select>
             </label>
-            <label class="card-style-field card-style-field-wide">
-                <span>Header Style</span>
+            <label class="card-style-field">
+                <span>Header Bar</span>
                 <select id="card-style-header">
                     <option value="">Standard Header</option>
                     <option value="compact">Compact Header Bar</option>
                 </select>
             </label>
+        </div>
+        <div id="card-style-preview" class="dashboard-card card-style-preview" aria-label="Live preview">
+            <div class="card-header-bar">
+                <h2>⚡ PREVIEW CARD</h2>
+            </div>
+            <div class="data-field-split"><span>🖥️ Processor Load</span><strong>42.8% · 4.65 GHz</strong></div>
+            <div class="data-field-split"><span>📟 Memory Usage</span><strong>18.4 / 32.0 GiB</strong></div>
         </div>
         <div class="panel-actions card-style-actions">
             <button id="card-style-reset" class="console-clear-btn" type="button">Reset Card</button>
