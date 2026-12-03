@@ -26,7 +26,7 @@ Development for `v2.3+` through `v3.0` lives on the **`v3.0-dev`** branch; `v3.0
 
 ---
 
-## `v2.3.0` — UI Craft, Defender-Clean Security, Lazy Views & Native Deep Checks *(Active Dev — `v2.3.0-beta.7`)*
+## `v2.3.0` — UI Craft, Defender-Clean Security, Lazy Views & Native Deep Checks *(Active Dev — `v2.3.0-beta.8`)*
 **Goal**: Cut startup time, WebView2 RAM usage, and fullscreen CSS recalculation cost by **50–70%**, polish daily usability across `1080×1920` Portrait and desktop monitors, and make core diagnostics answer *"What's wrong and what can I safely do?"* natively on demand.
 - [x] **Game Dev Curated Catalog & Competitor Cleanup (`src/app_installer.rs`)**: Added dedicated **Game Dev** category (Godot Standard + `.NET/C#`, Godot Launcher, Pixelorama, Material Maker, Unity Hub, LÖVE, GDevelop, Blender, Blockbench, Krita, Inkscape, Tiled, LDtk, RenderDoc, LMMS, itch.io) + `Git LFS`, `GitHub Desktop`, `CMake`, `Visual Studio Community 2022`, `JetBrains Toolbox`, `.NET 8 SDK`, and `ViGEmBus` companion driver; removed 8 direct competitors (including Microsoft PowerToys); alphabetical A→Z default sorting and uniform single-line `▶ Launch` buttons.
 - [x] **Windows Defender Behavioral Hardening & Automated Build Audit (`build/Test-DefenderAudit.ps1`)**: Eliminated hidden `schtasks.exe /Create` persistence, hidden `SW_HIDE` Setup child spawns, and core Defender WMI mutation strings; embedded mandatory unexcluded `MpCmdRun` + Defender Event Log audit into `Build-Beta.ps1` and `Build-Msix.ps1`; added safe opt-in Developer Options in `RustCoreWatch.iss` (`ViGEmBus` WinGet install, User `PATH`, Plugins SDK & Diagnostics CLI shortcuts) plus official `windowsdefender://` Exclusions / Folder Guard / Protection History links and 1-click Copy App Folder Path.
@@ -57,7 +57,7 @@ Development for `v2.3+` through `v3.0` lives on the **`v3.0-dev`** branch; `v3.0
   - Native Win32 cloud-file attribute awareness (`FILE_ATTRIBUTE_RECALL_ON_DATA_ACCESS` / offline stubs) so OneDrive online-only files are distinguished from real local disk usage, paired with inline SMART/drive-health warnings.
 - [x] **Plain-English Crash Brief & Right-Click Context Controls on UltimaDiagX (`src/diagnostics.rs`, `ui/diagnostics.js`)**:
   - Concise top-of-panel **"Why did my PC restart?"** verdict card (evidence strength, likely driver/subsystem, safe next steps, 1-click crash inspection, `±5m` correlation, stop code translation, and redacted brief copy).
-  - Full right-click context menus across UltimaDiagX timeline rows, subsystem tiles, root-cause findings, recurring signatures, channels, crash dumps, and header/synopsis (single & atomic bulk **Mark Solved / Restore**, provider/ID filtering, code translation, and full/redacted Markdown report export) plus live subsystem matrix score updates, color-coded **Live System / Live Watch ON·OFF** status buttons, hardened bounded safe exit, and single-line `1080×1920` Portrait headers.
+  - Full right-click context menus across UltimaDiagX timeline rows, subsystem tiles, root-cause findings, recurring signatures, channels, crash dumps, and header/synopsis (single & atomic bulk **Mark Solved / Restore**, provider/ID filtering, code translation, and full/redacted Markdown report export) plus live subsystem matrix score updates, clickable 3-state **Live Telemetry** header pill (`Live` green / `Paused` yellow / `Off` red + right-click selector), color-coded **Live System / Live Watch ON·OFF** status buttons, hardened bounded safe exit, and single-line `1080×1920` Portrait headers.
 
 ---
 

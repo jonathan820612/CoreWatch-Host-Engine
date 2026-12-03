@@ -57,7 +57,11 @@ For a release described as signed, verify that the signature status is `Valid` a
 
 ---
 
-## Highlights in RustCoreWatch `v2.3.0-beta.7` *(Pre-Release on `v3.0-dev`)*
+## Highlights in RustCoreWatch `v2.3.0-beta.8` *(Pre-Release on `v3.0-dev`)*
+
+- **🟢🟡🔴 Clickable 3-State Live Telemetry Control & Privacy Policy (`src/main.rs`, `ui/dashboard.js`, `PRIVACY.md`)**:
+  - Click the header **Live Telemetry** pill to cycle **`Live telemetry` (Green)** → **`Telemetry paused` (Yellow — 0% collector CPU, gauges frozen, sensor helper warm for instant resume)** → **`Telemetry off` (Red — stops collectors & sensor helper, evicts scan/icon/PnP caches, trims host + WebView2 RAM)**, or right-click to jump directly to any mode.
+  - Added an auditable, local-first [**PRIVACY.md**](PRIVACY.md) documenting every local storage path and optional outbound endpoint.
 
 - **🩺 UltimaDiagX Crash Brief, Right-Click Context Menus & Live Visual Polish (`src/diagnostics.rs`, `ui/diagnostics.js`, `src/main.rs`)**:
   - **Plain-English Crash Brief (`"Why did my PC restart?"`)**: Executive top-of-panel verdict card for BSOD dumps, WHEA hardware faults, GPU TDRs, Storage errors, and Kernel-Power 41 with evidence tags, likely culprit, concrete next steps, and 1-click Inspect / `±5m` correlation / Stop Code translation / Copy Brief / Mark Solved actions.
