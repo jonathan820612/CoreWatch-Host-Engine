@@ -23,6 +23,7 @@ mod gamepad;
 mod github;
 mod historian;
 mod homelab;
+mod hud_fps;
 mod hud_win32;
 mod hw_sensors;
 mod installed_apps;
@@ -34,6 +35,7 @@ mod network_test;
 mod night_light;
 mod pdh;
 mod plugins;
+mod pnp_bus;
 mod popouts;
 mod preferences;
 mod publisher;
@@ -116,6 +118,7 @@ struct Dashboard {
     details: Mutex<Option<(u64, Arc<details::Details>)>>,
     schedule: (Mutex<Schedule>, Condvar),
     smoke_test: bool,
+    benchmark_idle: bool,
     low_memory_active: bool,
     rendered: AtomicBool,
     testing_network: AtomicBool,
@@ -288,6 +291,7 @@ impl Dashboard {
                 self.disk_scan.clear();
                 let _ = lock_or_recover(&self.diagnostics_report).take();
                 app_icons::clear_cache();
+                pnp_bus::clear_cache();
                 native::trim_process_tree_working_sets();
             }
         }
@@ -322,7 +326,7 @@ impl Dashboard {
         let main_visible = main_win.as_ref().is_some_and(|window| {
             window.is_visible().unwrap_or(false) && !window.is_minimized().unwrap_or(true)
         });
-        let visible = main_visible || popouts::visible(app, exclude);
+        let visible = main_visible || popouts::visible(app, exclude) || hud_win32::is_visible();
         if visible {
             self.window_shown.store(true, Ordering::Release);
             if !self.smoke_test
@@ -417,6 +421,7 @@ struct Snapshot {
     telemetry_paused: bool,
     unread_alerts: usize,
     smoke_test: bool,
+    benchmark_idle: bool,
 }
 
 #[tauri::command]
@@ -440,6 +445,7 @@ fn snapshot(
         telemetry_paused: schedule.paused,
         unread_alerts: alerts.unread_count(),
         smoke_test: state.smoke_test,
+        benchmark_idle: state.benchmark_idle,
     }
 }
 
@@ -566,6 +572,14 @@ async fn save_dashboard_preferences(
             }
             if next.privacy != previous.privacy {
                 app.state::<Arc<historian::HistorianEngine>>().configure(next.privacy);
+            }
+            if next.theme.accent_light != previous.theme.accent_light
+                || next.telemetry.temperature_unit != previous.telemetry.temperature_unit
+            {
+                hud_win32::sync_theme_and_unit(
+                    &next.theme.accent_light,
+                    next.telemetry.temperature_unit,
+                );
             }
             popouts::presentation_changed(app);
         }
@@ -1558,6 +1572,7 @@ enum HudAction {
     SetClickThrough { enabled: bool },
     SetLayout { vertical: bool },
     SetOpacity { percent: u8 },
+    UpdateConfig { config: preferences::HudConfig },
 }
 
 fn set_hud_visible(_app: &tauri::AppHandle, open: bool) -> Result<hud_win32::HudStatus, String> {
@@ -1567,12 +1582,20 @@ fn set_hud_visible(_app: &tauri::AppHandle, open: bool) -> Result<hud_win32::Hud
 #[tauri::command]
 fn hud_action(
     dashboard: State<'_, Arc<Dashboard>>,
+    store: State<'_, Arc<preferences::Store>>,
     action: HudAction,
 ) -> Result<hud_win32::HudStatus, String> {
     if dashboard.smoke_test {
+        let mut cfg = store.state().settings.hud;
+        if let HudAction::UpdateConfig { config } = action {
+            cfg = config;
+            cfg.normalize();
+        }
         return Ok(hud_win32::HudStatus {
             open: false,
             click_through: false,
+            config: cfg,
+            elevated: native::elevated(),
         });
     }
     hud_win32::init(dashboard.inner().clone());
@@ -1584,6 +1607,7 @@ fn hud_action(
         HudAction::SetClickThrough { enabled } => hud_win32::set_click_through(enabled),
         HudAction::SetLayout { vertical } => hud_win32::set_layout(vertical),
         HudAction::SetOpacity { percent } => hud_win32::set_opacity(percent),
+        HudAction::UpdateConfig { config } => hud_win32::apply_config(config),
     }
 }
 
@@ -2170,6 +2194,185 @@ async fn snapshots_export(
     .map_err(|e| e.to_string())?
 }
 
+#[derive(Serialize, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct BenchmarkStageSample {
+    stage: String,
+    dom_nodes: Option<usize>,
+    p95_frame_ms: Option<f64>,
+    cpu_pct: f64,
+    host_ram_mb: f64,
+    webview_ram_mb: f64,
+    total_ram_mb: f64,
+    #[serde(default)]
+    host_private_mb: f64,
+    #[serde(default)]
+    webview_private_mb: f64,
+    #[serde(default)]
+    total_private_mb: f64,
+    webview_processes: usize,
+}
+
+fn measure_process_tree_idle(duration_ms: u64) -> (f64, native::ProcessTreeMetrics) {
+    let m0 = native::process_tree_metrics();
+    let t0 = Instant::now();
+    thread::sleep(Duration::from_millis(duration_ms.clamp(250, 10_000)));
+    let m1 = native::process_tree_metrics();
+    let elapsed_secs = t0.elapsed().as_secs_f64().max(0.05);
+    let cpus = std::thread::available_parallelism()
+        .map(usize::from)
+        .unwrap_or(1) as f64;
+    let delta_secs = m1.cpu_time_100ns.saturating_sub(m0.cpu_time_100ns) as f64 / 10_000_000.0;
+    let cpu_pct = ((delta_secs / (elapsed_secs * cpus)) * 100.0).clamp(0.0, 100.0);
+    (cpu_pct, m1)
+}
+
+#[tauri::command]
+fn benchmark_idle_prepare(
+    window: tauri::WebviewWindow,
+    state: State<'_, Arc<Dashboard>>,
+    stage: String,
+) -> Result<(), String> {
+    if !state.benchmark_idle {
+        return Err("Idle benchmark mode is not active.".into());
+    }
+    match stage.as_str() {
+        "windowed" => {
+            let _ = hud_win32::set_visible(false);
+            let _ = window.unmaximize();
+            let _ = window.set_size(tauri::LogicalSize::new(1080.0, 970.0));
+            let _ = window.show();
+            Ok(())
+        }
+        "maximized" => {
+            let _ = hud_win32::set_visible(false);
+            let _ = window.show();
+            let _ = window.maximize();
+            Ok(())
+        }
+        "micro_hud" => {
+            let _ = window.unmaximize();
+            let _ = window.set_size(tauri::LogicalSize::new(1080.0, 970.0));
+            let _ = window.show();
+            let _ = hud_win32::set_visible(true);
+            Ok(())
+        }
+        _ => Err(format!("Unknown benchmark stage: {stage}")),
+    }
+}
+
+#[tauri::command]
+async fn benchmark_idle_sample(
+    state: State<'_, Arc<Dashboard>>,
+    stage: String,
+    duration_ms: u64,
+    dom_nodes: Option<usize>,
+    p95_frame_ms: Option<f64>,
+) -> Result<BenchmarkStageSample, String> {
+    if !state.benchmark_idle {
+        return Err("Idle benchmark mode is not active.".into());
+    }
+    let (cpu_pct, m) =
+        tauri::async_runtime::spawn_blocking(move || measure_process_tree_idle(duration_ms))
+            .await
+            .map_err(|e| e.to_string())?;
+    let to_mb = |b: u64| ((b as f64 / (1024.0 * 1024.0)) * 10.0).round() / 10.0;
+    Ok(BenchmarkStageSample {
+        stage,
+        dom_nodes,
+        p95_frame_ms: p95_frame_ms.map(|v| (v * 100.0).round() / 100.0),
+        cpu_pct: (cpu_pct * 100.0).round() / 100.0,
+        host_ram_mb: to_mb(m.host_working_set_bytes),
+        webview_ram_mb: to_mb(m.webview_working_set_bytes),
+        total_ram_mb: to_mb(m.total_working_set_bytes),
+        host_private_mb: to_mb(m.host_private_bytes),
+        webview_private_mb: to_mb(m.webview_private_bytes),
+        total_private_mb: to_mb(m.total_private_bytes),
+        webview_processes: m.webview_process_count,
+    })
+}
+
+#[tauri::command]
+fn benchmark_idle_finish(
+    app: tauri::AppHandle,
+    window: tauri::WebviewWindow,
+    state: State<'_, Arc<Dashboard>>,
+    mut stages: Vec<BenchmarkStageSample>,
+    error: Option<String>,
+) {
+    if !state.benchmark_idle {
+        return;
+    }
+    state.rendered.store(true, Ordering::Release);
+    if let Some(err) = error {
+        eprintln!("Idle benchmark failed: {err}");
+        app.exit(1);
+        std::process::exit(1);
+    }
+    let low_memory = state.low_memory_active;
+    let dash = state.inner().clone();
+    // Hide main window & suspend WebView2 cleanly, then measure true tray idle state in Rust!
+    let _ = hud_win32::set_visible(false);
+    let _ = window.hide();
+    dash.observe_windows(&app, false, None);
+    thread::spawn(move || {
+        thread::sleep(Duration::from_millis(2000));
+        let (cpu_pct, m) = measure_process_tree_idle(2500);
+        let to_mb = |b: u64| ((b as f64 / (1024.0 * 1024.0)) * 10.0).round() / 10.0;
+        stages.push(BenchmarkStageSample {
+            stage: "tray".into(),
+            dom_nodes: None,
+            p95_frame_ms: None,
+            cpu_pct: (cpu_pct * 100.0).round() / 100.0,
+            host_ram_mb: to_mb(m.host_working_set_bytes),
+            webview_ram_mb: to_mb(m.webview_working_set_bytes),
+            total_ram_mb: to_mb(m.total_working_set_bytes),
+            host_private_mb: to_mb(m.host_private_bytes),
+            webview_private_mb: to_mb(m.webview_private_bytes),
+            total_private_mb: to_mb(m.total_private_bytes),
+            webview_processes: m.webview_process_count,
+        });
+        let sys_ram_gb = native::memory_usage()
+            .map(|(_, total)| ((total as f64 / (1024.0 * 1024.0 * 1024.0)) * 10.0).round() / 10.0)
+            .unwrap_or(0.0);
+        println!(
+            "\n=== RustCoreWatch Idle Baseline Benchmark (v{}, lowMemory={}, systemRam={} GB) ===",
+            env!("CARGO_PKG_VERSION"),
+            low_memory,
+            sys_ram_gb
+        );
+        println!(
+            "{:<11} {:>6} {:>8} {:>7} {:>9} {:>9} {:>10} {:>10} {:>5}",
+            "Stage", "DOM", "p95(ms)", "CPU(%)", "Host(WS)", "WV2(WS)", "Total(WS)", "Priv(MB)", "WV2#"
+        );
+        for s in &stages {
+            let dom = s.dom_nodes.map_or_else(|| "-".into(), |v| v.to_string());
+            let p95 = s.p95_frame_ms.map_or_else(|| "-".into(), |v| format!("{v:.2}"));
+            println!(
+                "{:<11} {:>6} {:>8} {:>7.2} {:>9.1} {:>9.1} {:>10.1} {:>10.1} {:>5}",
+                s.stage,
+                dom,
+                p95,
+                s.cpu_pct,
+                s.host_ram_mb,
+                s.webview_ram_mb,
+                s.total_ram_mb,
+                s.total_private_mb,
+                s.webview_processes
+            );
+        }
+        let report = serde_json::json!({
+            "version": env!("CARGO_PKG_VERSION"),
+            "lowMemory": low_memory,
+            "systemRamGb": sys_ram_gb,
+            "stages": stages,
+        });
+        println!("BENCHMARK_JSON:{}", report);
+        app.exit(0);
+        std::process::exit(0);
+    });
+}
+
 #[tauri::command]
 fn finish_dashboard_smoke(
     app: tauri::AppHandle,
@@ -2387,6 +2590,7 @@ fn print_snapshot() {
             telemetry_paused: false,
             unread_alerts: 0,
             smoke_test: false,
+            benchmark_idle: false,
         })
         .expect("serialize snapshot")
     );
@@ -2716,9 +2920,13 @@ fn build_webview2_memory_args(low_memory: bool) -> String {
     flags
 }
 
-fn configure_webview2_memory_args(smoke_test: bool, force_low_memory: bool) -> bool {
+fn configure_webview2_memory_args(
+    isolated_session: bool,
+    session_tag: &str,
+    force_low_memory: bool,
+) -> bool {
     let low_memory = force_low_memory
-        || (!smoke_test
+        || (!isolated_session
             && std::env::var_os("LOCALAPPDATA")
                 .map(|root| {
                     std::path::PathBuf::from(root).join("com.corewatch.rust.dashboard")
@@ -2735,13 +2943,13 @@ fn configure_webview2_memory_args(smoke_test: bool, force_low_memory: bool) -> b
     // SAFETY: Called once at the start of `main()` before spawning any worker threads or WebView2.
     unsafe {
         std::env::set_var("WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS", merged);
-        // Isolate smoke-test WebView2 user-data folders so tests never collide (HRESULT 0x800700AA)
+        // Isolate smoke/benchmark WebView2 user-data folders so tests never collide (HRESULT 0x800700AA)
         // with a live RustCoreWatch instance running different browser flags on the same machine.
-        if smoke_test && std::env::var_os("WEBVIEW2_USER_DATA_FOLDER").is_none() {
+        if isolated_session && std::env::var_os("WEBVIEW2_USER_DATA_FOLDER").is_none() {
             let folder = std::env::temp_dir().join(if low_memory {
-                "RustCoreWatch-smoke-lowmem"
+                format!("RustCoreWatch-{session_tag}-lowmem")
             } else {
-                "RustCoreWatch-smoke"
+                format!("RustCoreWatch-{session_tag}")
             });
             std::env::set_var("WEBVIEW2_USER_DATA_FOLDER", folder);
         }
@@ -2761,6 +2969,7 @@ fn main() {
                 | "--rgb-probe"
                 | "--rgb-test"
                 | "--smoke-test"
+                | "--benchmark-idle"
                 | "--configure-install"
         )
     );
@@ -2819,6 +3028,8 @@ fn main() {
         return;
     }
     let smoke_test = all_args.iter().any(|a| a == "--smoke-test");
+    let benchmark_idle = !smoke_test && all_args.iter().any(|a| a == "--benchmark-idle");
+    let isolated_session = smoke_test || benchmark_idle;
     let narrow_smoke = smoke_test && all_args.iter().any(|a| a == "--narrow");
     let maximized_smoke = smoke_test && all_args.iter().any(|a| a == "--maximized");
     let handoff = all_args
@@ -2832,7 +3043,7 @@ fn main() {
 
     // If user enabled "Start as Administrator", elevate cleanly before mutex & WebView2 startup.
     // Declining UAC gracefully falls through and launches in Standard User mode without looping.
-    if !smoke_test
+    if !isolated_session
         && !no_auto_elevate
         && !native::elevated()
         && default_app_data_dir().is_some_and(|dir| preferences::read_startup_flags(&dir).1)
@@ -2849,7 +3060,7 @@ fn main() {
         }
     }
 
-    let _instance_guard = if smoke_test {
+    let _instance_guard = if isolated_session {
         None
     } else {
         match acquire_single_instance(handoff) {
@@ -2857,10 +3068,13 @@ fn main() {
             None => return,
         }
     };
-    let low_memory_active = configure_webview2_memory_args(smoke_test, force_low_memory);
+    let session_tag = if benchmark_idle { "bench" } else { "smoke" };
+    let low_memory_active =
+        configure_webview2_memory_args(isolated_session, session_tag, force_low_memory);
     app_icons::set_low_memory(low_memory_active);
     let state = Arc::new(Dashboard {
         smoke_test,
+        benchmark_idle,
         low_memory_active,
         ..Default::default()
     });
@@ -2869,6 +3083,9 @@ fn main() {
         .invoke_handler(module_access::guard(tauri::generate_handler![
             snapshot,
             refresh,
+            benchmark_idle_prepare,
+            benchmark_idle_sample,
+            benchmark_idle_finish,
             set_telemetry_paused,
             set_window_lock_mode,
             dashboard_preferences,
@@ -3111,7 +3328,8 @@ fn main() {
             }
         })
         .setup(move |app| {
-            let (directory, legacy_directory) = if state.smoke_test {
+            let isolated = state.smoke_test || state.benchmark_idle;
+            let (directory, legacy_directory) = if isolated {
                 (None, None)
             } else {
                 (
@@ -3120,7 +3338,7 @@ fn main() {
                 )
             };
             let store = Arc::new(preferences::Store::open(directory, legacy_directory));
-            if !state.smoke_test {
+            if !isolated {
                 if let Some(dir) = store.directory()
                     && let Some(defaults) = preferences::read_install_defaults(dir)
                 {
@@ -3212,7 +3430,7 @@ fn main() {
                 window.set_size(tauri::LogicalSize::new(480.0, 720.0))?;
             }
             let start_in_tray =
-                !state.smoke_test && !handoff && tray_ready && initial.general.start_minimized;
+                !isolated && !handoff && tray_ready && initial.general.start_minimized;
             if start_in_tray {
                 let bg_active =
                     alerts_engine.has_enabled_rules() || rgb_engine.needs_thermal_telemetry();
@@ -3222,7 +3440,7 @@ fn main() {
                 state.sensors.start();
             }
             if let Some(window) = app.get_webview_window("main") {
-                if !state.smoke_test && !narrow_smoke {
+                if !isolated && !narrow_smoke {
                     if let Some(bounds) = initial.window_bounds {
                         let _ = window.set_size(tauri::PhysicalSize::new(bounds.width, bounds.height));
                         let monitors = window.available_monitors().unwrap_or_default();
@@ -3253,6 +3471,12 @@ fn main() {
                 }
             }
             hud_win32::init(state.clone());
+            hud_win32::attach_app(
+                app.handle().clone(),
+                initial.hud.clone(),
+                initial.theme.accent_light.clone(),
+                initial.telemetry.temperature_unit,
+            );
             start_fast_worker(state.clone());
             start_details_worker(
                 app.handle().clone(),
@@ -3262,13 +3486,14 @@ fn main() {
                 historian_engine,
                 scenes_engine,
             );
-            if state.smoke_test {
+            if state.smoke_test || state.benchmark_idle {
                 let app = app.handle().clone();
+                let timeout_secs = if state.benchmark_idle { 90 } else { 60 };
                 thread::spawn(move || {
-                    thread::sleep(Duration::from_secs(60));
+                    thread::sleep(Duration::from_secs(timeout_secs));
                     if !state.rendered.load(Ordering::Acquire) {
                         eprintln!(
-                            "Dashboard smoke test timed out before the UI rendered live data."
+                            "Dashboard automated session timed out before completing."
                         );
                         app.exit(1);
                         std::process::exit(1);

@@ -188,7 +188,7 @@ pub struct Theme {
     border: String,
     border_strong: String,
     accent: String,
-    accent_light: String,
+    pub accent_light: String,
     accent_soft: String,
     text_primary: String,
     text_secondary: String,
@@ -352,6 +352,88 @@ pub const INSTALLED_MODULES: &[&str] = &[
     "plugins",
 ];
 
+pub const HUD_METRICS: &[&str] = &[
+    "fps", "cpu", "gpu", "vram", "ram", "net", "uptime", "clock", "top_proc",
+];
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+pub struct HudConfig {
+    pub metrics: Vec<String>,
+    pub layout: String,
+    pub opacity: u8,
+    pub scale: String,
+    pub position: String,
+    pub custom_x: Option<i32>,
+    pub custom_y: Option<i32>,
+    pub show_header: bool,
+    pub sync_theme_accent: bool,
+    pub accent_hex: String,
+    pub refresh_ms: u32,
+}
+
+impl Default for HudConfig {
+    fn default() -> Self {
+        Self {
+            metrics: vec![
+                "fps".into(),
+                "cpu".into(),
+                "gpu".into(),
+                "ram".into(),
+                "net".into(),
+            ],
+            layout: "horizontal".into(),
+            opacity: 92,
+            scale: "normal".into(),
+            position: "top-left".into(),
+            custom_x: None,
+            custom_y: None,
+            show_header: true,
+            sync_theme_accent: true,
+            accent_hex: "#388bc6".into(),
+            refresh_ms: 500,
+        }
+    }
+}
+
+impl HudConfig {
+    pub fn normalize(&mut self) {
+        retain_unique(&mut self.metrics, HUD_METRICS);
+        if self.metrics.is_empty() {
+            self.metrics.push("cpu".into());
+        }
+        if !matches!(self.layout.as_str(), "horizontal" | "vertical" | "compact") {
+            self.layout = "horizontal".into();
+        }
+        self.opacity = self.opacity.clamp(45, 100);
+        if !matches!(self.scale.as_str(), "small" | "normal" | "large") {
+            self.scale = "normal".into();
+        }
+        if !matches!(
+            self.position.as_str(),
+            "top-left" | "top-right" | "bottom-left" | "bottom-right" | "custom"
+        ) {
+            self.position = "top-left".into();
+        }
+        if !matches!(self.refresh_ms, 500 | 1000) {
+            self.refresh_ms = 500;
+        }
+        let clean_hex = self.accent_hex.trim();
+        let valid_hex = clean_hex.len() == 7
+            && clean_hex.starts_with('#')
+            && clean_hex[1..].bytes().all(|b| b.is_ascii_hexdigit());
+        if !valid_hex {
+            self.accent_hex = "#388bc6".into();
+        } else {
+            self.accent_hex = clean_hex.to_ascii_lowercase();
+        }
+    }
+
+    pub fn has_metric(&self, id: &str) -> bool {
+        self.metrics.iter().any(|m| m == id)
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default, rename_all = "camelCase")]
 pub struct Settings {
@@ -366,6 +448,7 @@ pub struct Settings {
     pub directories: Directories,
     pub modules: Modules,
     pub privacy: Privacy,
+    pub hud: HudConfig,
     pub diagx_dismissed: Vec<crate::event_log::Key>,
 }
 
@@ -383,6 +466,7 @@ impl Default for Settings {
             directories: Directories::default(),
             modules: Modules::default(),
             privacy: Privacy::default(),
+            hud: HudConfig::default(),
             diagx_dismissed: Vec::new(),
         }
     }
@@ -531,6 +615,7 @@ impl Settings {
     fn normalize(&mut self) {
         self.layout.normalize();
         self.theme.normalize();
+        self.hud.normalize();
         self.opacity = self.opacity.clamp(50, 100);
         if let Some(bounds) = self.window_bounds.as_mut() {
             bounds.width = bounds.width.max(480);
@@ -572,6 +657,7 @@ pub struct Changes {
     directories: Option<Directories>,
     pub modules: Option<Modules>,
     pub privacy: Option<Privacy>,
+    pub hud: Option<HudConfig>,
     #[serde(skip)]
     pub diagnostic_mark: Option<(crate::event_log::Key, bool)>,
 }
@@ -628,6 +714,9 @@ impl Changes {
         }
         if let Some(privacy) = self.privacy {
             settings.privacy = privacy;
+        }
+        if let Some(hud) = self.hud {
+            settings.hud = hud;
         }
         if let Some((key, solved)) = self.diagnostic_mark {
             settings.diagx_dismissed.retain(|current| *current != key);

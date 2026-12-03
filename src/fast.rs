@@ -31,6 +31,16 @@ pub struct TopProcess {
     token: Option<String>,
 }
 
+impl TopProcess {
+    pub fn hud_summary(&self) -> (&str, f32, u64) {
+        (
+            &self.process.name,
+            self.process.cpu_percent,
+            self.process.memory,
+        )
+    }
+}
+
 #[derive(Serialize, Clone)]
 struct ResourceConsumer {
     name: String,

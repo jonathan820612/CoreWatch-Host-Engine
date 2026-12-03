@@ -6,12 +6,7 @@
 //! - Enumerates all wired & wireless controllers, gaming peripherals, wireless earbuds/headsets,
 //!   and paired phones via Win32 SetupAPI/HID, WMI PnP, Bluetooth battery levels, and Audio endpoints.
 
-use crate::{
-    battery, dashboard_actions,
-    details::{number, rows, text},
-    devices::{self, ComApartment},
-    system_controls,
-};
+use crate::{battery, dashboard_actions, devices, system_controls};
 use serde::{Deserialize, Serialize};
 use std::{
     collections::HashMap,
@@ -28,7 +23,6 @@ use windows_sys::Win32::{
     Storage::FileSystem::{CreateFileW, FILE_SHARE_READ, FILE_SHARE_WRITE, OPEN_EXISTING},
     System::LibraryLoader::{GetProcAddress, LOAD_LIBRARY_SEARCH_SYSTEM32, LoadLibraryExW},
 };
-use wmi::WMIConnection;
 
 const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 
@@ -976,22 +970,21 @@ pub fn gaming_devices_snapshot() -> GamingDevicesSnapshot {
         let h_xi = s.spawn(poll_xinput_slots);
         let h_audio = s.spawn(devices::audio_devices);
         let h_pnp = s.spawn(|| {
-            let _com = ComApartment::enter();
-            let cimv2 = WMIConnection::new().ok();
-            let raw = rows(
-                cimv2.as_ref(),
-                "SELECT Name, PNPClass, Manufacturer, DeviceID, ConfigManagerErrorCode, Status FROM Win32_PnPEntity WHERE Name IS NOT NULL AND (PNPClass='HIDClass' OR PNPClass='Bluetooth' OR PNPClass='AudioEndpoint' OR PNPClass='Mouse' OR PNPClass='Keyboard' OR PNPClass='WPD' OR PNPClass='XboxComposite')",
-            );
-            raw.iter()
-                .filter_map(|row| {
-                    let name = text(row, "Name")?.to_owned();
-                    let pnp_class = text(row, "PNPClass").unwrap_or("").to_owned();
-                    let device_id = text(row, "DeviceID").unwrap_or("").to_owned();
-                    let manufacturer = text(row, "Manufacturer").unwrap_or("Generic").to_owned();
-                    let cm_err = number(row, "ConfigManagerErrorCode").unwrap_or(0);
-                    Some((name, pnp_class, device_id, manufacturer, cm_err))
-                })
-                .collect::<Vec<_>>()
+            crate::pnp_bus::pnp_entities_by_classes(
+                &[
+                    "HIDClass",
+                    "Bluetooth",
+                    "AudioEndpoint",
+                    "Mouse",
+                    "Keyboard",
+                    "WPD",
+                    "XboxComposite",
+                ],
+                false,
+            )
+            .into_iter()
+            .map(|e| (e.name, e.pnp_class, e.device_id, e.manufacturer, e.error_code))
+            .collect::<Vec<_>>()
         });
         let bt = h_bt.join().unwrap_or_default();
         let (_, xi) = h_xi.join().unwrap_or((None, Vec::new()));
@@ -1267,6 +1260,7 @@ pub fn execute(action: GamepadAction) -> Result<String, String> {
                 .creation_flags(CREATE_NO_WINDOW)
                 .output()
                 .map_err(|e| format!("Failed starting bthserv: {e}"))?;
+            crate::pnp_bus::invalidate();
             if out.status.success() {
                 Ok("Restarted Windows Bluetooth Support Service (bthserv).".into())
             } else {
@@ -1291,12 +1285,20 @@ pub fn execute(action: GamepadAction) -> Result<String, String> {
             Ok("Opened Windows Bluetooth pairing settings.".into())
         }
         GamepadAction::RemoveBluetoothDevice { address_hex } => {
-            remove_bluetooth_device_native(&address_hex)
+            let res = remove_bluetooth_device_native(&address_hex);
+            crate::pnp_bus::invalidate();
+            res
         }
         GamepadAction::SetBluetoothAdapter { instance_id, op } => {
-            manage_bluetooth_adapter(&instance_id, &op)
+            let res = manage_bluetooth_adapter(&instance_id, &op);
+            crate::pnp_bus::invalidate();
+            res
         }
-        GamepadAction::ScanHardwareChanges => scan_hardware_changes(),
+        GamepadAction::ScanHardwareChanges => {
+            let res = scan_hardware_changes();
+            crate::pnp_bus::invalidate();
+            res
+        }
         GamepadAction::ResetWindowsCalibration { vid_pid } => {
             reset_windows_calibration(vid_pid.as_deref())
         }

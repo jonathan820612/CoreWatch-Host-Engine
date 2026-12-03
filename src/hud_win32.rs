@@ -1,19 +1,30 @@
-//! Native Win32 GDI Always-On-Top Micro-HUD (Zero WebView2, Zero Explorer/DWM Deadlocks)
+//! Native Win32 GDI Modular & Customizable Micro-HUD (Zero WebView2, Zero DWM Deadlocks)
 //!
 //! Renders a crisp, lightweight (<1 MB RAM), double-buffered translucent overlay directly
-//! from in-memory telemetry (`Arc<Dashboard>`) on its own dedicated Win32 message thread.
-//! Eliminates all secondary-WebView2 DirectComposition / COM STA teardown hangs.
+//! from in-memory telemetry (`Arc<Dashboard>`) + HUD-only FPS engine (`hud_fps`) on its own
+//! dedicated Win32 message thread.
+//!
+//! Supports:
+//! - Modular user-selected metrics (`fps`, `cpu`, `gpu`, `vram`, `ram`, `net`, `uptime`, `clock`, `top_proc`)
+//! - 3 layout modes: `horizontal`, `vertical`, `compact` (single-line gaming ticker bar)
+//! - 3 scales: `small`, `normal`, `large`
+//! - Screen snap presets (`top-left`, `top-right`, `bottom-left`, `bottom-right`, `custom` drag)
+//! - Custom / theme-synced accent border, opacity (45-100%), optional header bar, click-through lock
 
-use crate::Dashboard;
+use crate::{
+    Dashboard, hud_fps,
+    preferences::{HudConfig, TemperatureUnit},
+};
 use std::{
     ffi::c_void,
     ptr,
     sync::{
-        Arc, OnceLock,
-        atomic::{AtomicBool, AtomicIsize, AtomicU8, Ordering},
+        Arc, Mutex, OnceLock,
+        atomic::{AtomicBool, AtomicIsize, Ordering},
     },
     thread,
 };
+use tauri::{Emitter, Manager};
 
 const WM_DESTROY: u32 = 0x0002;
 const WM_PAINT: u32 = 0x000F;
@@ -24,10 +35,11 @@ const WM_TIMER: u32 = 0x0113;
 const WM_LBUTTONDOWN: u32 = 0x0201;
 const WM_LBUTTONUP: u32 = 0x0202;
 const WM_LBUTTONDBLCLK: u32 = 0x0203;
+const WM_RBUTTONUP: u32 = 0x0205;
+const WM_EXITSIZEMOVE: u32 = 0x0232;
 const WM_APP_SHOW: u32 = 0x8001;
 const WM_APP_HIDE: u32 = 0x8002;
-const WM_APP_UPDATE_STYLE: u32 = 0x8003;
-const WM_APP_UPDATE_SIZE: u32 = 0x8004;
+const WM_APP_APPLY_CONFIG: u32 = 0x8003;
 
 const HTCAPTION: usize = 2;
 const TIMER_ID: usize = 1;
@@ -48,6 +60,7 @@ const SW_SHOWNOACTIVATE: i32 = 4;
 const SWP_NOMOVE: u32 = 0x0002;
 const SWP_NOACTIVATE: u32 = 0x0010;
 const HWND_TOPMOST: isize = -1;
+const SPI_GETWORKAREA: u32 = 0x0030;
 
 const TRANSPARENT_BK: i32 = 1;
 const SRCCOPY: u32 = 0x00CC_0020;
@@ -61,11 +74,6 @@ const FW_NORMAL: i32 = 400;
 const FW_SEMIBOLD: i32 = 600;
 const FW_BOLD: i32 = 700;
 const PS_SOLID: i32 = 0;
-
-const HORIZ_W: i32 = 412;
-const HORIZ_H: i32 = 104;
-const VERT_W: i32 = 236;
-const VERT_H: i32 = 182;
 
 #[repr(C)]
 #[derive(Clone, Copy, Default)]
@@ -120,9 +128,23 @@ struct WndClassExW {
     h_icon_sm: isize,
 }
 
+#[repr(C)]
+#[derive(Default)]
+struct SystemTime {
+    year: u16,
+    month: u16,
+    day_of_week: u16,
+    day: u16,
+    hour: u16,
+    minute: u16,
+    second: u16,
+    milliseconds: u16,
+}
+
 #[link(name = "kernel32")]
 unsafe extern "system" {
     fn GetModuleHandleW(name: *const u16) -> isize;
+    fn GetLocalTime(st: *mut SystemTime);
 }
 
 #[link(name = "user32")]
@@ -166,6 +188,13 @@ unsafe extern "system" {
     fn KillTimer(hwnd: isize, id: usize) -> i32;
     fn InvalidateRect(hwnd: isize, rect: *const Rect, erase: i32) -> i32;
     fn GetClientRect(hwnd: isize, rect: *mut Rect) -> i32;
+    fn GetWindowRect(hwnd: isize, rect: *mut Rect) -> i32;
+    fn SystemParametersInfoW(
+        ui_action: u32,
+        ui_param: u32,
+        pv_param: *mut c_void,
+        f_win_ini: u32,
+    ) -> i32;
     fn BeginPaint(hwnd: isize, ps: *mut PaintStruct) -> isize;
     fn EndPaint(hwnd: isize, ps: *const PaintStruct) -> i32;
     fn FillRect(hdc: isize, rect: *const Rect, brush: isize) -> i32;
@@ -227,20 +256,41 @@ const fn rgb(r: u8, g: u8, b: u8) -> u32 {
     (r as u32) | ((g as u32) << 8) | ((b as u32) << 16)
 }
 
-#[derive(serde::Serialize, Clone, Copy)]
+fn parse_hex_color(hex: &str, fallback: u32) -> u32 {
+    let raw = hex.trim().trim_start_matches('#');
+    if raw.len() != 6 {
+        return fallback;
+    }
+    let Ok(r) = u8::from_str_radix(&raw[0..2], 16) else {
+        return fallback;
+    };
+    let Ok(g) = u8::from_str_radix(&raw[2..4], 16) else {
+        return fallback;
+    };
+    let Ok(b) = u8::from_str_radix(&raw[4..6], 16) else {
+        return fallback;
+    };
+    rgb(r, g, b)
+}
+
+#[derive(serde::Serialize, Clone)]
 #[serde(rename_all = "camelCase")]
 pub struct HudStatus {
     pub open: bool,
     pub click_through: bool,
+    pub config: HudConfig,
+    pub elevated: bool,
 }
 
 struct HudRuntime {
     dashboard: Arc<Dashboard>,
+    app: Mutex<Option<tauri::AppHandle>>,
     hwnd: AtomicIsize,
     visible: AtomicBool,
     click_through: AtomicBool,
-    vertical: AtomicBool,
-    opacity_pct: AtomicU8,
+    config: Mutex<HudConfig>,
+    theme_accent: Mutex<String>,
+    temp_unit: Mutex<TemperatureUnit>,
 }
 
 static HUD_RT: OnceLock<Arc<HudRuntime>> = OnceLock::new();
@@ -249,13 +299,156 @@ pub fn init(dashboard: Arc<Dashboard>) {
     let _ = HUD_RT.get_or_init(|| {
         Arc::new(HudRuntime {
             dashboard,
+            app: Mutex::new(None),
             hwnd: AtomicIsize::new(0),
             visible: AtomicBool::new(false),
             click_through: AtomicBool::new(false),
-            vertical: AtomicBool::new(false),
-            opacity_pct: AtomicU8::new(92),
+            config: Mutex::new(HudConfig::default()),
+            theme_accent: Mutex::new("#388bc6".into()),
+            temp_unit: Mutex::new(TemperatureUnit::C),
         })
     });
+}
+
+pub fn attach_app(app: tauri::AppHandle, config: HudConfig, theme_accent: String, unit: TemperatureUnit) {
+    if let Some(rt) = HUD_RT.get() {
+        *rt.app.lock().unwrap_or_else(|e| e.into_inner()) = Some(app);
+        *rt.config.lock().unwrap_or_else(|e| e.into_inner()) = config;
+        *rt.theme_accent.lock().unwrap_or_else(|e| e.into_inner()) = theme_accent;
+        *rt.temp_unit.lock().unwrap_or_else(|e| e.into_inner()) = unit;
+    }
+}
+
+pub fn sync_theme_and_unit(theme_accent: &str, unit: TemperatureUnit) {
+    let Some(rt) = HUD_RT.get() else { return };
+    *rt.theme_accent.lock().unwrap_or_else(|e| e.into_inner()) = theme_accent.to_owned();
+    *rt.temp_unit.lock().unwrap_or_else(|e| e.into_inner()) = unit;
+    let hwnd = rt.hwnd.load(Ordering::Acquire);
+    if hwnd != 0 && rt.visible.load(Ordering::Acquire) {
+        unsafe { PostMessageW(hwnd, WM_APP_APPLY_CONFIG, 0, 0) };
+    }
+}
+
+pub fn is_visible() -> bool {
+    HUD_RT
+        .get()
+        .is_some_and(|rt| rt.visible.load(Ordering::Acquire))
+}
+
+fn sync_fps_engine(rt: &HudRuntime) {
+    let open = rt.visible.load(Ordering::Acquire);
+    let wants_fps = rt
+        .config
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .has_metric("fps");
+    hud_fps::set_active(open && wants_fps);
+}
+
+fn notify_frontend_and_observe(rt: &HudRuntime) {
+    let app = rt.app.lock().unwrap_or_else(|e| e.into_inner()).clone();
+    if let Some(app) = app {
+        let _ = app.emit_to("main", "hud-state-changed", status());
+        let bg_active = !rt.dashboard.smoke_test
+            && (app
+                .state::<Arc<crate::smart_alerts::AlertsEngine>>()
+                .has_enabled_rules()
+                || app
+                    .state::<Arc<crate::rgb_studio::RgbEngine>>()
+                    .needs_thermal_telemetry());
+        rt.dashboard.observe_windows(&app, bg_active, None);
+    }
+}
+
+fn persist_config_async(rt: &HudRuntime, cfg: HudConfig) {
+    let app = rt.app.lock().unwrap_or_else(|e| e.into_inner()).clone();
+    if let Some(app) = app
+        && !rt.dashboard.smoke_test
+    {
+        thread::spawn(move || {
+            let store = app.state::<Arc<crate::preferences::Store>>();
+            let mut changes = crate::preferences::Changes::default();
+            changes.hud = Some(cfg);
+            let _ = store.update(changes, |_| ());
+        });
+    }
+}
+
+fn scale_factor(scale: &str) -> f32 {
+    match scale {
+        "small" => 0.85,
+        "large" => 1.18,
+        _ => 1.0,
+    }
+}
+
+fn scaled(px: i32, factor: f32) -> i32 {
+    ((px as f32) * factor).round() as i32
+}
+
+fn grid_dimensions(cfg: &HudConfig) -> (i32, i32, i32, i32) {
+    let count = cfg.metrics.len().clamp(1, 9) as i32;
+    let f = scale_factor(&cfg.scale);
+    let header_h = if cfg.show_header { scaled(24, f) } else { 0 };
+    let pad = scaled(8, f);
+    let gap = scaled(6, f);
+
+    if cfg.layout == "compact" {
+        let chip_w = scaled(102, f);
+        let row_h = scaled(28, f);
+        let cols = count.min(6);
+        let rows = (count + cols - 1) / cols;
+        let min_w = if cfg.show_header { scaled(248, f) } else { scaled(120, f) };
+        let w = (pad * 2 + cols * chip_w + (cols - 1) * gap).max(min_w);
+        let h = header_h + pad * 2 + rows * row_h + (rows - 1) * gap;
+        return (w, h, cols, rows);
+    }
+
+    let (cols, rows) = if cfg.layout == "vertical" {
+        let c = if count <= 3 { 1 } else { 2 };
+        let r = (count + c - 1) / c;
+        (c, r)
+    } else {
+        let c = count.min(5);
+        let r = (count + c - 1) / c;
+        (c, r)
+    };
+    let tile_w = scaled(102, f);
+    let tile_h = scaled(66, f);
+    let min_w = if cfg.show_header { scaled(248, f) } else { scaled(120, f) };
+    let w = (pad * 2 + cols * tile_w + (cols - 1) * gap).max(min_w);
+    let h = header_h + pad * 2 + rows * tile_h + (rows - 1) * gap;
+    (w, h, cols, rows)
+}
+
+fn compute_window_origin(cfg: &HudConfig, w: i32, h: i32) -> (i32, i32) {
+    let mut work = Rect {
+        left: 0,
+        top: 0,
+        right: 1920,
+        bottom: 1040,
+    };
+    unsafe {
+        let _ = SystemParametersInfoW(SPI_GETWORKAREA, 0, (&raw mut work).cast::<c_void>(), 0);
+    }
+    let margin = 18;
+    match cfg.position.as_str() {
+        "top-right" => ((work.right - w - margin).max(work.left), work.top + margin),
+        "bottom-left" => (work.left + margin, (work.bottom - h - margin).max(work.top)),
+        "bottom-right" => (
+            (work.right - w - margin).max(work.left),
+            (work.bottom - h - margin).max(work.top),
+        ),
+        "custom" => {
+            let x = cfg.custom_x.unwrap_or(work.left + margin);
+            let y = cfg.custom_y.unwrap_or(work.top + margin);
+            (
+                x.clamp(work.left - w + 60, work.right - 60),
+                y.clamp(work.top, work.bottom - 40),
+            )
+        }
+        _ => (work.left + margin, work.top + margin),
+    }
 }
 
 fn ensure_thread(rt: &Arc<HudRuntime>) -> isize {
@@ -272,8 +465,14 @@ fn ensure_thread(rt: &Arc<HudRuntime>) -> isize {
         if hwnd == 0 {
             return;
         }
+        let refresh_ms = rt_bg
+            .config
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .refresh_ms
+            .clamp(500, 1000);
         unsafe {
-            SetTimer(hwnd, TIMER_ID, 1000, ptr::null());
+            SetTimer(hwnd, TIMER_ID, refresh_ms, ptr::null());
             let mut msg = Msg::default();
             while GetMessageW(&mut msg, 0, 0, 0) > 0 {
                 TranslateMessage(&msg);
@@ -283,6 +482,7 @@ fn ensure_thread(rt: &Arc<HudRuntime>) -> isize {
         }
         rt_bg.hwnd.store(0, Ordering::Release);
         rt_bg.visible.store(false, Ordering::Release);
+        hud_fps::set_active(false);
     });
     rx.recv_timeout(std::time::Duration::from_secs(2))
         .unwrap_or(0)
@@ -291,6 +491,9 @@ fn ensure_thread(rt: &Arc<HudRuntime>) -> isize {
 fn create_hud_window(rt: &Arc<HudRuntime>) -> isize {
     let class_name = crate::native::wide("RustCoreWatchNativeHud");
     let title = crate::native::wide("RustCoreWatch Micro-HUD");
+    let cfg = rt.config.lock().unwrap_or_else(|e| e.into_inner()).clone();
+    let (w, h, _, _) = grid_dimensions(&cfg);
+    let (x, y) = compute_window_origin(&cfg, w, h);
     unsafe {
         let hinst = GetModuleHandleW(ptr::null());
         let wc = WndClassExW {
@@ -308,19 +511,14 @@ fn create_hud_window(rt: &Arc<HudRuntime>) -> isize {
             h_icon_sm: 0,
         };
         RegisterClassExW(&wc);
-        let (w, h) = if rt.vertical.load(Ordering::Acquire) {
-            (VERT_W, VERT_H)
-        } else {
-            (HORIZ_W, HORIZ_H)
-        };
         let ex_style = WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_LAYERED | WS_EX_NOACTIVATE;
         let hwnd = CreateWindowExW(
             ex_style,
             class_name.as_ptr(),
             title.as_ptr(),
             WS_POPUP,
-            24,
-            24,
+            x,
+            y,
             w,
             h,
             0,
@@ -329,7 +527,7 @@ fn create_hud_window(rt: &Arc<HudRuntime>) -> isize {
             ptr::null(),
         );
         if hwnd != 0 {
-            apply_opacity_on_thread(hwnd, rt.opacity_pct.load(Ordering::Acquire));
+            apply_opacity_on_thread(hwnd, cfg.opacity);
         }
         hwnd
     }
@@ -342,14 +540,14 @@ unsafe fn apply_opacity_on_thread(hwnd: isize, pct: u8) {
     }
 }
 
-fn header_button_rects(client_w: i32) -> [(Rect, u8); 4] {
-    // Right-to-left: Close (0), Lock/Click-Through (1), Layout (2), Opacity (3)
-    let btn_w = 20;
-    let btn_h = 16;
-    let top = 4;
-    let gap = 4;
-    let mut right = client_w - 6;
-    let mut out = [(Rect::default(), 0u8); 4];
+fn header_button_rects(client_w: i32, factor: f32) -> [(Rect, u8); 5] {
+    // Right-to-left: Close (0), Lock/Click-Through (1), Layout (2), Opacity (3), Setup (4)
+    let btn_w = scaled(20, factor);
+    let btn_h = scaled(16, factor);
+    let top = scaled(4, factor);
+    let gap = scaled(4, factor);
+    let mut right = client_w - scaled(6, factor);
+    let mut out = [(Rect::default(), 0u8); 5];
     for (idx, slot) in out.iter_mut().enumerate() {
         let r = Rect {
             left: right - btn_w,
@@ -365,6 +563,19 @@ fn header_button_rects(client_w: i32) -> [(Rect, u8); 4] {
 
 fn pt_in_rect(r: Rect, x: i32, y: i32) -> bool {
     x >= r.left && x <= r.right && y >= r.top && y <= r.bottom
+}
+
+fn open_setup_in_main(rt: &HudRuntime) {
+    let app = rt.app.lock().unwrap_or_else(|e| e.into_inner()).clone();
+    if let Some(app) = app {
+        if let Some(window) = app.get_webview_window("main") {
+            crate::webview_mem::resume(&window);
+            let _ = window.show();
+            let _ = window.unminimize();
+            let _ = window.set_focus();
+        }
+        let _ = app.emit_to("main", "open-hud-setup", ());
+    }
 }
 
 unsafe extern "system" fn hud_wnd_proc(
@@ -386,26 +597,38 @@ unsafe extern "system" fn hud_wnd_proc(
         }
         WM_APP_SHOW => {
             rt.visible.store(true, Ordering::Release);
+            sync_fps_engine(rt);
+            let cfg = rt.config.lock().unwrap_or_else(|e| e.into_inner()).clone();
+            let (w, h, _, _) = grid_dimensions(&cfg);
+            let (x, y) = compute_window_origin(&cfg, w, h);
             unsafe {
+                apply_opacity_on_thread(hwnd, cfg.opacity);
+                SetTimer(hwnd, TIMER_ID, cfg.refresh_ms.clamp(500, 1000), ptr::null());
+                SetWindowPos(hwnd, HWND_TOPMOST, x, y, w, h, SWP_NOACTIVATE);
                 ShowWindow(hwnd as *mut c_void, SW_SHOWNOACTIVATE);
-                SetWindowPos(hwnd, HWND_TOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOACTIVATE | 0x0001);
                 InvalidateRect(hwnd, ptr::null(), 0);
             }
+            notify_frontend_and_observe(rt);
             0
         }
         WM_APP_HIDE => {
             rt.visible.store(false, Ordering::Release);
             rt.click_through.store(false, Ordering::Release);
+            sync_fps_engine(rt);
             unsafe {
                 let ex = GetWindowLongW(hwnd, GWL_EXSTYLE) as u32;
                 SetWindowLongW(hwnd, GWL_EXSTYLE, (ex & !WS_EX_TRANSPARENT) as i32);
                 ShowWindow(hwnd as *mut c_void, SW_HIDE);
             }
+            notify_frontend_and_observe(rt);
             0
         }
-        WM_APP_UPDATE_STYLE => {
+        WM_APP_APPLY_CONFIG => {
             let ct = rt.click_through.load(Ordering::Acquire);
-            let pct = rt.opacity_pct.load(Ordering::Acquire);
+            let cfg = rt.config.lock().unwrap_or_else(|e| e.into_inner()).clone();
+            let (w, h, _, _) = grid_dimensions(&cfg);
+            let (x, y) = compute_window_origin(&cfg, w, h);
+            sync_fps_engine(rt);
             unsafe {
                 let ex = GetWindowLongW(hwnd, GWL_EXSTYLE) as u32;
                 let next = if ct {
@@ -416,19 +639,14 @@ unsafe extern "system" fn hud_wnd_proc(
                 if next != ex {
                     SetWindowLongW(hwnd, GWL_EXSTYLE, next as i32);
                 }
-                apply_opacity_on_thread(hwnd, pct);
-                InvalidateRect(hwnd, ptr::null(), 0);
-            }
-            0
-        }
-        WM_APP_UPDATE_SIZE => {
-            let (w, h) = if rt.vertical.load(Ordering::Acquire) {
-                (VERT_W, VERT_H)
-            } else {
-                (HORIZ_W, HORIZ_H)
-            };
-            unsafe {
-                SetWindowPos(hwnd, HWND_TOPMOST, 0, 0, w, h, SWP_NOMOVE | SWP_NOACTIVATE);
+                apply_opacity_on_thread(hwnd, cfg.opacity);
+                SetTimer(hwnd, TIMER_ID, cfg.refresh_ms.clamp(500, 1000), ptr::null());
+                let flags = if cfg.position == "custom" && cfg.custom_x.is_none() {
+                    SWP_NOMOVE | SWP_NOACTIVATE
+                } else {
+                    SWP_NOACTIVATE
+                };
+                SetWindowPos(hwnd, HWND_TOPMOST, x, y, w, h, flags);
                 InvalidateRect(hwnd, ptr::null(), 0);
             }
             0
@@ -438,9 +656,12 @@ unsafe extern "system" fn hud_wnd_proc(
             let y = ((lparam >> 16) & 0xFFFF) as i16 as i32;
             let mut rc = Rect::default();
             unsafe { GetClientRect(hwnd, &mut rc) };
-            let on_btn = header_button_rects(rc.right)
-                .iter()
-                .any(|(r, _)| pt_in_rect(*r, x, y));
+            let cfg = rt.config.lock().unwrap_or_else(|e| e.into_inner()).clone();
+            let f = scale_factor(&cfg.scale);
+            let on_btn = cfg.show_header
+                && header_button_rects(rc.right, f)
+                    .iter()
+                    .any(|(r, _)| pt_in_rect(*r, x, y));
             if !on_btn {
                 unsafe {
                     ReleaseCapture();
@@ -449,40 +670,73 @@ unsafe extern "system" fn hud_wnd_proc(
             }
             0
         }
+        WM_EXITSIZEMOVE => {
+            let mut wr = Rect::default();
+            if unsafe { GetWindowRect(hwnd, &mut wr) } != 0 {
+                let updated = {
+                    let mut cfg = rt.config.lock().unwrap_or_else(|e| e.into_inner());
+                    cfg.position = "custom".into();
+                    cfg.custom_x = Some(wr.left);
+                    cfg.custom_y = Some(wr.top);
+                    cfg.clone()
+                };
+                persist_config_async(rt, updated);
+                notify_frontend_and_observe(rt);
+            }
+            0
+        }
         WM_LBUTTONUP => {
             let x = (lparam & 0xFFFF) as i16 as i32;
             let y = ((lparam >> 16) & 0xFFFF) as i16 as i32;
             let mut rc = Rect::default();
             unsafe { GetClientRect(hwnd, &mut rc) };
-            for (r, id) in header_button_rects(rc.right) {
+            let cfg_snap = rt.config.lock().unwrap_or_else(|e| e.into_inner()).clone();
+            if !cfg_snap.show_header {
+                return 0;
+            }
+            let f = scale_factor(&cfg_snap.scale);
+            for (r, id) in header_button_rects(rc.right, f) {
                 if pt_in_rect(r, x, y) {
                     match id {
                         0 => {
-                            // Close -> hide cleanly
                             let _ = unsafe { PostMessageW(hwnd, WM_APP_HIDE, 0, 0) };
                         }
                         1 => {
-                            // Click-through lock
                             rt.click_through.store(true, Ordering::Release);
-                            let _ = unsafe { PostMessageW(hwnd, WM_APP_UPDATE_STYLE, 0, 0) };
+                            let _ = unsafe { PostMessageW(hwnd, WM_APP_APPLY_CONFIG, 0, 0) };
+                            notify_frontend_and_observe(rt);
                         }
                         2 => {
-                            // Toggle layout
-                            let next = !rt.vertical.load(Ordering::Acquire);
-                            rt.vertical.store(next, Ordering::Release);
-                            let _ = unsafe { PostMessageW(hwnd, WM_APP_UPDATE_SIZE, 0, 0) };
+                            let updated = {
+                                let mut cfg = rt.config.lock().unwrap_or_else(|e| e.into_inner());
+                                cfg.layout = match cfg.layout.as_str() {
+                                    "horizontal" => "vertical".into(),
+                                    "vertical" => "compact".into(),
+                                    _ => "horizontal".into(),
+                                };
+                                cfg.clone()
+                            };
+                            persist_config_async(rt, updated);
+                            let _ = unsafe { PostMessageW(hwnd, WM_APP_APPLY_CONFIG, 0, 0) };
+                            notify_frontend_and_observe(rt);
                         }
                         3 => {
-                            // Cycle opacity 92 -> 76 -> 58 -> 100
-                            let cur = rt.opacity_pct.load(Ordering::Acquire);
-                            let next = match cur {
-                                90..=95 => 76,
-                                70..=89 => 58,
-                                45..=69 => 100,
-                                _ => 92,
+                            let updated = {
+                                let mut cfg = rt.config.lock().unwrap_or_else(|e| e.into_inner());
+                                cfg.opacity = match cfg.opacity {
+                                    90..=95 => 76,
+                                    70..=89 => 58,
+                                    45..=69 => 100,
+                                    _ => 92,
+                                };
+                                cfg.clone()
                             };
-                            rt.opacity_pct.store(next, Ordering::Release);
-                            let _ = unsafe { PostMessageW(hwnd, WM_APP_UPDATE_STYLE, 0, 0) };
+                            persist_config_async(rt, updated);
+                            let _ = unsafe { PostMessageW(hwnd, WM_APP_APPLY_CONFIG, 0, 0) };
+                            notify_frontend_and_observe(rt);
+                        }
+                        4 => {
+                            open_setup_in_main(rt);
                         }
                         _ => {}
                     }
@@ -491,21 +745,30 @@ unsafe extern "system" fn hud_wnd_proc(
             }
             0
         }
+        WM_RBUTTONUP => {
+            open_setup_in_main(rt);
+            0
+        }
         WM_LBUTTONDBLCLK => {
-            let next = !rt.vertical.load(Ordering::Acquire);
-            rt.vertical.store(next, Ordering::Release);
-            let _ = unsafe { PostMessageW(hwnd, WM_APP_UPDATE_SIZE, 0, 0) };
+            let updated = {
+                let mut cfg = rt.config.lock().unwrap_or_else(|e| e.into_inner());
+                cfg.layout = match cfg.layout.as_str() {
+                    "horizontal" => "vertical".into(),
+                    "vertical" => "compact".into(),
+                    _ => "horizontal".into(),
+                };
+                cfg.clone()
+            };
+            persist_config_async(rt, updated);
+            let _ = unsafe { PostMessageW(hwnd, WM_APP_APPLY_CONFIG, 0, 0) };
+            notify_frontend_and_observe(rt);
             0
         }
         WM_PAINT => {
             paint_hud(hwnd, rt);
             0
         }
-        WM_CLOSE => {
-            unsafe { PostQuitMessage(0) };
-            0
-        }
-        WM_DESTROY => {
+        WM_CLOSE | WM_DESTROY => {
             unsafe { PostQuitMessage(0) };
             0
         }
@@ -523,96 +786,290 @@ pub fn format_rate(bps: f64) -> String {
     }
 }
 
-fn read_hud_metrics(dashboard: &Dashboard) -> [(String, String, String, u32); 4] {
-    let fast = dashboard
+fn format_temp(c: f64, unit: TemperatureUnit) -> String {
+    match unit {
+        TemperatureUnit::F => format!("{}°F", (c * 9.0 / 5.0 + 32.0).round() as i32),
+        TemperatureUnit::C => format!("{}°C", c.round() as i32),
+    }
+}
+
+fn format_uptime_short(secs: u64) -> String {
+    let days = secs / 86_400;
+    let hours = (secs % 86_400) / 3_600;
+    let mins = (secs % 3_600) / 60;
+    if days > 0 {
+        format!("{days}d {hours}h")
+    } else if hours > 0 {
+        format!("{hours}h {mins:02}m")
+    } else {
+        format!("{mins}m")
+    }
+}
+
+struct TileData {
+    label: &'static str,
+    value: String,
+    sub: String,
+    compact_text: String,
+    val_col: u32,
+}
+
+fn read_hud_tiles(rt: &HudRuntime, metrics: &[String]) -> Vec<TileData> {
+    let fast = rt
+        .dashboard
         .fast
         .lock()
         .unwrap_or_else(|e| e.into_inner())
         .clone();
-    let sensors = dashboard.sensors.latest();
+    let sensors = rt.dashboard.sensors.latest();
+    let unit = *rt.temp_unit.lock().unwrap_or_else(|e| e.into_inner());
+    let fps_snap = if metrics.iter().any(|m| m == "fps") {
+        Some(hud_fps::latest())
+    } else {
+        None
+    };
 
     let col_normal = rgb(248, 250, 252);
+    let col_good = rgb(104, 211, 145);
     let col_warn = rgb(246, 224, 94);
     let col_hot = rgb(252, 129, 129);
 
-    // CPU
-    let cpu_pct = fast
-        .as_ref()
-        .and_then(|f| f.cpu_percent)
-        .map_or_else(|| "—".to_owned(), |v| format!("{}%", v.round() as u32));
-    let cpu_temp = sensors.as_ref().and_then(|s| s.cpu_temp);
-    let cpu_ghz = fast
-        .as_ref()
-        .and_then(|f| f.cpu_mhz)
-        .map(|m| format!("{:.2}G", m as f64 / 1000.0));
-    let cpu_sub = match (cpu_temp, cpu_ghz) {
-        (Some(t), Some(g)) => format!("{}°C · {g}", t.round() as i32),
-        (Some(t), None) => format!("{}°C", t.round() as i32),
-        (None, Some(g)) => g,
-        (None, None) => "Live".to_owned(),
-    };
-    let cpu_col = match cpu_temp {
-        Some(t) if t >= 85.0 => col_hot,
-        Some(t) if t >= 72.0 => col_warn,
-        _ => col_normal,
-    };
-
-    // GPU
-    let gpu_load = sensors.as_ref().and_then(|s| s.gpu_load);
-    let gpu_temp = sensors.as_ref().and_then(|s| s.gpu_temp);
-    let gpu_pwr = sensors.as_ref().and_then(|s| s.gpu_power);
-    let gpu_val = if let Some(l) = gpu_load {
-        format!("{}%", l.round() as u32)
-    } else if let Some(t) = gpu_temp {
-        format!("{}°C", t.round() as i32)
-    } else {
-        "—".to_owned()
-    };
-    let gpu_sub = match (gpu_temp, gpu_pwr) {
-        (Some(t), Some(w)) => format!("{}°C · {}W", t.round() as i32, w.round() as u32),
-        (Some(t), None) => format!("{}°C", t.round() as i32),
-        (None, Some(w)) => format!("{}W", w.round() as u32),
-        (None, None) => "GPU".to_owned(),
-    };
-    let gpu_col = match gpu_temp {
-        Some(t) if t >= 82.0 => col_hot,
-        Some(t) if t >= 70.0 => col_warn,
-        _ => col_normal,
-    };
-
-    // RAM
-    let (ram_val, ram_sub, ram_col) = if let Some(ram) = fast.as_ref().and_then(|f| f.ram.as_ref())
-        && ram.total > 0
-    {
-        let pct = ((ram.used as f64 / ram.total as f64) * 100.0).round() as u32;
-        let used_g = ram.used as f64 / 1_073_741_824.0;
-        let tot_g = ram.total as f64 / 1_073_741_824.0;
-        let col = if pct >= 90 {
-            col_hot
-        } else if pct >= 80 {
-            col_warn
-        } else {
-            col_normal
-        };
-        (format!("{pct}%"), format!("{used_g:.1}/{tot_g:.0}G"), col)
-    } else {
-        ("—".to_owned(), "RAM".to_owned(), col_normal)
-    };
-
-    // NET
-    let (rx, tx) = fast
-        .as_ref()
-        .and_then(|f| f.traffic.as_ref())
-        .map_or((0.0, 0.0), |t| t.rx_tx());
-    let net_val = format!("↓ {}", format_rate(rx));
-    let net_sub = format!("↑ {}", format_rate(tx));
-
-    [
-        ("CPU".into(), cpu_pct, cpu_sub, cpu_col),
-        ("GPU".into(), gpu_val, gpu_sub, gpu_col),
-        ("RAM".into(), ram_val, ram_sub, ram_col),
-        ("NET".into(), net_val, net_sub, col_normal),
-    ]
+    let mut out = Vec::with_capacity(metrics.len());
+    for id in metrics {
+        match id.as_str() {
+            "fps" => {
+                let snap = fps_snap.unwrap_or_default();
+                let (val, sub, compact, col) = if let Some(fps) = snap.fps {
+                    let f_i = fps.round() as u32;
+                    let col = if f_i >= 60 {
+                        col_good
+                    } else if f_i >= 30 {
+                        col_warn
+                    } else {
+                        col_hot
+                    };
+                    let sub = match (snap.frame_ms, snap.one_pct_low) {
+                        (Some(ms), Some(low)) => {
+                            format!("{ms:.1}ms · 1% {}", low.round() as u32)
+                        }
+                        (Some(ms), None) => format!("{ms:.1}ms · {}", snap.source),
+                        _ => snap.source.to_owned(),
+                    };
+                    (format!("{f_i}"), sub, format!("FPS {f_i}"), col)
+                } else {
+                    ("—".into(), "Sampling…".into(), "FPS —".into(), col_normal)
+                };
+                out.push(TileData {
+                    label: "FPS",
+                    value: val,
+                    sub,
+                    compact_text: compact,
+                    val_col: col,
+                });
+            }
+            "cpu" => {
+                let cpu_pct = fast
+                    .as_ref()
+                    .and_then(|f| f.cpu_percent)
+                    .map_or_else(|| "—".to_owned(), |v| format!("{}%", v.round() as u32));
+                let cpu_temp = sensors.as_ref().and_then(|s| s.cpu_temp);
+                let cpu_ghz = fast
+                    .as_ref()
+                    .and_then(|f| f.cpu_mhz)
+                    .map(|m| format!("{:.2}G", m as f64 / 1000.0));
+                let cpu_sub = match (cpu_temp, cpu_ghz) {
+                    (Some(t), Some(g)) => format!("{} · {g}", format_temp(t, unit)),
+                    (Some(t), None) => format_temp(t, unit),
+                    (None, Some(g)) => g,
+                    (None, None) => "Live".to_owned(),
+                };
+                let compact = match cpu_temp {
+                    Some(t) => format!("CPU {cpu_pct} {}", format_temp(t, unit)),
+                    None => format!("CPU {cpu_pct}"),
+                };
+                let cpu_col = match cpu_temp {
+                    Some(t) if t >= 85.0 => col_hot,
+                    Some(t) if t >= 72.0 => col_warn,
+                    _ => col_normal,
+                };
+                out.push(TileData {
+                    label: "CPU",
+                    value: cpu_pct,
+                    sub: cpu_sub,
+                    compact_text: compact,
+                    val_col: cpu_col,
+                });
+            }
+            "gpu" => {
+                let gpu_load = sensors.as_ref().and_then(|s| s.gpu_load);
+                let gpu_temp = sensors.as_ref().and_then(|s| s.gpu_temp);
+                let gpu_pwr = sensors.as_ref().and_then(|s| s.gpu_power);
+                let gpu_val = if let Some(l) = gpu_load {
+                    format!("{}%", l.round() as u32)
+                } else if let Some(t) = gpu_temp {
+                    format_temp(t, unit)
+                } else {
+                    "—".to_owned()
+                };
+                let gpu_sub = match (gpu_temp, gpu_pwr) {
+                    (Some(t), Some(w)) => {
+                        format!("{} · {}W", format_temp(t, unit), w.round() as u32)
+                    }
+                    (Some(t), None) => format_temp(t, unit),
+                    (None, Some(w)) => format!("{}W", w.round() as u32),
+                    (None, None) => "GPU".to_owned(),
+                };
+                let compact = match (gpu_load, gpu_temp) {
+                    (Some(l), Some(t)) => format!("GPU {}% {}", l.round() as u32, format_temp(t, unit)),
+                    _ => format!("GPU {gpu_val}"),
+                };
+                let gpu_col = match gpu_temp {
+                    Some(t) if t >= 82.0 => col_hot,
+                    Some(t) if t >= 70.0 => col_warn,
+                    _ => col_normal,
+                };
+                out.push(TileData {
+                    label: "GPU",
+                    value: gpu_val,
+                    sub: gpu_sub,
+                    compact_text: compact,
+                    val_col: gpu_col,
+                });
+            }
+            "vram" => {
+                let used = sensors.as_ref().and_then(|s| s.vram_used);
+                let total = sensors.as_ref().and_then(|s| s.vram_total);
+                let (val, sub, compact, col) = match (used, total) {
+                    (Some(u), Some(t)) if t > 0 => {
+                        let pct = ((u as f64 / t as f64) * 100.0).round() as u32;
+                        let ug = u as f64 / 1024.0;
+                        let tg = t as f64 / 1024.0;
+                        let col = if pct >= 90 {
+                            col_hot
+                        } else if pct >= 80 {
+                            col_warn
+                        } else {
+                            col_normal
+                        };
+                        (
+                            format!("{pct}%"),
+                            format!("{ug:.1}/{tg:.0}G"),
+                            format!("VRAM {ug:.1}G"),
+                            col,
+                        )
+                    }
+                    _ => ("—".into(), "GPU Mem".into(), "VRAM —".into(), col_normal),
+                };
+                out.push(TileData {
+                    label: "VRAM",
+                    value: val,
+                    sub,
+                    compact_text: compact,
+                    val_col: col,
+                });
+            }
+            "ram" => {
+                let (ram_val, ram_sub, compact, ram_col) = if let Some(ram) =
+                    fast.as_ref().and_then(|f| f.ram.as_ref())
+                    && ram.total > 0
+                {
+                    let pct = ((ram.used as f64 / ram.total as f64) * 100.0).round() as u32;
+                    let used_g = ram.used as f64 / 1_073_741_824.0;
+                    let tot_g = ram.total as f64 / 1_073_741_824.0;
+                    let col = if pct >= 90 {
+                        col_hot
+                    } else if pct >= 80 {
+                        col_warn
+                    } else {
+                        col_normal
+                    };
+                    (
+                        format!("{pct}%"),
+                        format!("{used_g:.1}/{tot_g:.0}G"),
+                        format!("RAM {pct}%"),
+                        col,
+                    )
+                } else {
+                    ("—".into(), "RAM".into(), "RAM —".into(), col_normal)
+                };
+                out.push(TileData {
+                    label: "RAM",
+                    value: ram_val,
+                    sub: ram_sub,
+                    compact_text: compact,
+                    val_col: ram_col,
+                });
+            }
+            "net" => {
+                let (rx, tx) = fast
+                    .as_ref()
+                    .and_then(|f| f.traffic.as_ref())
+                    .map_or((0.0, 0.0), |t| t.rx_tx());
+                let net_val = format!("↓ {}", format_rate(rx));
+                let net_sub = format!("↑ {}", format_rate(tx));
+                let compact = format!("↓{}", format_rate(rx));
+                out.push(TileData {
+                    label: "NET",
+                    value: net_val,
+                    sub: net_sub,
+                    compact_text: compact,
+                    val_col: col_normal,
+                });
+            }
+            "uptime" => {
+                let secs = fast.as_ref().map_or(0, |f| f.uptime_seconds);
+                let val = format_uptime_short(secs);
+                out.push(TileData {
+                    label: "UPTIME",
+                    value: val.clone(),
+                    sub: "Session".into(),
+                    compact_text: format!("UP {val}"),
+                    val_col: col_normal,
+                });
+            }
+            "clock" => {
+                let mut st = SystemTime::default();
+                unsafe { GetLocalTime(&mut st) };
+                let (h12, ampm) = match st.hour {
+                    0 => (12, "AM"),
+                    1..=11 => (st.hour, "AM"),
+                    12 => (12, "PM"),
+                    _ => (st.hour - 12, "PM"),
+                };
+                let val = format!("{h12}:{:02} {ampm}", st.minute);
+                let sub = format!("{:02}/{:02}/{:04}", st.month, st.day, st.year);
+                out.push(TileData {
+                    label: "CLOCK",
+                    value: val.clone(),
+                    sub,
+                    compact_text: val,
+                    val_col: col_normal,
+                });
+            }
+            "top_proc" => {
+                let (val, sub, compact) = if let Some(tp) =
+                    fast.as_ref().and_then(|f| f.top_process.as_ref())
+                {
+                    let (name, cpu, mem) = tp.hud_summary();
+                    let short = name.trim_end_matches(".exe");
+                    let mem_mb = mem / (1024 * 1024);
+                    let sub = format!("{:.0}% · {}M", cpu, mem_mb);
+                    (short.to_owned(), sub, format!("{short} {:.0}%", cpu))
+                } else {
+                    ("—".into(), "Idle".into(), "TOP —".into())
+                };
+                out.push(TileData {
+                    label: "TOP APP",
+                    value: val,
+                    sub,
+                    compact_text: compact,
+                    val_col: col_normal,
+                });
+            }
+            _ => {}
+        }
+    }
+    out
 }
 
 unsafe fn draw_text(hdc: isize, text: &str, mut rect: Rect, color: u32, font: isize, flags: u32) {
@@ -634,6 +1091,18 @@ fn paint_hud(hwnd: isize, rt: &HudRuntime) {
         f_inc_update: 0,
         rgb_reserved: [0; 32],
     };
+    let cfg = rt.config.lock().unwrap_or_else(|e| e.into_inner()).clone();
+    let f = scale_factor(&cfg.scale);
+    let accent_hex = if cfg.sync_theme_accent {
+        rt.theme_accent
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .clone()
+    } else {
+        cfg.accent_hex.clone()
+    };
+    let accent_col = parse_hex_color(&accent_hex, rgb(56, 139, 198));
+
     unsafe {
         let hdc = BeginPaint(hwnd, &mut ps);
         if hdc == 0 {
@@ -651,7 +1120,7 @@ fn paint_hud(hwnd: isize, rt: &HudRuntime) {
 
         // Background + outer accent border
         let bg_brush = CreateSolidBrush(rgb(13, 18, 28));
-        let border_pen = CreatePen(PS_SOLID, 1, rgb(56, 139, 198));
+        let border_pen = CreatePen(PS_SOLID, 1, accent_col);
         FillRect(mem_dc, &rc, bg_brush);
         let old_brush = SelectObject(mem_dc, bg_brush);
         let old_pen = SelectObject(mem_dc, border_pen);
@@ -664,72 +1133,84 @@ fn paint_hud(hwnd: isize, rt: &HudRuntime) {
         let face_ui = crate::native::wide("Segoe UI");
         let face_mono = crate::native::wide("Consolas");
         let f_brand = CreateFontW(
-            -11, 0, 0, 0, FW_BOLD, 0, 0, 0, 1, 0, 0, CLEARTYPE_QUALITY, 0, face_ui.as_ptr(),
+            -scaled(11, f), 0, 0, 0, FW_BOLD, 0, 0, 0, 1, 0, 0, CLEARTYPE_QUALITY, 0,
+            face_ui.as_ptr(),
         );
         let f_label = CreateFontW(
-            -10, 0, 0, 0, FW_BOLD, 0, 0, 0, 1, 0, 0, CLEARTYPE_QUALITY, 0, face_ui.as_ptr(),
+            -scaled(10, f), 0, 0, 0, FW_BOLD, 0, 0, 0, 1, 0, 0, CLEARTYPE_QUALITY, 0,
+            face_ui.as_ptr(),
         );
         let f_val = CreateFontW(
-            -15, 0, 0, 0, FW_BOLD, 0, 0, 0, 1, 0, 0, CLEARTYPE_QUALITY, 0, face_mono.as_ptr(),
+            -scaled(15, f), 0, 0, 0, FW_BOLD, 0, 0, 0, 1, 0, 0, CLEARTYPE_QUALITY, 0,
+            face_mono.as_ptr(),
         );
         let f_sub = CreateFontW(
-            -11, 0, 0, 0, FW_NORMAL, 0, 0, 0, 1, 0, 0, CLEARTYPE_QUALITY, 0, face_mono.as_ptr(),
+            -scaled(11, f), 0, 0, 0, FW_NORMAL, 0, 0, 0, 1, 0, 0, CLEARTYPE_QUALITY, 0,
+            face_mono.as_ptr(),
         );
         let f_btn = CreateFontW(
-            -11, 0, 0, 0, FW_SEMIBOLD, 0, 0, 0, 1, 0, 0, CLEARTYPE_QUALITY, 0, face_ui.as_ptr(),
+            -scaled(11, f), 0, 0, 0, FW_SEMIBOLD, 0, 0, 0, 1, 0, 0, CLEARTYPE_QUALITY, 0,
+            face_ui.as_ptr(),
         );
 
-        // Header brand
-        let brand = if rt.click_through.load(Ordering::Acquire) {
-            "RUSTCOREWATCH HUD [LOCKED]"
-        } else {
-            "RUSTCOREWATCH HUD"
-        };
-        draw_text(
-            mem_dc,
-            brand,
-            Rect { left: 9, top: 4, right: w - 102, bottom: 22 },
-            rgb(99, 179, 237),
-            f_brand,
-            DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS,
-        );
-
-        // Header buttons
-        let btn_brush = CreateSolidBrush(rgb(26, 36, 54));
-        let btn_pen = CreatePen(PS_SOLID, 1, rgb(64, 84, 112));
-        let labels = ["×", "L", "⊞", "◐"];
-        for (br, id) in header_button_rects(w) {
-            let ob = SelectObject(mem_dc, btn_brush);
-            let op = SelectObject(mem_dc, btn_pen);
-            RoundRect(mem_dc, br.left, br.top, br.right, br.bottom, 4, 4);
-            SelectObject(mem_dc, ob);
-            SelectObject(mem_dc, op);
+        let pad = scaled(8, f);
+        let gap = scaled(6, f);
+        let top_y = if cfg.show_header {
+            let brand = if rt.click_through.load(Ordering::Acquire) {
+                "COREWATCH HUD [LOCKED]"
+            } else {
+                "COREWATCH HUD"
+            };
             draw_text(
                 mem_dc,
-                labels[id as usize],
-                br,
-                rgb(203, 213, 225),
-                f_btn,
-                DT_CENTER | DT_VCENTER | DT_SINGLELINE,
+                brand,
+                Rect {
+                    left: scaled(9, f),
+                    top: scaled(4, f),
+                    right: w - scaled(128, f),
+                    bottom: scaled(22, f),
+                },
+                accent_col,
+                f_brand,
+                DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS,
             );
-        }
-        DeleteObject(btn_pen as *mut c_void);
-        DeleteObject(btn_brush as *mut c_void);
 
-        // Metric tiles
-        let metrics = read_hud_metrics(&rt.dashboard);
-        let vertical = rt.vertical.load(Ordering::Acquire);
-        let (cols, rows) = if vertical { (2, 2) } else { (4, 1) };
-        let pad = 8;
-        let gap = 6;
-        let top_y = 26;
-        let tile_w = (w - pad * 2 - gap * (cols - 1)) / cols;
-        let tile_h = (h - top_y - pad - gap * (rows - 1)) / rows;
+            let btn_brush = CreateSolidBrush(rgb(26, 36, 54));
+            let btn_pen = CreatePen(PS_SOLID, 1, rgb(64, 84, 112));
+            let labels = ["×", "L", "⊞", "◐", "⚙"];
+            for (br, id) in header_button_rects(w, f) {
+                let ob = SelectObject(mem_dc, btn_brush);
+                let op = SelectObject(mem_dc, btn_pen);
+                RoundRect(mem_dc, br.left, br.top, br.right, br.bottom, 4, 4);
+                SelectObject(mem_dc, ob);
+                SelectObject(mem_dc, op);
+                draw_text(
+                    mem_dc,
+                    labels[id as usize],
+                    br,
+                    rgb(203, 213, 225),
+                    f_btn,
+                    DT_CENTER | DT_VCENTER | DT_SINGLELINE,
+                );
+            }
+            DeleteObject(btn_pen as *mut c_void);
+            DeleteObject(btn_brush as *mut c_void);
+            scaled(26, f)
+        } else {
+            pad
+        };
+
+        let tiles = read_hud_tiles(rt, &cfg.metrics);
+        let (_, _, cols, rows) = grid_dimensions(&cfg);
+        let cols = cols.max(1);
+        let rows = rows.max(1);
+        let tile_w = ((w - pad * 2 - gap * (cols - 1)) / cols).max(32);
+        let tile_h = ((h - top_y - pad - gap * (rows - 1)) / rows).max(20);
 
         let card_brush = CreateSolidBrush(rgb(20, 28, 42));
         let card_pen = CreatePen(PS_SOLID, 1, rgb(45, 58, 82));
 
-        for (i, (k, val, sub, val_col)) in metrics.iter().enumerate() {
+        for (i, tile) in tiles.iter().enumerate() {
             let c = (i as i32) % cols;
             let r = (i as i32) / cols;
             let x = pad + c * (tile_w + gap);
@@ -740,30 +1221,61 @@ fn paint_hud(hwnd: isize, rt: &HudRuntime) {
             SelectObject(mem_dc, ob);
             SelectObject(mem_dc, op);
 
-            draw_text(
-                mem_dc,
-                k,
-                Rect { left: x + 6, top: y + 4, right: x + tile_w - 6, bottom: y + 18 },
-                rgb(148, 163, 184),
-                f_label,
-                DT_LEFT | DT_VCENTER | DT_SINGLELINE,
-            );
-            draw_text(
-                mem_dc,
-                val,
-                Rect { left: x + 6, top: y + 19, right: x + tile_w - 6, bottom: y + 42 },
-                *val_col,
-                f_val,
-                DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS,
-            );
-            draw_text(
-                mem_dc,
-                sub,
-                Rect { left: x + 6, top: y + 43, right: x + tile_w - 6, bottom: y + tile_h - 4 },
-                rgb(125, 211, 252),
-                f_sub,
-                DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS,
-            );
+            if cfg.layout == "compact" {
+                draw_text(
+                    mem_dc,
+                    &tile.compact_text,
+                    Rect {
+                        left: x + scaled(6, f),
+                        top: y + 2,
+                        right: x + tile_w - scaled(6, f),
+                        bottom: y + tile_h - 2,
+                    },
+                    tile.val_col,
+                    f_sub,
+                    DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS,
+                );
+            } else {
+                draw_text(
+                    mem_dc,
+                    tile.label,
+                    Rect {
+                        left: x + scaled(6, f),
+                        top: y + scaled(4, f),
+                        right: x + tile_w - scaled(6, f),
+                        bottom: y + scaled(18, f),
+                    },
+                    rgb(148, 163, 184),
+                    f_label,
+                    DT_LEFT | DT_VCENTER | DT_SINGLELINE,
+                );
+                draw_text(
+                    mem_dc,
+                    &tile.value,
+                    Rect {
+                        left: x + scaled(6, f),
+                        top: y + scaled(19, f),
+                        right: x + tile_w - scaled(6, f),
+                        bottom: y + scaled(42, f),
+                    },
+                    tile.val_col,
+                    f_val,
+                    DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS,
+                );
+                draw_text(
+                    mem_dc,
+                    &tile.sub,
+                    Rect {
+                        left: x + scaled(6, f),
+                        top: y + scaled(43, f),
+                        right: x + tile_w - scaled(6, f),
+                        bottom: y + tile_h - scaled(4, f),
+                    },
+                    rgb(125, 211, 252),
+                    f_sub,
+                    DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS,
+                );
+            }
         }
 
         DeleteObject(card_pen as *mut c_void);
@@ -787,11 +1299,15 @@ pub fn status() -> HudStatus {
         return HudStatus {
             open: false,
             click_through: false,
+            config: HudConfig::default(),
+            elevated: crate::native::elevated(),
         };
     };
     HudStatus {
         open: rt.visible.load(Ordering::Acquire),
         click_through: rt.click_through.load(Ordering::Acquire),
+        config: rt.config.lock().unwrap_or_else(|e| e.into_inner()).clone(),
+        elevated: crate::native::elevated(),
     }
 }
 
@@ -803,10 +1319,12 @@ pub fn set_visible(open: bool) -> Result<HudStatus, String> {
             return Err("Could not create native Win32 HUD window.".into());
         }
         rt.visible.store(true, Ordering::Release);
+        sync_fps_engine(rt);
         unsafe { PostMessageW(hwnd, WM_APP_SHOW, 0, 0) };
     } else {
         rt.visible.store(false, Ordering::Release);
         rt.click_through.store(false, Ordering::Release);
+        sync_fps_engine(rt);
         let hwnd = rt.hwnd.load(Ordering::Acquire);
         if hwnd != 0 {
             unsafe { PostMessageW(hwnd, WM_APP_HIDE, 0, 0) };
@@ -825,32 +1343,56 @@ pub fn set_click_through(enabled: bool) -> Result<HudStatus, String> {
     rt.click_through.store(enabled, Ordering::Release);
     let hwnd = rt.hwnd.load(Ordering::Acquire);
     if hwnd != 0 {
-        unsafe { PostMessageW(hwnd, WM_APP_UPDATE_STYLE, 0, 0) };
+        unsafe { PostMessageW(hwnd, WM_APP_APPLY_CONFIG, 0, 0) };
     }
     Ok(status())
 }
 
 pub fn set_layout(vertical: bool) -> Result<HudStatus, String> {
     let rt = HUD_RT.get().ok_or("HUD runtime not initialized")?;
-    rt.vertical.store(vertical, Ordering::Release);
+    let updated = {
+        let mut cfg = rt.config.lock().unwrap_or_else(|e| e.into_inner());
+        cfg.layout = if vertical { "vertical" } else { "horizontal" }.into();
+        cfg.clone()
+    };
+    persist_config_async(rt, updated);
     let hwnd = rt.hwnd.load(Ordering::Acquire);
     if hwnd != 0 {
-        unsafe { PostMessageW(hwnd, WM_APP_UPDATE_SIZE, 0, 0) };
+        unsafe { PostMessageW(hwnd, WM_APP_APPLY_CONFIG, 0, 0) };
     }
     Ok(status())
 }
 
 pub fn set_opacity(percent: u8) -> Result<HudStatus, String> {
     let rt = HUD_RT.get().ok_or("HUD runtime not initialized")?;
-    rt.opacity_pct.store(percent.clamp(45, 100), Ordering::Release);
+    let updated = {
+        let mut cfg = rt.config.lock().unwrap_or_else(|e| e.into_inner());
+        cfg.opacity = percent.clamp(45, 100);
+        cfg.clone()
+    };
+    persist_config_async(rt, updated);
     let hwnd = rt.hwnd.load(Ordering::Acquire);
     if hwnd != 0 {
-        unsafe { PostMessageW(hwnd, WM_APP_UPDATE_STYLE, 0, 0) };
+        unsafe { PostMessageW(hwnd, WM_APP_APPLY_CONFIG, 0, 0) };
+    }
+    Ok(status())
+}
+
+pub fn apply_config(mut config: HudConfig) -> Result<HudStatus, String> {
+    let rt = HUD_RT.get().ok_or("HUD runtime not initialized")?;
+    config.normalize();
+    *rt.config.lock().unwrap_or_else(|e| e.into_inner()) = config.clone();
+    persist_config_async(rt, config);
+    sync_fps_engine(rt);
+    let hwnd = rt.hwnd.load(Ordering::Acquire);
+    if hwnd != 0 {
+        unsafe { PostMessageW(hwnd, WM_APP_APPLY_CONFIG, 0, 0) };
     }
     Ok(status())
 }
 
 pub fn shutdown() {
+    hud_fps::stop();
     if let Some(rt) = HUD_RT.get() {
         let hwnd = rt.hwnd.load(Ordering::Acquire);
         if hwnd != 0 {
@@ -869,5 +1411,32 @@ mod tests {
         assert_eq!(format_rate(512.0), "512 B/s");
         assert_eq!(format_rate(20_480.0), "20 KB/s");
         assert_eq!(format_rate(5_242_880.0), "5.0 MB/s");
+    }
+
+    #[test]
+    fn hud_grid_dimensions_scale_with_metric_count_and_layout() {
+        let mut cfg = HudConfig {
+            metrics: vec!["fps".into(), "cpu".into(), "gpu".into(), "ram".into()],
+            layout: "horizontal".into(),
+            ..Default::default()
+        };
+        let (wh, hh, ch, rh) = grid_dimensions(&cfg);
+        assert_eq!((ch, rh), (4, 1));
+        assert!(wh > 350 && hh > 80);
+
+        cfg.layout = "compact".into();
+        let (_, hc, _, _) = grid_dimensions(&cfg);
+        assert!(hc < hh);
+
+        cfg.layout = "vertical".into();
+        let (wv, hv, cv, rv) = grid_dimensions(&cfg);
+        assert_eq!((cv, rv), (2, 2));
+        assert!(hv > hh && wv < wh);
+    }
+
+    #[test]
+    fn hex_color_parser_handles_valid_and_invalid_inputs() {
+        assert_eq!(parse_hex_color("#ff8800", 0), rgb(255, 136, 0));
+        assert_eq!(parse_hex_color("invalid", 42), 42);
     }
 }

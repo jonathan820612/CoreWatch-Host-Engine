@@ -24,19 +24,38 @@ function createDashboardPreferences(core, nativeWindow, temperatureChanged, modu
     const layout = createDashboardLayout(save, panels);
     const appearance = createDashboardAppearance(core, save);
     let setupWizard = null;
-    function openSetupWizard(startStep = 0) {
+    let setupWizardLoading = null;
+    async function ensureSetupWizard() {
+        if (setupWizard) return setupWizard;
+        if (!setupWizardLoading) {
+            setupWizardLoading = (async () => {
+                if (typeof createSetupWizard !== "function" && window.cwAssets) {
+                    await Promise.all([
+                        window.cwAssets.ensureStyle("setup-wizard.css"),
+                        window.cwAssets.ensureScript("setup-wizard.js")
+                    ]);
+                }
+                if (typeof createSetupWizard === "function") {
+                    setupWizard = createSetupWizard(core, {
+                        save,
+                        applySettings: (next) => apply(next),
+                        previewTheme: (theme) => appearance.previewTheme(theme),
+                        previewLayout: (nextLayout) => layout.apply(nextLayout),
+                        refreshStartup: () => settingsPanel.opened()
+                    });
+                }
+                return setupWizard;
+            })().finally(() => { setupWizardLoading = null; });
+        }
+        return setupWizardLoading;
+    }
+    async function openSetupWizard(startStep = 0) {
         if (panels.kind) return;
         closePanel();
-        setupWizard?.open(settingsPanel.getSettings(), settingsPanel.getCatalog(), startStep);
+        const wizard = await ensureSetupWizard();
+        wizard?.open(settingsPanel.getSettings(), settingsPanel.getCatalog(), startStep);
     }
-    const settingsPanel = createAppSettings(core, save, modulesChanged, status, () => openSetupWizard(0));
-    setupWizard = createSetupWizard(core, {
-        save,
-        applySettings: (next) => apply(next),
-        previewTheme: (theme) => appearance.previewTheme(theme),
-        previewLayout: (nextLayout) => layout.apply(nextLayout),
-        refreshStartup: () => settingsPanel.opened()
-    });
+    const settingsPanel = createAppSettings(core, save, modulesChanged, status, () => void openSetupWizard(0));
 
     function closePanel(restoreFocus = false) {
         if (!openPanel) return;

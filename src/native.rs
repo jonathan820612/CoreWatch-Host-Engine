@@ -910,6 +910,13 @@ unsafe extern "system" {
         min_working_set_size: usize,
         max_working_set_size: usize,
     ) -> i32;
+    fn GetProcessTimes(
+        process: *mut core::ffi::c_void,
+        creation_time: *mut u64,
+        exit_time: *mut u64,
+        kernel_time: *mut u64,
+        user_time: *mut u64,
+    ) -> i32;
     fn CreateToolhelp32Snapshot(flags: u32, process_id: u32) -> *mut core::ffi::c_void;
     fn Process32FirstW(snapshot: *mut core::ffi::c_void, entry: *mut ProcessEntry32W) -> i32;
     fn Process32NextW(snapshot: *mut core::ffi::c_void, entry: *mut ProcessEntry32W) -> i32;
@@ -938,21 +945,27 @@ pub fn trim_working_set() {
     }
 }
 
-/// Flushes unused paged working-set pages for the Rust host process AND all descendant
-/// `msedgewebview2.exe` child processes spawned by this instance (browser, renderer,
-/// network/utility helpers), without touching any other application's WebView2 instances.
-pub fn trim_process_tree_working_sets() {
-    trim_working_set();
-    use windows_sys::Win32::{
-        Foundation::{CloseHandle, INVALID_HANDLE_VALUE},
-        System::Threading::{OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION},
-    };
+/// Working-set + Private RAM and cumulative CPU time across this host process and its descendant
+/// `msedgewebview2.exe` processes (used by `--benchmark-idle`).
+#[derive(Debug, Clone, Copy, Default)]
+pub struct ProcessTreeMetrics {
+    pub host_working_set_bytes: u64,
+    pub webview_working_set_bytes: u64,
+    pub total_working_set_bytes: u64,
+    pub host_private_bytes: u64,
+    pub webview_private_bytes: u64,
+    pub total_private_bytes: u64,
+    pub webview_process_count: usize,
+    pub cpu_time_100ns: u64,
+}
+
+fn descendant_webview_pids() -> Vec<u32> {
+    use windows_sys::Win32::Foundation::{CloseHandle, INVALID_HANDLE_VALUE};
     const TH32CS_SNAPPROCESS: u32 = 0x0000_0002;
-    const PROCESS_SET_QUOTA: u32 = 0x0000_0100;
     let self_pid = std::process::id();
     let snapshot = unsafe { CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0) };
     if snapshot.is_null() || snapshot == INVALID_HANDLE_VALUE {
-        return;
+        return Vec::new();
     }
     let mut entry: ProcessEntry32W = unsafe { mem::zeroed() };
     entry.dw_size = mem::size_of::<ProcessEntry32W>() as u32;
@@ -970,23 +983,97 @@ pub fn trim_process_tree_working_sets() {
         }
         CloseHandle(snapshot);
     }
-    // BFS over descendants of our PID so both the WebView2 browser and its child renderer/utility
-    // processes are trimmed.
     let mut frontier = vec![self_pid];
     let mut visited = vec![self_pid];
-    let mut to_trim = Vec::new();
+    let mut out = Vec::new();
     while let Some(parent) = frontier.pop() {
         for &(pid, ppid, is_wv2) in &procs {
             if ppid == parent && pid != 0 && !visited.contains(&pid) {
                 visited.push(pid);
                 frontier.push(pid);
                 if is_wv2 {
-                    to_trim.push(pid);
+                    out.push(pid);
                 }
             }
         }
     }
-    for pid in to_trim {
+    out
+}
+
+/// Samples working-set RAM, unshared private bytes (`PrivateUsage`), and cumulative kernel+user
+/// CPU time (100ns ticks) for the Rust host process plus all descendant `msedgewebview2.exe` children.
+pub fn process_tree_metrics() -> ProcessTreeMetrics {
+    use windows_sys::Win32::{
+        Foundation::CloseHandle,
+        System::{
+            ProcessStatus::{
+                K32GetProcessMemoryInfo, PROCESS_MEMORY_COUNTERS, PROCESS_MEMORY_COUNTERS_EX,
+            },
+            Threading::{GetCurrentProcess, OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION},
+        },
+    };
+    let sample_handle = |handle: *mut core::ffi::c_void| -> (u64, u64, u64) {
+        let mut ws = 0u64;
+        let mut priv_bytes = 0u64;
+        let mut counters = PROCESS_MEMORY_COUNTERS_EX::default();
+        if unsafe {
+            K32GetProcessMemoryInfo(
+                handle,
+                (&raw mut counters).cast::<PROCESS_MEMORY_COUNTERS>(),
+                mem::size_of::<PROCESS_MEMORY_COUNTERS_EX>() as u32,
+            )
+        } != 0
+        {
+            ws = counters.WorkingSetSize as u64;
+            priv_bytes = counters.PrivateUsage as u64;
+        }
+        let (mut c, mut e, mut k, mut u) = (0u64, 0u64, 0u64, 0u64);
+        let cpu = if unsafe { GetProcessTimes(handle, &mut c, &mut e, &mut k, &mut u) } != 0 {
+            k.saturating_add(u)
+        } else {
+            0
+        };
+        (ws, priv_bytes, cpu)
+    };
+
+    let (host_ws, host_priv, host_cpu) = sample_handle(unsafe { GetCurrentProcess() });
+    let mut webview_ws = 0u64;
+    let mut webview_priv = 0u64;
+    let mut total_cpu = host_cpu;
+    let wv_pids = descendant_webview_pids();
+    for &pid in &wv_pids {
+        let handle = unsafe { OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid) };
+        if !handle.is_null() {
+            let (ws, pb, cpu) = sample_handle(handle);
+            webview_ws = webview_ws.saturating_add(ws);
+            webview_priv = webview_priv.saturating_add(pb);
+            total_cpu = total_cpu.saturating_add(cpu);
+            unsafe { CloseHandle(handle) };
+        }
+    }
+    ProcessTreeMetrics {
+        host_working_set_bytes: host_ws,
+        webview_working_set_bytes: webview_ws,
+        total_working_set_bytes: host_ws.saturating_add(webview_ws),
+        host_private_bytes: host_priv,
+        webview_private_bytes: webview_priv,
+        total_private_bytes: host_priv.saturating_add(webview_priv),
+        webview_process_count: wv_pids.len(),
+        cpu_time_100ns: total_cpu,
+    }
+}
+
+/// Flushes unused paged working-set pages for the Rust host process AND all descendant
+/// `msedgewebview2.exe` child processes spawned by this instance (browser, renderer,
+/// network/utility helpers), without touching any other application's WebView2 instances.
+pub fn trim_process_tree_working_sets() {
+    trim_working_set();
+    use windows_sys::Win32::{
+        Foundation::CloseHandle,
+        System::Threading::{OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION},
+    };
+    const PROCESS_SET_QUOTA: u32 = 0x0000_0100;
+    for pid in descendant_webview_pids() {
         unsafe {
             let handle = OpenProcess(
                 PROCESS_SET_QUOTA | PROCESS_QUERY_LIMITED_INFORMATION,

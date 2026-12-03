@@ -26,7 +26,7 @@ Development for `v2.3+` through `v3.0` lives on the **`v3.0-dev`** branch; `v3.0
 
 ---
 
-## `v2.3.0` — UI Craft, Defender-Clean Security, Lazy Views & Native Deep Checks *(Active Dev — `v2.3.0-beta.5`)*
+## `v2.3.0` — UI Craft, Defender-Clean Security, Lazy Views & Native Deep Checks *(Active Dev — `v2.3.0-beta.6`)*
 **Goal**: Cut startup time, WebView2 RAM usage, and fullscreen CSS recalculation cost by **50–70%**, polish daily usability across `1080×1920` Portrait and desktop monitors, and make core diagnostics answer *"What's wrong and what can I safely do?"* natively on demand.
 - [x] **Game Dev Curated Catalog & Competitor Cleanup (`src/app_installer.rs`)**: Added dedicated **Game Dev** category (Godot Standard + `.NET/C#`, Godot Launcher, Pixelorama, Material Maker, Unity Hub, LÖVE, GDevelop, Blender, Blockbench, Krita, Inkscape, Tiled, LDtk, RenderDoc, LMMS, itch.io) + `Git LFS`, `GitHub Desktop`, `CMake`, `Visual Studio Community 2022`, `JetBrains Toolbox`, `.NET 8 SDK`, and `ViGEmBus` companion driver; removed 8 direct competitors (including Microsoft PowerToys); alphabetical A→Z default sorting and uniform single-line `▶ Launch` buttons.
 - [x] **Windows Defender Behavioral Hardening & Automated Build Audit (`build/Test-DefenderAudit.ps1`)**: Eliminated hidden `schtasks.exe /Create` persistence, hidden `SW_HIDE` Setup child spawns, and core Defender WMI mutation strings; embedded mandatory unexcluded `MpCmdRun` + Defender Event Log audit into `Build-Beta.ps1` and `Build-Msix.ps1`; added safe opt-in Developer Options in `RustCoreWatch.iss` (`ViGEmBus` WinGet install, User `PATH`, Plugins SDK & Diagnostics CLI shortcuts) plus official `windowsdefender://` Exclusions / Folder Guard / Protection History links and 1-click Copy App Folder Path.
@@ -37,11 +37,15 @@ Development for `v2.3+` through `v3.0` lives on the **`v3.0-dev`** branch; `v3.0
   - Expanded Chromium/V8 low-memory flags (`--disable-extensions`, `--disable-component-update`, `--disable-sync`, `--disable-spell-checking`, `--process-per-site`, 1 MB disk/media caches, and `--js-flags="--max-old-space-size=128 --optimize-for-size"`).
   - Automatic software `backdrop-filter` bypass and live-bar transition suppression under `html[data-low-memory="on"]` (eliminating Skia CPU blur bitmaps under `--disable-gpu`).
   - Tighter `app_icons` cache cap (`64` vs `512`), faster off-tab cache eviction (`3s` for Disk Map & UltimaDiagX), child `msedgewebview2.exe` working-set tree trimming on tray minimize, `80`-row Log Console DOM cap, `1×` canvas DPR cap, and hidden tab DOM reclamation (`tasks`, `appstore`, `gamingdevices`, `devices`, `apps`).
-- [ ] **Frontend Modularization & Idle Budget**:
-  - Split tab panels out of monolithic `ui/index.html` into lazy `<template>` fragments mounted only when opened and unmounted when left.
-  - Split `ui/style.css` and dynamically load heavy tab JS modules on first open.
-  - Add a shared short-TTL PnP/WMI snapshot bus to deduplicate overlapping device scans.
-  - **Idle Baseline Benchmark (`--benchmark-idle`)**: Automated idle CPU %, working-set RAM, and 95th-percentile frame-time check validated on 8 GB RAM machines across windowed, maximized, Micro-HUD, and tray states.
+- [x] **Frontend Modularization & Idle Budget (`ui/index.html`, `ui/style-modules.css`, `src/pnp_bus.rs`, `--benchmark-idle`)**:
+  - Split all 27 secondary tab panels out of monolithic `ui/index.html` into inert `<template>` fragments mounted on demand into `#tabViewHost` and unmounted cleanly when left (keeping live Dashboard DOM lean).
+  - Split `ui/style.css` into core cockpit styles + lazy `ui/style-modules.css` (52 KB) and dynamically load 11 heavy tab/modal JS modules (~390 KB) and 8 module CSS sheets (~69 KB) on first open.
+  - Added shared short-TTL PnP/WMI snapshot bus (`src/pnp_bus.rs`) deduplicating overlapping `Win32_PnPEntity` and `Win32_PnPSignedDriver` scans across System Devices and Gaming & Wireless Device Manager, with mutation invalidation and tray eviction.
+  - **Idle Baseline Benchmark (`--benchmark-idle [--low-memory]`)**: Automated idle CPU %, Rust host + WebView2 process-tree working-set RAM, live DOM count, and 95th-percentile frame-time check across `windowed`, `maximized`, `micro_hud`, and suspended `tray` states.
+- [x] **Modular Customizable Micro-HUD, HUD-Only FPS Counter & Tray Restart (`src/hud_win32.rs`, `src/hud_fps.rs`, `ui/hud-setup.js`, `src/app_settings.rs`)**:
+  - Dedicated lazy-loaded **Micro-HUD Setup screen** with live preview, 4 one-click presets, 9 selectable & reorderable tiles (`FPS`, `CPU`, `GPU`, `VRAM`, `RAM`, `NET`, `Uptime`, `Clock`, `Top App`), 3 layouts (`Horizontal`, `Vertical`, `Compact Bar`), scaling, screen anchors + persisted drag position, opacity, refresh cadence, click-through lock, and theme-synced border accent.
+  - Strictly **HUD-only, anti-cheat-safe FPS counter** (zero DLL injection; zero idle overhead when HUD/FPS is off) using Windows ETW `Microsoft-Windows-DXGI` Present events + **1% Lows** in Administrator mode with automatic zero-privilege **DWM Compositor** fallback in Standard User mode.
+  - Added **Restart RustCoreWatch** and a **Micro-HUD ▸** submenu directly to the system tray context menu, plus live HUD telemetry continuity while the main window is minimized to tray.
 - [ ] **Optional Quick Health Preset & On-Demand Slowdown Check** *(Cockpit stays default)*:
   - Keep the full live telemetry Dashboard as the default view; offer **Quick Health** as an *optional* compact layout preset (CPU, GPU, RAM, Main Storage, Active Network, Needs Attention) with 1-click drill-down.
   - Expose on-demand **"Why is my PC slow?"**, connection, and storage checks from **Needs Attention**, module tabs, and **Command Palette (`Ctrl+K`)** — combining live telemetry, `historian.rs` spikes, `tasks.rs`, `startup.rs`, and thermal throttle status with before/after verification.

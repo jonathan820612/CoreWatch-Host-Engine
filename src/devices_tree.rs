@@ -1,14 +1,9 @@
-use crate::{
-    dashboard_actions,
-    details::{number, rows, text},
-    devices::ComApartment,
-};
+use crate::{dashboard_actions, pnp_bus};
 use serde::{Deserialize, Serialize};
 use std::{
-    collections::{BTreeSet, HashMap},
+    collections::BTreeSet,
     time::{SystemTime, UNIX_EPOCH},
 };
-use wmi::WMIConnection;
 
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -94,53 +89,22 @@ pub fn parse_wmi_driver_date(raw: &str) -> Option<(String, f64)> {
 }
 
 pub fn scan() -> DevicesReport {
-    let _com = ComApartment::enter();
-    let wmi = WMIConnection::new().ok();
-
-    struct DriverMeta {
-        class: String,
-        manufacturer: String,
-        version: String,
-        date: String,
-        age: Option<f64>,
-    }
-
-    let mut signed_by_id: HashMap<String, DriverMeta> = HashMap::new();
-    for row in rows(
-        wmi.as_ref(),
-        "SELECT DeviceClass, Manufacturer, DriverVersion, DriverDate, DeviceID FROM Win32_PnPSignedDriver",
-    ) {
-        let Some(id) = text(&row, "DeviceID") else {
-            continue;
-        };
-        let (date, age) = text(&row, "DriverDate")
-            .and_then(parse_wmi_driver_date)
-            .map(|(d, a)| (d, Some(a)))
-            .unwrap_or_else(|| ("—".into(), None));
-        signed_by_id.insert(
-            id.to_ascii_lowercase(),
-            DriverMeta {
-                class: text(&row, "DeviceClass").unwrap_or("Other").to_owned(),
-                manufacturer: text(&row, "Manufacturer").unwrap_or("Generic").to_owned(),
-                version: text(&row, "DriverVersion").unwrap_or("—").to_owned(),
-                date,
-                age,
-            },
-        );
-    }
+    // Share short-TTL PnP/WMI snapshots via pnp_bus to avoid redundant WMI queries across tabs.
+    let (signed_by_id, entities) = std::thread::scope(|s| {
+        let h_drv = s.spawn(|| pnp_bus::signed_drivers(false));
+        let h_ent = s.spawn(|| pnp_bus::pnp_entities(false));
+        (
+            h_drv.join().unwrap_or_default(),
+            h_ent.join().unwrap_or_default(),
+        )
+    });
 
     // Left-join Win32_PnPEntity with Win32_PnPSignedDriver so Code 28 (missing driver!) & errored devices ALWAYS show!
     let mut devices = Vec::new();
     let mut class_set = BTreeSet::new();
-    for row in rows(
-        wmi.as_ref(),
-        "SELECT Name, PNPClass, Manufacturer, DeviceID, ConfigManagerErrorCode FROM Win32_PnPEntity",
-    ) {
-        let Some(name) = text(&row, "Name") else {
-            continue;
-        };
-        let dev_id = text(&row, "DeviceID").unwrap_or("").to_ascii_lowercase();
-        let error_code = number(&row, "ConfigManagerErrorCode").unwrap_or(0);
+    for ent in entities.iter() {
+        let dev_id = ent.device_id.to_ascii_lowercase();
+        let error_code = ent.error_code;
         let drv = signed_by_id.get(&dev_id);
 
         // Skip driverless pseudo-root nodes with no error and no signed driver unless they have a fault
@@ -151,17 +115,19 @@ pub fn scan() -> DevicesReport {
         let class = drv
             .map(|d| d.class.clone())
             .filter(|c| !c.is_empty() && c != "Other")
-            .or_else(|| text(&row, "PNPClass").map(str::to_owned))
+            .or_else(|| (!ent.pnp_class.is_empty()).then(|| ent.pnp_class.clone()))
             .unwrap_or_else(|| "Unknown".into());
         class_set.insert(class.clone());
         let manufacturer = drv
             .map(|d| d.manufacturer.clone())
             .filter(|m| !m.is_empty())
-            .or_else(|| text(&row, "Manufacturer").map(str::to_owned))
+            .or_else(|| (!ent.manufacturer.is_empty()).then(|| ent.manufacturer.clone()))
             .unwrap_or_else(|| "Generic".into());
         let driver_version = drv.map_or_else(|| "Not Installed".into(), |d| d.version.clone());
-        let driver_date = drv.map_or_else(|| "—".into(), |d| d.date.clone());
-        let age_years = drv.and_then(|d| d.age);
+        let (driver_date, age_years) = drv
+            .and_then(|d| parse_wmi_driver_date(&d.raw_date))
+            .map(|(date, age)| (date, Some(age)))
+            .unwrap_or_else(|| ("—".into(), None));
 
         let disabled = error_code == 22;
         let is_ms_inbox = manufacturer.eq_ignore_ascii_case("Microsoft");
@@ -177,7 +143,7 @@ pub fn scan() -> DevicesReport {
         };
 
         devices.push(DeviceEntry {
-            name: name.to_owned(),
+            name: ent.name.clone(),
             class,
             manufacturer,
             driver_version,

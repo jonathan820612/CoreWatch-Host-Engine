@@ -57,7 +57,23 @@ For a release described as signed, verify that the signature status is `Valid` a
 
 ---
 
-## Highlights in RustCoreWatch v2.2
+## Highlights in RustCoreWatch `v2.3.0-beta.6` *(Pre-Release on `v3.0-dev`)*
+
+- **🖥️ Modular Customizable Micro-HUD & HUD-Only FPS Counter (`src/hud_win32.rs`, `src/hud_fps.rs`, `ui/hud-setup.js`)**:
+  - Dedicated **Micro-HUD Setup screen** (live preview, 4 one-click presets, 9 toggleable & reorderable tiles: **FPS**, **CPU**, **GPU**, **VRAM**, **RAM**, **NET**, **Uptime**, **Clock**, **Top App**), 3 layout styles (**Horizontal**, **Vertical**, **Compact Gaming Bar**), scaling, screen anchors + dragged position persistence, opacity, click-through lock, and theme-synced accent border.
+  - **Anti-Cheat-Safe HUD-Only FPS Counter** (zero DLL injection, zero idle cost when closed): native Windows ETW `Microsoft-Windows-DXGI` Present FPS, frame time (`ms`), and **1% Lows** in Administrator mode, with automatic zero-privilege **Windows DWM Compositor** fallback in Standard User mode.
+  - **System Tray Upgrade**: Added **Restart RustCoreWatch** and a **Micro-HUD ▸** submenu (`Toggle`, `Configure…`, `Unlock Click-Through`) directly to the tray icon; live HUD telemetry continues updating smoothly even when the main window is minimized to tray.
+- **🧠 Enhanced Low-Memory Mode & Tray Suspension (`src/webview_mem.rs`, `src/native.rs`)**:
+  - Native WebView2 COM `SetMemoryUsageTargetLevel(LOW)` + tray `TrySuspend()` / `Resume()`, child `msedgewebview2.exe` working-set tree trimming, expanded V8/Chromium cache caps, software `backdrop-filter` bypass under `--disable-gpu`, tighter icon/DOM/canvas DPR caps, and hidden tab DOM reclamation (**53–69% lower real private RAM** in Low-Memory Mode; **~7 MB** Rust host working set in tray).
+- **⚡ Frontend Modularization, Shared PnP Bus & `--benchmark-idle`**:
+  - All 27 secondary tab panels converted to inert `<template>` fragments mounted on demand and unmounted when left; 52 KB of tab CSS split into lazy `style-modules.css` and 11 heavy JS modules + 8 CSS sheets loaded dynamically on first open.
+  - Shared short-TTL PnP/WMI snapshot bus (`src/pnp_bus.rs`) deduplicating overlapping hardware scans across **Devices** and **Gaming Devices**, plus automated **`--benchmark-idle [--low-memory]`** baseline benchmarking across windowed, maximized, Micro-HUD, and tray states.
+- **🎮 Game Dev Catalog, Defender-Clean Hardening & Portrait UI Craft**:
+  - Dedicated **Game Dev** category (Godot Standard + `.NET/C#`, Blender, Krita, RenderDoc, Tiled, LDtk, ViGEmBus, etc.), alphabetical A→Z sorting, uniform `▶ Launch` buttons, Streamer Mode **`🔒`** tab guards with confirmation dialogs, streamlined right-click context menus, **`1080×1920` Portrait** single-line progressive abbreviations, persistent collapsible sub-categories, official `windowsdefender://` Exclusions links, and mandatory unexcluded Windows Defender audits (`build/Test-DefenderAudit.ps1`) on every build.
+
+---
+
+## Highlights in RustCoreWatch v2.2 *(Current Stable Release)*
 
 - **🛠️ Controller Software Calibration & ViGEmBus 250 Hz Virtual Controller Bridge (`src/vigem.rs`)**:
   - **System-Wide Drift, Weak-Trigger & Chatter Repair**: Pure-Rust Win32 `SetupAPI` + `DeviceIoControl` client for Nefarius's optional signed `ViGEmBus` driver — rescales weak analog triggers (e.g., 58% max travel → full 100%), applies resting center recentering + scaled radial deadzone + anti-deadzone, and suppresses button switch chatter at 250 Hz, cleanly unplugging on exit.

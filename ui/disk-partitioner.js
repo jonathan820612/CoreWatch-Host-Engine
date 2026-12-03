@@ -434,7 +434,6 @@ function createDiskPartitioner(invoke) {
         setPausedUi(false);
     }
 
-    openBtn?.addEventListener("click", open);
     byId("dpCloseBtn")?.addEventListener("click", close);
     byId("dpRescanBtn")?.addEventListener("click", () => loadDisks(true));
     byId("dpDiskMgmtBtn")?.addEventListener("click", () => runAction({ kind: "open_disk_mgmt" }));

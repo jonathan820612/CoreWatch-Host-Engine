@@ -8,32 +8,13 @@
     <link rel="stylesheet" href="style.css">
     <link rel="stylesheet" href="dashboard.css">
     <link rel="stylesheet" href="dashboard-preferences.css">
-    <link rel="stylesheet" href="tasks.css">
-    <link rel="stylesheet" href="disk-map.css">
-    <link rel="stylesheet" href="diagnostics.css">
-    <link rel="stylesheet" href="modules-hub.css">
-    <link rel="stylesheet" href="rgb-studio.css">
-    <link rel="stylesheet" href="thermal-lab.css">
-    <link rel="stylesheet" href="gamepad-lab.css">
-    <link rel="stylesheet" href="setup-wizard.css">
     <script src="dashboard.js" defer></script>
-    <script src="network.js" defer></script>
     <script src="dashboard-network.js" defer></script>
     <script src="dashboard-controls.js" defer></script>
     <script src="dashboard-layout.js" defer></script>
     <script src="dashboard-theme.js" defer></script>
-    <script src="setup-wizard.js" defer></script>
     <script src="dashboard-preferences.js" defer></script>
     <script src="app-settings.js" defer></script>
-    <script src="tasks.js" defer></script>
-    <script src="disk-map.js" defer></script>
-    <script src="diagnostics.js" defer></script>
-    <script src="disk-partitioner.js" defer></script>
-    <script src="modules-hub.js" defer></script>
-    <script src="modules-extra.js" defer></script>
-    <script src="rgb-studio.js" defer></script>
-    <script src="thermal-lab.js" defer></script>
-    <script src="gamepad-lab.js" defer></script>
 </head>
 <body>
     <div id="cwWallpaperLayer" aria-hidden="true"></div>
@@ -123,7 +104,7 @@
                 <div class="nav-dropdown-menu nav-mode-menu" id="navModePillMenu" role="menu"></div>
             </div>
             <button id="btnHeaderAlertsBell" class="tab-btn nav-alert-btn" type="button" aria-label="Smart Alerts &amp; Watchdog Rules" title="Smart Alerts &amp; Watchdog Rules">🔔<span id="lblHeaderAlertsCount" class="nav-alert-count" hidden>0</span></button>
-            <button id="btnHeaderHud" class="tab-btn nav-util-btn" type="button" aria-label="Toggle Transparent Micro-HUD Overlay" aria-pressed="false" title="Toggle Always-On-Top Micro-HUD Overlay (right-click to unlock click-through)">🖥️<span class="nav-btn-label"> HUD</span></button>
+            <button id="btnHeaderHud" class="tab-btn nav-util-btn" type="button" aria-label="Toggle Transparent Micro-HUD Overlay" aria-pressed="false" title="Left-click: Toggle Always-On-Top Micro-HUD · Right-click: Configure HUD, FPS &amp; Metrics">🖥️<span class="nav-btn-label"> HUD</span></button>
             <button id="btnStreamerMode" class="tab-btn nav-util-btn streamer-mode-btn" type="button" aria-label="Toggle Streamer Mode (censor sensitive info)" aria-pressed="false" title="Streamer Mode: censor IPs, MAC, Hostname, SSID, SSH &amp; Homelab details">🎥<span class="nav-btn-label"> Streamer</span></button>
             <button id="dock-toggle" class="tab-btn" type="button" aria-label="Toggle Telemetry Dock" aria-controls="dashboard-dock" aria-expanded="false" title="Telemetry dock" hidden>◫ <span id="dock-count"></span></button>
             <button id="popout-active-tab" class="tab-btn nav-util-btn" type="button" aria-label="Pop out the current tab" title="Pop out the current tab" hidden>↗<span class="nav-btn-label"> Pop out</span></button>
@@ -460,6 +441,8 @@
             <div id="console-box" class="console-box"></div>
         </div>
     </div>
+    <div id="tabViewHost"></div>
+    <template id="tpl-viewNetworkManagerPanel">
     <section id="viewNetworkManagerPanel" class="tab-view-panel sharing-panel" hidden aria-labelledby="netManagerTitle">
         <div class="console-header-row">
             <h2 id="netManagerTitle" data-abbr="📡 NETWORK MANAGER &amp; DIAGNOSTICS|📡 NETWORK MANAGER|📡 NETWORK|📡 NET">📡 NETWORK MANAGER &amp; DIAGNOSTICS</h2>
@@ -581,6 +564,8 @@
             </div>
         </div>
     </section>
+    </template>
+    <template id="tpl-viewTasksPortsPanel">
     <section id="viewTasksPortsPanel" class="tab-view-panel tasks-panel" hidden aria-labelledby="tasks-title">
         <header class="tasks-header">
             <h2 id="tasks-title">🧭 Tasks, Windows Services &amp; Open Ports Inspector</h2>
@@ -599,6 +584,8 @@
         <p id="tasks-status" class="sharing-status" role="status">Loading local snapshot…</p>
         <div class="tasks-scroll" tabindex="0" aria-label="Task inspector results"><table class="tasks-table"><thead id="tasks-columns"></thead><tbody id="tasks-rows"></tbody></table></div>
     </section>
+    </template>
+    <template id="tpl-viewUltimaDiagXPanel">
     <section id="viewUltimaDiagXPanel" class="tab-view-panel tasks-panel diag-panel" hidden aria-labelledby="diag-title">
         <header class="tasks-header">
             <h2 id="diag-title">🩺 UltimaDiagX · System Diagnostics &amp; Crash Analysis</h2>
@@ -660,6 +647,8 @@
             </article>
         </div>
     </section>
+    </template>
+    <template id="tpl-viewDiskMapPanel">
     <section id="viewDiskMapPanel" class="tab-view-panel tasks-panel" hidden aria-labelledby="disk-map-title">
         <header class="tasks-header">
             <h2 id="disk-map-title">🗺️ Disk Map &amp; Storage Inspector</h2>
@@ -701,8 +690,10 @@
             <table class="tasks-table"><thead id="disk-map-thead"><tr><th data-sort="name">Item / Path</th><th data-sort="bytes">Size ▼</th><th data-sort="pct">%</th><th data-sort="info">Files / Info</th><th data-sort="modified">Modified</th><th>Actions</th></tr></thead><tbody id="disk-map-rows"></tbody></table>
         </div>
     </section>
+    </template>
 
     <!-- NEWLY TRANSLATED NATIVE RUST MODULE PANELS -->
+    <template id="tpl-viewProfilesPanel">
     <section id="viewProfilesPanel" class="tab-view-panel mod-panel" hidden>
         <div class="mod-head">
             <h2 data-abbr="⚡ SYSTEM PROFILES &amp; AUTOMATION SCENES|⚡ PROFILES &amp; SCENES|⚡ PROFILES">⚡ SYSTEM PROFILES &amp; AUTOMATION SCENES</h2>
@@ -746,7 +737,9 @@
             </details>
         </div>
     </section>
+    </template>
 
+    <template id="tpl-viewStartupPanel">
     <section id="viewStartupPanel" class="tab-view-panel mod-panel" hidden>
         <div class="mod-head">
             <h2 data-abbr="🚀 STARTUP APPS MANAGER|🚀 STARTUP APPS|🚀 STARTUP">🚀 STARTUP APPS MANAGER</h2>
@@ -777,7 +770,9 @@
             </div>
         </div>
     </section>
+    </template>
 
+    <template id="tpl-viewSmartAlertsPanel">
     <section id="viewSmartAlertsPanel" class="tab-view-panel mod-panel" hidden>
         <div class="mod-head">
             <h2 data-abbr="🔔 SMART ALERTS &amp; WATCHDOG RULES|🔔 SMART ALERTS|🔔 ALERTS">🔔 SMART ALERTS &amp; WATCHDOG RULES</h2>
@@ -812,7 +807,9 @@
             </div>
         </div>
     </section>
+    </template>
 
+    <template id="tpl-viewBatteryPanel">
     <section id="viewBatteryPanel" class="tab-view-panel mod-panel" hidden>
         <div class="mod-head">
             <h2 data-abbr="🔋 BATTERY HEALTH &amp; WIRELESS PERIPHERALS|🔋 BATTERY &amp; WIRELESS|🔋 BATTERY">🔋 BATTERY HEALTH &amp; WIRELESS PERIPHERALS</h2>
@@ -831,7 +828,9 @@
             <div id="battery-peripherals" class="mod-grid"></div>
         </div>
     </section>
+    </template>
 
+    <template id="tpl-viewSnapshotsPanel">
     <section id="viewSnapshotsPanel" class="tab-view-panel mod-panel" hidden>
         <div class="mod-head">
             <h2 data-abbr="📸 SYSTEM SNAPSHOTS &amp; &ldquo;WHAT CHANGED?&rdquo; DIFF|📸 SYSTEM SNAPSHOTS|📸 SNAPSHOTS">📸 SYSTEM SNAPSHOTS &amp; &ldquo;WHAT CHANGED?&rdquo; DIFF</h2>
@@ -859,7 +858,9 @@
             </details>
         </div>
     </section>
+    </template>
 
+    <template id="tpl-viewSshCertsPanel">
     <section id="viewSshCertsPanel" class="tab-view-panel mod-panel" hidden>
         <div class="mod-head">
             <h2 data-abbr="🔐 SSH HOST LAUNCHER &amp; CERTIFICATE INSPECTOR|🔐 SSH &amp; CERTIFICATES|🔐 SSH">🔐 SSH HOST LAUNCHER &amp; CERTIFICATE INSPECTOR</h2>
@@ -910,7 +911,9 @@
             </div>
         </div>
     </section>
+    </template>
 
+    <template id="tpl-viewBackupSyncPanel">
     <section id="viewBackupSyncPanel" class="tab-view-panel mod-panel" hidden>
         <div class="mod-head">
             <h2 data-abbr="💾 BACKUP &amp; FOLDER SYNC (ROBOCOPY)|💾 BACKUP &amp; SYNC|💾 BACKUP">💾 BACKUP &amp; FOLDER SYNC (ROBOCOPY)</h2>
@@ -940,7 +943,9 @@
             <pre id="backup-history-log" class="mod-pre"></pre>
         </div>
     </section>
+    </template>
 
+    <template id="tpl-viewSecurityRepairPanel">
     <section id="viewSecurityRepairPanel" class="tab-view-panel mod-panel" hidden>
         <div class="mod-head">
             <h2 data-abbr="🛡️ SECURITY POSTURE &amp; REPAIR TOOLKIT|🛡️ SECURITY &amp; REPAIR|🛡️ SECURITY">🛡️ SECURITY POSTURE &amp; REPAIR TOOLKIT</h2>
@@ -972,7 +977,9 @@
             <pre id="security-audit-pre" class="mod-pre"></pre>
         </div>
     </section>
+    </template>
 
+    <template id="tpl-viewDockerPanel">
     <section id="viewDockerPanel" class="tab-view-panel mod-panel" hidden>
         <div class="mod-head">
             <h2 data-abbr="🐳 DOCKER / CONTAINERS &amp; LOCAL DEV SERVICES|🐳 DOCKER &amp; SERVICES|🐳 DOCKER">🐳 DOCKER / CONTAINERS &amp; LOCAL DEV SERVICES</h2>
@@ -995,7 +1002,9 @@
             <div id="docker-dev-services" class="mod-grid"></div>
         </div>
     </section>
+    </template>
 
+    <template id="tpl-viewInstalledAppsPanel">
     <section id="viewInstalledAppsPanel" class="tab-view-panel mod-panel" hidden>
         <div class="mod-head">
             <h2>📦 APP MANAGER</h2>
@@ -1065,7 +1074,9 @@
             </div>
         </div>
     </section>
+    </template>
 
+    <template id="tpl-viewUpdateCenterPanel">
     <section id="viewUpdateCenterPanel" class="tab-view-panel mod-panel" hidden>
         <div class="mod-head">
             <h2 data-abbr="🔄 UNIFIED UPDATE CENTER|🔄 UPDATE CENTER|🔄 UPDATES">🔄 UNIFIED UPDATE CENTER</h2>
@@ -1090,7 +1101,9 @@
             </div>
         </div>
     </section>
+    </template>
 
+    <template id="tpl-viewHomelabPanel">
     <section id="viewHomelabPanel" class="tab-view-panel mod-panel" hidden>
         <div class="mod-head">
             <h2 data-abbr="🌐 HOMELAB &amp; REMOTE FLEET MONITOR|🌐 HOMELAB &amp; FLEET|🌐 HOMELAB">🌐 HOMELAB &amp; REMOTE FLEET MONITOR</h2>
@@ -1118,7 +1131,9 @@
             <div id="homelab-grid" class="mod-grid"></div>
         </div>
     </section>
+    </template>
 
+    <template id="tpl-viewWslManagerPanel">
     <section id="viewWslManagerPanel" class="tab-view-panel mod-panel" hidden>
         <div class="mod-head">
             <h2>🐧 WSL MANAGER</h2>
@@ -1157,7 +1172,9 @@
             <pre id="wsl-online-pre" class="mod-pre"></pre>
         </div>
     </section>
+    </template>
 
+    <template id="tpl-viewSharingPanel">
     <section id="viewSharingPanel" class="tab-view-panel mod-panel" hidden>
         <div class="mod-head">
             <h2>📂 SMB SHARING CENTER</h2>
@@ -1183,7 +1200,9 @@
             </div>
         </div>
     </section>
+    </template>
 
+    <template id="tpl-viewSystemDevicesPanel">
     <section id="viewSystemDevicesPanel" class="tab-view-panel mod-panel" hidden>
         <div class="mod-head">
             <h2 data-abbr="🧩 DEVICES &amp; DRIVERS INSPECTOR|🧩 DEVICES &amp; DRIVERS|🧩 DEVICES">🧩 DEVICES &amp; DRIVERS INSPECTOR</h2>
@@ -1217,7 +1236,9 @@
             <div id="devices-show-all-wrap" class="mod-show-more-bar" hidden></div>
         </div>
     </section>
+    </template>
 
+    <template id="tpl-viewFileOrganizerPanel">
     <section id="viewFileOrganizerPanel" class="tab-view-panel mod-panel" hidden>
         <div class="mod-head">
             <h2>🗂️ FILE ORGANIZER</h2>
@@ -1252,9 +1273,11 @@
             </div>
         </div>
     </section>
+    </template>
 
     <!-- App Installer is now unified inside #viewInstalledAppsPanel (App Manager) -->
 
+    <template id="tpl-viewGitHubPanel">
     <section id="viewGitHubPanel" class="tab-view-panel mod-panel" hidden>
         <div class="mod-head">
             <h2>🐙 GITHUB MANAGER</h2>
@@ -1276,7 +1299,9 @@
             <pre id="github-output-pre" class="mod-pre"></pre>
         </div>
     </section>
+    </template>
 
+    <template id="tpl-viewJiraPanel">
     <section id="viewJiraPanel" class="tab-view-panel mod-panel" hidden>
         <div class="mod-head">
             <h2>📋 JIRA MANAGER</h2>
@@ -1306,8 +1331,10 @@
             <div id="jira-detail-panel" class="jira-detail-card" hidden></div>
         </div>
     </section>
+    </template>
 
     <!-- RUSTCOREWATCH EXCLUSIVE: STANDALONE NATIVE RGB STUDIO -->
+    <template id="tpl-viewRgbStudioPanel">
     <section id="viewRgbStudioPanel" class="tab-view-panel mod-panel" hidden>
         <div class="mod-head">
             <h2>🌈 RGB LIGHTING STUDIO <span class="rgb-exclusive-badge">STANDALONE NATIVE ENGINE</span></h2>
@@ -1421,8 +1448,10 @@
             </details>
         </div>
     </section>
+    </template>
 
     <!-- THERMAL & COOLING LAB (System Temps, AIO/Pump, Fan Control & Bearing Health) -->
+    <template id="tpl-viewThermalLabPanel">
     <section id="viewThermalLabPanel" class="tab-view-panel sharing-panel thermal-panel" hidden aria-labelledby="thermalLabTitle">
         <div class="console-header-row">
             <h2 id="thermalLabTitle" data-abbr="🌡️ THERMAL &amp; COOLING LAB|🌡️ THERMAL LAB|🌡️ THERMAL">🌡️ THERMAL &amp; COOLING LAB</h2>
@@ -1488,8 +1517,10 @@
         </div>
         <div id="thermal-powers-strip" class="panel-actions" hidden></div>
     </section>
+    </template>
 
     <!-- V2.0 PLUGINS & EXTENSION SDK PANEL -->
+    <template id="tpl-viewGamepadLabPanel">
     <section id="viewGamepadLabPanel" class="tab-view-panel mod-panel" hidden aria-labelledby="gamepadLabTitle">
         <div class="mod-head">
             <h2 id="gamepadLabTitle" data-abbr="🎮 GAMEPAD &amp; CONTROLLER DIAGNOSTICS LAB|🎮 GAMEPAD &amp; CONTROLLER LAB|🎮 GAMEPAD LAB|🎮 GAMEPAD">🎮 GAMEPAD &amp; CONTROLLER DIAGNOSTICS LAB</h2>
@@ -1647,7 +1678,9 @@
             </div>
         </div>
     </section>
+    </template>
 
+    <template id="tpl-viewGamingDevicesPanel">
     <section id="viewGamingDevicesPanel" class="tab-view-panel mod-panel" hidden aria-labelledby="gamingDevicesTitle">
         <div class="mod-head">
             <h2 id="gamingDevicesTitle" data-abbr="🎧 GAMING &amp; WIRELESS DEVICE MANAGER|🎧 GAMING &amp; WIRELESS DEVICES|🎧 GAMING DEVICES|🎧 DEVICES">🎧 GAMING &amp; WIRELESS DEVICE MANAGER</h2>
@@ -1685,7 +1718,9 @@
             <div id="gd-devices-grid" class="mod-grid"></div>
         </div>
     </section>
+    </template>
 
+    <template id="tpl-viewPluginsPanel">
     <section id="viewPluginsPanel" class="tab-view-panel mod-panel" hidden aria-labelledby="pluginsTitle">
         <div class="mod-head">
             <h2 id="pluginsTitle" data-abbr="🧩 PLUGINS &amp; EXTENSION SDK|🧩 PLUGINS &amp; SDK|🧩 PLUGINS">🧩 PLUGINS &amp; EXTENSION SDK</h2>
@@ -1701,6 +1736,7 @@
             <div id="plugins-grid" class="mod-grid"></div>
         </div>
     </section>
+    </template>
 
     <!-- FLOATING CUSTOM DISK PARTITIONER (Pauses Telemetry While Open) -->
     <section id="diskPartitionerModal" class="dashboard-panel" popover="manual" aria-labelledby="dpModalTitle" role="dialog">
@@ -1930,6 +1966,7 @@
                 <div class="panel-actions"><button class="console-clear-btn" id="settings-check-update" type="button">Check for Updates</button><button class="console-clear-btn" id="settings-open-releases" type="button">Release Notes</button><button class="console-clear-btn" id="settings-data-folder" type="button">Open Data Folder</button><button class="console-clear-btn settings-kofi-btn" id="settings-open-kofi" type="button" title="Support RustCoreWatch on Ko-fi (https://ko-fi.com/rustcorewatch)"><svg class="kofi-icon-svg" viewBox="0 0 24 24" width="13" height="13" aria-hidden="true"><path fill="currentColor" d="M3.5 6.5h12.2c.6 0 1 .4 1 1v1.1h1.1c2 0 3.7 1.5 3.7 3.5s-1.7 3.5-3.7 3.5h-1.2c-.4 2.1-2.2 3.7-4.5 3.7H7.9C5.5 19.3 3.5 17.3 3.5 14.9V6.5zm13.2 4v3.2h1.1c.9 0 1.7-.7 1.7-1.6s-.8-1.6-1.7-1.6h-1.1z"/><path fill="#ff5e5b" d="M10.1 15.8c-.2 0-.4-.1-.5-.2l-2.3-2.2c-.8-.7-.8-2 0-2.7.7-.7 1.9-.7 2.6 0l.2.2.2-.2c.7-.7 1.9-.7 2.6 0 .8.7.8 2 0 2.7l-2.3 2.2c-.1.1-.3.2-.5.2z"/></svg> Support on Ko-fi</button></div>
             </fieldset>
             <div class="panel-actions">
+                <button id="settings-open-hud-setup" type="button" class="console-clear-btn btn-accent-action">🖥️ Configure Micro-HUD…</button>
                 <button id="settings-open-wizard" type="button" class="console-clear-btn btn-accent-action">✨ Re-run Setup Wizard…</button>
                 <button id="import-dashboard-settings" type="button" class="console-clear-btn">Import from Legacy PowerShell Edition…</button>
             </div>
@@ -2245,6 +2282,87 @@
             <span class="dashboard-hint">Linked sources persist automatically and live-tail new lines every 2.5s.</span>
             <button id="console-sources-done" class="console-clear-btn btn-accent-action" type="button">Done</button>
         </div>
+    </dialog>
+    <dialog id="hudSetupDialog" class="hud-setup-dialog" aria-labelledby="hudSetupTitle">
+        <header class="hud-setup-head">
+            <div>
+                <h2 id="hudSetupTitle">🖥️ MICRO-HUD SETUP &amp; METRICS</h2>
+                <p>Choose which live sensors appear on your Always-On-Top overlay — including the HUD-only FPS counter.</p>
+            </div>
+            <button id="hudSetupCloseBtn" type="button" class="console-clear-btn" aria-label="Close HUD Setup">✕</button>
+        </header>
+        <div class="hud-setup-body">
+            <div>
+                <div class="hud-setup-sec-title">Live Preview</div>
+                <div class="hud-setup-preview-stage">
+                    <div id="hudSetupPreview" class="hud-preview-box"></div>
+                </div>
+            </div>
+            <div>
+                <div class="hud-setup-sec-title">Quick Presets</div>
+                <div id="hudSetupPresets" class="hud-setup-presets"></div>
+            </div>
+            <div class="hud-setup-cols">
+                <div>
+                    <div class="hud-setup-sec-title">Visible Metrics &amp; Order</div>
+                    <div id="hudSetupMetrics" class="hud-metric-list"></div>
+                </div>
+                <div class="hud-opts-card">
+                    <div class="hud-opt-group">
+                        <div class="hud-opt-label"><span>Layout Style</span></div>
+                        <div class="hud-seg-row">
+                            <button type="button" class="hud-seg-btn" data-hud-layout="horizontal">Horizontal</button>
+                            <button type="button" class="hud-seg-btn" data-hud-layout="vertical">Vertical</button>
+                            <button type="button" class="hud-seg-btn" data-hud-layout="compact">Compact Bar</button>
+                        </div>
+                    </div>
+                    <div class="hud-opt-group">
+                        <div class="hud-opt-label"><span>HUD Scale</span></div>
+                        <div class="hud-seg-row">
+                            <button type="button" class="hud-seg-btn" data-hud-scale="small">Small</button>
+                            <button type="button" class="hud-seg-btn" data-hud-scale="normal">Normal</button>
+                            <button type="button" class="hud-seg-btn" data-hud-scale="large">Large</button>
+                        </div>
+                    </div>
+                    <div class="hud-opt-group">
+                        <div class="hud-opt-label"><span>Screen Anchor</span></div>
+                        <div class="hud-seg-row">
+                            <button type="button" class="hud-seg-btn" data-hud-pos="top-left">↖ Top-Left</button>
+                            <button type="button" class="hud-seg-btn" data-hud-pos="top-right">↗ Top-Right</button>
+                            <button type="button" class="hud-seg-btn" data-hud-pos="bottom-left">↙ Bot-Left</button>
+                            <button type="button" class="hud-seg-btn" data-hud-pos="bottom-right">↘ Bot-Right</button>
+                            <button type="button" class="hud-seg-btn" data-hud-pos="custom">✋ Dragged</button>
+                        </div>
+                    </div>
+                    <div class="hud-opt-group">
+                        <div class="hud-opt-label"><span>Opacity</span><strong id="hudSetupOpacityVal">92%</strong></div>
+                        <input id="hudSetupOpacity" type="range" min="45" max="100" step="1" value="92">
+                    </div>
+                    <div class="hud-opt-group">
+                        <div class="hud-opt-label"><span>Refresh Rate</span></div>
+                        <div class="hud-seg-row">
+                            <button type="button" class="hud-seg-btn" data-hud-refresh="500">Fast (500ms)</button>
+                            <button type="button" class="hud-seg-btn" data-hud-refresh="1000">Balanced (1s)</button>
+                        </div>
+                    </div>
+                    <label class="hud-check-row"><input id="hudSetupShowHeader" type="checkbox" checked> Show HUD header &amp; quick buttons</label>
+                    <label class="hud-check-row"><input id="hudSetupClickThrough" type="checkbox"> Click-through lock (Ghost mode)</label>
+                    <div class="hud-opt-group">
+                        <label class="hud-check-row"><input id="hudSetupSyncAccent" type="checkbox" checked> Sync border color with App Theme</label>
+                        <div class="hud-opt-label"><span>Custom Border Accent</span><input id="hudSetupAccent" type="color" value="#388bc6"></div>
+                    </div>
+                    <div id="hudSetupFpsNote" class="hud-fps-note"></div>
+                </div>
+            </div>
+        </div>
+        <footer class="hud-setup-foot">
+            <div class="hud-setup-foot-group">
+                <button id="hudSetupToggleBtn" type="button" class="console-clear-btn btn-accent-action">🖥️ Show Micro-HUD</button>
+                <button id="hudSetupUnlockBtn" type="button" class="console-clear-btn" hidden>🔓 Unlock Click-Through</button>
+                <button id="hudSetupResetBtn" type="button" class="console-clear-btn">↺ Reset</button>
+            </div>
+            <button id="hudSetupDoneBtn" type="button" class="console-clear-btn btn-accent-action">Done</button>
+        </footer>
     </dialog>
     <div id="cwToastStack" class="cw-toast-stack" aria-live="polite" aria-atomic="false"></div>
 </body>

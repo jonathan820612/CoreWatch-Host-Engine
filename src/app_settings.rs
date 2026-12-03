@@ -197,10 +197,24 @@ pub fn tray(app: &AppHandle) -> tauri::Result<()> {
             &mode_revert,
         ],
     )?;
+    let hud_toggle = MenuItem::with_id(app, "hud:toggle", "Toggle Micro-HUD", true, None::<&str>)?;
+    let hud_setup = MenuItem::with_id(app, "hud:setup", "Configure Micro-HUD...", true, None::<&str>)?;
+    let hud_unlock = MenuItem::with_id(app, "hud:unlock", "Unlock Click-Through", true, None::<&str>)?;
+    let hud_sub = Submenu::with_items(
+        app,
+        "Micro-HUD",
+        true,
+        &[&hud_toggle, &hud_setup, &hud_unlock],
+    )?;
     let rgb_blackout = MenuItem::with_id(app, "rgb:blackout", "RGB Stealth Blackout", true, None::<&str>)?;
     let settings = MenuItem::with_id(app, "settings", "Settings...", true, None::<&str>)?;
+    let sep_exit = PredefinedMenuItem::separator(app)?;
+    let restart = MenuItem::with_id(app, "restart", "Restart RustCoreWatch", true, None::<&str>)?;
     let exit = MenuItem::with_id(app, "quit", "Exit", true, None::<&str>)?;
-    let menu = Menu::with_items(app, &[&open, &modes_sub, &rgb_blackout, &settings, &exit])?;
+    let menu = Menu::with_items(
+        app,
+        &[&open, &modes_sub, &hud_sub, &rgb_blackout, &settings, &sep_exit, &restart, &exit],
+    )?;
     let mut tray = TrayIconBuilder::with_id("corewatch")
         .menu(&menu)
         .tooltip("RustCoreWatch")
@@ -254,9 +268,33 @@ pub fn tray(app: &AppHandle) -> tauri::Result<()> {
             }
             match id {
                 "restore" => restore(app),
+                "hud:toggle" => {
+                    let dash = app.state::<std::sync::Arc<crate::Dashboard>>().inner().clone();
+                    crate::hud_win32::init(dash);
+                    let _ = crate::hud_win32::toggle();
+                    let _ = app.emit_to("main", "hud-state-changed", crate::hud_win32::status());
+                }
+                "hud:setup" => {
+                    restore(app);
+                    let _ = app.emit_to("main", "open-hud-setup", ());
+                }
+                "hud:unlock" => {
+                    let dash = app.state::<std::sync::Arc<crate::Dashboard>>().inner().clone();
+                    crate::hud_win32::init(dash);
+                    let _ = crate::hud_win32::set_click_through(false);
+                    let _ = app.emit_to("main", "hud-state-changed", crate::hud_win32::status());
+                }
                 "settings" => {
                     restore(app);
                     let _ = app.emit_to("main", "open-settings", ());
+                }
+                "restart" => {
+                    let handle = app.clone();
+                    std::thread::spawn(move || {
+                        if crate::dashboard_actions::relaunch().is_ok() {
+                            handle.exit(0);
+                        }
+                    });
                 }
                 "quit" => app.exit(0),
                 _ => (),

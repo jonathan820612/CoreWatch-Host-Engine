@@ -398,29 +398,6 @@ function createNetworkView(invoke) {
     return { select, refresh, setGateway: (value) => { gateway = value ?? ""; } };
 }
 
-function actionButton(label, action, submit = false) {
-    const button = element("button", "console-clear-btn", label);
-    button.type = submit ? "submit" : "button";
-    if (action) button.addEventListener("click", action);
-    return button;
-}
-
-function ipv4Prefix(mask) {
-    if (!mask) return null;
-    return mask.split(".").reduce((length, octet) => length + Number(octet).toString(2).replaceAll("0", "").length, 0);
-}
-
-function formatLink(bps) {
-    if (!(bps > 0)) return null;
-    return bps >= 1e9 ? Number((bps / 1e9).toFixed(2)) + " Gbps" : Math.round(bps / 1e6) + " Mbps";
-}
-
-function adapterBadge(info, detailed = false) {
-    const [label, theme] = !info.enabled ? [detailed ? "Disabled" : "OFF", "off"]
-        : info.online ? [detailed ? "Connected" : "ON", "on"] : ["D/C", "dc"];
-    return element("span", "adapter-status-badge status-" + theme, label);
-}
-
 function renderOutput(id, text) {
     byId(id).replaceChildren(element("pre", "network-command-output", text));
 }
