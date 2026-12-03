@@ -493,46 +493,7 @@
     display: block;
 }
 
-/* Live System Console Mode Controls & Badges */
-.console-live-btn {
-    display: inline-flex;
-    align-items: center;
-    gap: 5px;
-}
-.console-live-dot {
-    width: 7px;
-    height: 7px;
-    border-radius: 50%;
-    background: var(--cw-text-muted);
-    display: inline-block;
-}
-.console-live-btn.is-on {
-    border-color: rgba(72, 187, 120, 0.65);
-    background: rgba(72, 187, 120, 0.16);
-    color: #68d391;
-}
-.console-live-btn.is-on .console-live-dot {
-    background: #48bb78;
-    box-shadow: 0 0 6px #48bb78;
-}
-.console-src-tag {
-    display: inline-block;
-    font-size: calc(9px * var(--cw-font-scale, 1));
-    font-weight: 700;
-    padding: 0 4px;
-    margin-right: 5px;
-    border-radius: 2px;
-    background: rgba(var(--cw-accent-rgb), 0.18);
-    color: var(--cw-accent-soft);
-    vertical-align: baseline;
-}
-.console-src-tag.src-sys  { background: rgba(66, 153, 225, 0.2); color: #63b3ed; }
-.console-src-tag.src-app  { background: rgba(159, 122, 234, 0.2); color: #b794f4; }
-.console-src-tag.src-proc { background: rgba(56, 178, 172, 0.2); color: #4fd1c5; }
-.console-src-tag.src-svc  { background: rgba(236, 201, 75, 0.2); color: #ecc94b; }
-.console-src-tag.src-def  { background: rgba(245, 101, 101, 0.2); color: #fc8181; }
-.console-src-tag.src-net  { background: rgba(72, 187, 120, 0.2); color: #68d391; }
-.console-src-tag.src-hw   { background: rgba(237, 137, 54, 0.2); color: #f6ad55; }
+/* Live System Console & Live Watch toggle styles live in dashboard.css so they apply before lazy-loading Thermal Lab. */
 .console-box.filter-system > div:not(.log-sys) { display: none; }
 
 @media (max-width: 820px) {

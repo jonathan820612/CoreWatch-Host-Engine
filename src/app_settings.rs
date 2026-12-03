@@ -296,7 +296,7 @@ pub fn tray(app: &AppHandle) -> tauri::Result<()> {
                         }
                     });
                 }
-                "quit" => app.exit(0),
+                "quit" => crate::initiate_app_exit(app),
                 _ => (),
             }
         })

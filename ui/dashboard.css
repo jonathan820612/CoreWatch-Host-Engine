@@ -262,6 +262,87 @@ html[data-popout-kind] #dashboard-attention-bar { display: none !important; }
 #status.is-error::before { background: #f56565; }
 html[data-color-scheme="light"] #status.is-paused { color: #b45309; border-color: rgba(180, 83, 9, 0.45); }
 html[data-color-scheme="light"] #status.is-error { color: #b91c1c; border-color: rgba(185, 28, 28, 0.45); }
+
+/* Live System Console & UltimaDiagX Live Watch ON/OFF color-coded toggles */
+.console-live-btn {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    border-color: rgba(245, 101, 101, 0.45);
+    background: rgba(245, 101, 101, 0.11);
+    color: #feb2b2;
+    font-weight: 600;
+    transition: border-color 0.14s ease, background-color 0.14s ease, color 0.14s ease;
+}
+.console-live-btn:hover {
+    border-color: rgba(245, 101, 101, 0.72);
+    background: rgba(245, 101, 101, 0.2);
+}
+.console-live-dot {
+    width: 7px;
+    height: 7px;
+    border-radius: 50%;
+    flex-shrink: 0;
+    background: #f56565;
+    box-shadow: 0 0 4px rgba(245, 101, 101, 0.55);
+    display: inline-block;
+}
+.console-live-btn.is-on {
+    border-color: rgba(72, 187, 120, 0.75);
+    background: rgba(72, 187, 120, 0.18);
+    color: #68d391;
+    font-weight: 700;
+}
+.console-live-btn.is-on:hover {
+    border-color: rgba(72, 187, 120, 0.92);
+    background: rgba(72, 187, 120, 0.28);
+}
+.console-live-btn.is-on .console-live-dot {
+    background: #48bb78;
+    box-shadow: 0 0 7px rgba(72, 187, 120, 0.9);
+}
+html[data-color-scheme="light"] .console-live-btn {
+    border-color: rgba(185, 28, 28, 0.42);
+    background: rgba(220, 38, 38, 0.09);
+    color: #b91c1c;
+}
+html[data-color-scheme="light"] .console-live-btn:hover {
+    background: rgba(220, 38, 38, 0.16);
+}
+html[data-color-scheme="light"] .console-live-dot {
+    background: #dc2626;
+    box-shadow: 0 0 4px rgba(220, 38, 38, 0.45);
+}
+html[data-color-scheme="light"] .console-live-btn.is-on {
+    border-color: rgba(21, 128, 61, 0.55);
+    background: rgba(22, 163, 74, 0.13);
+    color: #15803d;
+}
+html[data-color-scheme="light"] .console-live-btn.is-on:hover {
+    background: rgba(22, 163, 74, 0.22);
+}
+html[data-color-scheme="light"] .console-live-btn.is-on .console-live-dot {
+    background: #16a34a;
+    box-shadow: 0 0 6px rgba(22, 163, 74, 0.6);
+}
+.console-src-tag {
+    display: inline-block;
+    font-size: calc(9px * var(--cw-font-scale, 1));
+    font-weight: 700;
+    padding: 0 4px;
+    margin-right: 5px;
+    border-radius: 2px;
+    background: rgba(var(--cw-accent-rgb), 0.18);
+    color: var(--cw-accent-soft);
+    vertical-align: baseline;
+}
+.console-src-tag.src-sys  { background: rgba(66, 153, 225, 0.2); color: #63b3ed; }
+.console-src-tag.src-app  { background: rgba(159, 122, 234, 0.2); color: #b794f4; }
+.console-src-tag.src-proc { background: rgba(56, 178, 172, 0.2); color: #4fd1c5; }
+.console-src-tag.src-svc  { background: rgba(236, 201, 75, 0.2); color: #ecc94b; }
+.console-src-tag.src-def  { background: rgba(245, 101, 101, 0.2); color: #fc8181; }
+.console-src-tag.src-net  { background: rgba(72, 187, 120, 0.2); color: #68d391; }
+.console-src-tag.src-hw   { background: rgba(237, 137, 54, 0.2); color: #f6ad55; }
 .track-fill, .activity-fill, .download-dynamic-fill, .upload-dynamic-fill {
     transition: width var(--cw-bar-transition, 0.44s) cubic-bezier(0.22, 1, 0.36, 1), background-color 0.35s ease;
 }

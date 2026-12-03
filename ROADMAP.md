@@ -26,7 +26,7 @@ Development for `v2.3+` through `v3.0` lives on the **`v3.0-dev`** branch; `v3.0
 
 ---
 
-## `v2.3.0` — UI Craft, Defender-Clean Security, Lazy Views & Native Deep Checks *(Active Dev — `v2.3.0-beta.6`)*
+## `v2.3.0` — UI Craft, Defender-Clean Security, Lazy Views & Native Deep Checks *(Active Dev — `v2.3.0-beta.7`)*
 **Goal**: Cut startup time, WebView2 RAM usage, and fullscreen CSS recalculation cost by **50–70%**, polish daily usability across `1080×1920` Portrait and desktop monitors, and make core diagnostics answer *"What's wrong and what can I safely do?"* natively on demand.
 - [x] **Game Dev Curated Catalog & Competitor Cleanup (`src/app_installer.rs`)**: Added dedicated **Game Dev** category (Godot Standard + `.NET/C#`, Godot Launcher, Pixelorama, Material Maker, Unity Hub, LÖVE, GDevelop, Blender, Blockbench, Krita, Inkscape, Tiled, LDtk, RenderDoc, LMMS, itch.io) + `Git LFS`, `GitHub Desktop`, `CMake`, `Visual Studio Community 2022`, `JetBrains Toolbox`, `.NET 8 SDK`, and `ViGEmBus` companion driver; removed 8 direct competitors (including Microsoft PowerToys); alphabetical A→Z default sorting and uniform single-line `▶ Launch` buttons.
 - [x] **Windows Defender Behavioral Hardening & Automated Build Audit (`build/Test-DefenderAudit.ps1`)**: Eliminated hidden `schtasks.exe /Create` persistence, hidden `SW_HIDE` Setup child spawns, and core Defender WMI mutation strings; embedded mandatory unexcluded `MpCmdRun` + Defender Event Log audit into `Build-Beta.ps1` and `Build-Msix.ps1`; added safe opt-in Developer Options in `RustCoreWatch.iss` (`ViGEmBus` WinGet install, User `PATH`, Plugins SDK & Diagnostics CLI shortcuts) plus official `windowsdefender://` Exclusions / Folder Guard / Protection History links and 1-click Copy App Folder Path.
@@ -57,24 +57,33 @@ Development for `v2.3+` through `v3.0` lives on the **`v3.0-dev`** branch; `v3.0
   - Native Win32 cloud-file attribute awareness (`FILE_ATTRIBUTE_RECALL_ON_DATA_ACCESS` / offline stubs) so OneDrive online-only files are distinguished from real local disk usage, paired with inline SMART/drive-health warnings.
 - [x] **Plain-English Crash Brief & Right-Click Context Controls on UltimaDiagX (`src/diagnostics.rs`, `ui/diagnostics.js`)**:
   - Concise top-of-panel **"Why did my PC restart?"** verdict card (evidence strength, likely driver/subsystem, safe next steps, 1-click crash inspection, `±5m` correlation, stop code translation, and redacted brief copy).
-  - Full right-click context menus across UltimaDiagX timeline rows, subsystem tiles, root-cause findings, recurring signatures, channels, crash dumps, and header/synopsis (single & atomic bulk **Mark Solved / Restore**, provider/ID filtering, code translation, and full/redacted Markdown report export) plus live subsystem matrix score updates and single-line `1080×1920` Portrait headers.
+  - Full right-click context menus across UltimaDiagX timeline rows, subsystem tiles, root-cause findings, recurring signatures, channels, crash dumps, and header/synopsis (single & atomic bulk **Mark Solved / Restore**, provider/ID filtering, code translation, and full/redacted Markdown report export) plus live subsystem matrix score updates, color-coded **Live System / Live Watch ON·OFF** status buttons, hardened bounded safe exit, and single-line `1080×1920` Portrait headers.
 
 ---
 
-## `v2.4.0` — "What Changed?" Timeline, Core + Feature Packs & Official `.rs` Plugins
-**Goal**: Deliver RustCoreWatch's signature power-user differentiator — unified system change correlation — alongside true runtime modularity.
-- [ ] **Flagship Feature — Native "What Changed?" Correlation Timeline**:
-  - Correlate Windows Update KB history, driver installs/version changes, app installs, startup changes, `snapshots.rs` diffs, `historian.rs` resource spikes, and `UltimaDiagX` crashes/errors on a single filterable timeline.
+## `v2.4.0` — Game Blackbox, Per-Game Profiles, "What Changed?" Timeline & Feature Packs
+**Goal**: Deliver RustCoreWatch's signature power-user and PC-gamer differentiators — session-scoped game incident forensics, proof-driven per-game performance profiles, and unified system change correlation — alongside true runtime modularity.
+- [ ] **Flagship Gaming Module — `Game Blackbox` (Flight-Recorder Incident Timeline & A/B Fix Verifier)**:
+  - Built for Windows PC gamers who feel a stutter, frametime hitch, crash, or network lag spike and want to know *what actually happened* and *what to try next*.
+  - **One-Button / Hotkey Capture (`Ctrl+Shift+F9` or Micro-HUD Pin + Auto-Stamp on Crash/TDR/Severe Hitch)**: Maintains a fixed-size in-RAM rolling flight recorder (~2–4 MB, 60–90 s window, zero disk writes until stamped; zero wakeups when no game is running) so hitting one button freezes `T−60s → T+10s` around the felt glitch.
+  - **Unified Game-Session Timeline & Suspect Ranking**: Aligns DXGI ETW Present frametimes & 1% Lows (`hud_fps`), CPU/GPU clocks, VRAM/RAM pressure, thermal/power throttling, background process/disk bursts (Windows Update, Defender, overlays, browsers), network ping/jitter/loss spikes, and GPU TDR/crash events into one timeline with plain-English culprit ranking and actionable next steps.
+  - **Before/After "Did My Fix Help?" Verification**: Tag a change (FPS cap, driver update, HAGS/MPO toggle, closing a background app, Per-Game Profile tweak) and compare the next session's **Avg FPS, 1% / 0.1% Lows, stutter count (>2× median frametime), frametime variance, peak temps, and network jitter** directly against the baseline.
+  - **Standalone Lightweight Design**: Engineered to run cleanly with *only* Core Telemetry installed — zero hard dependency on heavy modules, while softly enriching timelines with **UltimaDiagX**, **Thermal Lab**, **Network Manager**, and **"What Changed?"** whenever those modules are present.
+- [ ] **Per-Game Performance & Telemetry Profiles (`Game Profiles` — Auto-Triggered per Executable)**:
+  - Distinct from whole-PC **System Profiles** and fundamentally different from single-vendor GPU driver apps (e.g., NVIDIA App / Adrenalin): **vendor-agnostic, zero-hook, anti-cheat-safe, OS + hardware deep, 100% auto-reverted on game exit or crash**.
+  - **CPU Topology & Hybrid Core Routing (`3D V-Cache` / `P-Core` / `E-Core` Aware)**: Automatically pin a game to its optimal CCD (e.g., V-Cache CCD0 on dual-CCD Ryzen X3D) or Intel P-Cores while nudging background noise (Discord, browsers, launchers, OBS) onto secondary cores / Windows 11 **EcoQoS** (`SetProcessInformation`) without destructively killing apps.
+  - **Reversible Execution, Display, Audio & Cooling Orchestration**: Per-game process/I/O priority, power plan + processor boost policy, USB selective-suspend override, display refresh rate / HDR / Night Light pause, default audio output switch (e.g., headset for shooters, speakers for RPGs), Thermal Lab fan curve, RGB reactive/stealth preset, ViGEmBus controller deadzone/trigger preset (per `VID/PID`), and a **per-game Micro-HUD layout** (e.g., minimal `FPS + Ping` bar for competitive multiplayer vs. `FPS + Temps + VRAM` for single-player).
+  - **Closed-Loop "Proof Mode" (Original Differentiator)**: Pairs directly with `Game Blackbox` to record baseline vs. profile-tuned 1% Lows, stutter count, and peak thermals per game — proving whether a profile actually helped and offering **1-click rollback** for any setting that regressed.
+- [ ] **Flagship System Feature — Native "What Changed?" Correlation Timeline**:
+  - Correlate Windows Update KB history, driver installs/version changes, app installs, startup changes, `snapshots.rs` diffs, `historian.rs` resource spikes, `Game Blackbox` session regressions, and `UltimaDiagX` crashes/errors on a single filterable timeline.
   - Treat timing as supporting evidence, highlight correlated events cleanly, and export a redacted timeline for troubleshooting.
 - [ ] **Native Known-Folders Inspector & Fast Indexed File Finder**:
   - Resolve actual Desktop, Documents, and Downloads paths natively (exposing OneDrive redirection and local vs. online-only status).
   - Built-in fast filename lookup powered by `disk_map.rs`'s native scanner/index (zero external dependencies).
-- [ ] **Per-Controller Profiles & Scene Auto-Arm**:
-  - Persist custom Gamepad Lab trigger/deadzone profiles per `VID/PID` and allow `scenes.rs` to auto-arm and cleanly unplug the ViGEmBus bridge per game.
 - [ ] **Always-Lean Core Engine (`< 40 MB RAM`, `< 0.5% idle CPU`) + On-Demand Feature Packs**:
   - **Core**: Dashboard, Tasks & Ports, Network Manager, UltimaDiagX, Micro-HUD, Smart Alerts.
   - **Hardware & Cooling Pack**: Thermal Lab, RGB Studio, Battery & Wireless.
-  - **Gaming Pack**: Gamepad Lab, Gaming & Wireless Devices, Profiles & Scenes.
+  - **Gaming Pack**: `Game Blackbox`, `Game Profiles` (per-game auto-engine), Gamepad Lab (with per-`VID/PID` ViGEmBus auto-arm), Gaming & Wireless Devices, Profiles & Scenes.
   - **SysAdmin & Storage Pack**: Disk Map, Disk Partitioner, Update Center, Snapshots & Timeline, Backup Sync, Security & Repair.
   - **Dev & Homelab Pack**: WSL, Docker, SSH & Certs, Homelab.
   - Graduate **Jira Manager**, **GitHub Manager**, and **File Organizer** into official installable `.rs` plugins via the native Rust Plugin SDK.
@@ -84,8 +93,8 @@ Development for `v2.3+` through `v3.0` lives on the **`v3.0-dev`** branch; `v3.0
 ## `v2.5.0` — Zero-Idle Hardware Loops, On-Demand Elevation & Native OS Controls
 **Goal**: Enterprise-grade efficiency, Windows Standard-User security by default, and self-contained reversible system controls.
 - [ ] **Single Shared Telemetry Producer & Strict Zero-Idle Loops**:
-  - One unified collector feeds Dashboard, Micro-HUD, Smart Alerts, Thermal Lab, and RGB Thermal Reactive with zero duplicated polls.
-  - RGB, Thermal PWM, and Gamepad threads stay completely parked (0 wakeups) unless an active effect, custom fan curve, bridge, or view is armed.
+  - One unified collector feeds Dashboard, Micro-HUD, `Game Blackbox`, Smart Alerts, Thermal Lab, and RGB Thermal Reactive with zero duplicated polls.
+  - RGB, Thermal PWM, `Game Blackbox` flight recorder, and Gamepad threads stay completely parked (0 wakeups) unless an active game, effect, custom fan curve, bridge, or view is armed.
 - [ ] **Standard User Default + Signed On-Demand Elevated Helper**:
   - Run daily Dashboard at Standard User integrity (no UAC prompt on boot, full accessibility/automation compatibility).
   - Delegate only admin-required operations (PawnIO Ring-0 die temps/SMBus RAM RGB, Firewall/Defender switches, service/adapter actions, Disk Partitioner) to a signed on-demand elevated helper.
@@ -106,5 +115,5 @@ Development for `v2.3+` through `v3.0` lives on the **`v3.0-dev`** branch; `v3.0
 - [ ] **Native Linux Edition (`x86_64` & `ARM64`)**:
   - **Telemetry & Thermal/Cooling**: Native `/proc` (`stat`, `meminfo`, `net/dev`, `diskstats`), `/sys/class/hwmon` (CPU/GPU/NVMe sensors & PWM fan curves), DRM/`amdgpu`/NVML GPU telemetry, and `UPower`/sysfs battery health.
   - **Diagnostics & "What Changed?" Timeline**: Native `systemd`/`journald` log reader, `dmesg`/MCE hardware error analysis, and package/kernel change correlation (`apt`, `dnf`, `pacman`, `flatpak`).
-  - **Networking, Audio, Bluetooth & Gaming**: Native `NetworkManager` (D-Bus) / `netlink` adapter & Wi-Fi controls, PipeWire / PulseAudio 1-click default audio output switching, `BlueZ` D-Bus adapter & device pairing manager, and Linux `evdev`/`uinput` Gamepad Lab + virtual drift/trigger correction bridge.
+  - **Networking, Audio, Bluetooth & Gaming**: Native `NetworkManager` (D-Bus) / `netlink` adapter & Wi-Fi controls, PipeWire / PulseAudio 1-click default audio output switching, `BlueZ` D-Bus adapter & device pairing manager, Linux `evdev`/`uinput` Gamepad Lab + virtual drift/trigger correction bridge, and native `Game Blackbox` + `Game Profiles` using DRM/Vulkan frametimes, `sched_setaffinity`, `cgroup` / `nice` / `ionice`, and PipeWire routing.
   - **Packaging & Security**: Native `.deb`, `.rpm`, `AppImage`, and `Flatpak` releases; unprivileged default with on-demand `polkit` (`pkexec`) and optional `udev` rules for fan PWM, RGB HID, and system repairs.

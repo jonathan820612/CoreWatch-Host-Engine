@@ -79,6 +79,9 @@ use tauri::{Manager, State, WindowEvent};
 
 const PROCESS_INTERVAL: Duration = Duration::from_secs(3);
 
+static SHUTDOWN_STARTED: AtomicBool = AtomicBool::new(false);
+static EXIT_REQUESTED: AtomicBool = AtomicBool::new(false);
+
 fn lock_or_recover<T>(mutex: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
     mutex.lock().unwrap_or_else(|e| e.into_inner())
 }
@@ -123,6 +126,7 @@ struct Dashboard {
     rendered: AtomicBool,
     testing_network: AtomicBool,
     window_shown: AtomicBool,
+    shutting_down: AtomicBool,
     hardware_modules: module_access::HardwareModules,
     sensors: sensors::SensorBridge,
     disk_scan: Arc<disk_map::State>,
@@ -325,6 +329,19 @@ impl Dashboard {
         self.schedule.1.notify_all();
     }
 
+    fn begin_shutdown(&self) {
+        self.shutting_down.store(true, Ordering::Release);
+        let mut state = lock_or_recover(&self.schedule.0);
+        state.paused = false;
+        state.minimized = false;
+        state.requested += 1;
+        self.schedule.1.notify_all();
+    }
+
+    fn is_shutting_down(&self) -> bool {
+        self.shutting_down.load(Ordering::Acquire)
+    }
+
     fn minimize(&self, minimized: bool, background_watchdog: bool) {
         let mut state = lock_or_recover(&self.schedule.0);
         if state.minimized != minimized {
@@ -409,6 +426,9 @@ impl Dashboard {
         let (lock, wake) = &self.schedule;
         let mut state = lock_or_recover(lock);
         loop {
+            if self.shutting_down.load(Ordering::Acquire) {
+                return *state;
+            }
             if state.minimized || state.paused {
                 state = wake.wait(state).unwrap_or_else(|e| e.into_inner());
             } else if state.requested != handled.requested
@@ -431,6 +451,9 @@ impl Dashboard {
         let (lock, wake) = &self.schedule;
         let mut state = lock_or_recover(lock);
         loop {
+            if self.shutting_down.load(Ordering::Acquire) {
+                return (*state, false);
+            }
             if state.paused {
                 state = wake.wait(state).unwrap_or_else(|e| e.into_inner());
             } else if state.minimized {
@@ -1253,6 +1276,159 @@ async fn relaunch_unelevated(
         .map_err(|e| e.to_string())??;
     app.exit(0);
     Ok(())
+}
+
+fn capture_main_window_bounds(app: &tauri::AppHandle) -> Option<preferences::WindowBounds> {
+    let state = app.try_state::<Arc<Dashboard>>()?;
+    if state.smoke_test {
+        return None;
+    }
+    let window = app.get_webview_window("main")?;
+    if !window.is_visible().unwrap_or(false)
+        || window.is_minimized().unwrap_or(true)
+        || window.is_maximized().unwrap_or(true)
+    {
+        return None;
+    }
+    let (Ok(pos), Ok(size)) = (window.outer_position(), window.inner_size()) else {
+        return None;
+    };
+    if size.width < 480 || size.height < 480 {
+        return None;
+    }
+    Some(preferences::WindowBounds {
+        x: pos.x,
+        y: pos.y,
+        width: size.width,
+        height: size.height,
+    })
+}
+
+fn persist_window_bounds_async(app: &tauri::AppHandle, bounds: Option<preferences::WindowBounds>) {
+    let Some(bounds) = bounds else { return };
+    let Some(store) = app.try_state::<Arc<preferences::Store>>() else {
+        return;
+    };
+    let store = store.inner().clone();
+    thread::spawn(move || {
+        let mut changes = preferences::Changes::default();
+        changes.window_bounds = Some(bounds);
+        let _ = store.update(changes, |_| ());
+    });
+}
+
+/// Idempotent, bounded safe shutdown for all background engines, hardware handles, ETW FPS
+/// sessions, fan resets, historian buffers, and the system tray icon.
+pub(crate) fn perform_safe_shutdown(app: &tauri::AppHandle) {
+    if SHUTDOWN_STARTED.swap(true, Ordering::AcqRel) {
+        return;
+    }
+    if let Some(dash) = app.try_state::<Arc<Dashboard>>() {
+        dash.begin_shutdown();
+    }
+    let _ = app.remove_tray_by_id("corewatch");
+    hud_win32::shutdown();
+    display_control::cancel_on_exit();
+    if let Some(profiles) = app.try_state::<Arc<profiles::ProfileManager>>() {
+        profiles.release_keep_awake_on_exit();
+    }
+
+    let historian = app
+        .try_state::<Arc<historian::HistorianEngine>>()
+        .map(|s| s.inner().clone());
+    let thermal = app
+        .try_state::<Arc<thermal::ThermalEngine>>()
+        .map(|s| s.inner().clone());
+    let rgb = app
+        .try_state::<Arc<rgb_studio::RgbEngine>>()
+        .map(|s| s.inner().clone());
+    let dash = app.try_state::<Arc<Dashboard>>().map(|s| s.inner().clone());
+
+    let (done_tx, done_rx) = std::sync::mpsc::channel::<()>();
+    let _ = thread::Builder::new()
+        .name("corewatch-shutdown".into())
+        .spawn(move || {
+            if let Some(h) = historian {
+                h.flush();
+            }
+            if let Some(t) = thermal {
+                t.stop();
+            }
+            if let Some(r) = rgb {
+                r.stop();
+            }
+            if let Some(d) = dash {
+                d.sensors.stop();
+            }
+            vigem::stop_if_running();
+            let _ = done_tx.send(());
+        });
+    // Allow hardware/helper teardown up to 2.5s; Kill-On-Close Job Objects still terminate
+    // any wedged helper subprocess immediately when RustCoreWatch exits.
+    let _ = done_rx.recv_timeout(Duration::from_millis(2500));
+}
+
+/// Safely closes all windows, persists main window bounds, tears down hardware engines,
+/// and terminates the application with a hard fallback watchdog if WebView2 stalls.
+pub(crate) fn initiate_app_exit(app: &tauri::AppHandle) {
+    if EXIT_REQUESTED.swap(true, Ordering::AcqRel) {
+        return;
+    }
+    let bounds = capture_main_window_bounds(app);
+    popouts::close_all(app);
+    if let Some(window) = app.get_webview_window("main") {
+        let _ = window.hide();
+    }
+    let handle = app.clone();
+    let _ = thread::Builder::new()
+        .name("corewatch-safe-exit".into())
+        .spawn(move || {
+            if let Some(bounds) = bounds
+                && let Some(store) = handle.try_state::<Arc<preferences::Store>>()
+            {
+                let mut changes = preferences::Changes::default();
+                changes.window_bounds = Some(bounds);
+                let _ = store.update(changes, |_| ());
+            }
+            perform_safe_shutdown(&handle);
+            // Safety-net watchdog: guarantee process termination if WebView2/Tao ever stalls.
+            thread::spawn(|| {
+                thread::sleep(Duration::from_secs(2));
+                std::process::exit(0);
+            });
+            handle.exit(0);
+        });
+}
+
+#[tauri::command]
+async fn request_app_exit(
+    app: tauri::AppHandle,
+    state: State<'_, Arc<Dashboard>>,
+    store: State<'_, Arc<preferences::Store>>,
+) -> Result<String, String> {
+    if state.smoke_test {
+        return Ok("smoke_ignored".into());
+    }
+    let minimize_to_tray = app.tray_by_id("corewatch").is_some()
+        && store.state().settings.general.minimize_to_tray_on_close;
+    if minimize_to_tray {
+        let bounds = capture_main_window_bounds(&app);
+        persist_window_bounds_async(&app, bounds);
+        if let Some(window) = app.get_webview_window("main")
+            && window.hide().is_ok()
+        {
+            let bg_active = app
+                .state::<Arc<smart_alerts::AlertsEngine>>()
+                .has_enabled_rules()
+                || app
+                    .state::<Arc<rgb_studio::RgbEngine>>()
+                    .needs_thermal_telemetry();
+            state.observe_windows(&app, bg_active, None);
+            return Ok("minimized_to_tray".into());
+        }
+    }
+    initiate_app_exit(&app);
+    Ok("exiting".into())
 }
 
 #[tauri::command]
@@ -2451,7 +2627,13 @@ fn start_fast_worker(state: Arc<Dashboard>) {
         let mut next_process = next;
         let mut handled = Schedule::default();
         loop {
+            if state.is_shutting_down() {
+                break;
+            }
             let schedule = state.wait(next, handled);
+            if state.is_shutting_down() {
+                break;
+            }
             let start = Instant::now();
             if start.saturating_duration_since(next) > handled.polling_profile.fast_interval() * 3 {
                 collector.reset_baseline();
@@ -2490,11 +2672,17 @@ fn start_details_worker(
         let mut proc_sys = sysinfo::System::new();
         let store = app.state::<Arc<preferences::Store>>();
         loop {
+            if state.is_shutting_down() {
+                break;
+            }
             let alerts_active = store.module_available("alerts");
             let rgb_active = store.module_available("rgbstudio") && state.hardware_modules.usable("rgbstudio");
             let bg_watchdog = !state.smoke_test
                 && ((alerts_active && alerts.has_enabled_rules()) || (rgb_active && rgb.needs_thermal_telemetry()));
             let (schedule, background_tick) = state.wait_details(next, handled, bg_watchdog);
+            if state.is_shutting_down() {
+                break;
+            }
             if background_tick {
                 // Lightweight tray tick: feed sensors & RAM/CPU to Smart Alerts + RGB Thermal
                 // without running heavy UI display/network/volume enumeration.
@@ -3137,6 +3325,7 @@ fn main() {
             benchmark_idle_finish,
             set_telemetry_paused,
             set_window_lock_mode,
+            request_app_exit,
             dashboard_preferences,
             save_dashboard_preferences,
             popouts::dashboard_popouts,
@@ -3326,25 +3515,10 @@ fn main() {
                 }
             }
             if let WindowEvent::CloseRequested { api, .. } = event {
-                if !state.smoke_test
-                    && !window.is_minimized().unwrap_or(false)
-                    && !window.is_maximized().unwrap_or(false)
-                    && let (Ok(pos), Ok(size)) = (window.outer_position(), window.inner_size())
-                    && size.width >= 480
-                    && size.height >= 480
-                {
-                    let mut changes = preferences::Changes::default();
-                    changes.window_bounds = Some(preferences::WindowBounds {
-                        x: pos.x,
-                        y: pos.y,
-                        width: size.width,
-                        height: size.height,
-                    });
-                    let _ = window
-                        .state::<Arc<preferences::Store>>()
-                        .update(changes, |_| ());
-                }
-                if window.app_handle().tray_by_id("corewatch").is_some()
+                let app_handle = window.app_handle();
+                if state.smoke_test {
+                    popouts::close_all(app_handle);
+                } else if app_handle.tray_by_id("corewatch").is_some()
                     && window
                         .state::<Arc<preferences::Store>>()
                         .state()
@@ -3352,19 +3526,21 @@ fn main() {
                         .general
                         .minimize_to_tray_on_close
                 {
+                    let bounds = capture_main_window_bounds(app_handle);
+                    persist_window_bounds_async(app_handle, bounds);
                     api.prevent_close();
                     if window.hide().is_ok() {
-                        let bg_active = !state.smoke_test
-                            && (window
-                                .state::<Arc<smart_alerts::AlertsEngine>>()
-                                .has_enabled_rules()
-                                || window
-                                    .state::<Arc<rgb_studio::RgbEngine>>()
-                                    .needs_thermal_telemetry());
-                        state.observe_windows(window.app_handle(), bg_active, None);
+                        let bg_active = window
+                            .state::<Arc<smart_alerts::AlertsEngine>>()
+                            .has_enabled_rules()
+                            || window
+                                .state::<Arc<rgb_studio::RgbEngine>>()
+                                .needs_thermal_telemetry();
+                        state.observe_windows(app_handle, bg_active, None);
                     }
                 } else {
-                    popouts::close_all(window.app_handle());
+                    api.prevent_close();
+                    initiate_app_exit(app_handle);
                 }
             }
             if matches!(event, WindowEvent::Resized(_) | WindowEvent::Focused(_)) {
@@ -3557,15 +3733,7 @@ fn main() {
         .expect("launch CoreWatch dashboard")
         .run(|app, event| {
             if matches!(event, tauri::RunEvent::Exit) {
-                hud_win32::shutdown();
-                app.state::<Arc<historian::HistorianEngine>>().flush();
-                app.state::<Arc<Dashboard>>().sensors.stop();
-                app.state::<Arc<thermal::ThermalEngine>>().stop();
-                app.state::<Arc<rgb_studio::RgbEngine>>().stop();
-                app.state::<Arc<profiles::ProfileManager>>()
-                    .release_keep_awake_on_exit();
-                display_control::cancel_on_exit();
-                vigem::stop_if_running();
+                perform_safe_shutdown(app);
             }
         });
 }

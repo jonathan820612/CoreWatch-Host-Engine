@@ -57,7 +57,12 @@ For a release described as signed, verify that the signature status is `Valid` a
 
 ---
 
-## Highlights in RustCoreWatch `v2.3.0-beta.6` *(Pre-Release on `v3.0-dev`)*
+## Highlights in RustCoreWatch `v2.3.0-beta.7` *(Pre-Release on `v3.0-dev`)*
+
+- **🩺 UltimaDiagX Crash Brief, Right-Click Context Menus & Live Visual Polish (`src/diagnostics.rs`, `ui/diagnostics.js`, `src/main.rs`)**:
+  - **Plain-English Crash Brief (`"Why did my PC restart?"`)**: Executive top-of-panel verdict card for BSOD dumps, WHEA hardware faults, GPU TDRs, Storage errors, and Kernel-Power 41 with evidence tags, likely culprit, concrete next steps, and 1-click Inspect / `±5m` correlation / Stop Code translation / Copy Brief / Mark Solved actions.
+  - **Comprehensive Right-Click Context Menus & Atomic Batch Persistence**: Single and atomic bulk **Mark Solved / Restore**, Provider & Event ID filters, code translation, Explorer dump locate, and full or redacted Markdown report exports (masks hostname, `\Users\<name>`, and non-loopback IPv4 literals) across timeline rows, subsystem tiles, findings, recurring signatures, channels, dumps, and header/synopsis — with live Subsystem Matrix score recalculation.
+  - **Color-Coded Live ON/OFF Indicators, Hardened Safe Exit & Docked Card Fix**: Unmistakable crimson (`OFF`) vs. glowing emerald (`ON`) indicators on Dashboard **Live System** and UltimaDiagX **Live Watch**; dedicated `request_app_exit` + bounded idempotent safe shutdown (never hangs on slow preference saves or wedged hardware helpers, cleanly resets fans/ETW/tray); fixed duplicate `-` collapse buttons on docked Telemetry Dock cards.
 
 - **🖥️ Modular Customizable Micro-HUD & HUD-Only FPS Counter (`src/hud_win32.rs`, `src/hud_fps.rs`, `ui/hud-setup.js`)**:
   - Dedicated **Micro-HUD Setup screen** (live preview, 4 one-click presets, 9 toggleable & reorderable tiles: **FPS**, **CPU**, **GPU**, **VRAM**, **RAM**, **NET**, **Uptime**, **Clock**, **Top App**), 3 layout styles (**Horizontal**, **Vertical**, **Compact Gaming Bar**), scaling, screen anchors + dragged position persistence, opacity, click-through lock, and theme-synced accent border.
@@ -96,7 +101,7 @@ For a release described as signed, verify that the signature status is `Valid` a
 - **Always-On-Top Native Win32 Micro-HUD (`🖥️ HUD`)**, **Unified Automation Scenes**, **SHA-256 Verified Auto-Updater**, and **Microsoft Store MSIX Packaging** (`build/store/Build-Msix.ps1`).
 
 > [!NOTE]
-> Looking ahead to `v2.3` → `v3.0` (lazy-mounted UI views, Quiet Quick Health, "What Changed?" Timeline, Core + Feature Packs, on-demand elevation, and cross-platform **Windows 10 + Linux**)? See [**ROADMAP.md**](ROADMAP.md).
+> Looking ahead to `v2.4` → `v3.0` (`Game Blackbox` flight-recorder incident timeline, proof-driven per-game `Game Profiles`, "What Changed?" Timeline, Core + Feature Packs, on-demand elevation, and cross-platform **Windows 10 + Linux**)? See [**ROADMAP.md**](ROADMAP.md).
 
 ---
 

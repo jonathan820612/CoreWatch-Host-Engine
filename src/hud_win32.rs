@@ -171,6 +171,7 @@ unsafe extern "system" {
     fn PostQuitMessage(code: i32);
     fn PostMessageW(hwnd: isize, msg: u32, wparam: usize, lparam: isize) -> i32;
     fn SendMessageW(hwnd: isize, msg: u32, wparam: usize, lparam: isize) -> isize;
+    fn DestroyWindow(hwnd: isize) -> i32;
     fn ShowWindow(hwnd: *mut c_void, cmd: i32) -> i32;
     fn SetWindowPos(
         hwnd: isize,
@@ -768,7 +769,13 @@ unsafe extern "system" fn hud_wnd_proc(
             paint_hud(hwnd, rt);
             0
         }
-        WM_CLOSE | WM_DESTROY => {
+        WM_CLOSE => {
+            unsafe {
+                let _ = DestroyWindow(hwnd);
+            }
+            0
+        }
+        WM_DESTROY => {
             unsafe { PostQuitMessage(0) };
             0
         }

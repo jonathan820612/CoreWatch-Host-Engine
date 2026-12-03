@@ -317,7 +317,11 @@ function createDashboardPreferences(core, nativeWindow, temperatureChanged, modu
         applyThemePreset: (id) => appearance.applyPresetById(id),
         setFontSize: (size) => settingsPanel.setFontSize(size),
         settled: async () => { await settingsPanel.settled(); await pending; },
-        async flush() { appearance.commit(); await settingsPanel.settled(); await pending; },
+        async flush() {
+            try { appearance.commit(); } catch { /* Do not block shutdown on appearance commit errors. */ }
+            await settingsPanel.settled().catch(() => {});
+            await pending.catch(() => {});
+        },
         viewChanged(isDashboard) {
             byId("refresh").hidden = !isDashboard;
             if (!isDashboard && openPanel === "layout") closePanel();

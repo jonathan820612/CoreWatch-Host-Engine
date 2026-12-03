@@ -853,12 +853,18 @@ function createDiagnosticsView(invoke) {
     });
     restoreAllBtn?.addEventListener("click", () => void restoreAllSolved());
     byId("diag-detail-close").addEventListener("click", closeDetail);
+    const liveLabel = byId("diag-live-label");
     liveButton.addEventListener("click", () => {
         live = !live;
+        liveButton.classList.toggle("is-on", live);
         liveButton.setAttribute("aria-pressed", String(live));
         const stateText = live ? "ON" : "OFF";
-        liveButton.dataset.abbr = `Live Watch: ${stateText}|Live: ${stateText}|Live`;
-        liveButton.textContent = `Live Watch: ${stateText}`;
+        if (liveLabel) {
+            liveLabel.dataset.abbr = `Live Watch: ${stateText}|Live: ${stateText}|${stateText}`;
+            liveLabel.textContent = `Live Watch: ${stateText}`;
+        } else {
+            liveButton.textContent = `Live Watch: ${stateText}`;
+        }
         window.cwApp?.syncAdaptiveLabels?.(true);
         if (live) void scan();
         else schedule();

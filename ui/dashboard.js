@@ -3258,18 +3258,44 @@ async function start() {
         clearTimeout(maxGlyphTimer);
         maxGlyphTimer = setTimeout(() => void syncMaxGlyph(), 120);
     });
+    let exitInProgress = false;
+    const exitBtn = byId("exit");
+    exitBtn?.addEventListener("click", async () => {
+        if (exitInProgress) return;
+        exitInProgress = true;
+        exitBtn.disabled = true;
+        try {
+            // Flush any pending settings/theme saves, but never let a slow save block exiting.
+            await Promise.race([
+                Promise.resolve().then(() => preferences.flush()).catch((error) => log(String(error))),
+                new Promise((resolve) => setTimeout(resolve, 800))
+            ]);
+            const outcome = await invoke("request_app_exit");
+            if (outcome === "exiting") {
+                show("status", "Exiting RustCoreWatch…");
+                setTimeout(() => { exitInProgress = false; exitBtn.disabled = false; }, 4000);
+                return;
+            }
+        } catch (error) {
+            log("Exit command fallback: " + String(error));
+            try {
+                await nativeWindow.close();
+            } catch (closeErr) {
+                log(String(closeErr));
+            }
+        }
+        // Restored/minimized to tray or fallback recovered — keep EXIT clickable.
+        exitInProgress = false;
+        exitBtn.disabled = false;
+    });
     for (const [id, action] of [
         ["minimize", "minimize"],
         ["maximize", "toggleMaximize"],
-        ["exit", "close"],
         ["popout-minimize", "minimize"],
         ["popout-maximize", "toggleMaximize"],
         ["popout-close", "close"]
     ]) {
         byId(id)?.addEventListener("click", async () => {
-            if (id === "exit") {
-                await preferences.flush().catch((error) => log(String(error)));
-            }
             try {
                 await nativeWindow[action]();
                 if (id === "maximize" || id === "popout-maximize") setTimeout(() => void syncMaxGlyph(), 60);
