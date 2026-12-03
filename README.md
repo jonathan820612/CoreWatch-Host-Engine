@@ -53,7 +53,7 @@ Get-AuthenticodeSignature -LiteralPath '.\RustCoreWatch-<version>-Setup.exe' |
 
 For a release described as signed, verify that the signature status is `Valid` and the publisher is `CoreWatch` (Microsoft Partner Center identity `CoreWatch.RustCoreWatch`, `CN=2295FD1F-8FD6-46D0-88DD-4673418EBBBD`). If the hash differs or the expected signature fails verification, stop before running the file. If SmartScreen warns you, review the download source, hash, and signature status before deciding whether to proceed.
 
-[Windows CI results](https://github.com/jonathan820612/CoreWatch-Host-Engine/actions/workflows/windows.yml) show the desktop tests and JavaScript syntax checks. See the [security policy](SECURITY.md) for private reporting and links to verification and security review guidance.
+[Windows CI results](https://github.com/jonathan820612/CoreWatch-Host-Engine/actions/workflows/windows.yml) show the desktop tests and JavaScript syntax checks. See the [security policy](SECURITY.md) for private reporting and verification guidance, and the [privacy policy](PRIVACY.md) for a full breakdown of local storage and optional network endpoints.
 
 ---
 
@@ -244,6 +244,8 @@ CoreWatch-Host-Engine/
 ├── capabilities/                # Tauri v2 security capabilities
 ├── manifests/winget/            # WinGet 1.6 package manifests (sync with -UpdateWinGet)
 ├── docs/                        # Architecture specs, module catalog & PLUGIN-SDK.md
+├── PRIVACY.md                   # Local-first privacy policy & auditable network endpoint list
+├── SECURITY.md                  # Private vulnerability reporting & release verification policy
 ├── ROADMAP.md                   # v2.1 → v3.0 modular architecture, Windows 10 & Linux roadmap
 ├── icons/                       # Multi-resolution Windows app icon
 ├── images/                      # Showcase cover & branding assets

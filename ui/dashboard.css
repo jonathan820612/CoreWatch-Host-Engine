@@ -244,24 +244,54 @@ html[data-popout-kind] #dashboard-attention-bar { display: none !important; }
 }
 #status {
     display: inline-flex; align-items: center; gap: 5px;
+    font: inherit;
     font-size: calc(10px * var(--cw-header-font-scale, 1));
+    font-weight: 600;
     color: var(--cw-text-muted); white-space: nowrap;
-    padding: 2px 7px; border-radius: 999px;
+    padding: 2px 8px; border-radius: 999px;
     background: rgba(var(--cw-bg-inset-rgb), 0.72);
     border: 1px solid var(--cw-border);
+    cursor: pointer;
+    transition: border-color 0.14s ease, background-color 0.14s ease, color 0.14s ease;
 }
+#status:hover { filter: brightness(1.1); }
+#status:focus-visible { outline: 2px solid var(--cw-accent-soft); outline-offset: 1px; }
 #status::before {
     content: ""; width: 6px; height: 6px; border-radius: 50%; flex-shrink: 0;
     background: var(--cw-text-muted);
 }
-#status.is-live { color: var(--cw-text-secondary); border-color: rgba(72, 187, 120, 0.45); }
-#status.is-live::before { background: #48bb78; box-shadow: 0 0 5px rgba(72, 187, 120, 0.72); }
-#status.is-paused { color: #f6ad55; border-color: rgba(236, 201, 75, 0.5); }
-#status.is-paused::before { background: #ecc94b; }
-#status.is-error { color: #fc8181; border-color: rgba(229, 62, 62, 0.55); }
-#status.is-error::before { background: #f56565; }
-html[data-color-scheme="light"] #status.is-paused { color: #b45309; border-color: rgba(180, 83, 9, 0.45); }
-html[data-color-scheme="light"] #status.is-error { color: #b91c1c; border-color: rgba(185, 28, 28, 0.45); }
+#status.is-live {
+    color: #68d391;
+    border-color: rgba(72, 187, 120, 0.65);
+    background: rgba(72, 187, 120, 0.14);
+}
+#status.is-live::before { background: #48bb78; box-shadow: 0 0 6px rgba(72, 187, 120, 0.85); }
+#status.is-paused {
+    color: #f6e05e;
+    border-color: rgba(236, 201, 75, 0.68);
+    background: rgba(236, 201, 75, 0.14);
+}
+#status.is-paused::before { background: #ecc94b; box-shadow: 0 0 6px rgba(236, 201, 75, 0.75); }
+#status.is-off, #status.is-error {
+    color: #fc8181;
+    border-color: rgba(245, 101, 101, 0.68);
+    background: rgba(245, 101, 101, 0.14);
+}
+#status.is-off::before, #status.is-error::before { background: #f56565; box-shadow: 0 0 6px rgba(245, 101, 101, 0.7); }
+html[data-color-scheme="light"] #status.is-live {
+    color: #15803d; border-color: rgba(21, 128, 61, 0.52); background: rgba(22, 163, 74, 0.12);
+}
+html[data-color-scheme="light"] #status.is-live::before { background: #16a34a; }
+html[data-color-scheme="light"] #status.is-paused {
+    color: #b45309; border-color: rgba(180, 83, 9, 0.52); background: rgba(217, 119, 6, 0.12);
+}
+html[data-color-scheme="light"] #status.is-paused::before { background: #d97706; }
+html[data-color-scheme="light"] #status.is-off,
+html[data-color-scheme="light"] #status.is-error {
+    color: #b91c1c; border-color: rgba(185, 28, 28, 0.52); background: rgba(220, 38, 38, 0.11);
+}
+html[data-color-scheme="light"] #status.is-off::before,
+html[data-color-scheme="light"] #status.is-error::before { background: #dc2626; }
 
 /* Live System Console & UltimaDiagX Live Watch ON/OFF color-coded toggles */
 .console-live-btn {

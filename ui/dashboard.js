@@ -357,7 +357,8 @@ function show(id, value) {
         if (value === "Action failed. See log.") statusErrorUntil = Date.now() + 6000;
         const text = String(value || "");
         element.classList.toggle("is-live", text === "Live telemetry");
-        element.classList.toggle("is-paused", text.startsWith("Paused"));
+        element.classList.toggle("is-paused", text.startsWith("Paused") || text === "Telemetry paused");
+        element.classList.toggle("is-off", text === "Telemetry off");
         element.classList.toggle("is-error", /error|failed/i.test(text));
     }
     const missing = value == null || value === "";
@@ -3303,6 +3304,102 @@ async function start() {
         });
     }
     const setStatus = (message) => show("status", message);
+    let telemetryMode = "live";
+    let partitionerPaused = false;
+    let telemetryLiveConsoleResume = false;
+    function statusLabelForTelemetry() {
+        if (partitionerPaused) return "Paused (Partitioner)";
+        if (telemetryMode === "paused") return "Telemetry paused";
+        if (telemetryMode === "off") return "Telemetry off";
+        return "Live telemetry";
+    }
+    function syncStatusTooltip() {
+        const el = byId("status");
+        if (!el) return;
+        if (partitionerPaused) {
+            el.title = "Telemetry is paused automatically while Disk Partitioner is open";
+            return;
+        }
+        el.title = telemetryMode === "live"
+            ? "Telemetry ON (Live) — Left-click: Pause (freeze UI, instant resume) · Right-click: Choose Live / Pause / Off"
+            : telemetryMode === "paused"
+                ? "Telemetry PAUSED (0% collector CPU, sensor warm) — Left-click: Turn OFF (stop sensors & free RAM) · Right-click: Choose mode"
+                : "Telemetry OFF (lowest CPU & RAM) — Left-click: Resume Live Telemetry · Right-click: Choose mode";
+    }
+    async function applyTelemetryMode(nextMode, announce = true) {
+        if (partitionerPaused) {
+            if (announce) showToast("Telemetry is paused while Disk Partitioner is open.", "warn", 2200);
+            return;
+        }
+        const statusBtn = byId("status");
+        if (statusBtn) statusBtn.disabled = true;
+        try {
+            const applied = await invoke("set_telemetry_mode", { mode: nextMode });
+            telemetryMode = applied || nextMode;
+            setStatus(statusLabelForTelemetry());
+            syncStatusTooltip();
+            if (telemetryMode === "live") {
+                if (telemetryLiveConsoleResume) {
+                    telemetryLiveConsoleResume = false;
+                    void setLiveSystemConsole(true, false);
+                }
+                schedulePoll(0);
+                if (announce) showToast("Live telemetry resumed", "ok", 1600);
+            } else {
+                clearTimeout(pollTimer);
+                pollTimer = 0;
+                if (telemetryMode === "off" && liveConsoleActive) {
+                    telemetryLiveConsoleResume = true;
+                    void setLiveSystemConsole(false, false);
+                }
+                if (announce) {
+                    showToast(
+                        telemetryMode === "paused"
+                            ? "Telemetry paused — gauges frozen, collectors parked (instant resume)"
+                            : "Telemetry OFF — collectors & sensors stopped, caches & RAM trimmed",
+                        telemetryMode === "paused" ? "warn" : "info",
+                        2400
+                    );
+                }
+            }
+        } catch (error) {
+            log("Telemetry mode: " + String(error));
+            if (announce) showToast("Could not change telemetry state: " + String(error), "crit", 2600);
+        } finally {
+            if (statusBtn) statusBtn.disabled = false;
+        }
+    }
+    const statusPill = byId("status");
+    if (statusPill) {
+        statusPill.addEventListener("click", () => {
+            if (partitionerPaused) {
+                showToast("Telemetry is paused while Disk Partitioner is open.", "warn", 2200);
+                return;
+            }
+            const next = telemetryMode === "live" ? "paused" : telemetryMode === "paused" ? "off" : "live";
+            void applyTelemetryMode(next, true);
+        });
+        bindContextMenu(statusPill, "Telemetry Engine Mode", () => [
+            {
+                id: "tel-live",
+                name: (telemetryMode === "live" && !partitionerPaused ? "● " : "   ") + "🟢 Live Telemetry (ON)",
+                disabled: partitionerPaused || telemetryMode === "live",
+                run: () => void applyTelemetryMode("live", true)
+            },
+            {
+                id: "tel-paused",
+                name: (telemetryMode === "paused" && !partitionerPaused ? "● " : "   ") + "🟡 Pause Telemetry (Freeze UI · Instant Resume)",
+                disabled: partitionerPaused || telemetryMode === "paused",
+                run: () => void applyTelemetryMode("paused", true)
+            },
+            {
+                id: "tel-off",
+                name: (telemetryMode === "off" && !partitionerPaused ? "● " : "   ") + "🔴 Telemetry OFF (Stop Sensors & Free RAM)",
+                disabled: partitionerPaused || telemetryMode === "off",
+                run: () => void applyTelemetryMode("off", true)
+            }
+        ]);
+    }
     byId("selMonitorPicker").addEventListener("change", renderSelectedDisplay);
     byId("console-live-toggle")?.addEventListener("click", () => {
         void setLiveSystemConsole(!liveConsoleActive, true);
@@ -3473,6 +3570,16 @@ async function start() {
         }
     });
     byId("refresh").addEventListener("click", async () => {
+        if (telemetryMode !== "live" && !partitionerPaused) {
+            showToast(
+                telemetryMode === "paused"
+                    ? "Telemetry is paused — click Telemetry paused to resume."
+                    : "Telemetry is OFF — click Telemetry off to start.",
+                "warn",
+                2200
+            );
+            return;
+        }
         try {
             await invoke("refresh");
             log("Refresh requested.");
@@ -3596,7 +3703,7 @@ async function start() {
     function schedulePoll(delay) {
         clearTimeout(pollTimer);
         pollTimer = 0;
-        if (!document.hidden && !pollInFlight) {
+        if (!document.hidden && !pollInFlight && (telemetryMode === "live" || partitionerPaused)) {
             // Keep the native collectors at the configured rate and give the maximized
             // Dashboard's WebView extra time for input and painting between refreshes.
             const maximizedDashboard = document.documentElement.dataset.dashboardMaximized === "on"
@@ -3613,7 +3720,7 @@ async function start() {
         if (document.hidden) {
             clearTimeout(pollTimer);
             pollTimer = 0;
-        } else {
+        } else if (telemetryMode === "live" || partitionerPaused) {
             schedulePoll(0);
         }
     });
@@ -3644,15 +3751,19 @@ async function start() {
                 }
                 notes = new Set(sample.details.notes);
             }
+            if (sample.telemetryMode) telemetryMode = sample.telemetryMode;
+            partitionerPaused = Boolean(sample.partitionerPaused);
             if (!connected && sample.live) {
                 connected = true;
-                setStatus("Live telemetry");
+                setStatus(statusLabelForTelemetry());
+                syncStatusTooltip();
                 log("RustCoreWatch native telemetry engine connected.");
             } else if (connected) {
-                const desired = sample.telemetryPaused ? "Paused (Partitioner)" : "Live telemetry";
+                const desired = statusLabelForTelemetry();
                 const showingTransientError = byId("status").textContent === "Action failed. See log." && Date.now() < statusErrorUntil;
                 if (byId("status").textContent !== desired && !showingTransientError) {
                     setStatus(desired);
+                    syncStatusTooltip();
                 }
             }
             if (!panels.kind && sample.benchmarkIdle && !benchmarkSent && sample.live && revision) {
@@ -3932,6 +4043,22 @@ async function start() {
                     const resumedSnap = await invoke("snapshot", { after: revision });
                     if (resumedSnap.telemetryPaused) {
                         throw new Error("Disk Partitioner did not resume live telemetry when closed.");
+                    }
+                    // Verify Live Telemetry pill cycles Live (green) -> Paused (yellow) -> Off (red) -> Live (green)
+                    await applyTelemetryMode("paused", false);
+                    const telPaused = await invoke("snapshot", { after: revision });
+                    if (telPaused.telemetryMode !== "paused" || !byId("status").classList.contains("is-paused")) {
+                        throw new Error("Telemetry pill did not enter Paused (yellow) state.");
+                    }
+                    await applyTelemetryMode("off", false);
+                    const telOff = await invoke("snapshot", { after: revision });
+                    if (telOff.telemetryMode !== "off" || !byId("status").classList.contains("is-off")) {
+                        throw new Error("Telemetry pill did not enter Off (red) state.");
+                    }
+                    await applyTelemetryMode("live", false);
+                    const telLive = await invoke("snapshot", { after: revision });
+                    if (telLive.telemetryMode !== "live" || !byId("status").classList.contains("is-live")) {
+                        throw new Error("Telemetry pill did not resume Live (green) state.");
                     }
                     // Verify header dropdown toggle & Escape close + window lock round-trip
                     byId("tabSystemMenu").click();

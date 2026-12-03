@@ -315,12 +315,34 @@ async fn diagnostics_export(
     .map_err(|error| error.to_string())?
 }
 
+#[derive(Default, Clone, Copy, PartialEq, Eq, Serialize, serde::Deserialize)]
+#[serde(rename_all = "lowercase")]
+enum TelemetryMode {
+    #[default]
+    Live,
+    Paused,
+    Off,
+}
+
 #[derive(Default, Clone, Copy)]
 struct Schedule {
     minimized: bool,
-    paused: bool,
+    mode: TelemetryMode,
+    partitioner_paused: bool,
     requested: u64,
     polling_profile: PollingProfile,
+}
+
+impl Schedule {
+    fn effectively_paused(self) -> bool {
+        self.partitioner_paused || self.mode != TelemetryMode::Live
+    }
+
+    fn sensors_should_pause(self, background_watchdog: bool) -> bool {
+        self.mode == TelemetryMode::Off
+            || self.partitioner_paused
+            || (self.minimized && !background_watchdog)
+    }
 }
 
 impl Dashboard {
@@ -332,7 +354,8 @@ impl Dashboard {
     fn begin_shutdown(&self) {
         self.shutting_down.store(true, Ordering::Release);
         let mut state = lock_or_recover(&self.schedule.0);
-        state.paused = false;
+        state.mode = TelemetryMode::Live;
+        state.partitioner_paused = false;
         state.minimized = false;
         state.requested += 1;
         self.schedule.1.notify_all();
@@ -342,49 +365,70 @@ impl Dashboard {
         self.shutting_down.load(Ordering::Acquire)
     }
 
+    fn evict_caches_and_trim(&self) {
+        self.disk_scan.clear();
+        let _ = lock_or_recover(&self.diagnostics_report).take();
+        app_icons::clear_cache();
+        pnp_bus::clear_cache();
+        native::trim_process_tree_working_sets();
+    }
+
     fn minimize(&self, minimized: bool, background_watchdog: bool) {
         let mut state = lock_or_recover(&self.schedule.0);
         if state.minimized != minimized {
             state.minimized = minimized;
             // Keep sensor helper alive when minimized if Smart Alerts or RGB Thermal needs live temps!
             self.sensors
-                .pause(state.paused || (state.minimized && !background_watchdog));
+                .pause(state.sensors_should_pause(background_watchdog));
             state.requested += 1;
             self.schedule.1.notify_all();
             drop(state);
             if minimized {
                 // Evict heavy on-demand caches and release unused host + WebView2 working-set pages.
-                self.disk_scan.clear();
-                let _ = lock_or_recover(&self.diagnostics_report).take();
-                app_icons::clear_cache();
-                pnp_bus::clear_cache();
-                native::trim_process_tree_working_sets();
+                self.evict_caches_and_trim();
             }
         }
     }
 
     fn set_paused(&self, paused: bool, background_watchdog: bool) {
         let mut state = lock_or_recover(&self.schedule.0);
-        if state.paused != paused {
-            state.paused = paused;
+        if state.partitioner_paused != paused {
+            state.partitioner_paused = paused;
             self.sensors
-                .pause(state.paused || (state.minimized && !background_watchdog));
-            if !paused {
+                .pause(state.sensors_should_pause(background_watchdog));
+            if !paused && state.mode == TelemetryMode::Live {
                 state.requested += 1;
             }
             self.schedule.1.notify_all();
         }
     }
 
+    fn set_telemetry_mode(&self, mode: TelemetryMode, background_watchdog: bool) -> TelemetryMode {
+        let mut state = lock_or_recover(&self.schedule.0);
+        let changed = state.mode != mode;
+        state.mode = mode;
+        self.sensors
+            .pause(state.sensors_should_pause(background_watchdog));
+        if mode == TelemetryMode::Live && !state.partitioner_paused {
+            state.requested += 1;
+        }
+        self.schedule.1.notify_all();
+        drop(state);
+        if changed && mode == TelemetryMode::Off && !self.smoke_test {
+            self.evict_caches_and_trim();
+        }
+        mode
+    }
+
     pub fn sync_watchdog(&self, background_watchdog: bool) {
         let state = lock_or_recover(&self.schedule.0);
         self.sensors
-            .pause(state.paused || (state.minimized && !background_watchdog));
+            .pause(state.sensors_should_pause(background_watchdog));
         self.schedule.1.notify_all();
     }
 
     fn is_paused(&self) -> bool {
-        lock_or_recover(&self.schedule.0).paused
+        lock_or_recover(&self.schedule.0).effectively_paused()
     }
 
     fn observe_windows(&self, app: &tauri::AppHandle, background_watchdog: bool, exclude: Option<&str>) {
@@ -429,7 +473,7 @@ impl Dashboard {
             if self.shutting_down.load(Ordering::Acquire) {
                 return *state;
             }
-            if state.minimized || state.paused {
+            if state.minimized || state.effectively_paused() {
                 state = wake.wait(state).unwrap_or_else(|e| e.into_inner());
             } else if state.requested != handled.requested
                 || state.polling_profile != handled.polling_profile
@@ -454,7 +498,7 @@ impl Dashboard {
             if self.shutting_down.load(Ordering::Acquire) {
                 return (*state, false);
             }
-            if state.paused {
+            if state.effectively_paused() {
                 state = wake.wait(state).unwrap_or_else(|e| e.into_inner());
             } else if state.minimized {
                 if !background_watchdog {
@@ -464,7 +508,7 @@ impl Dashboard {
                         .wait_timeout(state, Duration::from_secs(5))
                         .unwrap_or_else(|e| e.into_inner());
                     state = next_state;
-                    if state.minimized && !state.paused && timed_out.timed_out() {
+                    if state.minimized && !state.effectively_paused() && timed_out.timed_out() {
                         return (*state, true);
                     }
                 }
@@ -491,6 +535,8 @@ struct Snapshot {
     revision: u64,
     poll_interval_ms: u64,
     telemetry_paused: bool,
+    telemetry_mode: TelemetryMode,
+    partitioner_paused: bool,
     unread_alerts: usize,
     smoke_test: bool,
     benchmark_idle: bool,
@@ -514,7 +560,9 @@ fn snapshot(
             .map(|entry| entry.1.clone()),
         revision,
         poll_interval_ms: schedule.polling_profile.fast_interval().as_millis() as u64,
-        telemetry_paused: schedule.paused,
+        telemetry_paused: schedule.effectively_paused(),
+        telemetry_mode: schedule.mode,
+        partitioner_paused: schedule.partitioner_paused,
         unread_alerts: alerts.unread_count(),
         smoke_test: state.smoke_test,
         benchmark_idle: state.benchmark_idle,
@@ -532,6 +580,18 @@ fn set_telemetry_paused(
         && (alerts.has_enabled_rules() || rgb.needs_thermal_telemetry());
     state.set_paused(paused, bg_active);
     state.is_paused()
+}
+
+#[tauri::command]
+fn set_telemetry_mode(
+    state: State<'_, Arc<Dashboard>>,
+    alerts: State<'_, Arc<smart_alerts::AlertsEngine>>,
+    rgb: State<'_, Arc<rgb_studio::RgbEngine>>,
+    mode: TelemetryMode,
+) -> TelemetryMode {
+    let bg_active = !state.smoke_test
+        && (alerts.has_enabled_rules() || rgb.needs_thermal_telemetry());
+    state.set_telemetry_mode(mode, bg_active)
 }
 
 #[tauri::command]
@@ -2825,6 +2885,8 @@ fn print_snapshot() {
             revision: 1,
             poll_interval_ms: interval.as_millis() as u64,
             telemetry_paused: false,
+            telemetry_mode: TelemetryMode::Live,
+            partitioner_paused: false,
             unread_alerts: 0,
             smoke_test: false,
             benchmark_idle: false,
@@ -3324,6 +3386,7 @@ fn main() {
             benchmark_idle_sample,
             benchmark_idle_finish,
             set_telemetry_paused,
+            set_telemetry_mode,
             set_window_lock_mode,
             request_app_exit,
             dashboard_preferences,
