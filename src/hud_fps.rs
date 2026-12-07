@@ -68,9 +68,21 @@ static ACTIVE: AtomicBool = AtomicBool::new(false);
 static RUNNING: AtomicBool = AtomicBool::new(false);
 static ETW_ACTIVE: AtomicBool = AtomicBool::new(false);
 static SELF_PID: AtomicU32 = AtomicU32::new(0);
+static CACHED_FG_PID: AtomicU32 = AtomicU32::new(0);
 
 static LATEST: OnceLock<Mutex<FpsSnapshot>> = OnceLock::new();
 static ETW_BUF: OnceLock<Mutex<EtwBuffer>> = OnceLock::new();
+static ETW_SESSION_LOCK: OnceLock<Mutex<()>> = OnceLock::new();
+
+fn etw_session_lock() -> &'static Mutex<()> {
+    ETW_SESSION_LOCK.get_or_init(|| Mutex::new(()))
+}
+
+/// Cleans up any orphaned real-time ETW trace session left behind by a crashed run.
+pub fn cleanup_orphan_session() {
+    let _guard = etw_session_lock().lock().unwrap_or_else(|e| e.into_inner());
+    stop_etw_session_locked();
+}
 
 fn latest_lock() -> &'static Mutex<FpsSnapshot> {
     LATEST.get_or_init(|| Mutex::new(FpsSnapshot::default()))
@@ -235,7 +247,7 @@ fn build_trace_properties() -> (Vec<u8>, Vec<u16>) {
     (buf, wide_name)
 }
 
-fn stop_etw_session() {
+fn stop_etw_session_locked() {
     let (mut buf, wide_name) = build_trace_properties();
     unsafe {
         let _ = ControlTraceW(
@@ -246,6 +258,11 @@ fn stop_etw_session() {
         );
     }
     ETW_ACTIVE.store(false, Ordering::Release);
+}
+
+fn stop_etw_session() {
+    let _guard = etw_session_lock().lock().unwrap_or_else(|e| e.into_inner());
+    stop_etw_session_locked();
 }
 
 unsafe extern "system" fn etw_event_callback(record: *mut EVENT_RECORD) {
@@ -269,7 +286,7 @@ unsafe extern "system" fn etw_event_callback(record: *mut EVENT_RECORD) {
         }
         q.push_back(ts);
         if buf.by_pid.len() > 24 {
-            let fg = foreground_pid();
+            let fg = CACHED_FG_PID.load(Ordering::Relaxed);
             buf.by_pid.retain(|&k, v| k == fg || k == pid || v.len() > 4);
         }
         buf.last_event = Some(Instant::now());
@@ -277,7 +294,8 @@ unsafe extern "system" fn etw_event_callback(record: *mut EVENT_RECORD) {
 }
 
 fn try_start_etw_thread() -> bool {
-    stop_etw_session();
+    let _guard = etw_session_lock().lock().unwrap_or_else(|e| e.into_inner());
+    stop_etw_session_locked();
     let (mut buf, wide_name) = build_trace_properties();
     let mut session = CONTROLTRACE_HANDLE { Value: 0 };
     let start_rc = unsafe {
@@ -303,7 +321,7 @@ fn try_start_etw_thread() -> bool {
         )
     };
     if enable_rc != ERROR_SUCCESS {
-        stop_etw_session();
+        stop_etw_session_locked();
         return false;
     }
     ETW_ACTIVE.store(true, Ordering::Release);
@@ -360,6 +378,8 @@ fn sampler_main() {
         if !ACTIVE.load(Ordering::Acquire) {
             break;
         }
+        // Cache foreground PID off-callback so ETW Present callbacks avoid GetForegroundWindow() lock contention.
+        CACHED_FG_PID.store(foreground_pid(), Ordering::Relaxed);
 
         // 1. Prefer real per-game DXGI ETW Present telemetry whenever active.
         if ETW_ACTIVE.load(Ordering::Acquire)

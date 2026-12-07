@@ -18,7 +18,13 @@ use windows_sys::Win32::Foundation::{CloseHandle, HANDLE};
 
 const CONFIG_FILE: &str = "thermal-config.json";
 const BASELINE_FILE: &str = "thermal-baselines.json";
+const OVERRIDE_MARKER_FILE: &str = "active-hw-overrides.json";
 const PUMP_MIN_SAFETY_PCT: u8 = 35;
+const CPU_FAN_MIN_SAFETY_PCT: u8 = 20;
+const GPU_FAN_MIN_SAFETY_PCT: u8 = 30;
+const EMERGENCY_CPU_TEMP_C: f64 = 90.0;
+const EMERGENCY_GPU_TEMP_C: f64 = 86.0;
+const EMERGENCY_COOLANT_TEMP_C: f64 = 50.0;
 const HISTORY_CAP: usize = 45;
 
 // =========================================================================
@@ -636,10 +642,11 @@ fn temp_thresholds(category: &str, name: &str) -> (f64, f64) {
 
 pub fn enforce_pump_floor(role: &str, pct: u8) -> u8 {
     let clamped = pct.min(100);
-    if role == "pump" {
-        clamped.max(PUMP_MIN_SAFETY_PCT)
-    } else {
-        clamped
+    match role {
+        "pump" => clamped.max(PUMP_MIN_SAFETY_PCT),
+        "cpu" => clamped.max(CPU_FAN_MIN_SAFETY_PCT),
+        "gpu" => clamped.max(GPU_FAN_MIN_SAFETY_PCT),
+        _ => clamped,
     }
 }
 
@@ -985,6 +992,7 @@ struct EngineInner {
     trackers: HashMap<String, ChannelTracker>,
     last_check_summary: Option<String>,
     last_active: Instant,
+    emergency_failsafe: bool,
 }
 
 pub struct ThermalEngine {
@@ -1011,6 +1019,16 @@ impl ThermalEngine {
                 hidden_temps: Vec::new(),
                 silenced_alerts: Vec::new(),
             });
+        let mut recovered_from_crash = false;
+        if !smoke_test
+            && let Some(ref d) = dir
+            && d.join(OVERRIDE_MARKER_FILE).is_file()
+        {
+            crate::hw_sensors::reset_all_native_fans();
+            crate::aio_hid::reset_nzxt_kraken_auto(None);
+            let _ = fs::remove_file(d.join(OVERRIDE_MARKER_FILE));
+            recovered_from_crash = true;
+        }
         let baselines = dir
             .as_ref()
             .and_then(|d| fs::read(d.join(BASELINE_FILE)).ok())
@@ -1037,8 +1055,11 @@ impl ThermalEngine {
                 temp_history: HashMap::new(),
                 temp_minmax: HashMap::new(),
                 trackers: HashMap::new(),
-                last_check_summary: None,
+                last_check_summary: recovered_from_crash.then(|| {
+                    "Previous session exited unexpectedly while manual fan overrides were active; hardware Auto cooling was restored for safety.".into()
+                }),
                 last_active: Instant::now(),
+                emergency_failsafe: false,
             }),
         });
 
@@ -1082,11 +1103,15 @@ impl ThermalEngine {
     pub fn stop(&self) {
         self.stopping.store(true, Ordering::Release);
         crate::hw_sensors::reset_all_native_fans();
+        crate::aio_hid::reset_nzxt_kraken_auto(None);
         let mut guard = self.inner.lock().unwrap_or_else(|e| e.into_inner());
         if let Some(ref mut session) = guard.session {
             session.reset_all();
         }
         guard.session = None;
+        if let Some(dir) = &self.data_dir {
+            let _ = fs::remove_file(dir.join(OVERRIDE_MARKER_FILE));
+        }
         if guard.baselines_unsaved {
             self.save_baselines_locked(&guard.baselines);
             guard.baselines_unsaved = false;
@@ -1112,6 +1137,11 @@ impl ThermalEngine {
             let _ = crate::hw_sensors::reset_native_fan_auto(control_id);
             return;
         }
+        if control_id.starts_with("aio/nzxt/") {
+            let ch = if control_id.contains("/pump") { Some(1) } else { Some(2) };
+            crate::aio_hid::reset_nzxt_kraken_auto(ch);
+            return;
+        }
         if let Some(ref mut sess) = guard.session {
             let _ = sess.auto_fan(control_id);
         }
@@ -1119,6 +1149,7 @@ impl ThermalEngine {
 
     fn reset_all_controls(guard: &mut EngineInner) {
         crate::hw_sensors::reset_all_native_fans();
+        crate::aio_hid::reset_nzxt_kraken_auto(None);
         if let Some(ref mut sess) = guard.session {
             sess.reset_all();
         }
@@ -1127,6 +1158,18 @@ impl ThermalEngine {
     fn save_config_locked(&self, cfg: &ThermalConfig) {
         if let Some(dir) = &self.data_dir {
             crate::secrets::write_json_atomic(&dir.join(CONFIG_FILE), cfg);
+            if !self.smoke_test {
+                let marker = dir.join(OVERRIDE_MARKER_FILE);
+                let has_manual = cfg
+                    .channels
+                    .values()
+                    .any(|m| !matches!(m, ControlMode::Auto));
+                if has_manual && !marker.is_file() {
+                    let _ = fs::write(&marker, b"{\"active\":true}");
+                } else if !has_manual && marker.is_file() {
+                    let _ = fs::remove_file(&marker);
+                }
+            }
         }
     }
 
@@ -1207,10 +1250,15 @@ impl ThermalEngine {
                 .as_ref()
                 .filter(|(at, _)| at.elapsed() < Duration::from_secs(15))
                 .map(|(_, v)| v.clone());
+            let storage_ttl = if self.active_view.load(Ordering::Acquire) {
+                Duration::from_secs(15)
+            } else {
+                Duration::from_secs(30)
+            };
             let storage = guard
                 .last_storage
                 .as_ref()
-                .filter(|(at, _)| at.elapsed() < Duration::from_secs(10))
+                .filter(|(at, _)| at.elapsed() < storage_ttl)
                 .map(|(_, v)| v.clone());
             (probe_wmi, acpi, storage)
         };
@@ -1880,9 +1928,54 @@ impl ThermalEngine {
             }
         }
 
+        // Tier 1 Safety: Emergency Thermal Failsafe Override with 5°C cool-down hysteresis
+        let trip_reason: Option<String> = if cpu_max_c.is_some_and(|t| t >= EMERGENCY_CPU_TEMP_C) {
+            Some(format!(
+                "CPU hit {:.0}°C (≥ {:.0}°C limit)",
+                cpu_max_c.unwrap_or_default(),
+                EMERGENCY_CPU_TEMP_C
+            ))
+        } else if gpu_max_c.is_some_and(|t| t >= EMERGENCY_GPU_TEMP_C) {
+            Some(format!(
+                "GPU hit {:.0}°C (≥ {:.0}°C limit)",
+                gpu_max_c.unwrap_or_default(),
+                EMERGENCY_GPU_TEMP_C
+            ))
+        } else if coolant_c.is_some_and(|t| t >= EMERGENCY_COOLANT_TEMP_C) {
+            Some(format!(
+                "Coolant hit {:.0}°C (≥ {:.0}°C limit)",
+                coolant_c.unwrap_or_default(),
+                EMERGENCY_COOLANT_TEMP_C
+            ))
+        } else {
+            None
+        };
+        let cooled_down = cpu_max_c.is_none_or(|t| t < EMERGENCY_CPU_TEMP_C - 5.0)
+            && gpu_max_c.is_none_or(|t| t < EMERGENCY_GPU_TEMP_C - 5.0)
+            && coolant_c.is_none_or(|t| t < EMERGENCY_COOLANT_TEMP_C - 5.0);
+        if trip_reason.is_some() {
+            guard.emergency_failsafe = true;
+        } else if cooled_down {
+            guard.emergency_failsafe = false;
+        }
+        let failsafe_active = guard.emergency_failsafe;
+
         // Apply active curves & evaluate per-channel health diagnostics
         let mut fans_out: Vec<FanChannel> = Vec::new();
         let mut all_findings: Vec<HealthFinding> = Vec::new();
+        if failsafe_active {
+            let reason = trip_reason
+                .unwrap_or_else(|| "Cooling back below hysteresis threshold".into());
+            all_findings.push(HealthFinding {
+                key: "THERMAL_FAILSAFE::system".into(),
+                severity: "crit",
+                code: "THERMAL_FAILSAFE",
+                channel: "Thermal Failsafe".into(),
+                title: "Emergency 100% Cooling Override Active".into(),
+                detail: format!("Safety override forced controllable channels to 100%: {reason}."),
+                advice: "Channels remain at 100% until temperatures drop 5°C below the emergency trip threshold.".into(),
+            });
+        }
         let mut commands_to_apply: Vec<(String, u8)> = Vec::new();
         let mut baselines_dirty = false;
 
@@ -1911,15 +2004,14 @@ impl ThermalEngine {
                 .and_then(|a| a.role.as_deref())
                 .and_then(parse_role_override)
                 .map(str::to_owned);
+            // Preserve the hardware's inherent safety floor even if a user relabels or aliases its role.
+            let inherent_role = classify_fan_role(&raw_name, &hardware, &category);
             let role = custom_role
                 .as_deref()
                 .and_then(parse_role_override)
-                .unwrap_or_else(|| classify_fan_role(&name, &hardware, &category));
-            let effective_min = if role == "pump" {
-                min_pct.max(PUMP_MIN_SAFETY_PCT)
-            } else {
-                min_pct
-            };
+                .unwrap_or(inherent_role);
+            let role_floor = enforce_pump_floor(role, 0).max(enforce_pump_floor(inherent_role, 0));
+            let effective_min = min_pct.max(role_floor);
             let mode = control_id
                 .as_ref()
                 .and_then(|cid| guard.config.channels.get(cid))
@@ -1973,40 +2065,50 @@ impl ThermalEngine {
                     }
                 }
 
-                // Curve or restored Manual PWM enforcement
+                // Curve or restored Manual PWM enforcement (overridden to 100% during emergency failsafe)
                 if controllable && let Some(ref cid) = control_id {
-                    match mode {
-                        ControlMode::Curve(ref curve) => {
-                            let sensor_temp = temp_lookup
-                                .get(&curve.sensor_id)
-                                .copied()
-                                .or(host_temp);
-                            if let Some(st) = sensor_temp {
-                                let raw_target = interpolate_curve(curve, st, tracker.last_curve_out);
-                                let safe_target = enforce_pump_floor(role, raw_target)
+                    if failsafe_active && !matches!(mode, ControlMode::Auto) {
+                        if tracker.last_curve_out.is_none_or(|(_, prev)| prev != 100) {
+                            tracker.last_curve_out = Some((999.0, 100));
+                            commands_to_apply.push((cid.clone(), 100));
+                        }
+                    } else {
+                        match mode {
+                            ControlMode::Curve(ref curve) => {
+                                let sensor_temp = temp_lookup
+                                    .get(&curve.sensor_id)
+                                    .copied()
+                                    .or(host_temp);
+                                if let Some(st) = sensor_temp {
+                                    let raw_target =
+                                        interpolate_curve(curve, st, tracker.last_curve_out);
+                                    let safe_target = raw_target
+                                        .max(effective_min)
+                                        .clamp(effective_min, max_pct.max(effective_min));
+                                    if tracker
+                                        .last_curve_out
+                                        .is_none_or(|(_, prev)| prev != safe_target)
+                                    {
+                                        tracker.last_curve_out = Some((st, safe_target));
+                                        commands_to_apply.push((cid.clone(), safe_target));
+                                    }
+                                }
+                            }
+                            ControlMode::Manual { percent } => {
+                                let safe_target = percent
+                                    .max(effective_min)
                                     .clamp(effective_min, max_pct.max(effective_min));
                                 if tracker
                                     .last_curve_out
                                     .is_none_or(|(_, prev)| prev != safe_target)
                                 {
-                                    tracker.last_curve_out = Some((st, safe_target));
+                                    tracker.last_curve_out = Some((0.0, safe_target));
                                     commands_to_apply.push((cid.clone(), safe_target));
                                 }
                             }
-                        }
-                        ControlMode::Manual { percent } => {
-                            let safe_target = enforce_pump_floor(role, percent)
-                                .clamp(effective_min, max_pct.max(effective_min));
-                            if tracker
-                                .last_curve_out
-                                .is_none_or(|(_, prev)| prev != safe_target)
-                            {
-                                tracker.last_curve_out = Some((0.0, safe_target));
-                                commands_to_apply.push((cid.clone(), safe_target));
+                            ControlMode::Auto => {
+                                tracker.last_curve_out = None;
                             }
-                        }
-                        ControlMode::Auto => {
-                            tracker.last_curve_out = None;
                         }
                     }
                 }
@@ -2441,7 +2543,7 @@ impl ThermalEngine {
                     return Ok(self.tick_once());
                 }
                 let mut guard = self.inner.lock().unwrap_or_else(|e| e.into_inner());
-                let (role, current_rpm, channel_id) = guard
+                let (min_floor, current_rpm, channel_id) = guard
                     .last_snapshot
                     .as_ref()
                     .and_then(|(_, snap)| {
@@ -2449,10 +2551,26 @@ impl ThermalEngine {
                             .fans
                             .iter()
                             .find(|f| f.control_id.as_deref() == Some(control_id.as_str()))?;
-                        Some((fan.role, fan.rpm, fan.id.clone()))
+                        let inh = classify_fan_role(&fan.raw_name, &fan.hardware, &fan.category);
+                        let floor = fan
+                            .min_pct
+                            .max(enforce_pump_floor(fan.role, 0))
+                            .max(enforce_pump_floor(inh, 0));
+                        Some((floor, fan.rpm, fan.id.clone()))
                     })
-                    .unwrap_or(("chassis", None, control_id.clone()));
-                let safe_pct = enforce_pump_floor(role, percent);
+                    .unwrap_or_else(|| {
+                        let fallback_floor = if control_id.contains("gpu") {
+                            GPU_FAN_MIN_SAFETY_PCT
+                        } else if control_id.starts_with("aio/nzxt/")
+                            && control_id.ends_with("/1")
+                        {
+                            PUMP_MIN_SAFETY_PCT
+                        } else {
+                            0
+                        };
+                        (fallback_floor, None, control_id.clone())
+                    });
+                let safe_pct = percent.clamp(min_floor, 100);
                 Self::apply_control_channel(&mut guard, &control_id, safe_pct)?;
                 if let Some(rpm_now) = current_rpm {
                     let tr = guard.trackers.entry(channel_id).or_default();
@@ -2483,7 +2601,10 @@ impl ThermalEngine {
                 drop(guard);
                 Ok(self.tick_once())
             }
-            ThermalAction::SetCurve { control_id, curve } => {
+            ThermalAction::SetCurve {
+                control_id,
+                mut curve,
+            } => {
                 if self.smoke_test {
                     return Ok(self.tick_once());
                 }
@@ -2491,6 +2612,28 @@ impl ThermalEngine {
                     return Err("Provide at least 2 points for a custom fan curve.".into());
                 }
                 let mut guard = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+                let min_floor = guard
+                    .last_snapshot
+                    .as_ref()
+                    .and_then(|(_, snap)| {
+                        let fan = snap
+                            .fans
+                            .iter()
+                            .find(|f| f.control_id.as_deref() == Some(control_id.as_str()))?;
+                        let inh = classify_fan_role(&fan.raw_name, &fan.hardware, &fan.category);
+                        Some(
+                            fan.min_pct
+                                .max(enforce_pump_floor(fan.role, 0))
+                                .max(enforce_pump_floor(inh, 0)),
+                        )
+                    })
+                    .unwrap_or(0);
+                for pt in &mut curve.points {
+                    pt.percent = pt.percent.clamp(min_floor, 100);
+                }
+                for tr in guard.trackers.values_mut() {
+                    tr.last_curve_out = None;
+                }
                 guard.config.active_preset = "custom".into();
                 guard
                     .config
@@ -2700,6 +2843,29 @@ impl ThermalEngine {
                     return Err("A fan & pump health check is already running.".into());
                 }
                 let snap_before = self.tick_once();
+                let pre_cpu = snap_before
+                    .temperatures
+                    .iter()
+                    .filter(|t| !t.hidden && t.category == "cpu")
+                    .map(|t| t.value_c)
+                    .fold(None, |acc: Option<f64>, v| Some(acc.map_or(v, |a| a.max(v))));
+                let pre_gpu = snap_before
+                    .temperatures
+                    .iter()
+                    .filter(|t| !t.hidden && t.category == "gpu")
+                    .map(|t| t.value_c)
+                    .fold(None, |acc: Option<f64>, v| Some(acc.map_or(v, |a| a.max(v))));
+                if pre_cpu.is_some_and(|t| t >= 82.0) || pre_gpu.is_some_and(|t| t >= 78.0) {
+                    self.check_running.store(false, Ordering::Release);
+                    let mut guard = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+                    guard.last_check_summary = Some(format!(
+                        "Health check aborted safely: system too hot to step down fans safely (CPU {:.0}°C / GPU {:.0}°C; limits <82°C CPU, <78°C GPU).",
+                        pre_cpu.unwrap_or(0.0),
+                        pre_gpu.unwrap_or(0.0)
+                    ));
+                    drop(guard);
+                    return Ok(self.tick_once());
+                }
                 let controllable: Vec<(String, String, &'static str, u8)> = snap_before
                     .fans
                     .iter()
@@ -2736,6 +2902,40 @@ impl ThermalEngine {
                 }
                 thread::sleep(Duration::from_millis(2400));
                 let low_snap = self.tick_once();
+                let mid_cpu = low_snap
+                    .temperatures
+                    .iter()
+                    .filter(|t| !t.hidden && t.category == "cpu")
+                    .map(|t| t.value_c)
+                    .fold(None, |acc: Option<f64>, v| Some(acc.map_or(v, |a| a.max(v))));
+                let mid_gpu = low_snap
+                    .temperatures
+                    .iter()
+                    .filter(|t| !t.hidden && t.category == "gpu")
+                    .map(|t| t.value_c)
+                    .fold(None, |acc: Option<f64>, v| Some(acc.map_or(v, |a| a.max(v))));
+                if mid_cpu.is_some_and(|t| t >= 85.0) || mid_gpu.is_some_and(|t| t >= 81.0) {
+                    {
+                        let mut guard = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+                        let saved_channels = guard.config.channels.clone();
+                        Self::reset_all_controls(&mut guard);
+                        for tr in guard.trackers.values_mut() {
+                            tr.last_curve_out = None;
+                        }
+                        for (cid, mode) in saved_channels {
+                            if let ControlMode::Manual { percent } = mode {
+                                let _ = Self::apply_control_channel(&mut guard, &cid, percent);
+                            }
+                        }
+                        guard.last_check_summary = Some(format!(
+                            "Health check stopped early for thermal safety (CPU {:.0}°C / GPU {:.0}°C during low-RPM step) — prior cooling restored.",
+                            mid_cpu.unwrap_or(0.0),
+                            mid_gpu.unwrap_or(0.0)
+                        ));
+                    }
+                    self.check_running.store(false, Ordering::Release);
+                    return Ok(self.tick_once());
+                }
 
                 // Step 2: 75% (pumps >= 85%)
                 {
@@ -2748,11 +2948,14 @@ impl ThermalEngine {
                 thread::sleep(Duration::from_millis(2400));
                 let high_snap = self.tick_once();
 
-                // Restore hardware Auto (or reapply prior config)
+                // Restore hardware Auto (or reapply prior config, including clearing curve cache so curves re-apply)
                 {
                     let mut guard = self.inner.lock().unwrap_or_else(|e| e.into_inner());
                     let saved_channels = guard.config.channels.clone();
                     Self::reset_all_controls(&mut guard);
+                    for tr in guard.trackers.values_mut() {
+                        tr.last_curve_out = None;
+                    }
                     for (cid, mode) in saved_channels {
                         if let ControlMode::Manual { percent } = mode {
                             let _ = Self::apply_control_channel(&mut guard, &cid, percent);
@@ -2836,6 +3039,10 @@ mod tests {
         assert_eq!(enforce_pump_floor("pump", 0), PUMP_MIN_SAFETY_PCT);
         assert_eq!(enforce_pump_floor("pump", 20), PUMP_MIN_SAFETY_PCT);
         assert_eq!(enforce_pump_floor("pump", 80), 80);
+        assert_eq!(enforce_pump_floor("cpu", 0), CPU_FAN_MIN_SAFETY_PCT);
+        assert_eq!(enforce_pump_floor("cpu", 10), CPU_FAN_MIN_SAFETY_PCT);
+        assert_eq!(enforce_pump_floor("gpu", 0), GPU_FAN_MIN_SAFETY_PCT);
+        assert_eq!(enforce_pump_floor("gpu", 25), GPU_FAN_MIN_SAFETY_PCT);
         assert_eq!(enforce_pump_floor("chassis", 0), 0);
     }
 

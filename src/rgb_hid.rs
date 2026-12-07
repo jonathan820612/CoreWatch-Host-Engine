@@ -1166,6 +1166,63 @@ impl RazerHidDevice {
         self.send(0x0F, 0x04, &[storage, self.led_id, val])
     }
 
+    fn varstore_cache(
+    ) -> &'static std::sync::Mutex<std::collections::HashMap<(u16, u8), RazerAppliedState>> {
+        static CACHE: std::sync::OnceLock<
+            std::sync::Mutex<std::collections::HashMap<(u16, u8), RazerAppliedState>>,
+        > = std::sync::OnceLock::new();
+        CACHE.get_or_init(|| std::sync::Mutex::new(std::collections::HashMap::new()))
+    }
+
+    fn check_and_cache_varstore_state(&mut self, desired: RazerAppliedState) -> bool {
+        if !self.single_color || self.last_applied.is_some() {
+            return false;
+        }
+        let cache = Self::varstore_cache();
+        if cache
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .get(&(self.pid, self.led_id))
+            == Some(&desired)
+        {
+            self.last_applied = Some(desired);
+            return true;
+        }
+        // Cold-start flash wear check: query existing brightness in VARSTORE before rewriting EEPROM.
+        let primary_led = self.target_led_ids().first().copied().unwrap_or(self.led_id);
+        let expected_pct = match desired {
+            RazerAppliedState::Static { brightness_pct, .. }
+            | RazerAppliedState::HardwareBreathing { brightness_pct } => Some(brightness_pct),
+            _ => None,
+        };
+        if let Some(pct) = expected_pct
+            && let Ok(resp) = self.query(0x0F, 0x84, &[0x01, primary_led, 0x00])
+            && resp[1] == 0x02
+        {
+            let target_raw = ((u16::from(pct) * u16::from(self.max_brightness)) / 100) as u8;
+            if resp[11].abs_diff(target_raw) <= 2 {
+                self.last_brightness = Some(pct);
+                self.last_applied = Some(desired);
+                cache
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner())
+                    .insert((self.pid, self.led_id), desired);
+                return true;
+            }
+        }
+        false
+    }
+
+    fn record_varstore_state(&self, desired: RazerAppliedState) {
+        if !self.single_color {
+            return;
+        }
+        Self::varstore_cache()
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .insert((self.pid, self.led_id), desired);
+    }
+
     pub fn set_static(&mut self, color: RgbColor, brightness_pct: u8) -> Result<(), String> {
         let clamped = brightness_pct.min(100);
         if clamped == 0 || (!self.single_color && color == RgbColor::BLACK) {
@@ -1180,7 +1237,7 @@ impl RazerHidDevice {
             color: target_color,
             brightness_pct: clamped,
         };
-        if self.last_applied == Some(desired) {
+        if self.last_applied == Some(desired) || self.check_and_cache_varstore_state(desired) {
             return Ok(());
         }
         if self.last_brightness != Some(clamped) {
@@ -1199,6 +1256,7 @@ impl RazerHidDevice {
                 thread::sleep(Duration::from_millis(4));
             }
             self.last_applied = Some(desired);
+            self.record_varstore_state(desired);
             return Ok(());
         }
         self.send(
@@ -1228,7 +1286,7 @@ impl RazerHidDevice {
         let desired = RazerAppliedState::HardwareBreathing {
             brightness_pct: clamped,
         };
-        if self.last_applied == Some(desired) {
+        if self.last_applied == Some(desired) || self.check_and_cache_varstore_state(desired) {
             return Ok(());
         }
         if self.last_brightness != Some(clamped) {
@@ -1246,6 +1304,7 @@ impl RazerHidDevice {
             thread::sleep(Duration::from_millis(4));
         }
         self.last_applied = Some(desired);
+        self.record_varstore_state(desired);
         Ok(())
     }
 

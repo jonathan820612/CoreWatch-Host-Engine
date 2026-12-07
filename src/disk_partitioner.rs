@@ -102,6 +102,8 @@ pub enum PartitionAction {
         cluster_size: Option<u32>,
         #[serde(default)]
         full_format: bool,
+        #[serde(default)]
+        confirm_token: Option<String>,
     },
     ResizePartition {
         disk: u32,
@@ -121,6 +123,8 @@ pub enum PartitionAction {
     DeletePartition {
         disk: u32,
         partition: u32,
+        #[serde(default)]
+        confirm_token: Option<String>,
     },
     ClearDisk {
         disk: u32,
@@ -225,6 +229,58 @@ fn is_non_resizable_type(part_type: &str) -> bool {
         part_type,
         "System" | "Reserved" | "Recovery" | "EFI System Partition"
     )
+}
+
+fn verify_partition_confirm_token(
+    verb: &str,
+    disk: u32,
+    partition: u32,
+    drive_letter: &str,
+    provided: Option<&str>,
+) -> Result<(), String> {
+    let expected = if drive_letter.is_empty() {
+        format!("{verb} DISK {disk} PART {partition}")
+    } else {
+        format!("{verb} {}:", drive_letter.to_ascii_uppercase())
+    };
+    if provided
+        .map(str::trim)
+        .is_some_and(|t| t.eq_ignore_ascii_case(&expected))
+    {
+        Ok(())
+    } else {
+        Err(format!(
+            "Safety verification failed: type '{expected}' exactly to confirm {verb} on Disk {disk} Partition {partition}."
+        ))
+    }
+}
+
+fn partition_runtime_block_reason(drive_letter: &str) -> Option<&'static str> {
+    let dl = drive_letter.trim().trim_end_matches(':');
+    if dl.is_empty() {
+        return None;
+    }
+    if let Ok(profile) = std::env::var("USERPROFILE")
+        && let Some(prof_drv) = profile.chars().next()
+        && dl.eq_ignore_ascii_case(&prof_drv.to_string())
+    {
+        return Some("Refused: This partition hosts the active Windows User Profile (%USERPROFILE%).");
+    }
+    use winreg::{RegKey, enums::HKEY_LOCAL_MACHINE};
+    let hklm = RegKey::predef(HKEY_LOCAL_MACHINE);
+    if let Ok(mm) = hklm.open_subkey(r"SYSTEM\CurrentControlSet\Control\Session Manager\Memory Management")
+        && let Ok(pages) = mm.get_value::<Vec<String>, _>("ExistingPageFiles")
+        && pages.iter().any(|entry| {
+            entry
+                .trim_start_matches(r"\??\")
+                .chars()
+                .next()
+                .is_some_and(|c| dl.eq_ignore_ascii_case(&c.to_string()))
+        })
+    {
+        return Some("Refused: This partition hosts an active Windows Pagefile (pagefile.sys).");
+    }
+    None
 }
 
 fn available_drive_letters(used_extra: &HashSet<char>) -> Vec<String> {
@@ -644,6 +700,9 @@ pub fn execute_action(action: PartitionAction) -> Result<DiskPartitionerState, S
         if seg.drive_letter.is_empty() {
             return Err("Assign a drive letter before changing the volume label.".into());
         }
+        if seg.is_protected {
+            system_controls::require_admin()?;
+        }
         let clean = sanitize_label(&label);
         let mount = format!("{}:\\", seg.drive_letter);
         dashboard_actions::label_volume(&mount, &clean)?;
@@ -747,6 +806,7 @@ pub fn execute_action(action: PartitionAction) -> Result<DiskPartitionerState, S
             label,
             cluster_size,
             full_format,
+            confirm_token,
         } => {
             let seg = find_part(disk, partition)?;
             if seg.is_protected {
@@ -755,6 +815,16 @@ pub fn execute_action(action: PartitionAction) -> Result<DiskPartitionerState, S
                         .into(),
                 );
             }
+            if let Some(reason) = partition_runtime_block_reason(&seg.drive_letter) {
+                return Err(reason.into());
+            }
+            verify_partition_confirm_token(
+                "FORMAT",
+                disk,
+                partition,
+                &seg.drive_letter,
+                confirm_token.as_deref(),
+            )?;
             let fs = validate_fs(&file_system)?;
             let cluster = validate_cluster(cluster_size)?;
             let clean_label = sanitize_label(&label);
@@ -801,6 +871,9 @@ pub fn execute_action(action: PartitionAction) -> Result<DiskPartitionerState, S
             if seg.is_protected {
                 return Err("Refused: Cannot reassign or remove the drive letter on a protected partition.".into());
             }
+            if let Some(reason) = partition_runtime_block_reason(&seg.drive_letter) {
+                return Err(reason.into());
+            }
             let letter = validate_letter(drive_letter.as_deref())?;
             if let Some(ch) = letter {
                 run_powershell(&format!(
@@ -818,7 +891,11 @@ pub fn execute_action(action: PartitionAction) -> Result<DiskPartitionerState, S
                 format!("Removed drive letter {cur}: from Disk {disk} Partition {partition}.")
             }
         }
-        PartitionAction::DeletePartition { disk, partition } => {
+        PartitionAction::DeletePartition {
+            disk,
+            partition,
+            confirm_token,
+        } => {
             let seg = find_part(disk, partition)?;
             if seg.is_protected {
                 return Err(
@@ -826,6 +903,16 @@ pub fn execute_action(action: PartitionAction) -> Result<DiskPartitionerState, S
                         .into(),
                 );
             }
+            if let Some(reason) = partition_runtime_block_reason(&seg.drive_letter) {
+                return Err(reason.into());
+            }
+            verify_partition_confirm_token(
+                "DELETE",
+                disk,
+                partition,
+                &seg.drive_letter,
+                confirm_token.as_deref(),
+            )?;
             run_powershell(&format!(
                 "Remove-Partition -DiskNumber {disk} -PartitionNumber {partition} -Confirm:$false -ErrorAction Stop"
             ))?;
@@ -901,5 +988,8 @@ mod tests {
         assert!(validate_fs("ext4").is_err());
         assert_eq!(validate_cluster(Some(4096)).unwrap(), Some(4096));
         assert!(validate_cluster(Some(1234)).is_err());
+        assert!(verify_partition_confirm_token("FORMAT", 1, 2, "D", Some("FORMAT D:")).is_ok());
+        assert!(verify_partition_confirm_token("DELETE", 1, 2, "", Some("DELETE DISK 1 PART 2")).is_ok());
+        assert!(verify_partition_confirm_token("DELETE", 1, 2, "D", None).is_err());
     }
 }

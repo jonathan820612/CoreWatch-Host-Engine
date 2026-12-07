@@ -293,7 +293,10 @@ impl OrganizerManager {
                         skipped_dups += 1;
                         continue;
                     }
-                    let to = unique_destination(raw_to);
+                    let Ok(to) = unique_destination(raw_to) else {
+                        skipped_locked += 1;
+                        continue;
+                    };
                     if let Some(parent) = to.parent()
                         && fs::create_dir_all(parent).is_err()
                     {
@@ -495,9 +498,9 @@ fn plan_moves(
     Ok(moves)
 }
 
-fn unique_destination(path: &Path) -> PathBuf {
+fn unique_destination(path: &Path) -> Result<PathBuf, String> {
     if !path.exists() {
-        return path.to_path_buf();
+        return Ok(path.to_path_buf());
     }
     let stem = path.file_stem().and_then(|s| s.to_str()).unwrap_or("file");
     let ext = path.extension().and_then(|s| s.to_str());
@@ -508,17 +511,35 @@ fn unique_destination(path: &Path) -> PathBuf {
             None => parent.join(format!("{stem} ({n})")),
         };
         if !candidate.exists() {
-            return candidate;
+            return Ok(candidate);
         }
     }
-    path.to_path_buf()
+    Err(format!(
+        "Too many filename collisions (>9999) for {}",
+        path.display()
+    ))
 }
 
 fn move_file_safe(from: &Path, to: &Path) -> Result<(), String> {
     if fs::rename(from, to).is_ok() {
         return Ok(());
     }
-    fs::copy(from, to).map_err(|e| format!("Copy failed for {}: {e}", from.display()))?;
+    let parent = to.parent().unwrap_or(Path::new("."));
+    let fname = to.file_name().and_then(|s| s.to_str()).unwrap_or("file");
+    let tmp = parent.join(format!(".cw-tmp-{}-{fname}", std::process::id()));
+    let expected_len = fs::metadata(from).map(|m| m.len()).ok();
+    let copied = fs::copy(from, &tmp).map_err(|e| {
+        let _ = fs::remove_file(&tmp);
+        format!("Copy failed for {}: {e}", from.display())
+    })?;
+    if expected_len.is_some_and(|len| len != copied) {
+        let _ = fs::remove_file(&tmp);
+        return Err(format!("Incomplete copy detected for {}", from.display()));
+    }
+    if let Err(e) = fs::rename(&tmp, to) {
+        let _ = fs::remove_file(&tmp);
+        return Err(format!("Finalize move failed for {}: {e}", to.display()));
+    }
     fs::remove_file(from).map_err(|e| format!("Cleanup failed for {}: {e}", from.display()))
 }
 

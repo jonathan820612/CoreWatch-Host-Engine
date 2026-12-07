@@ -45,6 +45,11 @@ pub struct ScenesStore {
     pub auto_trigger_enabled: bool,
     pub auto_triggered_by: Option<String>,
     pub custom_scenes: Vec<AutomationScene>,
+    /// Tracks an in-progress manual override so auto-triggers don't immediately snatch control back.
+    #[serde(skip)]
+    pub manual_override_proc: Option<String>,
+    #[serde(skip)]
+    pub manual_override_at: Option<std::time::Instant>,
 }
 
 impl Default for ScenesStore {
@@ -55,6 +60,8 @@ impl Default for ScenesStore {
             auto_trigger_enabled: true,
             auto_triggered_by: None,
             custom_scenes: Vec::new(),
+            manual_override_proc: None,
+            manual_override_at: None,
         }
     }
 }
@@ -223,6 +230,16 @@ impl ScenesEngine {
 
     pub fn mark_active(&self, id: &str, triggered_by: Option<String>) -> ScenesSnapshot {
         let mut st = self.store.lock().unwrap_or_else(|e| e.into_inner());
+        let prev_trigger = st.auto_triggered_by.clone();
+        if triggered_by.is_none() {
+            st.manual_override_at = Some(std::time::Instant::now());
+            if let Some(prev) = prev_trigger {
+                st.manual_override_proc = Some(prev);
+            }
+        } else {
+            st.manual_override_proc = None;
+            st.manual_override_at = None;
+        }
         if st.active_scene_id != id || st.auto_triggered_by != triggered_by {
             st.active_scene_id = id.to_owned();
             st.auto_triggered_by = triggered_by;
@@ -338,8 +355,20 @@ impl ScenesEngine {
         &self,
         running_lower: &[String],
     ) -> Option<(AutomationScene, Option<String>)> {
-        let st = self.store.lock().unwrap_or_else(|e| e.into_inner());
+        let mut st = self.store.lock().unwrap_or_else(|e| e.into_inner());
         if !st.auto_trigger_enabled {
+            return None;
+        }
+        // Clear stale manual-override lock once its trigger process exits.
+        if let Some(ref suppressed) = st.manual_override_proc
+            && !running_lower.iter().any(|p| p == suppressed)
+        {
+            st.manual_override_proc = None;
+        }
+        if st
+            .manual_override_at
+            .is_some_and(|t| t.elapsed() < std::time::Duration::from_secs(20))
+        {
             return None;
         }
         let all = Self::all_scenes_locked(&st);
@@ -349,6 +378,9 @@ impl ScenesEngine {
             }
             for trig in &scene.trigger_processes {
                 if running_lower.iter().any(|p| p == trig) {
+                    if st.manual_override_proc.as_deref() == Some(trig.as_str()) {
+                        return None;
+                    }
                     if st.active_scene_id != scene.id {
                         return Some((scene.clone(), Some(trig.clone())));
                     }
@@ -388,6 +420,11 @@ mod tests {
         let rev = eng.evaluate_process_triggers(&["explorer.exe".into()]).unwrap();
         assert_eq!(rev.0.id, "focus-workstation");
         assert!(rev.1.is_none());
+
+        // Manual override while game runs stays respected
+        eng.mark_active("gaming-overdrive", Some("cyberpunk2077.exe".into()));
+        eng.mark_active("silent-night", None);
+        assert!(eng.evaluate_process_triggers(&["cyberpunk2077.exe".into()]).is_none());
     }
 
     #[test]

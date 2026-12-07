@@ -702,6 +702,13 @@ function renderAdapters(adapters, elevated) {
 let temperatureUnit = "C";
 let latestTemperature = {};
 
+function formatTempDisplay(celsius) {
+    const c = Number(celsius);
+    if (!Number.isFinite(c)) return "—";
+    const val = temperatureUnit === "F" ? c * 9 / 5 + 32 : c;
+    return `${val.toFixed(1)} °${temperatureUnit}`;
+}
+
 function renderTemperatures() {
     for (const [reading, metric, unit, badge] of [
         ["cpuTemp", "lblCpuTemp", "lblCpuTempUnit", "badgeCpuTemp"],
@@ -2661,7 +2668,7 @@ async function start() {
                 ["CPU Load", `${(b.cpuPct ?? 0).toFixed(0)}%`],
                 ["RAM Usage", `${(b.ramPct ?? 0).toFixed(0)}%`],
                 ["Commit", b.commitPct != null ? `${b.commitPct.toFixed(0)}%` : "—"],
-                ["CPU Temp", b.cpuTempC != null ? fmtTemp(b.cpuTempC) : "—"],
+                ["CPU Temp", b.cpuTempC != null ? formatTempDisplay(b.cpuTempC) : "—"],
                 ["Startup Enabled", String(b.startupEnabled ?? 0)],
                 ["Throttle", b.throttleState || "None"]
             ];
@@ -4655,6 +4662,13 @@ async function start() {
                     await openSlowdownCheck(true);
                     if (byId("sd-diffs-wrap")?.hidden || !byId("sd-diffs")?.children.length) {
                         throw new Error("Slowdown Check Re-check did not render Before vs After verification deltas.");
+                    }
+                    renderSlowdownReport({
+                        ...lastSlowdownReport,
+                        baseline: { ...lastSlowdownReport.baseline, cpuTempC: 54.5 }
+                    });
+                    if (!byId("sd-kpis")?.textContent.includes(formatTempDisplay(54.5))) {
+                        throw new Error("Slowdown Check KPI grid did not format non-null CPU temperature.");
                     }
                     slowdownModal.close();
                     if (smokeErrors.length) {

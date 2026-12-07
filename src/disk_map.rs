@@ -135,6 +135,9 @@ impl State {
     }
 
     pub fn recycle(&self, path: &Path, current_view: Option<&Path>) -> Result<Option<Scan>, String> {
+        if crate::dashboard_actions::is_reparse_or_cloud_stub(path) {
+            return Err("Refusing to recycle a junction/symlink or cloud-only placeholder.".into());
+        }
         local_path(path)?;
         crate::dashboard_actions::recycle_path(path)?;
         let key = normalize_key(&path.to_string_lossy());
@@ -175,6 +178,10 @@ impl State {
         let mut succeeded_keys: Vec<(PathBuf, String)> = Vec::new();
 
         for path in paths.iter().take(64) {
+            if crate::dashboard_actions::is_reparse_or_cloud_stub(path) {
+                errors.push(format!("{}: Refusing to recycle a junction/symlink or cloud-only placeholder.", path.display()));
+                continue;
+            }
             if let Err(err) = local_path(path) {
                 errors.push(format!("{}: {err}", path.display()));
                 continue;

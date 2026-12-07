@@ -59,6 +59,42 @@ pub struct BackupManager {
     state: Mutex<BackupState>,
 }
 
+fn normalize_backup_path_key(raw: &str) -> String {
+    let p = Path::new(raw.trim());
+    let resolved = p.canonicalize().unwrap_or_else(|_| p.to_path_buf());
+    let s = resolved.to_string_lossy();
+    s.strip_prefix(r"\\?\")
+        .unwrap_or(&s)
+        .replace('/', "\\")
+        .trim_end_matches('\\')
+        .to_ascii_lowercase()
+}
+
+fn validate_backup_job_safety(job: &BackupJob) -> Result<(), String> {
+    let src_k = normalize_backup_path_key(&job.source);
+    let dst_k = normalize_backup_path_key(&job.destination);
+    if src_k == dst_k {
+        return Err("Source and destination folders must be different.".into());
+    }
+    if src_k.starts_with(&format!("{dst_k}\\")) || dst_k.starts_with(&format!("{src_k}\\")) {
+        return Err(
+            "Refused: Source and destination folders cannot be nested inside each other (risks infinite/recursive overwrite)."
+                .into(),
+        );
+    }
+    if job.mode == "mirror"
+        && dashboard_actions::is_protected_system_path(Path::new(job.destination.trim()))
+    {
+        return Err("Refused: Mirror mode cannot target a protected Windows system folder.".into());
+    }
+    if let Some(bad) = job.excludes.iter().find(|ex| ex.trim().starts_with('/')) {
+        return Err(format!(
+            "Refused: Invalid exclude folder '{bad}' (excludes must be folder names/paths, not Robocopy flags starting with '/')."
+        ));
+    }
+    Ok(())
+}
+
 impl BackupManager {
     pub fn open(dir: Option<&Path>) -> Self {
         let file = dir.map(|d| d.join(BACKUP_FILE));
@@ -104,14 +140,6 @@ impl BackupManager {
                 {
                     return Err("Job name, source folder, and destination folder are required.".into());
                 }
-                let src_norm = job.source.trim().trim_end_matches(['\\', '/']).to_ascii_lowercase();
-                let dst_norm = job.destination.trim().trim_end_matches(['\\', '/']).to_ascii_lowercase();
-                if src_norm == dst_norm {
-                    return Err("Source and destination folders must be different.".into());
-                }
-                if job.mode == "mirror" && dashboard_actions::is_protected_system_path(Path::new(job.destination.trim())) {
-                    return Err("Refused: Mirror mode cannot target a protected Windows system folder.".into());
-                }
                 if job.id.trim().is_empty() {
                     job.id = format!("job-{}", now_ms());
                 }
@@ -121,6 +149,7 @@ impl BackupManager {
                 if job.mode != "mirror" {
                     job.mode = "incremental".into();
                 }
+                validate_backup_job_safety(&job)?;
                 let mut guard = self.lock();
                 if let Some(existing) = guard.jobs.iter_mut().find(|j| j.id == job.id) {
                     *existing = job.clone();
@@ -156,6 +185,19 @@ impl BackupManager {
                     .ok_or("Backup job not found.")?;
                 if !Path::new(&job.source).is_dir() {
                     return Err(format!("Source directory does not exist: {}", job.source));
+                }
+                validate_backup_job_safety(&job)?;
+                if job.mode == "mirror" {
+                    let has_entries = fs::read_dir(&job.source)
+                        .map_err(|e| format!("Could not inspect source directory: {e}"))?
+                        .next()
+                        .is_some();
+                    if !has_entries {
+                        return Err(format!(
+                            "Mirror (/MIR) aborted safely because source '{}' is empty (prevents wiping '{}' if a drive was unmounted).",
+                            job.source, job.destination
+                        ));
+                    }
                 }
                 let robocopy = crate::network::system_directory()?.join("robocopy.exe");
                 let mut args = vec![
@@ -250,5 +292,24 @@ mod tests {
         assert_eq!(decode_robocopy_exit(0), "No changes needed");
         assert_eq!(decode_robocopy_exit(1), "Files copied successfully");
         assert_eq!(decode_robocopy_exit(16), "Copy error or access denied");
+
+        let mut nested = BackupJob {
+            id: "1".into(),
+            name: "test".into(),
+            source: r"D:\Data".into(),
+            destination: r"D:\Data\Mirror".into(),
+            mode: "mirror".into(),
+            excludes: vec![],
+            last_run_ms: None,
+            last_status: None,
+        };
+        assert!(validate_backup_job_safety(&nested).is_err());
+
+        nested.destination = r"E:\Backup".into();
+        nested.excludes = vec!["/MOVE".into()];
+        assert!(validate_backup_job_safety(&nested).is_err());
+
+        nested.excludes = vec!["node_modules".into()];
+        assert!(validate_backup_job_safety(&nested).is_ok());
     }
 }

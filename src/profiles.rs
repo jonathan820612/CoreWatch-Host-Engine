@@ -7,7 +7,8 @@ use std::{
     thread,
 };
 use windows_sys::Win32::System::Power::{
-    ES_CONTINUOUS, ES_DISPLAY_REQUIRED, ES_SYSTEM_REQUIRED, SetThreadExecutionState,
+    ES_CONTINUOUS, ES_DISPLAY_REQUIRED, ES_SYSTEM_REQUIRED, GetSystemPowerStatus,
+    SYSTEM_POWER_STATUS, SetThreadExecutionState,
 };
 use winreg::{RegKey, enums::HKEY_CURRENT_USER};
 
@@ -412,10 +413,29 @@ fn capture_baseline() -> Baseline {
     }
 }
 
+fn is_running_on_battery() -> bool {
+    let mut sps: SYSTEM_POWER_STATUS = unsafe { std::mem::zeroed() };
+    if unsafe { GetSystemPowerStatus(&mut sps) } != 0 {
+        sps.ACLineStatus == 0 && sps.BatteryFlag != 128
+    } else {
+        false
+    }
+}
+
+fn resolve_power_plan_kind(kind: &str, on_battery: bool) -> (&str, bool) {
+    if on_battery && kind.eq_ignore_ascii_case("high") {
+        ("balanced", true)
+    } else {
+        (kind, false)
+    }
+}
+
 fn apply_power_plan(kind: &str) -> Option<String> {
+    let on_battery = is_running_on_battery();
+    let (eff_kind, capped) = resolve_power_plan_kind(kind, on_battery);
     let plans = dashboard_actions::power_plans().ok()?;
     let has_guid = |guid: &str| plans.iter().find(|p| p.id.eq_ignore_ascii_case(guid));
-    let target = match kind.to_ascii_lowercase().as_str() {
+    let target = match eff_kind.to_ascii_lowercase().as_str() {
         "high" => plans
             .iter()
             .find(|p| {
@@ -440,7 +460,11 @@ fn apply_power_plan(kind: &str) -> Option<String> {
             .or_else(|| plans.first()),
     }?;
     if dashboard_actions::set_power_plan(&target.id).is_ok() {
-        Some(target.name.clone())
+        Some(if capped {
+            format!("{} (Battery Safety Guard)", target.name)
+        } else {
+            target.name.clone()
+        })
     } else {
         None
     }
@@ -465,7 +489,13 @@ fn set_dnd(enabled: bool) {
 fn apply_thread_keep_awake(enabled: bool) {
     unsafe {
         if enabled {
-            SetThreadExecutionState(ES_CONTINUOUS | ES_DISPLAY_REQUIRED | ES_SYSTEM_REQUIRED);
+            // Release ES_SYSTEM_REQUIRED when on battery so lid-close/thermal sleep isn't defeated in a laptop bag.
+            let flags = if is_running_on_battery() {
+                ES_CONTINUOUS | ES_DISPLAY_REQUIRED
+            } else {
+                ES_CONTINUOUS | ES_DISPLAY_REQUIRED | ES_SYSTEM_REQUIRED
+            };
+            SetThreadExecutionState(flags);
         } else {
             SetThreadExecutionState(ES_CONTINUOUS);
         }
@@ -509,5 +539,7 @@ mod tests {
             })
             .unwrap();
         assert!(!state.profiles.iter().any(|p| p.id == "custom-late-coding"));
+        assert_eq!(resolve_power_plan_kind("high", true), ("balanced", true));
+        assert_eq!(resolve_power_plan_kind("high", false), ("high", false));
     }
 }

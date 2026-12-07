@@ -1084,12 +1084,12 @@ pub fn configure(index: u32, alias: &str, action: AdapterAction) -> Result<Strin
             prefix,
             gateway,
         } => {
-            if prefix > 32
+            if !(1..=31).contains(&prefix)
                 || !valid_unicast(address)
                 || gateway.is_some_and(|ip| !valid_unicast(ip))
             {
                 return Err(
-                    "Enter a valid unicast IPv4 address, prefix (0–32), and optional gateway."
+                    "Enter a valid unicast IPv4 address, prefix (1–31), and optional gateway (loopback/APIPA blocked)."
                         .into(),
                 );
             }
@@ -1115,7 +1115,11 @@ pub fn configure(index: u32, alias: &str, action: AdapterAction) -> Result<Strin
 }
 
 fn valid_unicast(address: Ipv4Addr) -> bool {
-    !address.is_unspecified() && !address.is_broadcast() && !address.is_multicast()
+    !address.is_unspecified()
+        && !address.is_broadcast()
+        && !address.is_multicast()
+        && !address.is_loopback()
+        && !address.is_link_local()
 }
 
 fn configure_ipv4_dns(index: u32, servers: &[Ipv4Addr]) -> Result<(), String> {
@@ -1362,5 +1366,9 @@ mod tests {
         assert!(validate_alias("Office LAN").is_ok());
         assert!(validate_alias("wired\" admin=disabled").is_err());
         assert!(validate_alias("Wi-*").is_err());
+        assert!(super::valid_unicast(std::net::Ipv4Addr::new(192, 168, 1, 50)));
+        assert!(!super::valid_unicast(std::net::Ipv4Addr::new(127, 0, 0, 1)));
+        assert!(!super::valid_unicast(std::net::Ipv4Addr::new(169, 254, 1, 2)));
+        assert!(!super::valid_unicast(std::net::Ipv4Addr::new(224, 0, 0, 1)));
     }
 }

@@ -70,7 +70,7 @@ Every time a plugin runs, RustCoreWatch launches the process hidden (`CREATE_NO_
   "ramPct": 41.8,
   "cpuTemp": 52.5,
   "gpuTemp": 36.0,
-  "version": "2.3.0-beta.9"
+  "version": "2.4.0-beta.1"
 }
 ```
 *(Fields may be `null` if a sensor isn't currently active on the host.)*

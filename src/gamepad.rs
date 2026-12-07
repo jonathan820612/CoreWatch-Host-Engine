@@ -364,8 +364,9 @@ pub fn set_rumble(slot: u32, left_pct: u8, right_pct: u8, duration_ms: u64) -> R
     if rc != 0 {
         return Err(format!("Controller slot {} is not connected (XInput code {rc}).", slot + 1));
     }
-    let dur = duration_ms.clamp(0, 3000);
-    if dur > 0 && (left_pct > 0 || right_pct > 0) {
+    let active = left_pct > 0 || right_pct > 0;
+    let dur = safe_rumble_duration_ms(duration_ms, active);
+    if dur > 0 {
         thread::spawn(move || {
             thread::sleep(Duration::from_millis(dur));
             if let Some(a) = xinput_api() {
@@ -382,11 +383,22 @@ pub fn set_rumble(slot: u32, left_pct: u8, right_pct: u8, duration_ms: u64) -> R
         left_pct.min(100),
         right_pct.min(100),
         if dur > 0 {
-            format!(", auto-stop in {dur}ms")
+            format!(", auto-stop in {dur}ms safety limit")
         } else {
             String::new()
         }
     ))
+}
+
+/// Never allows non-zero rumble motors to run indefinitely without an auto-stop timer.
+fn safe_rumble_duration_ms(duration_ms: u64, active: bool) -> u64 {
+    if !active {
+        0
+    } else if duration_ms == 0 {
+        3000
+    } else {
+        duration_ms.clamp(50, 3000)
+    }
 }
 
 pub fn stop_all_rumble() -> String {
@@ -764,11 +776,36 @@ fn remove_bluetooth_device_native(address_hex: &str) -> Result<String, String> {
     }
 }
 
+fn is_verified_bluetooth_device_id(instance_id: &str, bt_device_ids: &[String]) -> bool {
+    let target = instance_id.trim();
+    !target.is_empty() && bt_device_ids.iter().any(|id| id.trim().eq_ignore_ascii_case(target))
+}
+
+fn verify_pnp_bluetooth_adapter(instance_id: &str) -> Result<(), String> {
+    #[derive(serde::Deserialize)]
+    #[serde(rename_all = "PascalCase")]
+    struct BtPnpRow {
+        device_id: Option<String>,
+    }
+    let conn = wmi::WMIConnection::new()
+        .map_err(|_| "Could not verify Bluetooth PnP device class via WMI.".to_string())?;
+    let rows: Vec<BtPnpRow> = conn
+        .raw_query("SELECT DeviceID FROM Win32_PnPEntity WHERE PNPClass = 'Bluetooth'")
+        .map_err(|_| "Could not query Bluetooth adapters via WMI.".to_string())?;
+    let ids: Vec<String> = rows.into_iter().filter_map(|r| r.device_id).collect();
+    if is_verified_bluetooth_device_id(instance_id, &ids) {
+        Ok(())
+    } else {
+        Err("Refusing pnputil action: target instance ID is not a verified Bluetooth-class PnP adapter.".into())
+    }
+}
+
 fn manage_bluetooth_adapter(instance_id: &str, op: &str) -> Result<String, String> {
     system_controls::require_admin()?;
     if !valid_pnp_instance_id(instance_id) {
         return Err("Invalid PnP Bluetooth adapter instance ID.".into());
     }
+    verify_pnp_bluetooth_adapter(instance_id)?;
     let (flag, verb) = match op {
         "enable" => ("/enable-device", "Enabled"),
         "disable" => ("/disable-device", "Disabled"),
@@ -1425,5 +1462,18 @@ mod tests {
         assert_eq!(u32::from_le_bytes(cal[0..4].try_into().unwrap()), 0);
         assert_eq!(u32::from_le_bytes(cal[4..8].try_into().unwrap()), 32767);
         assert_eq!(u32::from_le_bytes(cal[8..12].try_into().unwrap()), 38010);
+    }
+
+    #[test]
+    fn enforces_mandatory_rumble_auto_stop_ceiling() {
+        assert_eq!(safe_rumble_duration_ms(0, true), 3000);
+        assert_eq!(safe_rumble_duration_ms(10_000, true), 3000);
+        assert_eq!(safe_rumble_duration_ms(10, true), 50);
+        assert_eq!(safe_rumble_duration_ms(800, true), 800);
+        assert_eq!(safe_rumble_duration_ms(0, false), 0);
+
+        let bt_ids = vec![r"USB\VID_8087&PID_0032\5&12345&0&14".to_string()];
+        assert!(is_verified_bluetooth_device_id(r"usb\vid_8087&pid_0032\5&12345&0&14", &bt_ids));
+        assert!(!is_verified_bluetooth_device_id(r"PCI\VEN_10DE&DEV_2782\4&123&0&0008", &bt_ids));
     }
 }

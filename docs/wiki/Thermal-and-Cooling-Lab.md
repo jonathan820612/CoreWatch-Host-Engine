@@ -21,7 +21,9 @@ Menu location: **`🧰 System`** → **`🌡️ Thermal & Cooling Lab`**.
 - **Global Cooling Presets**: `Auto (BIOS)`, `Silent`, `Balanced`, `Performance`, `Max 100%`.
 - **Per-Channel Fan & Pump Cards**:
   - **Auto** (restores exact initial BIOS SmartGuardian registers cleanly), **Manual PWM** slider, and interactive **4-Point Custom Curves** with hysteresis and temperature sensor binding.
-  - **Pump Safety Floor**: Channels tagged as `pump` enforce a mandatory **35% minimum duty** (65% during health sweeps).
+  - **Minimum Safety Duty Floors (`v2.4.0-beta.1`)**: Critical cooling channels enforce hard minimum floors (**AIO Pump ≥ 35%**, **CPU Fan ≥ 20%**, **GPU Fan ≥ 30%**), even if relabeled. GPU native 0-dB idle still works when set to `Auto`.
+  - **Emergency Thermal Failsafe & Crash Recovery**: Custom (`Manual`/`Curve`) channels automatically ramp to **100%** if CPU reaches **≥ 90°C**, GPU **≥ 86°C**, or Coolant **≥ 50°C** (clearing 5°C below threshold). Active overrides track an `active-hw-overrides.json` marker so unexpected shutdowns trigger BIOS Auto restoration on next launch.
+  - **Laptop SuperIO & HDD Sleep Guards**: Skips direct `0x2E`/`0x4E` SuperIO probing on laptop/portable SMBIOS chassis to avoid EC conflicts, restores Nuvoton bank register `0x4E` to Bank `0`, and uses ATA `CHECK POWER MODE` (`0xE5`) so spun-down archive HDDs aren't woken up by SMART checks.
   - **Header Tagging & Hiding (`🏷️` / `🙈`)**: Rename any motherboard header (e.g. `Arctic AIO Pump`), assign role (`pump`, `cooler`, `cpu`, `chassis`, `vrm`, `gpu`), or hide unplugged headers.
-- **🩺 Run Fan & Pump Health Check**: Steps controllable channels through `45% → 75% → Auto` (~5s) to validate PWM control response, detect stalled/degraded bearings or pump cavitation, and calibrate baselines.
+- **🩺 Run Fan & Pump Health Check**: Steps controllable channels through `45% → 75% → Auto` (~5s) while keeping AIO pumps ≥ 65%, aborts safely if CPU ≥ 82°C or GPU ≥ 78°C (`≥ 85°C`/`≥ 81°C` mid-check), and re-applies active curves cleanly afterwards.
 - **Grouped Component Temperatures**: Separate live sections for **Processor (CPU)**, **Graphics (GPU)**, **Liquid / AIO Cooler**, **Motherboard, VRM & Chipset**, **Storage (NVMe / SSD)**, **Memory (DIMM)**, and **Power Supply** with Min/Max & sparklines.

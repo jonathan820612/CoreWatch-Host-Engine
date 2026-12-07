@@ -1550,6 +1550,7 @@ pub(crate) fn perform_safe_shutdown(app: &tauri::AppHandle) {
                 d.write_watch.stop_watcher();
                 d.dropout_recorder.stop();
             }
+            crate::gamepad::stop_all_rumble();
             vigem::stop_if_running();
             let _ = done_tx.send(());
         });
@@ -3581,7 +3582,10 @@ fn main() {
         None
     } else {
         match acquire_single_instance(handoff) {
-            Some(guard) => Some(guard),
+            Some(guard) => {
+                hud_fps::cleanup_orphan_session();
+                Some(guard)
+            }
             None => return,
         }
     };

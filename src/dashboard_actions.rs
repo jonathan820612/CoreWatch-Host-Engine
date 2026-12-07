@@ -169,8 +169,12 @@ pub fn reveal_in_explorer(path: &Path) -> Result<(), String> {
         .map_err(|e| format!("Could not open File Explorer: {e}"))
 }
 
-/// Returns true if `path` is a critical Windows system root or user profile root that must never
-/// be deleted, recycled, or bulk-reorganized.
+fn matches_path_or_subtree(norm: &str, base: &str) -> bool {
+    norm == base || norm.starts_with(&format!("{base}\\"))
+}
+
+/// Returns true if `path` is a critical Windows system root, Program Files / ProgramData subtree,
+/// another user's profile, or the current user's profile root.
 pub fn is_protected_system_path(path: &Path) -> bool {
     let raw = path.to_string_lossy();
     let norm = raw
@@ -185,45 +189,70 @@ pub fn is_protected_system_path(path: &Path) -> bool {
     let sys_drive = std::env::var("SystemDrive")
         .unwrap_or_else(|_| "C:".into())
         .to_ascii_lowercase();
-    let protected_exact = [
+    let protected_subtrees = [
         format!("{sys_drive}\\windows"),
-        format!("{sys_drive}\\windows\\system32"),
-        format!("{sys_drive}\\windows\\syswow64"),
         format!("{sys_drive}\\program files"),
         format!("{sys_drive}\\program files (x86)"),
         format!("{sys_drive}\\programdata"),
-        format!("{sys_drive}\\users"),
+        format!("{sys_drive}\\users\\default"),
+        format!("{sys_drive}\\users\\public"),
         format!("{sys_drive}\\$recycle.bin"),
         format!("{sys_drive}\\system volume information"),
     ];
-    if protected_exact.iter().any(|p| p == &norm) {
+    if protected_subtrees
+        .iter()
+        .any(|p| matches_path_or_subtree(&norm, p))
+    {
         return true;
     }
-    if norm.starts_with(&format!("{sys_drive}\\windows\\"))
+    if norm == format!("{sys_drive}\\users")
         || norm.contains("\\$recycle.bin")
         || norm.contains("\\system volume information")
     {
         return true;
     }
-    if let Ok(profile) = std::env::var("USERPROFILE") {
-        let p = profile.trim_end_matches('\\').to_ascii_lowercase();
-        if norm == p {
-            return true;
-        }
+    let user_profile = std::env::var("USERPROFILE")
+        .ok()
+        .map(|p| p.trim_end_matches('\\').to_ascii_lowercase());
+    let users_prefix = format!("{sys_drive}\\users\\");
+    if let Some(rest) = norm.strip_prefix(&users_prefix)
+        && !rest.contains('\\')
+    {
+        return true; // Any C:\Users\<username> profile root directory itself
+    }
+    if let Some(ref up) = user_profile
+        && norm == *up
+    {
+        return true;
     }
     false
 }
 
+/// Returns true if `path` is a symlink/junction reparse point or offline cloud-only placeholder.
+pub fn is_reparse_or_cloud_stub(path: &Path) -> bool {
+    use std::os::windows::fs::MetadataExt;
+    const FILE_ATTRIBUTE_REPARSE_POINT: u32 = 0x0400;
+    const FILE_ATTRIBUTE_OFFLINE: u32 = 0x1000;
+    const FILE_ATTRIBUTE_RECALL_ON_DATA_ACCESS: u32 = 0x0040_0000;
+    std::fs::symlink_metadata(path).is_ok_and(|meta| {
+        let attrs = meta.file_attributes();
+        (attrs & (FILE_ATTRIBUTE_REPARSE_POINT | FILE_ATTRIBUTE_OFFLINE | FILE_ATTRIBUTE_RECALL_ON_DATA_ACCESS)) != 0
+    })
+}
+
 /// Safely moves a file or folder into the Windows Recycle Bin (`SHFileOperationW` + `FOF_ALLOWUNDO`),
-/// enforcing OS protected-path guardrails.
+/// enforcing OS protected-path and reparse-point guardrails.
 pub fn recycle_path(path: &Path) -> Result<(), String> {
     use std::os::windows::ffi::OsStrExt;
     use windows_sys::Win32::UI::Shell::{
-        FO_DELETE, FOF_ALLOWUNDO, FOF_NOCONFIRMATION, FOF_NOERRORUI, FOF_SILENT,
+        FO_DELETE, FOF_ALLOWUNDO, FOF_NOCONFIRMATION, FOF_SILENT, FOF_WANTNUKEWARNING,
         SHFILEOPSTRUCTW, SHFileOperationW,
     };
-    if !path.is_absolute() || !path.exists() {
+    if !path.is_absolute() || std::fs::symlink_metadata(path).is_err() {
         return Err("The selected item no longer exists.".into());
+    }
+    if is_reparse_or_cloud_stub(path) {
+        return Err("Refusing to recycle a junction/symlink or cloud-only placeholder.".into());
     }
     if is_protected_system_path(path) {
         return Err("Refusing to recycle a protected Windows system or profile root path.".into());
@@ -237,7 +266,8 @@ pub fn recycle_path(path: &Path) -> Result<(), String> {
     let mut op: SHFILEOPSTRUCTW = unsafe { std::mem::zeroed() };
     op.wFunc = FO_DELETE;
     op.pFrom = double_null.as_mut_ptr();
-    op.fFlags = (FOF_ALLOWUNDO | FOF_NOCONFIRMATION | FOF_SILENT | FOF_NOERRORUI) as u16;
+    // FOF_WANTNUKEWARNING prevents silent permanent deletion if Recycle Bin is disabled or over quota.
+    op.fFlags = (FOF_ALLOWUNDO | FOF_NOCONFIRMATION | FOF_WANTNUKEWARNING | FOF_SILENT) as u16;
     let rc = unsafe { SHFileOperationW(&mut op) };
     if rc != 0 || op.fAnyOperationsAborted != 0 {
         return Err(format!("Windows could not move item to Recycle Bin (code {rc})."));

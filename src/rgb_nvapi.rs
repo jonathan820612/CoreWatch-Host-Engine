@@ -480,6 +480,10 @@ pub fn scan_nvapi_gpus() -> (Vec<NvApiEneGpuDevice>, String) {
             notes.push(format!("{gpu_name} (SubVen 0x{sub_ven:04X})"));
             continue;
         }
+        if is_workstation_or_compute_gpu(&gpu_name) {
+            notes.push(format!("{gpu_name} (workstation/compute card skipped safely)"));
+            continue;
+        }
 
         // Probe verified ASUS ENE I2C addresses (0x67 for RTX 30/40/50 TUF/Strix, 0x4E legacy)
         let mut detected = None;
@@ -561,6 +565,23 @@ pub fn scan_nvapi_gpus() -> (Vec<NvApiEneGpuDevice>, String) {
     (found, status)
 }
 
+fn is_workstation_or_compute_gpu(name: &str) -> bool {
+    let lower = name.to_ascii_lowercase();
+    lower.contains("tesla")
+        || lower.contains("quadro")
+        || lower.contains("rtx a")
+        || lower.contains("grid")
+        || lower.contains("nvs")
+        || lower.contains("a100")
+        || lower.contains("a800")
+        || lower.contains("h100")
+        || lower.contains("h200")
+        || lower.contains("h800")
+        || lower.contains(" l4 ")
+        || lower.ends_with(" l4")
+        || lower.contains("l40")
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -590,5 +611,8 @@ mod tests {
         assert_eq!(info.i2c_dev_address, 0xCE);
         assert_eq!(info.version >> 16, 3);
         assert_eq!((info.version & 0xFFFF) as usize, mem::size_of::<NvI2cInfoV3>());
+        assert!(is_workstation_or_compute_gpu("NVIDIA RTX A6000"));
+        assert!(is_workstation_or_compute_gpu("NVIDIA Tesla V100"));
+        assert!(!is_workstation_or_compute_gpu("NVIDIA GeForce RTX 4070 Ti"));
     }
 }

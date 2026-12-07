@@ -569,8 +569,16 @@ function createThermalLab(invoke) {
                     render(lastSnap);
                 })
             );
-            if (fan.role === "pump") {
-                modeBar.append(element("span", "diag-pill diag-info", `🛡️ Min ${fan.minPct}%`));
+            if (fan.minPct > 0) {
+                const minBadge = element("span", "diag-pill diag-info", `🛡️ Min ${fan.minPct}%`);
+                minBadge.title = fan.role === "pump"
+                    ? `Pump safety floor locked at ${fan.minPct}% to prevent liquid stagnation or pump stall.`
+                    : fan.role === "cpu"
+                        ? `CPU fan safety floor locked at ${fan.minPct}% to prevent zero-RPM CPU overheat.`
+                        : fan.role === "gpu"
+                            ? `GPU fan safety floor locked at ${fan.minPct}% whenever overriding hardware Auto (0-dB still works in Auto mode).`
+                            : `Minimum PWM safety floor locked at ${fan.minPct}%.`;
+                modeBar.append(minBadge);
             }
             ctrl.append(modeBar);
 
@@ -679,7 +687,7 @@ function createThermalLab(invoke) {
     byId("thermal-run-check")?.addEventListener("click", async () => {
         if (await confirmDashboardAction(
             "Run Fan & Pump Health Check",
-            "RustCoreWatch will gently step controllable fans through 45% -> 75% -> Auto (~5 seconds) while keeping AIO pumps above 65% to verify PWM response, bearing stability, and calibrate baselines.",
+            "RustCoreWatch will gently step controllable fans through 45% -> 75% -> Auto (~5 seconds) while keeping AIO pumps ≥ 65%. For thermal safety, the check automatically aborts if CPU ≥ 82°C or GPU ≥ 78°C (or ≥ 85°C / ≥ 81°C during testing) and restores all saved curves.",
             "Run Check"
         )) {
             window.cwApp?.showToast?.("Running 5-second fan & pump health check…", "info", 4500);

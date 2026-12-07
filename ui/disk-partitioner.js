@@ -319,9 +319,25 @@ function createDiskPartitioner(invoke) {
         if (!seg.isProtected) {
             const ltrSel = document.createElement("select");
             ltrSel.className = "tab-sort-select";
-            ltrSel.append(new Option("Remove Drive Letter", ""));
+            ltrSel.append(new Option("-- Select Letter --", "__none__"));
             for (const l of state.availableLetters) ltrSel.append(new Option(l + ":", l));
-            const ltrBtn = actionButton("Set Letter", () => runAction({ kind: "set_letter", disk: disk.number, partition: seg.partitionNumber, drive_letter: ltrSel.value || null }));
+            ltrSel.append(new Option("Remove Drive Letter", ""));
+            const ltrBtn = actionButton("Set Letter", async () => {
+                if (ltrSel.value === "__none__") {
+                    statusEl.textContent = "Choose a new drive letter or 'Remove Drive Letter' first.";
+                    window.showToast?.("Select a drive letter option first", "info");
+                    return;
+                }
+                if (ltrSel.value === "") {
+                    await runAction(
+                        { kind: "set_letter", disk: disk.number, partition: seg.partitionNumber, drive_letter: null },
+                        `Remove Drive Letter ${seg.driveLetter ? seg.driveLetter + ":" : ""}?`,
+                        "Apps or shortcuts pointing to this drive letter will stop working until a letter is reassigned."
+                    );
+                    return;
+                }
+                await runAction({ kind: "set_letter", disk: disk.number, partition: seg.partitionNumber, drive_letter: ltrSel.value });
+            });
             ltrBtn.disabled = !state.isAdmin;
             const row2 = element("div", "panel-actions");
             row2.append(ltrSel, ltrBtn);
@@ -383,22 +399,46 @@ function createDiskPartitioner(invoke) {
             fullCheck.type = "checkbox";
             const fullLbl = element("label", "settings-check");
             fullLbl.append(fullCheck, element("span", "", "Full Format"));
-            const fmtBtn = actionButton("Format", () => runAction({
-                kind: "format_partition",
-                disk: disk.number,
-                partition: seg.partitionNumber,
-                file_system: fsSel.value,
-                label: labelInput.value,
-                cluster_size: clSel.value ? Number(clSel.value) : null,
-                full_format: fullCheck.checked
-            }, `Format Partition ${seg.partitionNumber}?`, `${fullCheck.checked ? "Full" : "Quick"}-format ${seg.driveLetter ? seg.driveLetter + ":" : "Partition " + seg.partitionNumber} as ${fsSel.value}? All data on this partition will be erased.`));
+            const fmtBtn = actionButton("Format", async () => {
+                const expected = seg.driveLetter ? `FORMAT ${seg.driveLetter.toUpperCase()}:` : `FORMAT DISK ${disk.number} PART ${seg.partitionNumber}`;
+                const typed = await askDashboard(
+                    `FORMAT PARTITION ${seg.partitionNumber}?`,
+                    `${fullCheck.checked ? "Full" : "Quick"}-format ${seg.driveLetter ? seg.driveLetter + ":" : "Partition " + seg.partitionNumber} as ${fsSel.value}? All data will be erased. Type "${expected}" to confirm:`,
+                    { label: `Type ${expected}`, value: "" },
+                    0,
+                    "Format"
+                );
+                if (typeof typed !== "string") return;
+                await runAction({
+                    kind: "format_partition",
+                    disk: disk.number,
+                    partition: seg.partitionNumber,
+                    file_system: fsSel.value,
+                    label: labelInput.value,
+                    cluster_size: clSel.value ? Number(clSel.value) : null,
+                    full_format: fullCheck.checked,
+                    confirm_token: typed.trim()
+                });
+            });
             fmtBtn.className = "console-clear-btn btn-danger";
             fmtBtn.disabled = !state.isAdmin;
-            const delBtn = actionButton("Delete Partition", () => runAction({
-                kind: "delete_partition",
-                disk: disk.number,
-                partition: seg.partitionNumber
-            }, `Delete Partition ${seg.partitionNumber}?`, `Permanently delete this partition and all data on it?`));
+            const delBtn = actionButton("Delete Partition", async () => {
+                const expected = seg.driveLetter ? `DELETE ${seg.driveLetter.toUpperCase()}:` : `DELETE DISK ${disk.number} PART ${seg.partitionNumber}`;
+                const typed = await askDashboard(
+                    `DELETE PARTITION ${seg.partitionNumber}?`,
+                    `Permanently delete this partition and all data on it? Type "${expected}" to confirm:`,
+                    { label: `Type ${expected}`, value: "" },
+                    0,
+                    "Delete Partition"
+                );
+                if (typeof typed !== "string") return;
+                await runAction({
+                    kind: "delete_partition",
+                    disk: disk.number,
+                    partition: seg.partitionNumber,
+                    confirm_token: typed.trim()
+                });
+            });
             delBtn.className = "console-clear-btn btn-danger";
             delBtn.disabled = !state.isAdmin;
             const dRow = element("div", "panel-actions");

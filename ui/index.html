@@ -23,7 +23,7 @@
         <div class="header-left-group" data-tauri-drag-region>
             <button id="corewatch-project" class="icon-square-frame" type="button" aria-label="Open RustCoreWatch on GitHub" title="Open CoreWatch on GitHub (https://github.com/jonathan820612/CoreWatch-Host-Engine)"><img src="icon-64.png" class="header-corner-brand" alt="" draggable="false"></button>
             <span class="header-brand-title" data-tauri-drag-region>RUSTCOREWATCH</span>
-            <button id="header-version" class="rust-version rust-version-btn" type="button" title="Click to check for RustCoreWatch updates" aria-label="RustCoreWatch version — click to check for updates">v2.3.0-beta.9</button>
+            <button id="header-version" class="rust-version rust-version-btn" type="button" title="Click to check for RustCoreWatch updates" aria-label="RustCoreWatch version — click to check for updates">v2.4.0-beta.1</button>
             <button id="cmd-palette-toggle" class="tab-btn nav-cmdk-btn header-icon-btn" type="button" title="Quick Command Palette (Ctrl+K)" aria-label="Quick Command Palette">⌘<span class="nav-btn-label"> Ctrl+K</span></button>
             <button id="lock-window" class="tab-btn nav-lock-btn header-icon-btn" type="button" aria-label="Cycle window lock mode" aria-pressed="false" title="Window Unlocked — Click to lock position"><span id="lock-window-icon">🔓</span></button>
             <button id="pin" class="tab-btn nav-pin-btn header-icon-btn" type="button" aria-label="Keep CoreWatch on top" aria-pressed="false" title="Keep CoreWatch on top">📌</button>
@@ -868,6 +868,7 @@
             </div>
         </div>
         <p id="profiles-status" class="mod-status" role="status">Unified Scenes orchestrate Power Plan, Thermal Lab Fan Curves, RGB Lighting, Micro-HUD &amp; Smart Alerts in one click — or automatically when games/apps launch.</p>
+        <div class="mod-card-sub" style="padding: 0 2px;">🔋 <strong>Power &amp; Trigger Guardrails:</strong> On laptop battery, High Performance caps cleanly to Balanced and Keep Awake preserves system sleep; manual Scene switches won't be overridden while the app is open.</div>
         <div class="mod-scroll">
             <h3 class="mod-subhead">🎬 UNIFIED AUTOMATION SCENES (PROFILE ↔ THERMAL ↔ RGB ↔ MICRO-HUD)</h3>
             <div id="scenes-grid" class="mod-grid"></div>
@@ -1087,6 +1088,7 @@
             </div>
         </div>
         <p id="backup-status" class="mod-status" role="status">Native Windows Robocopy incremental &amp; mirror backup jobs with dry-run previews.</p>
+        <div class="mod-card-sub" style="padding: 0 2px;">🛡️ <strong>Mirror (/MIR) Guardrails:</strong> Automatically aborts if the source folder is empty/unmounted, blocks nested source/destination overlap, and blocks protected Windows targets. Run <strong>Dry-Run</strong> before first sync.</div>
         <div class="mod-scroll">
             <details class="dashboard-option-group mod-collapsible">
                 <summary>+ Create Backup Job</summary>
@@ -1526,6 +1528,7 @@
                 </div>
                 <span id="rgb-backend-summary" class="mod-card-sub">No external RGB software required.</span>
             </div>
+            <div class="mod-card-sub">🛡️ <strong>SMBus &amp; Flash Guardrail:</strong> Probing checks SMBIOS memory type first (skipping laptops &amp; plain non-RGB JEDEC DIMMs), never writes SPD EEPROM (<code>0x50–0x57</code>) or JC-42.4 temp sensors, skips workstation/compute GPUs, paces SMBus/NVAPI Rainbows at ≤ 14 Hz, and skips redundant Razer VARSTORE flash writes.</div>
 
             <div class="rgb-studio-layout">
                 <div class="rgb-deck-card">
@@ -1669,6 +1672,7 @@
                     <span id="thermal-fans-count">0 detected</span>
                 </div>
             </div>
+            <div id="thermal-safety-note" class="thermal-banner">🛡️ <strong>Hardware Safety Guardrails:</strong> Minimum duty floors are locked on critical headers (<strong>AIO Pump ≥ 35%</strong> · <strong>CPU Fan ≥ 20%</strong> · <strong>GPU Fan ≥ 30%</strong>). Emergency overheat failsafe forces non-Auto channels to <strong>100%</strong> at <strong>≥ 90°C CPU / ≥ 86°C GPU / ≥ 50°C Coolant</strong> (clearing 5°C cooler), and clean exit restores Auto defaults.</div>
             <div id="thermal-fans-grid" class="thermal-fans-grid"></div>
         </div>
         <div>
@@ -1760,6 +1764,7 @@
             </div>
             <div class="mod-card">
                 <strong>📳 XInput Dual-Motor Vibration / Rumble Test</strong>
+                <div class="mod-card-sub">🛡️ <strong>Auto-Stop Safety:</strong> Vibration motors automatically cut off after <strong>3 seconds max</strong> (and on app exit) to prevent motor overheating or wear.</div>
                 <div class="gp-rumble-row">
                     <label>Left Heavy <input id="gp-rumble-l-pct" type="range" min="10" max="100" value="80"></label>
                     <label>Right Light <input id="gp-rumble-r-pct" type="range" min="10" max="100" value="80"></label>
@@ -1898,6 +1903,7 @@
             </div>
         </div>
         <p id="plugins-status" class="mod-status" role="status">Drop community plugins with a plugin.json manifest into your Plugins folder, or click Create Starter Plugin to test the v2.0 SDK immediately.</p>
+        <div class="mod-card-sub" style="padding: 0 2px;">🛡️ <strong>SDK Guardrail:</strong> Disabled plugins cannot run, external absolute/UNC paths are blocked, <code>rustc</code> compiles time out at 60s, and timeouts terminate full child process trees. Only install trusted plugins when elevated.</div>
         <div class="mod-scroll">
             <div id="plugins-grid" class="mod-grid"></div>
         </div>
@@ -1923,7 +1929,7 @@
         </div>
         <footer class="dashboard-panel-footer dp-footer">
             <span id="dpStatusText" class="dashboard-hint" role="status">Ready.</span>
-            <span class="dashboard-hint">🔒 System, Boot, C:, EFI &amp; Recovery partitions are protected.</span>
+            <span class="dashboard-hint">🔒 System, Boot, C:, Pagefile, Profile, EFI &amp; Recovery partitions are protected; Format &amp; Delete require typed tokens.</span>
         </footer>
     </section>
 
@@ -2462,7 +2468,7 @@
         <header class="hud-setup-head">
             <div>
                 <h2 id="hudSetupTitle">🖥️ MICRO-HUD SETUP &amp; METRICS</h2>
-                <p>Choose which live sensors appear on your Always-On-Top overlay — including the HUD-only FPS counter.</p>
+                <p>Choose which live sensors appear on your Always-On-Top overlay — including the HUD-only FPS counter (timers &amp; ETW suspend to 0% idle overhead when hidden).</p>
             </div>
             <button id="hudSetupCloseBtn" type="button" class="console-clear-btn" aria-label="Close HUD Setup">✕</button>
         </header>

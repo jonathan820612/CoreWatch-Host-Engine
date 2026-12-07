@@ -286,8 +286,14 @@ fn validate_host(host: &str) -> Result<&str, String> {
     let h = host.trim();
     if h.is_empty()
         || h.starts_with('-')
-        || h.chars()
-            .any(|c| c.is_whitespace() || matches!(c, '&' | '|' | ';' | '"' | '\'' | '`' | '$'))
+        || h.chars().any(|c| {
+            c.is_whitespace()
+                || c.is_control()
+                || matches!(
+                    c,
+                    '&' | '|' | ';' | '"' | '\'' | '`' | '$' | '^' | '<' | '>' | '(' | ')' | '!' | '\\' | '/'
+                )
+        })
     {
         return Err("Host contains unsupported characters.".into());
     }

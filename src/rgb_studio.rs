@@ -1096,6 +1096,7 @@ struct RgbInner {
     smoothed_cpu_temp: Option<f64>,
     smoothed_gpu_temp: Option<f64>,
     last_pushed_frame: Option<(RgbEffect, RgbColor, u8)>,
+    last_slow_bus_push: Option<Instant>,
     alert_flash_until: Option<Instant>,
     diagnostic_json: Option<String>,
     message: String,
@@ -1296,6 +1297,7 @@ impl RgbEngine {
                 smoothed_cpu_temp: None,
                 smoothed_gpu_temp: None,
                 last_pushed_frame: None,
+                last_slow_bus_push: None,
                 alert_flash_until: None,
                 diagnostic_json: None,
                 message: initial_msg,
@@ -2292,34 +2294,41 @@ fn push_frame_locked(guard: &mut RgbInner, enter_direct_mode: bool) {
         guard.direct_hid_status = format!("Direct USB HID warning: {err}");
     }
 
-    // 2. Native NVIDIA NVAPI I2C GPU (ASUS TUF / ROG ENE Aura GPUs)
-    let mut nvapi_err: Option<String> = None;
-    for dev in &mut guard.direct_nvapi {
-        if pinned.iter().any(|p| p == &dev.id) {
-            continue;
+    // 2. Native NVIDIA NVAPI I2C GPU & 3. PawnIO SMBus DRAM (paced to <= ~14 Hz during Rainbow animations)
+    let slow_bus_due = enter_direct_mode
+        || effect != RgbEffect::Rainbow
+        || guard
+            .last_slow_bus_push
+            .is_none_or(|t| t.elapsed() >= Duration::from_millis(70));
+    if slow_bus_due {
+        let mut nvapi_err: Option<String> = None;
+        for dev in &mut guard.direct_nvapi {
+            if pinned.iter().any(|p| p == &dev.id) {
+                continue;
+            }
+            if let Err(err) = dev.apply_effect(effect, master, eff_brightness, phase) {
+                nvapi_err = Some(format!("{}: {err}", dev.name));
+            }
+            updated_ids.push(dev.id.clone());
         }
-        if let Err(err) = dev.apply_effect(effect, master, eff_brightness, phase) {
-            nvapi_err = Some(format!("{}: {err}", dev.name));
+        if let Some(err) = nvapi_err {
+            guard.direct_nvapi_status = format!("NVIDIA NVAPI warning: {err}");
         }
-        updated_ids.push(dev.id.clone());
-    }
-    if let Some(err) = nvapi_err {
-        guard.direct_nvapi_status = format!("NVIDIA NVAPI warning: {err}");
-    }
 
-    // 3. Native PawnIO SMBus DRAM (Corsair Vengeance Pro / Dominator / G.Skill ENE)
-    let mut smbus_err: Option<String> = None;
-    for dev in &mut guard.direct_smbus {
-        if pinned.iter().any(|p| p == dev.id()) {
-            continue;
+        let mut smbus_err: Option<String> = None;
+        for dev in &mut guard.direct_smbus {
+            if pinned.iter().any(|p| p == dev.id()) {
+                continue;
+            }
+            if let Err(err) = dev.apply_effect(effect, master, eff_brightness, phase) {
+                smbus_err = Some(format!("{}: {err}", dev.name()));
+            }
+            updated_ids.push(dev.id().to_owned());
         }
-        if let Err(err) = dev.apply_effect(effect, master, eff_brightness, phase) {
-            smbus_err = Some(format!("{}: {err}", dev.name()));
+        if let Some(err) = smbus_err {
+            guard.direct_smbus_status = format!("PawnIO SMBus warning: {err}");
         }
-        updated_ids.push(dev.id().to_owned());
-    }
-    if let Some(err) = smbus_err {
-        guard.direct_smbus_status = format!("PawnIO SMBus warning: {err}");
+        guard.last_slow_bus_push = Some(Instant::now());
     }
     for id in updated_ids {
         guard.device_previews.insert(id, hex.clone());

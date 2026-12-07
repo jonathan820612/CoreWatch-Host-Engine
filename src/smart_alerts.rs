@@ -433,6 +433,15 @@ fn escape_xml(input: &str) -> String {
 }
 
 fn send_windows_toast(title: &str, body: &str) {
+    static LAST_TOAST: std::sync::OnceLock<Mutex<Option<std::time::Instant>>> = std::sync::OnceLock::new();
+    let gate = LAST_TOAST.get_or_init(|| Mutex::new(None));
+    {
+        let mut last = gate.lock().unwrap_or_else(|e| e.into_inner());
+        if last.is_some_and(|t| t.elapsed() < std::time::Duration::from_secs(5)) {
+            return;
+        }
+        *last = Some(std::time::Instant::now());
+    }
     let Ok(sysdir) = crate::network::system_directory() else {
         return;
     };
@@ -447,10 +456,14 @@ fn send_windows_toast(title: &str, body: &str) {
          $toast = [Windows.UI.Notifications.ToastNotification]::new($xml); \
          [Windows.UI.Notifications.ToastNotificationManager]::CreateToastNotifier('com.corewatch.rust.dashboard').Show($toast)"
     );
-    let _ = Command::new(ps)
-        .args(["-NoProfile", "-NonInteractive", "-Command", &script])
-        .creation_flags(CREATE_NO_WINDOW)
-        .output();
+    let _ = std::thread::Builder::new()
+        .name("cw-toast".into())
+        .spawn(move || {
+            let _ = Command::new(ps)
+                .args(["-NoProfile", "-NonInteractive", "-Command", &script])
+                .creation_flags(CREATE_NO_WINDOW)
+                .output();
+        });
 }
 
 #[cfg(test)]

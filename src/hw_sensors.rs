@@ -852,8 +852,40 @@ fn nuvoton_exit(lpc: &PawnModule, slot: u64) {
     let _ = lpc_pio_outb(lpc, port, 0xAA);
 }
 
+fn is_laptop_chassis_type(code: u16) -> bool {
+    // SMBIOS System Enclosure ChassisTypes: Portable(8), Laptop(9), Notebook(10),
+    // Hand Held(11), Docking(12), Sub Notebook(14), Tablet(30), Convertible(31), Detachable(32).
+    matches!(code, 8..=12 | 14 | 30..=32)
+}
+
+/// Returns true if SMBIOS System Enclosure reports a mobile/laptop form factor where direct
+/// SuperIO `0x2E`/`0x4E` probing risks colliding with a vendor Embedded Controller.
+fn is_laptop_chassis() -> bool {
+    static CACHED: OnceLock<bool> = OnceLock::new();
+    *CACHED.get_or_init(|| {
+        #[derive(serde::Deserialize)]
+        #[serde(rename_all = "PascalCase")]
+        struct EnclosureRow {
+            chassis_types: Option<Vec<u16>>,
+        }
+        let Ok(conn) = wmi::WMIConnection::new() else {
+            return false;
+        };
+        let Ok(rows) = conn.raw_query::<EnclosureRow>("SELECT ChassisTypes FROM Win32_SystemEnclosure") else {
+            return false;
+        };
+        rows.into_iter()
+            .filter_map(|r| r.chassis_types)
+            .flatten()
+            .any(is_laptop_chassis_type)
+    })
+}
+
 impl SuperIoManager {
     fn open_and_detect() -> Result<Self, String> {
+        if is_laptop_chassis() {
+            return Err("SuperIO direct I/O skipped on laptop/mobile chassis (EC conflict safety guard).".into());
+        }
         let blob = load_pawnio_blob("LpcIO.bin")?;
         let mut mgr = Self {
             chips: Vec::new(),
@@ -1115,6 +1147,8 @@ impl SuperIoManager {
                             }
                         }
                     }
+                    // Restore Nuvoton bank register back to Bank 0 so BIOS/ACPI reads aren't left on Bank 4.
+                    let _ = chip.write_ec(0x4E, 0);
                 }
             }
             let _ = chip.slot;
@@ -1207,6 +1241,7 @@ impl SuperIoManager {
                 let cur_mode = chip.read_nuvoton_bank(bank, 0x02)?;
                 chip.write_nuvoton_bank(bank, 0x02, cur_mode & 0x0F)?;
                 chip.write_nuvoton_bank(bank, 0x09, duty)?;
+                let _ = chip.write_ec(0x4E, 0);
                 Ok(())
             }
         }
@@ -1246,6 +1281,7 @@ impl SuperIoManager {
                     let bank = (saved.fan_idx as u8) + 1;
                     let _ = chip.write_nuvoton_bank(bank, 0x09, saved.orig_duty);
                     let _ = chip.write_nuvoton_bank(bank, 0x02, saved.orig_mode);
+                    let _ = chip.write_ec(0x4E, 0);
                 }
             }
         }
@@ -1596,6 +1632,44 @@ fn query_nvme_health_log_temp(handle: HANDLE, prop_id: u32, idx: u32, model: &st
     }
 }
 
+fn is_standby_power_mode_result(sector_count: u8) -> bool {
+    // ATA CHECK POWER MODE (0xE5): 0x00 = Standby (spun down), 0x40/0x41 = NV Power Idle/Standby.
+    matches!(sector_count, 0x00 | 0x01 | 0x40 | 0x41)
+}
+
+fn is_ata_drive_sleeping(handle: HANDLE) -> bool {
+    let hdr_size = std::mem::size_of::<AtaPassThroughEx>();
+    let mut hdr = AtaPassThroughEx {
+        length: hdr_size as u16,
+        ata_flags: 0,
+        path_id: 0,
+        target_id: 0,
+        lun: 0,
+        reserved_as_uchar: 0,
+        data_transfer_length: 0,
+        time_out_value: 2,
+        reserved_as_ulong: 0,
+        data_buffer_offset: hdr_size,
+        previous_task_file: [0; 8],
+        // Pre-seed SectorCount=0xFF so only an active ATA response returning 0x00/0x40/0x41 triggers standby skip.
+        current_task_file: [0, 0xFF, 0, 0, 0, 0xA0, 0xE5, 0],
+    };
+    let mut returned = 0u32;
+    let ok = unsafe {
+        DeviceIoControl(
+            handle,
+            IOCTL_ATA_PASS_THROUGH,
+            (&raw mut hdr).cast(),
+            hdr_size as u32,
+            (&raw mut hdr).cast(),
+            hdr_size as u32,
+            &mut returned,
+            ptr::null_mut(),
+        )
+    };
+    ok != 0 && is_standby_power_mode_result(hdr.current_task_file[1])
+}
+
 fn query_ata_smart_temp(handle: HANDLE, idx: u32, model: &str) -> Vec<NativeDriveTemp> {
     let hdr_size = std::mem::size_of::<AtaPassThroughEx>();
     let mut buf = vec![0u8; hdr_size + 512];
@@ -1733,13 +1807,18 @@ pub fn read_native_storage_temperatures() -> Vec<NativeDriveTemp> {
         if found.is_empty() {
             found = query_storage_temp_property(handle, STORAGE_ADAPTER_TEMPERATURE_PROPERTY, idx, &model);
         }
-        if found.is_empty() && (bus_type == BUS_TYPE_NVME || bus_type == 0) {
+        if found.is_empty() && bus_type == BUS_TYPE_NVME {
             found = query_nvme_health_log_temp(handle, STORAGE_DEVICE_PROTOCOL_SPECIFIC_PROPERTY, idx, &model);
             if found.is_empty() {
                 found = query_nvme_health_log_temp(handle, STORAGE_ADAPTER_PROTOCOL_SPECIFIC_PROPERTY, idx, &model);
             }
         }
-        if found.is_empty() && bus_type != BUS_TYPE_NVME && bus_type != BUS_TYPE_USB {
+        if found.is_empty()
+            && bus_type != BUS_TYPE_NVME
+            && bus_type != BUS_TYPE_USB
+            && bus_type != 0
+            && !is_ata_drive_sleeping(handle)
+        {
             found = query_ata_smart_temp(handle, idx, &model);
         }
         unsafe { CloseHandle(handle) };
@@ -1851,5 +1930,17 @@ mod tests {
         ata_sector[2] = 0xC2; // SMART Attr 194 Temperature
         ata_sector[2 + 5] = 37;
         assert_eq!(parse_ata_smart_temp(&ata_sector), Some(37.0));
+    }
+
+    #[test]
+    fn identifies_laptop_chassis_codes_for_superio_safety() {
+        assert!(is_laptop_chassis_type(9));  // Laptop
+        assert!(is_laptop_chassis_type(10)); // Notebook
+        assert!(is_laptop_chassis_type(31)); // Convertible
+        assert!(!is_laptop_chassis_type(3)); // Desktop
+        assert!(!is_laptop_chassis_type(7)); // Tower
+        assert!(is_standby_power_mode_result(0x00));
+        assert!(is_standby_power_mode_result(0x40));
+        assert!(!is_standby_power_mode_result(0xFF));
     }
 }

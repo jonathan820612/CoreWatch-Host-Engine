@@ -464,6 +464,39 @@ pub fn poll_usb_aio_devices() -> Option<AioHidSnapshot> {
     Some(snap)
 }
 
+pub const KRAKEN_PUMP_MIN_PCT: u8 = 35;
+
+fn safe_nzxt_duty(channel: u8, percent: u8) -> u8 {
+    if channel == 1 {
+        percent.clamp(KRAKEN_PUMP_MIN_PCT, 100)
+    } else {
+        percent.min(100)
+    }
+}
+
+/// Restores safe default duties on an NZXT Kraken USB HID cooler when exiting custom/manual mode.
+pub fn reset_nzxt_kraken_auto(channel: Option<u8>) {
+    let devices = cached_aio_devices();
+    if !devices.iter().any(|d| d.kind == AioDriverKind::NzxtKraken) {
+        return;
+    }
+    match channel {
+        Some(1) => {
+            let _ = set_nzxt_kraken_duty(1, 60);
+        }
+        Some(2) => {
+            let _ = set_nzxt_kraken_duty(2, 50);
+        }
+        Some(ch) => {
+            let _ = set_nzxt_kraken_duty(ch, safe_nzxt_duty(ch, 50));
+        }
+        None => {
+            let _ = set_nzxt_kraken_duty(1, 60);
+            let _ = set_nzxt_kraken_duty(2, 50);
+        }
+    }
+}
+
 /// Sends a direct PWM duty command to an NZXT Kraken AIO pump or radiator fan via USB HID.
 pub fn set_nzxt_kraken_duty(channel: u8, percent: u8) -> Result<(), String> {
     let devices = cached_aio_devices();
@@ -490,8 +523,9 @@ pub fn set_nzxt_kraken_duty(channel: u8, percent: u8) -> Result<(), String> {
     pkt[1] = channel; // 0x01 = pump, 0x02 = fan
     pkt[2] = 0x00;
     pkt[3] = 0x00;
+    let safe_pct = safe_nzxt_duty(channel, percent);
     for slot in &mut pkt[4..44] {
-        *slot = percent.min(100);
+        *slot = safe_pct;
     }
     let mut written = 0u32;
     let ok = unsafe {
@@ -553,5 +587,14 @@ mod tests {
         assert_eq!(flow.unwrap().lph, 145.0);
         assert_eq!(fans[0].rpm, 1340);
         assert_eq!(fans[0].pwm_pct, Some(62.0));
+    }
+
+    #[test]
+    fn kraken_pump_floor_constant_protects_zero_duty() {
+        assert_eq!(KRAKEN_PUMP_MIN_PCT, 35);
+        assert_eq!(safe_nzxt_duty(1, 0), 35);
+        assert_eq!(safe_nzxt_duty(1, 20), 35);
+        assert_eq!(safe_nzxt_duty(1, 80), 80);
+        assert_eq!(safe_nzxt_duty(2, 0), 0);
     }
 }

@@ -490,7 +490,9 @@ fn ensure_thread(rt: &Arc<HudRuntime>) -> isize {
             .refresh_ms
             .clamp(500, 1000);
         unsafe {
-            SetTimer(hwnd, TIMER_ID, refresh_ms, ptr::null());
+            if rt_bg.visible.load(Ordering::Acquire) {
+                SetTimer(hwnd, TIMER_ID, refresh_ms, ptr::null());
+            }
             let mut msg = Msg::default();
             while GetMessageW(&mut msg, 0, 0, 0) > 0 {
                 TranslateMessage(&msg);
@@ -621,7 +623,9 @@ unsafe extern "system" fn hud_wnd_proc(
             let (x, y) = compute_window_origin(&cfg, w, h);
             unsafe {
                 apply_opacity_on_thread(hwnd, cfg.opacity);
-                SetTimer(hwnd, TIMER_ID, cfg.refresh_ms.clamp(500, 1000), ptr::null());
+                if rt.visible.load(Ordering::Acquire) {
+                    SetTimer(hwnd, TIMER_ID, cfg.refresh_ms.clamp(500, 1000), ptr::null());
+                }
                 SetWindowPos(hwnd, HWND_TOPMOST, x, y, w, h, SWP_NOACTIVATE);
                 ShowWindow(hwnd as *mut c_void, SW_SHOWNOACTIVATE);
                 InvalidateRect(hwnd, ptr::null(), 0);
@@ -634,6 +638,8 @@ unsafe extern "system" fn hud_wnd_proc(
             rt.click_through.store(false, Ordering::Release);
             sync_fps_engine(rt);
             unsafe {
+                // Suspend periodic wakeups completely while Micro-HUD is hidden.
+                KillTimer(hwnd, TIMER_ID);
                 let ex = GetWindowLongW(hwnd, GWL_EXSTYLE) as u32;
                 SetWindowLongW(hwnd, GWL_EXSTYLE, (ex & !WS_EX_TRANSPARENT) as i32);
                 ShowWindow(hwnd as *mut c_void, SW_HIDE);
@@ -658,7 +664,9 @@ unsafe extern "system" fn hud_wnd_proc(
                     SetWindowLongW(hwnd, GWL_EXSTYLE, next as i32);
                 }
                 apply_opacity_on_thread(hwnd, cfg.opacity);
-                SetTimer(hwnd, TIMER_ID, cfg.refresh_ms.clamp(500, 1000), ptr::null());
+                if rt.visible.load(Ordering::Acquire) {
+                    SetTimer(hwnd, TIMER_ID, cfg.refresh_ms.clamp(500, 1000), ptr::null());
+                }
                 let flags = if cfg.position == "custom" && cfg.custom_x.is_none() {
                     SWP_NOMOVE | SWP_NOACTIVATE
                 } else {
@@ -1106,6 +1114,97 @@ unsafe fn draw_text(hdc: isize, text: &str, mut rect: Rect, color: u32, font: is
     }
 }
 
+struct HudGdiCache {
+    scale_bits: u32,
+    accent_col: u32,
+    bg_brush: isize,
+    border_pen: isize,
+    btn_brush: isize,
+    btn_pen: isize,
+    card_brush: isize,
+    card_pen: isize,
+    f_brand: isize,
+    f_label: isize,
+    f_val: isize,
+    f_sub: isize,
+    f_btn: isize,
+}
+
+impl HudGdiCache {
+    unsafe fn new(f: f32, accent_col: u32) -> Self {
+        let face_ui = crate::native::wide("Segoe UI");
+        let face_mono = crate::native::wide("Consolas");
+        Self {
+            scale_bits: f.to_bits(),
+            accent_col,
+            bg_brush: unsafe { CreateSolidBrush(rgb(13, 18, 28)) },
+            border_pen: unsafe { CreatePen(PS_SOLID, 1, accent_col) },
+            btn_brush: unsafe { CreateSolidBrush(rgb(26, 36, 54)) },
+            btn_pen: unsafe { CreatePen(PS_SOLID, 1, rgb(64, 84, 112)) },
+            card_brush: unsafe { CreateSolidBrush(rgb(20, 28, 42)) },
+            card_pen: unsafe { CreatePen(PS_SOLID, 1, rgb(45, 58, 82)) },
+            f_brand: unsafe {
+                CreateFontW(
+                    -scaled(11, f), 0, 0, 0, FW_BOLD, 0, 0, 0, 1, 0, 0, CLEARTYPE_QUALITY, 0,
+                    face_ui.as_ptr(),
+                )
+            },
+            f_label: unsafe {
+                CreateFontW(
+                    -scaled(10, f), 0, 0, 0, FW_BOLD, 0, 0, 0, 1, 0, 0, CLEARTYPE_QUALITY, 0,
+                    face_ui.as_ptr(),
+                )
+            },
+            f_val: unsafe {
+                CreateFontW(
+                    -scaled(15, f), 0, 0, 0, FW_BOLD, 0, 0, 0, 1, 0, 0, CLEARTYPE_QUALITY, 0,
+                    face_mono.as_ptr(),
+                )
+            },
+            f_sub: unsafe {
+                CreateFontW(
+                    -scaled(11, f), 0, 0, 0, FW_NORMAL, 0, 0, 0, 1, 0, 0, CLEARTYPE_QUALITY, 0,
+                    face_mono.as_ptr(),
+                )
+            },
+            f_btn: unsafe {
+                CreateFontW(
+                    -scaled(11, f), 0, 0, 0, FW_SEMIBOLD, 0, 0, 0, 1, 0, 0, CLEARTYPE_QUALITY, 0,
+                    face_ui.as_ptr(),
+                )
+            },
+        }
+    }
+}
+
+impl Drop for HudGdiCache {
+    fn drop(&mut self) {
+        for obj in [
+            self.bg_brush,
+            self.border_pen,
+            self.btn_brush,
+            self.btn_pen,
+            self.card_brush,
+            self.card_pen,
+            self.f_brand,
+            self.f_label,
+            self.f_val,
+            self.f_sub,
+            self.f_btn,
+        ] {
+            if obj != 0 {
+                unsafe {
+                    DeleteObject(obj as *mut c_void);
+                }
+            }
+        }
+    }
+}
+
+thread_local! {
+    static HUD_GDI_CACHE: std::cell::RefCell<Option<HudGdiCache>> = const { std::cell::RefCell::new(None) };
+}
+
 fn paint_hud(hwnd: isize, rt: &HudRuntime) {
     let mut ps = PaintStruct {
         hdc: 0,
@@ -1142,173 +1241,142 @@ fn paint_hud(hwnd: isize, rt: &HudRuntime) {
         let old_bmp = SelectObject(mem_dc, bmp);
         SetBkMode(mem_dc, TRANSPARENT_BK);
 
-        // Background + outer accent border
-        let bg_brush = CreateSolidBrush(rgb(13, 18, 28));
-        let border_pen = CreatePen(PS_SOLID, 1, accent_col);
-        FillRect(mem_dc, &rc, bg_brush);
-        let old_brush = SelectObject(mem_dc, bg_brush);
-        let old_pen = SelectObject(mem_dc, border_pen);
-        RoundRect(mem_dc, 0, 0, w, h, 8, 8);
-        SelectObject(mem_dc, old_brush);
-        SelectObject(mem_dc, old_pen);
-        DeleteObject(border_pen as *mut c_void);
-        DeleteObject(bg_brush as *mut c_void);
+        HUD_GDI_CACHE.with(|cell| {
+            let mut slot = cell.borrow_mut();
+            let needs_rebuild = slot
+                .as_ref()
+                .is_none_or(|c| c.scale_bits != f.to_bits() || c.accent_col != accent_col);
+            if needs_rebuild {
+                *slot = Some(HudGdiCache::new(f, accent_col));
+            }
+            let gdi = slot.as_ref().unwrap();
 
-        let face_ui = crate::native::wide("Segoe UI");
-        let face_mono = crate::native::wide("Consolas");
-        let f_brand = CreateFontW(
-            -scaled(11, f), 0, 0, 0, FW_BOLD, 0, 0, 0, 1, 0, 0, CLEARTYPE_QUALITY, 0,
-            face_ui.as_ptr(),
-        );
-        let f_label = CreateFontW(
-            -scaled(10, f), 0, 0, 0, FW_BOLD, 0, 0, 0, 1, 0, 0, CLEARTYPE_QUALITY, 0,
-            face_ui.as_ptr(),
-        );
-        let f_val = CreateFontW(
-            -scaled(15, f), 0, 0, 0, FW_BOLD, 0, 0, 0, 1, 0, 0, CLEARTYPE_QUALITY, 0,
-            face_mono.as_ptr(),
-        );
-        let f_sub = CreateFontW(
-            -scaled(11, f), 0, 0, 0, FW_NORMAL, 0, 0, 0, 1, 0, 0, CLEARTYPE_QUALITY, 0,
-            face_mono.as_ptr(),
-        );
-        let f_btn = CreateFontW(
-            -scaled(11, f), 0, 0, 0, FW_SEMIBOLD, 0, 0, 0, 1, 0, 0, CLEARTYPE_QUALITY, 0,
-            face_ui.as_ptr(),
-        );
+            // Background + outer accent border
+            FillRect(mem_dc, &rc, gdi.bg_brush);
+            let old_brush = SelectObject(mem_dc, gdi.bg_brush);
+            let old_pen = SelectObject(mem_dc, gdi.border_pen);
+            RoundRect(mem_dc, 0, 0, w, h, 8, 8);
+            SelectObject(mem_dc, old_brush);
+            SelectObject(mem_dc, old_pen);
 
-        let pad = scaled(8, f);
-        let gap = scaled(6, f);
-        let top_y = if cfg.show_header {
-            let brand = if rt.click_through.load(Ordering::Acquire) {
-                "COREWATCH HUD [LOCKED]"
+            let pad = scaled(8, f);
+            let gap = scaled(6, f);
+            let top_y = if cfg.show_header {
+                let brand = if rt.click_through.load(Ordering::Acquire) {
+                    "COREWATCH HUD [LOCKED]"
+                } else {
+                    "COREWATCH HUD"
+                };
+                draw_text(
+                    mem_dc,
+                    brand,
+                    Rect {
+                        left: scaled(9, f),
+                        top: scaled(4, f),
+                        right: w - scaled(128, f),
+                        bottom: scaled(22, f),
+                    },
+                    accent_col,
+                    gdi.f_brand,
+                    DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS,
+                );
+
+                let labels = ["×", "L", "⊞", "◐", "⚙"];
+                for (br, id) in header_button_rects(w, f) {
+                    let ob = SelectObject(mem_dc, gdi.btn_brush);
+                    let op = SelectObject(mem_dc, gdi.btn_pen);
+                    RoundRect(mem_dc, br.left, br.top, br.right, br.bottom, 4, 4);
+                    SelectObject(mem_dc, ob);
+                    SelectObject(mem_dc, op);
+                    draw_text(
+                        mem_dc,
+                        labels[id as usize],
+                        br,
+                        rgb(203, 213, 225),
+                        gdi.f_btn,
+                        DT_CENTER | DT_VCENTER | DT_SINGLELINE,
+                    );
+                }
+                scaled(26, f)
             } else {
-                "COREWATCH HUD"
+                pad
             };
-            draw_text(
-                mem_dc,
-                brand,
-                Rect {
-                    left: scaled(9, f),
-                    top: scaled(4, f),
-                    right: w - scaled(128, f),
-                    bottom: scaled(22, f),
-                },
-                accent_col,
-                f_brand,
-                DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS,
-            );
 
-            let btn_brush = CreateSolidBrush(rgb(26, 36, 54));
-            let btn_pen = CreatePen(PS_SOLID, 1, rgb(64, 84, 112));
-            let labels = ["×", "L", "⊞", "◐", "⚙"];
-            for (br, id) in header_button_rects(w, f) {
-                let ob = SelectObject(mem_dc, btn_brush);
-                let op = SelectObject(mem_dc, btn_pen);
-                RoundRect(mem_dc, br.left, br.top, br.right, br.bottom, 4, 4);
+            let tiles = read_hud_tiles(rt, &cfg.metrics);
+            let (_, _, cols, rows) = grid_dimensions(&cfg);
+            let cols = cols.max(1);
+            let rows = rows.max(1);
+            let tile_w = ((w - pad * 2 - gap * (cols - 1)) / cols).max(32);
+            let tile_h = ((h - top_y - pad - gap * (rows - 1)) / rows).max(20);
+
+            for (i, tile) in tiles.iter().enumerate() {
+                let c = (i as i32) % cols;
+                let r = (i as i32) / cols;
+                let x = pad + c * (tile_w + gap);
+                let y = top_y + r * (tile_h + gap);
+                let ob = SelectObject(mem_dc, gdi.card_brush);
+                let op = SelectObject(mem_dc, gdi.card_pen);
+                RoundRect(mem_dc, x, y, x + tile_w, y + tile_h, 6, 6);
                 SelectObject(mem_dc, ob);
                 SelectObject(mem_dc, op);
-                draw_text(
-                    mem_dc,
-                    labels[id as usize],
-                    br,
-                    rgb(203, 213, 225),
-                    f_btn,
-                    DT_CENTER | DT_VCENTER | DT_SINGLELINE,
-                );
+
+                if cfg.layout == "compact" {
+                    draw_text(
+                        mem_dc,
+                        &tile.compact_text,
+                        Rect {
+                            left: x + scaled(6, f),
+                            top: y + 2,
+                            right: x + tile_w - scaled(6, f),
+                            bottom: y + tile_h - 2,
+                        },
+                        tile.val_col,
+                        gdi.f_sub,
+                        DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS,
+                    );
+                } else {
+                    draw_text(
+                        mem_dc,
+                        tile.label,
+                        Rect {
+                            left: x + scaled(6, f),
+                            top: y + scaled(4, f),
+                            right: x + tile_w - scaled(6, f),
+                            bottom: y + scaled(18, f),
+                        },
+                        rgb(148, 163, 184),
+                        gdi.f_label,
+                        DT_LEFT | DT_VCENTER | DT_SINGLELINE,
+                    );
+                    draw_text(
+                        mem_dc,
+                        &tile.value,
+                        Rect {
+                            left: x + scaled(6, f),
+                            top: y + scaled(19, f),
+                            right: x + tile_w - scaled(6, f),
+                            bottom: y + scaled(42, f),
+                        },
+                        tile.val_col,
+                        gdi.f_val,
+                        DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS,
+                    );
+                    draw_text(
+                        mem_dc,
+                        &tile.sub,
+                        Rect {
+                            left: x + scaled(6, f),
+                            top: y + scaled(43, f),
+                            right: x + tile_w - scaled(6, f),
+                            bottom: y + tile_h - scaled(4, f),
+                        },
+                        rgb(125, 211, 252),
+                        gdi.f_sub,
+                        DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS,
+                    );
+                }
             }
-            DeleteObject(btn_pen as *mut c_void);
-            DeleteObject(btn_brush as *mut c_void);
-            scaled(26, f)
-        } else {
-            pad
-        };
-
-        let tiles = read_hud_tiles(rt, &cfg.metrics);
-        let (_, _, cols, rows) = grid_dimensions(&cfg);
-        let cols = cols.max(1);
-        let rows = rows.max(1);
-        let tile_w = ((w - pad * 2 - gap * (cols - 1)) / cols).max(32);
-        let tile_h = ((h - top_y - pad - gap * (rows - 1)) / rows).max(20);
-
-        let card_brush = CreateSolidBrush(rgb(20, 28, 42));
-        let card_pen = CreatePen(PS_SOLID, 1, rgb(45, 58, 82));
-
-        for (i, tile) in tiles.iter().enumerate() {
-            let c = (i as i32) % cols;
-            let r = (i as i32) / cols;
-            let x = pad + c * (tile_w + gap);
-            let y = top_y + r * (tile_h + gap);
-            let ob = SelectObject(mem_dc, card_brush);
-            let op = SelectObject(mem_dc, card_pen);
-            RoundRect(mem_dc, x, y, x + tile_w, y + tile_h, 6, 6);
-            SelectObject(mem_dc, ob);
-            SelectObject(mem_dc, op);
-
-            if cfg.layout == "compact" {
-                draw_text(
-                    mem_dc,
-                    &tile.compact_text,
-                    Rect {
-                        left: x + scaled(6, f),
-                        top: y + 2,
-                        right: x + tile_w - scaled(6, f),
-                        bottom: y + tile_h - 2,
-                    },
-                    tile.val_col,
-                    f_sub,
-                    DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS,
-                );
-            } else {
-                draw_text(
-                    mem_dc,
-                    tile.label,
-                    Rect {
-                        left: x + scaled(6, f),
-                        top: y + scaled(4, f),
-                        right: x + tile_w - scaled(6, f),
-                        bottom: y + scaled(18, f),
-                    },
-                    rgb(148, 163, 184),
-                    f_label,
-                    DT_LEFT | DT_VCENTER | DT_SINGLELINE,
-                );
-                draw_text(
-                    mem_dc,
-                    &tile.value,
-                    Rect {
-                        left: x + scaled(6, f),
-                        top: y + scaled(19, f),
-                        right: x + tile_w - scaled(6, f),
-                        bottom: y + scaled(42, f),
-                    },
-                    tile.val_col,
-                    f_val,
-                    DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS,
-                );
-                draw_text(
-                    mem_dc,
-                    &tile.sub,
-                    Rect {
-                        left: x + scaled(6, f),
-                        top: y + scaled(43, f),
-                        right: x + tile_w - scaled(6, f),
-                        bottom: y + tile_h - scaled(4, f),
-                    },
-                    rgb(125, 211, 252),
-                    f_sub,
-                    DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS,
-                );
-            }
-        }
-
-        DeleteObject(card_pen as *mut c_void);
-        DeleteObject(card_brush as *mut c_void);
-        DeleteObject(f_brand as *mut c_void);
-        DeleteObject(f_label as *mut c_void);
-        DeleteObject(f_val as *mut c_void);
-        DeleteObject(f_sub as *mut c_void);
-        DeleteObject(f_btn as *mut c_void);
+        });
 
         BitBlt(hdc, 0, 0, w, h, mem_dc, 0, 0, SRCCOPY);
         SelectObject(mem_dc, old_bmp);

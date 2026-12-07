@@ -544,19 +544,26 @@ pub fn set_pagefile_config(
     if automatic {
         reg_entries.push(r"?:\pagefile.sys".to_owned());
     } else {
-        let valid_drives: HashMap<String, u64> = sysinfo::Disks::new_with_refreshed_list()
+        let valid_drives: HashMap<String, (u64, u64)> = sysinfo::Disks::new_with_refreshed_list()
             .list()
             .iter()
             .filter_map(|d| {
                 let m = d.mount_point().to_string_lossy();
                 let b = m.as_bytes();
-                (b.len() >= 2 && b[0].is_ascii_alphabetic() && b[1] == b':')
-                    .then(|| (m[..2].to_ascii_uppercase(), d.total_space() / (1024 * 1024)))
+                (b.len() >= 2 && b[0].is_ascii_alphabetic() && b[1] == b':').then(|| {
+                    (
+                        m[..2].to_ascii_uppercase(),
+                        (
+                            d.total_space() / (1024 * 1024),
+                            d.available_space() / (1024 * 1024),
+                        ),
+                    )
+                })
             })
             .collect();
         for item in &drives {
             let drv = item.drive.trim().to_ascii_uppercase();
-            let Some(&total_mb) = valid_drives.get(&drv) else {
+            let Some(&(total_mb, avail_mb)) = valid_drives.get(&drv) else {
                 return Err(format!("Drive '{drv}' is not a mounted local drive."));
             };
             match item.mode.as_str() {
@@ -573,9 +580,13 @@ pub fn set_pagefile_config(
                             item.max_mb, item.initial_mb
                         ));
                     }
-                    if u64::from(item.max_mb) > total_mb {
+                    let cur_pf_mb = std::fs::metadata(format!(r"{drv}\pagefile.sys"))
+                        .map(|m| m.len() / (1024 * 1024))
+                        .unwrap_or(0);
+                    let headroom_mb = avail_mb.saturating_add(cur_pf_mb);
+                    if u64::from(item.max_mb) > total_mb || u64::from(item.max_mb) > headroom_mb {
                         return Err(format!(
-                            "{drv}: Maximum size ({} MB) exceeds drive capacity ({total_mb} MB).",
+                            "{drv}: Maximum size ({} MB) exceeds available free space ({headroom_mb} MB incl. current pagefile).",
                             item.max_mb
                         ));
                     }

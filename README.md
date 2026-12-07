@@ -57,7 +57,28 @@ For a release described as signed, verify that the signature status is `Valid` a
 
 ---
 
-## Highlights in RustCoreWatch `v2.3.0-beta.9` *(Pre-Release on `v3.0-dev`)*
+## Highlights in RustCoreWatch `v2.4.0-beta.1` *(Pre-Release on `v3.0-dev`)*
+
+- **🛡️ Full 3-Tier Hardware, Data, OS & Wear Safety Hardening**:
+  - **Tier 1 — Immediate Hardware & Thermal Safety (`src/thermal.rs`, `src/aio_hid.rs`, `src/hw_sensors.rs`, `src/rgb_smbus.rs`, `src/rgb_nvapi.rs`, `src/gamepad.rs`)**:
+    - Minimum safety duty floors locked on critical cooling channels (**AIO Pump ≥ 35%**, **CPU Fan ≥ 20%**, **GPU Fan ≥ 30%**) across `SetManual`, `SetCurve`, NZXT Kraken HID, and NVML, preserving hardware safety floors even when relabeling channels.
+    - **Emergency Thermal Failsafe Override** triggers `100%` cooling at `≥ 90°C CPU / ≥ 86°C GPU / ≥ 50°C Coolant` (5°C hysteresis), adds NZXT Kraken Auto restore, crash-recovery override tracking (`active-hw-overrides.json`), and hot-system pre-checks/early-abort (`< 82°C CPU / < 78°C GPU`) in **Health Check**.
+    - Skips raw `0x2E`/`0x4E` SuperIO probing on laptop/portable SMBIOS chassis, restores Nuvoton bank register `0x4E` back to Bank `0`, coordinates SMBus + PCI mutexes (`Global\Access_PCI`), pre-checks `Win32_PhysicalMemory` + JC-42.4 thermal sensors + workstation GPUs before SMBus/I²C RGB probes, and enforces a 3-second max auto-stop cap on XInput vibration motors.
+  - **Tier 2 — Data, Storage & OS Protection (`src/tasks.rs`, `src/disk_partitioner.rs`, `src/backup_sync.rs`, `src/dashboard_actions.rs`, `src/disk_map.rs`, `src/file_organizer.rs`, `src/plugins.rs`, `src/network.rs`)**:
+    - Protects core boot/RPC/security/network Windows services (`RpcSs`, `DcomLaunch`, `WinDefend`, `BFE`, `mpssvc`, etc.) from accidental Stop/Disable, verifies `Win32_PnPEntity` Bluetooth class before `pnputil` device removal/disablement, and tightens IPv4 unicast + Homelab host checks.
+    - Secures **Disk Partitioner** with typed `FORMAT` / `DELETE` confirmation tokens, neutral `Set Letter` dropdown defaults, and `%USERPROFILE%` + active Pagefile (`ExistingPageFiles`) guards; guards **Backup & Sync** `/MIR` against empty/unmounted sources, overlapping paths, and flag injection.
+    - Expands `is_protected_system_path` subtree checks, blocks recycling symlinks/junctions/cloud-only stubs, enables `FOF_WANTNUKEWARNING`, uses atomic `.cw-tmp-*` staging with size verification in **File Organizer**, and confines **Plugins & SDK** execution with disabled checks, relative-path enforcement, 60s `rustc` timeout, and `KillOnCloseJob` cleanup.
+  - **Tier 3 — Wear Reduction, Power & UI Polish (`src/hw_sensors.rs`, `src/hud_fps.rs`, `src/hud_win32.rs`, `src/rgb_studio.rs`, `src/rgb_hid.rs`, `src/scenes.rs`, `src/profiles.rs`, `src/smart_alerts.rs`)**:
+    - ATA `CHECK POWER MODE` (`0xE5`) skips spun-down archive HDDs during SMART polling; 30s background storage polling cache; throttled **≤ 14 Hz** SMBus/NVAPI Rainbow pacing + Razer `VARSTORE` EEPROM cold-start cache check.
+    - Serialized ETW DXGI FPS session lifecycle with startup orphan cleanup and zero User32 locks inside ETW callbacks, complete **Micro-HUD** `KillTimer` suspension when hidden + thread-local GDI font/brush cache, async rate-limited Windows toast alerts, battery safety guards on laptop High Performance / Keep Awake, and 20s manual Scene override protection.
+    - Added explicit **in-app UI safety banners & tooltips** across Thermal Lab, RGB Studio, Gamepad Lab, Backup & Sync, Disk Partitioner, System Profiles, Plugins & SDK, and Micro-HUD Setup.
+
+- **🩺 Diagnostics, Slowdown Check & Complete 34-Page Wiki (`src/diagnostics.rs`, `src/slowdown_check.rs`, `docs/wiki/`)**:
+  - Fixed `fmtTemp` ReferenceError in **Why Is My PC Slow?**, upgraded UltimaDiagX event timeline readability, added **72-hour automatic solved-issue purging**, restored full **motherboard SuperIO PWM headers + NVMe/SATA storage temperature detection**, and added a 1:1 module-by-module **Documentation Wiki & Plugin SDK Guide** under `docs/wiki/`.
+
+---
+
+## Highlights in RustCoreWatch `v2.3.0-beta.9` *(Previous Pre-Release on `v3.0-dev`)*
 
 - **⛶ Borderless Full Screen Mode, Adaptive Header & Per-Card Typography (`src/window_menu.rs`, `ui/dashboard.js`, `ui/dashboard-layout.js`)**:
   - **Full Screen Mode (`F11`)**: Press `F11` (or use the new `⛶` header/pop-out button, Window Commands menu, or `Ctrl+K` Command Palette) to toggle borderless fullscreen (`Esc` exits cleanly when no dialog or menu is open).

@@ -387,6 +387,12 @@ fn main() {
                 if smoke_test {
                     return Ok((self.snapshot(), "Plugin execution skipped in smoke test.".into()));
                 }
+                {
+                    let st = self.state.lock().unwrap_or_else(|e| e.into_inner());
+                    if st.disabled.iter().any(|d| d == &id) {
+                        return Err(format!("Plugin '{id}' is currently disabled. Enable it before running."));
+                    }
+                }
                 let (manifest, dir) = self
                     .discover()
                     .into_iter()
@@ -446,15 +452,93 @@ fn main() {
     }
 }
 
-/// Resolves a plugin's `entryCommand`:
-/// - Single-file `.rs` sources are automatically compiled with `rustc -O` into `<plugin>/.cache/<stem>.exe`
-///   and recompiled only when the `.rs` source is modified.
-/// - Local executables inside the plugin folder (e.g. precompiled Cargo `.exe`) resolve directly to `<plugin>/<cmd>`.
-/// - System commands (`powershell.exe`, `python.exe`, `node.exe`, etc.) pass through unchanged.
+fn is_allowed_system_runtime(cmd: &str) -> bool {
+    matches!(
+        cmd.to_ascii_lowercase().as_str(),
+        "powershell"
+            | "powershell.exe"
+            | "pwsh"
+            | "pwsh.exe"
+            | "python"
+            | "python.exe"
+            | "python3"
+            | "python3.exe"
+            | "node"
+            | "node.exe"
+            | "cmd"
+            | "cmd.exe"
+    )
+}
+
+fn spawn_and_wait_with_timeout(
+    mut child: std::process::Child,
+    stdin_json: Option<&str>,
+    timeout: Duration,
+    label: &str,
+) -> Result<(std::process::ExitStatus, String, String), String> {
+    // Attach Kill-On-Close Job Object so timeouts immediately terminate grandchild processes
+    // and stdout/stderr pipe readers cannot hang.
+    let job = crate::sensors::KillOnCloseJob::attach(&child);
+    if let Some(payload) = stdin_json
+        && let Some(mut stdin) = child.stdin.take()
+    {
+        let _ = stdin.write_all(payload.as_bytes());
+    }
+    let out_pipe = child.stdout.take();
+    let err_pipe = child.stderr.take();
+    let out_t = std::thread::spawn(move || {
+        let mut buf = Vec::new();
+        if let Some(mut r) = out_pipe {
+            let _ = r.read_to_end(&mut buf);
+        }
+        buf
+    });
+    let err_t = std::thread::spawn(move || {
+        let mut buf = Vec::new();
+        if let Some(mut r) = err_pipe {
+            let _ = r.read_to_end(&mut buf);
+        }
+        buf
+    });
+    let deadline = Instant::now() + timeout;
+    loop {
+        if let Ok(Some(status)) = child.try_wait() {
+            drop(job);
+            let stdout = String::from_utf8_lossy(&out_t.join().unwrap_or_default())
+                .trim()
+                .to_owned();
+            let stderr = String::from_utf8_lossy(&err_t.join().unwrap_or_default())
+                .trim()
+                .to_owned();
+            return Ok((status, stdout, stderr));
+        }
+        if Instant::now() >= deadline {
+            let _ = child.kill();
+            drop(job);
+            let _ = child.wait();
+            let _ = out_t.join();
+            let _ = err_t.join();
+            return Err(format!("{label} timed out after {}s.", timeout.as_secs()));
+        }
+        std::thread::sleep(Duration::from_millis(30));
+    }
+}
+
+/// Resolves a plugin's `entryCommand` strictly inside `<plugin>` or via an allowlisted runtime:
+/// - Rejects `..`, drive/UNC prefixes, and arbitrary absolute paths outside `<plugin>`.
+/// - Single-file `.rs` sources are automatically compiled with `rustc -O` (60s timeout) into
+///   `<plugin>/.cache/<stem>.exe`.
+/// - Local executables inside `<plugin>` resolve via canonical boundary check.
+/// - Allowlisted bare script runtimes (`powershell.exe`, `python.exe`, `node.exe`, etc.) pass through.
 fn resolve_and_prepare_entry(cmd: &str, cwd: &Path) -> Result<PathBuf, String> {
     let trimmed = cmd.trim();
-    if trimmed.is_empty() || trimmed.contains("..") {
-        return Err("Invalid plugin entryCommand.".into());
+    if trimmed.is_empty()
+        || trimmed.contains("..")
+        || Path::new(trimmed).is_absolute()
+        || trimmed.starts_with(['\\', '/'])
+        || trimmed.contains(':')
+    {
+        return Err("Refused plugin entryCommand: must stay relative to the plugin folder or name an allowed system runtime.".into());
     }
     if trimmed.to_ascii_lowercase().ends_with(".rs") {
         let src_path = cwd.join(trimmed);
@@ -479,21 +563,24 @@ fn resolve_and_prepare_entry(cmd: &str, cwd: &Path) -> Result<PathBuf, String> {
         };
 
         if needs_build {
-            let output = Command::new("rustc")
+            let child = Command::new("rustc")
                 .args(["-O", "--edition=2021"])
                 .arg(&src_path)
                 .arg("-o")
                 .arg(&exe_path)
                 .current_dir(cwd)
                 .creation_flags(CREATE_NO_WINDOW)
-                .output()
+                .stdout(Stdio::piped())
+                .stderr(Stdio::piped())
+                .spawn()
                 .map_err(|e| {
                     format!(
                         "Could not run rustc to compile '{trimmed}' ({e}). Install Rust via 'winget install Rustlang.Rustup' or ship a precompiled .exe."
                     )
                 })?;
-            if !output.status.success() {
-                let stderr = String::from_utf8_lossy(&output.stderr).trim().to_owned();
+            let (status, _, stderr) =
+                spawn_and_wait_with_timeout(child, None, Duration::from_secs(60), "rustc compile")?;
+            if !status.success() {
                 return Err(format!("rustc failed compiling '{trimmed}':\n{stderr}"));
             }
         }
@@ -502,9 +589,19 @@ fn resolve_and_prepare_entry(cmd: &str, cwd: &Path) -> Result<PathBuf, String> {
 
     let local = cwd.join(trimmed);
     if local.is_file() {
-        return Ok(local);
+        let base_canon = cwd.canonicalize().map_err(|e| e.to_string())?;
+        let local_canon = local.canonicalize().map_err(|e| e.to_string())?;
+        if !local_canon.starts_with(&base_canon) {
+            return Err("Refused plugin entryCommand pointing outside the plugin directory.".into());
+        }
+        return Ok(local_canon);
     }
-    Ok(PathBuf::from(trimmed))
+    if !trimmed.contains(['\\', '/']) && is_allowed_system_runtime(trimmed) {
+        return Ok(PathBuf::from(trimmed));
+    }
+    Err(format!(
+        "Refused plugin entryCommand '{trimmed}': executable not found in plugin folder and not an allowed system runtime."
+    ))
 }
 
 fn run_plugin_process(
@@ -515,7 +612,7 @@ fn run_plugin_process(
     timeout: Duration,
 ) -> Result<PluginRunOutput, String> {
     let resolved = resolve_and_prepare_entry(cmd, cwd)?;
-    let mut child = Command::new(&resolved)
+    let child = Command::new(&resolved)
         .args(args)
         .current_dir(cwd)
         .creation_flags(CREATE_NO_WINDOW)
@@ -525,65 +622,33 @@ fn run_plugin_process(
         .spawn()
         .map_err(|e| format!("Could not start '{}': {e}", resolved.display()))?;
 
-    if let Some(mut stdin) = child.stdin.take() {
-        let _ = stdin.write_all(stdin_json.as_bytes());
+    let (status, stdout, stderr) =
+        spawn_and_wait_with_timeout(child, Some(stdin_json), timeout, "Plugin")?;
+    if !status.success() && stdout.is_empty() {
+        return Err(if stderr.is_empty() {
+            format!("Exited with status {status}")
+        } else {
+            stderr
+        });
     }
-    let out_pipe = child.stdout.take();
-    let err_pipe = child.stderr.take();
-    let out_t = std::thread::spawn(move || {
-        let mut buf = Vec::new();
-        if let Some(mut r) = out_pipe {
-            let _ = r.read_to_end(&mut buf);
-        }
-        buf
-    });
-    let err_t = std::thread::spawn(move || {
-        let mut buf = Vec::new();
-        if let Some(mut r) = err_pipe {
-            let _ = r.read_to_end(&mut buf);
-        }
-        buf
-    });
-    let deadline = Instant::now() + timeout;
-    loop {
-        if let Ok(Some(status)) = child.try_wait() {
-            let stdout = String::from_utf8_lossy(&out_t.join().unwrap_or_default())
-                .trim()
-                .to_owned();
-            let stderr = String::from_utf8_lossy(&err_t.join().unwrap_or_default())
-                .trim()
-                .to_owned();
-            if !status.success() && stdout.is_empty() {
-                return Err(if stderr.is_empty() {
-                    format!("Exited with status {status}")
-                } else {
-                    stderr
-                });
-            }
-            if let Ok(parsed) = serde_json::from_str::<PluginRunOutput>(&stdout) {
-                return Ok(parsed);
-            }
-            return Ok(PluginRunOutput {
-                title: None,
-                status: Some(if status.success() { "OK".into() } else { "ERR".into() }),
-                summary: Some(if stdout.is_empty() {
-                    "Completed with no output.".into()
-                } else {
-                    stdout.lines().next().unwrap_or("").chars().take(160).collect()
-                }),
-                metrics: Vec::new(),
-                log: Some(if stderr.is_empty() { stdout } else { format!("{stdout}\n{stderr}") }),
-            });
-        }
-        if Instant::now() >= deadline {
-            let _ = child.kill();
-            let _ = child.wait();
-            let _ = out_t.join();
-            let _ = err_t.join();
-            return Err(format!("Timed out after {}s.", timeout.as_secs()));
-        }
-        std::thread::sleep(Duration::from_millis(30));
+    if let Ok(parsed) = serde_json::from_str::<PluginRunOutput>(&stdout) {
+        return Ok(parsed);
     }
+    Ok(PluginRunOutput {
+        title: None,
+        status: Some(if status.success() { "OK".into() } else { "ERR".into() }),
+        summary: Some(if stdout.is_empty() {
+            "Completed with no output.".into()
+        } else {
+            stdout.lines().next().unwrap_or("").chars().take(160).collect()
+        }),
+        metrics: Vec::new(),
+        log: Some(if stderr.is_empty() {
+            stdout
+        } else {
+            format!("{stdout}\n{stderr}")
+        }),
+    })
 }
 
 #[cfg(test)]
@@ -646,5 +711,12 @@ mod tests {
         let (snap3, _) = eng.execute(PluginAction::CreateRustStarter, "{}", true).unwrap();
         assert_eq!(snap3.plugins.len(), 2);
         assert!(snap3.plugins.iter().any(|p| p.manifest.id == "hello-rust-plugin" && p.manifest.entry_command == "main.rs"));
+
+        // Tier 2 safety: disabled plugins cannot run, and external/UNC/traversal entry commands are blocked
+        assert!(eng.execute(PluginAction::Run { id: "hello-corewatch".into(), action_id: None }, "{}", false).is_err());
+        assert!(resolve_and_prepare_entry(r"C:\Windows\System32\calc.exe", dir.path()).is_err());
+        assert!(resolve_and_prepare_entry(r"\\evil\share\tool.exe", dir.path()).is_err());
+        assert!(resolve_and_prepare_entry(r"..\outside.exe", dir.path()).is_err());
+        assert!(resolve_and_prepare_entry("powershell.exe", dir.path()).is_ok());
     }
 }

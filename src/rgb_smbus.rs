@@ -160,26 +160,41 @@ impl PawnIoLib {
     }
 }
 
-struct GlobalSmbusLock(HANDLE);
+struct GlobalSmbusLock {
+    smbus: HANDLE,
+    pci: Option<HANDLE>,
+}
 
 impl GlobalSmbusLock {
     fn acquire() -> Option<Self> {
         unsafe {
-            let h = CreateMutexA(
+            let smbus = CreateMutexA(
                 ptr::null(),
                 0,
                 c"Global\\Access_SMBUS.HTP.Method".as_ptr().cast(),
             );
-            if h.is_null() {
+            if smbus.is_null() {
                 return None;
             }
-            let w = WaitForSingleObject(h, 2500);
-            if w == WAIT_OBJECT_0 || w == WAIT_ABANDONED {
-                Some(Self(h))
-            } else {
-                CloseHandle(h);
-                None
+            let w = WaitForSingleObject(smbus, 2500);
+            if w != WAIT_OBJECT_0 && w != WAIT_ABANDONED {
+                CloseHandle(smbus);
+                return None;
             }
+            // Coordinate with HWiNFO / CPU-Z / OpenHardwareMonitor on PCI config accesses too.
+            let pci_h = CreateMutexA(ptr::null(), 0, c"Global\\Access_PCI".as_ptr().cast());
+            let pci = if !pci_h.is_null() {
+                let pw = WaitForSingleObject(pci_h, 2500);
+                if pw == WAIT_OBJECT_0 || pw == WAIT_ABANDONED {
+                    Some(pci_h)
+                } else {
+                    CloseHandle(pci_h);
+                    None
+                }
+            } else {
+                None
+            };
+            Some(Self { smbus, pci })
         }
     }
 }
@@ -187,8 +202,12 @@ impl GlobalSmbusLock {
 impl Drop for GlobalSmbusLock {
     fn drop(&mut self) {
         unsafe {
-            ReleaseMutex(self.0);
-            CloseHandle(self.0);
+            if let Some(pci) = self.pci.take() {
+                ReleaseMutex(pci);
+                CloseHandle(pci);
+            }
+            ReleaseMutex(self.smbus);
+            CloseHandle(self.smbus);
         }
     }
 }
@@ -254,7 +273,8 @@ impl PawnIoSmbusBus {
                 return Err(hr);
             }
         }
-        // Set sleep mode = ALWAYSSLEEP (2) so SMBus polling stays gentle on CPU
+        // Set sleep mode = ALWAYSSLEEP (2) and inspect controller identity under global bus lock
+        let _init_lock = GlobalSmbusLock::acquire();
         let sleep_in = [2u64];
         let mut ret_sz = 0usize;
         let _ = unsafe {
@@ -359,6 +379,12 @@ impl LockedSmbusBus<'_> {
         Ok(data[0])
     }
 
+    fn read_word(&self, addr: u8, cmd: u8) -> Result<u16, String> {
+        let mut data = [0u8; 34];
+        self.xfer(addr, I2C_SMBUS_READ, cmd, I2C_SMBUS_WORD_DATA, &mut data)?;
+        Ok(u16::from_le_bytes([data[0], data[1]]))
+    }
+
     fn write_byte(&self, addr: u8, cmd: u8, val: u8) -> Result<(), String> {
         let mut data = [0u8; 34];
         data[0] = val;
@@ -453,9 +479,28 @@ pub struct CorsairDramDevice {
 }
 
 impl CorsairDramDevice {
+    fn looks_like_jedec_thermal_sensor(locked: &LockedSmbusBus<'_>, addr: u8) -> bool {
+        // TSE2002 / JC-42.4 thermal sensors at 0x18..=0x1F expose Mfg ID at reg 0x06 and Dev ID at 0x07.
+        // Skip before sending Corsair write commands so pure thermal sensors are never written.
+        let Ok(mfg_raw) = locked.read_word(addr, 0x06) else {
+            return false;
+        };
+        let mfg = mfg_raw.swap_bytes();
+        let dev = locked.read_word(addr, 0x07).map(u16::swap_bytes).unwrap_or(0);
+        let known_mfg = matches!(
+            mfg,
+            0x001B | 0x0054 | 0x00B3 | 0x1022 | 0x104A | 0x1131 | 0x1266 | 0x1C68
+        );
+        known_mfg && (dev >> 8) == 0x22
+    }
+
     fn probe(bus: Arc<PawnIoSmbusBus>, addr: u8, slot_idx: usize) -> Option<Self> {
         let info = {
             let locked = bus.lock().ok()?;
+            if (0x18..=0x1F).contains(&addr) && Self::looks_like_jedec_thermal_sensor(&locked, addr)
+            {
+                return None;
+            }
             let b43 = locked.read_byte(addr, 0x43).ok()?;
             if !matches!(b43, 0x1A..=0x1C) {
                 return None;
@@ -907,7 +952,191 @@ pub struct SmbusScanResult {
     pub needs_admin: bool,
 }
 
+#[derive(Debug, PartialEq, Eq)]
+struct DramProbePolicy {
+    probe_corsair: bool,
+    probe_ene: bool,
+    note: &'static str,
+}
+
+fn is_plain_non_rgb_oem_dimm(mfg: &str, part: &str) -> bool {
+    let m = mfg.to_ascii_lowercase();
+    let p = part.to_ascii_lowercase();
+    let plain_mfg = m.contains("samsung")
+        || m.contains("hynix")
+        || m.contains("micron")
+        || m.contains("crucial")
+        || m.contains("elpida")
+        || m.contains("nanya")
+        || m.contains("ramaxel")
+        || m.contains("qimonda");
+    let has_rgb_hint = p.contains("rgb")
+        || m.contains("corsair")
+        || m.contains("g.skill")
+        || m.contains("gskill")
+        || m.contains("kingston")
+        || m.contains("hyperx")
+        || m.contains("team")
+        || m.contains("adata")
+        || m.contains("xpg")
+        || m.contains("patriot")
+        || m.contains("geil")
+        || m.contains("pny")
+        || m.contains("klevv")
+        || m.contains("oloy")
+        || p.contains("trident")
+        || p.contains("royal")
+        || p.contains("delta")
+        || p.contains("fury")
+        || p.contains("spectrix");
+    plain_mfg && !has_rgb_hint
+}
+
+fn classify_dram_rgb_policy(dimms: &[(String, String)], is_laptop: bool) -> DramProbePolicy {
+    if is_laptop {
+        return DramProbePolicy {
+            probe_corsair: false,
+            probe_ene: false,
+            note: "SMBus DRAM probe skipped on mobile/laptop chassis",
+        };
+    }
+    if dimms.is_empty() {
+        return DramProbePolicy {
+            probe_corsair: true,
+            probe_ene: true,
+            note: "SMBIOS memory list unavailable",
+        };
+    }
+    let mut all_plain_oem = true;
+    let mut saw_corsair = false;
+    let mut saw_ene_vendor = false;
+    let mut saw_ambiguous = false;
+
+    for (mfg, part) in dimms {
+        let m = mfg.trim().to_ascii_lowercase();
+        let p = part.trim().to_ascii_lowercase();
+        if m.contains("corsair")
+            || p.starts_with("cmw")
+            || p.starts_with("cmh")
+            || p.starts_with("cmt")
+            || p.starts_with("cmn")
+            || p.starts_with("cmp")
+            || p.starts_with("cmr")
+        {
+            saw_corsair = true;
+            all_plain_oem = false;
+        } else if m.contains("g.skill")
+            || m.contains("gskill")
+            || m.contains("04cd")
+            || m.contains("kingston")
+            || m.contains("hyperx")
+            || m.contains("team")
+            || m.contains("adata")
+            || m.contains("xpg")
+            || m.contains("geil")
+            || m.contains("patriot")
+            || m.contains("klevv")
+            || m.contains("pny")
+            || m.contains("oloy")
+            || m.contains("apacer")
+            || m.contains("lexar")
+            || m.contains("thermaltake")
+            || m.contains("asus")
+            || m.contains("gigabyte")
+            || p.starts_with("f4-")
+            || p.starts_with("f5-")
+            || p.starts_with("kf")
+            || p.starts_with("tf")
+            || p.starts_with("ff")
+            || p.starts_with("ax")
+            || p.starts_with("pv")
+            || p.contains("rgb")
+            || p.contains("trident")
+            || p.contains("fury")
+            || p.contains("delta")
+            || p.contains("spectrix")
+        {
+            saw_ene_vendor = true;
+            all_plain_oem = false;
+        } else if is_plain_non_rgb_oem_dimm(mfg, part) {
+            // Known plain non-RGB JEDEC DIMM
+        } else {
+            saw_ambiguous = true;
+            all_plain_oem = false;
+        }
+    }
+
+    if all_plain_oem {
+        return DramProbePolicy {
+            probe_corsair: false,
+            probe_ene: false,
+            note: "non-RGB OEM memory detected via SMBIOS",
+        };
+    }
+
+    DramProbePolicy {
+        probe_corsair: saw_corsair || (saw_ambiguous && !saw_ene_vendor),
+        probe_ene: saw_ene_vendor || (saw_ambiguous && !saw_corsair),
+        note: "SMBIOS RGB memory pre-check passed",
+    }
+}
+
+fn query_dram_probe_policy() -> DramProbePolicy {
+    #[derive(serde::Deserialize)]
+    #[serde(rename_all = "PascalCase")]
+    struct EnclosureRow {
+        chassis_types: Option<Vec<u16>>,
+    }
+    #[derive(serde::Deserialize)]
+    #[serde(rename_all = "PascalCase")]
+    struct MemoryRow {
+        manufacturer: Option<String>,
+        part_number: Option<String>,
+    }
+
+    let Ok(conn) = wmi::WMIConnection::new() else {
+        return DramProbePolicy {
+            probe_corsair: true,
+            probe_ene: true,
+            note: "WMI unavailable",
+        };
+    };
+    let is_laptop = conn
+        .raw_query::<EnclosureRow>("SELECT ChassisTypes FROM Win32_SystemEnclosure")
+        .ok()
+        .is_some_and(|rows| {
+            rows.into_iter()
+                .filter_map(|r| r.chassis_types)
+                .flatten()
+                .any(|c| matches!(c, 8..=12 | 14 | 30..=32))
+        });
+    let dimms: Vec<(String, String)> = conn
+        .raw_query::<MemoryRow>("SELECT Manufacturer, PartNumber FROM Win32_PhysicalMemory")
+        .ok()
+        .map(|rows| {
+            rows.into_iter()
+                .map(|r| {
+                    (
+                        r.manufacturer.unwrap_or_default(),
+                        r.part_number.unwrap_or_default(),
+                    )
+                })
+                .collect()
+        })
+        .unwrap_or_default();
+    classify_dram_rgb_policy(&dimms, is_laptop)
+}
+
 pub fn scan_smbus_dram() -> SmbusScanResult {
+    let policy = query_dram_probe_policy();
+    if !policy.probe_corsair && !policy.probe_ene {
+        return SmbusScanResult {
+            controllers: Vec::new(),
+            status: format!("SMBus RGB scan safely skipped ({})", policy.note),
+            needs_admin: false,
+        };
+    }
+
     let lib = match PawnIoLib::load() {
         Ok(l) => l,
         Err(err) => {
@@ -974,21 +1203,25 @@ pub fn scan_smbus_dram() -> SmbusScanResult {
     let mut active_bus_name: Option<String> = None;
 
     for bus in &buses {
-        // Safe Corsair DRAM LED MCU probe range (NEVER touches 0x50..=0x57 SPD EEPROM)
-        for addr in (0x58u8..=0x5Fu8).chain(0x18u8..=0x1Fu8) {
-            if let Some(dev) = CorsairDramDevice::probe(bus.clone(), addr, corsair_slots) {
-                corsair_slots += 1;
-                controllers.push(DirectSmbusController::Corsair(dev));
+        if policy.probe_corsair {
+            // Safe Corsair DRAM LED MCU probe range (NEVER touches 0x50..=0x57 SPD EEPROM)
+            for addr in (0x58u8..=0x5Fu8).chain(0x18u8..=0x1Fu8) {
+                if let Some(dev) = CorsairDramDevice::probe(bus.clone(), addr, corsair_slots) {
+                    corsair_slots += 1;
+                    controllers.push(DirectSmbusController::Corsair(dev));
+                }
+                thread::sleep(Duration::from_millis(4));
             }
-            thread::sleep(Duration::from_millis(4));
         }
-        // Safe ENE DRAM probe range (0x70..=0x77)
-        for addr in 0x70u8..=0x77u8 {
-            if let Some(dev) = EneDramDevice::probe(bus.clone(), addr, ene_slots) {
-                ene_slots += 1;
-                controllers.push(DirectSmbusController::Ene(dev));
+        if policy.probe_ene {
+            // Safe ENE DRAM probe range (0x70..=0x77)
+            for addr in 0x70u8..=0x77u8 {
+                if let Some(dev) = EneDramDevice::probe(bus.clone(), addr, ene_slots) {
+                    ene_slots += 1;
+                    controllers.push(DirectSmbusController::Ene(dev));
+                }
+                thread::sleep(Duration::from_millis(3));
             }
-            thread::sleep(Duration::from_millis(3));
         }
         if !controllers.is_empty() {
             active_bus_name = Some(bus.name.clone());
@@ -1040,5 +1273,25 @@ mod tests {
         let rev = build_corsair_direct_packet(&colors, 2, true);
         assert_eq!(&rev[1..4], &[0, 255, 64]);
         assert_eq!(&rev[4..7], &[255, 0, 128]);
+    }
+
+    #[test]
+    fn smbios_dram_policy_protects_laptops_and_non_rgb_oem_ram() {
+        let hynix = vec![("SK Hynix".into(), "HMCG78MEBUA081N".into())];
+        assert!(!classify_dram_rgb_policy(&hynix, false).probe_ene);
+        assert!(!classify_dram_rgb_policy(&hynix, false).probe_corsair);
+
+        let gskill = vec![("G.Skill".into(), "F5-6000J3038F16G".into())];
+        let gp = classify_dram_rgb_policy(&gskill, false);
+        assert!(gp.probe_ene);
+        assert!(!gp.probe_corsair);
+
+        let corsair = vec![("Corsair".into(), "CMH32GX5M2B6000C30".into())];
+        let cp = classify_dram_rgb_policy(&corsair, false);
+        assert!(cp.probe_corsair);
+        assert!(!cp.probe_ene);
+
+        let laptop = classify_dram_rgb_policy(&corsair, true);
+        assert!(!laptop.probe_corsair && !laptop.probe_ene);
     }
 }

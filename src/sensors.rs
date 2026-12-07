@@ -65,11 +65,11 @@ unsafe extern "system" {
     fn AssignProcessToJobObject(job: HANDLE, process: HANDLE) -> i32;
 }
 
-struct KillOnCloseJob(HANDLE);
+pub(crate) struct KillOnCloseJob(HANDLE);
 unsafe impl Send for KillOnCloseJob {}
 
 impl KillOnCloseJob {
-    fn attach(child: &Child) -> Option<Self> {
+    pub(crate) fn attach(child: &Child) -> Option<Self> {
         unsafe {
             let job = CreateJobObjectW(std::ptr::null(), std::ptr::null());
             if job.is_null() {
@@ -396,6 +396,7 @@ mod nvml {
         }
     }
     pub fn set_gpu0_fan(fan_idx: u32, percent: u32) -> Result<(), String> {
+        let safe_pct = percent.clamp(30, 100);
         let api = api().ok_or("NVML not available")?;
         let set_fn = api
             .set_fan_v2
@@ -405,7 +406,7 @@ mod nvml {
             if (api.get_handle)(0, &mut dev) != 0 || dev.is_null() {
                 return Err("Could not acquire NVIDIA GPU handle".into());
             }
-            let rc = set_fn(dev, fan_idx, percent.min(100));
+            let rc = set_fn(dev, fan_idx, safe_pct);
             if rc == 0 {
                 Ok(())
             } else {
