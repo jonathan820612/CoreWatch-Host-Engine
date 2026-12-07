@@ -51,12 +51,6 @@ pub struct Adapter {
     pub physical: bool,
     pub mac: Option<String>,
     pub link_bps: u64,
-    #[serde(skip)]
-    pub counters: (u64, u64),
-    #[serde(skip)]
-    pub luid: u64,
-    #[serde(skip)]
-    pub eligible: bool,
 }
 
 pub fn adapters() -> Option<Vec<Adapter>> {
@@ -103,11 +97,32 @@ pub fn adapters() -> Option<Vec<Adapter>> {
                         .get(..row.PhysicalAddressLength as usize)
                         .and_then(format_mac),
                     link_bps: speed,
-                    counters: (row.InOctets, row.OutOctets),
-                    luid: row.InterfaceLuid.Value,
-                    eligible: physical,
                 }
             })
+            .collect();
+        FreeMibTable(table.cast());
+        Some(result)
+    }
+}
+
+/// Fast zero-string-allocation adapter counter snapshot for the sub-second network rate loop.
+pub fn adapter_counters() -> Option<std::collections::HashMap<u64, (u64, u64)>> {
+    unsafe {
+        let mut table: *mut MIB_IF_TABLE2 = ptr::null_mut();
+        if GetIfTable2(&mut table) != 0 || table.is_null() {
+            return None;
+        }
+        let first = ptr::addr_of!((*table).Table).cast();
+        let rows = slice::from_raw_parts(first, (*table).NumEntries as usize);
+        let result = rows
+            .iter()
+            .filter(|row: &&windows_sys::Win32::NetworkManagement::IpHelper::MIB_IF_ROW2| {
+                !matches!(row.Type, IF_TYPE_SOFTWARE_LOOPBACK | IF_TYPE_TUNNEL)
+                    && row.InterfaceAndOperStatusFlags._bitfield & 2 == 0
+                    && row.OperStatus == IfOperStatusUp
+                    && row.InterfaceAndOperStatusFlags._bitfield & 1 != 0
+            })
+            .map(|row| (row.InterfaceLuid.Value, (row.InOctets, row.OutOctets)))
             .collect();
         FreeMibTable(table.cast());
         Some(result)

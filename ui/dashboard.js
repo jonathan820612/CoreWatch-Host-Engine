@@ -1110,8 +1110,8 @@ function openInlineDropdown(anchor, itemsOrLoader, options = {}) {
     window.dispatchEvent(new CustomEvent("cw-close-overlays", {
         detail: {
             source: "inline-dropdown",
-            except: contextTarget?.closest("[popover]:popover-open")?.id,
-            keepNavigation: Boolean(contextTarget?.closest(".nav-dropdown"))
+            except: (contextTarget ?? anchor)?.closest("[popover]:popover-open")?.id,
+            keepNavigation: Boolean((contextTarget ?? anchor)?.closest(".nav-dropdown"))
         }
     }));
 
@@ -1445,7 +1445,10 @@ async function start() {
     }
 
     byId("corewatch-project").addEventListener("click", () => dashboardCommand("settings_action", { action: { kind: "open_project" } }));
-    byId("header-kofi-btn")?.addEventListener("click", () => dashboardCommand("settings_action", { action: { kind: "open_kofi" } }));
+    byId("header-kofi-btn")?.addEventListener("click", () => {
+        closeDropdowns();
+        void dashboardCommand("settings_action", { action: { kind: "open_kofi" } });
+    });
     initMetricVisualizers();
     dashboardNetwork = createDashboardNetwork(invoke, { autoDns: !panels.kind });
     dashboardControls = createDashboardControls();
@@ -1529,6 +1532,7 @@ async function start() {
     ]);
     let tasks = null;
     let diskMap = null;
+    let writeWatch = null;
     let diagnostics = null;
     let diskPartitionerCtrl = null;
     let modulesHub = null;
@@ -1556,9 +1560,14 @@ async function start() {
         return tasks;
     });
     const ensureDiskMap = () => diskMap ? Promise.resolve(diskMap) : loadOnce("diskmap", async () => {
-        await Promise.all([ensureStyle("style-modules.css"), ensureStyle("disk-map.css"), ensureScript("disk-map.js")]);
+        await Promise.all([ensureStyle("style-modules.css"), ensureStyle("tasks.css"), ensureStyle("disk-map.css"), ensureScript("disk-map.js")]);
         withPanelsMounted(["viewDiskMapPanel"], () => { diskMap = createDiskMap(invoke); });
         return diskMap;
+    });
+    const ensureWriteWatch = () => writeWatch ? Promise.resolve(writeWatch) : loadOnce("writewatch", async () => {
+        await Promise.all([ensureStyle("style-modules.css"), ensureStyle("tasks.css"), ensureStyle("write-watch.css"), ensureScript("write-watch.js")]);
+        withPanelsMounted(["viewWriteWatchPanel"], () => { writeWatch = createWriteWatch(invoke); });
+        return writeWatch;
     });
     const ensureDiagnostics = () => diagnostics ? Promise.resolve(diagnostics) : loadOnce("diagx", async () => {
         await Promise.all([ensureStyle("style-modules.css"), ensureStyle("diagnostics.css"), ensureScript("diagnostics.js")]);
@@ -1714,6 +1723,7 @@ async function start() {
         ["apps", "tabInstalledApps", "viewInstalledAppsPanel", "apps", "tabSystemMenu"],
         ["appstore", "tabInstalledApps", "viewInstalledAppsPanel", "apps", "tabSystemMenu"],
         ["diskmap", "tabDiskMap", "viewDiskMapPanel", "diskmap", "tabSystemMenu"],
+        ["writewatch", "tabWriteWatch", "viewWriteWatchPanel", "writewatch", "tabSystemMenu"],
         ["devices", "tabDevices", "viewSystemDevicesPanel", "devices", "tabSystemMenu"],
         ["organizer", "tabOrganizer", "viewFileOrganizerPanel", "organizer", "tabSystemMenu"],
         ["gamepad", "tabGamepadLab", "viewGamepadLabPanel", "gamepad", "tabGamingMenu"],
@@ -1728,12 +1738,14 @@ async function start() {
         ["tabOpsMenu", "navOpsMenu"],
         ["tabGamingMenu", "navGamingMenu"],
         ["tabSystemMenu", "navSystemMenu"],
-        ["btnHeaderModePill", "navModePillMenu"]
+        ["btnHeaderModePill", "navModePillMenu"],
+        ["btnHeaderMore", "navHeaderMoreMenu"]
     ];
-    function closeDropdowns() {
+    function closeDropdowns(keepContaining = null) {
         for (const [triggerId, menuId] of dropdownPairs) {
             const trigger = byId(triggerId);
             const menu = byId(menuId);
+            if (keepContaining && menu && menu !== keepContaining && menu.contains(keepContaining)) continue;
             menu?.classList.remove("open", "align-left");
             trigger?.closest(".nav-dropdown")?.classList.remove("open");
             trigger?.setAttribute("aria-expanded", "false");
@@ -1746,7 +1758,7 @@ async function start() {
             const menu = byId(menuId);
             if (!menu) return;
             const willOpen = !menu.classList.contains("open");
-            closeDropdowns();
+            closeDropdowns(menu);
             if (willOpen) {
                 window.dispatchEvent(new CustomEvent("cw-close-overlays", { detail: { source: "dropdown" } }));
                 menu.classList.add("open");
@@ -1754,14 +1766,16 @@ async function start() {
                 trigger?.setAttribute("aria-expanded", "true");
                 menu.classList.remove("align-left");
                 menu.style.transform = "";
-                const rect = menu.getBoundingClientRect();
-                if (rect.left < 8) menu.classList.add("align-left");
-                const afterLeft = menu.getBoundingClientRect();
-                if (afterLeft.right > window.innerWidth - 8) {
-                    menu.classList.remove("align-left");
-                    const afterRight = menu.getBoundingClientRect();
-                    if (afterRight.left < 8) {
-                        menu.style.transform = `translateX(${Math.round(8 - afterRight.left)}px)`;
+                if (getComputedStyle(menu).position !== "static") {
+                    const rect = menu.getBoundingClientRect();
+                    if (rect.left < 8) menu.classList.add("align-left");
+                    const afterLeft = menu.getBoundingClientRect();
+                    if (afterLeft.right > window.innerWidth - 8) {
+                        menu.classList.remove("align-left");
+                        const afterRight = menu.getBoundingClientRect();
+                        if (afterRight.left < 8) {
+                            menu.style.transform = `translateX(${Math.round(8 - afterRight.left)}px)`;
+                        }
                     }
                 }
             }
@@ -1803,6 +1817,31 @@ async function start() {
         };
         const sameHeaderRow = (a, b) =>
             a.height > 0 && b.height > 0 && a.top < b.bottom - 4 && a.bottom > b.top + 4;
+        const quickSlot = byId("headerQuickSlot");
+        const overflowSlot = byId("navHeaderMoreOverflow");
+        const overflowWrap = byId("navHeaderMoreOverflowWrap");
+        const quickControls = ["navModePillDropdown", "btnHeaderHud", "btnStreamerMode", "dock-toggle", "popout-active-tab", "refresh"]
+            .map((id) => byId(id))
+            .filter(Boolean);
+        let quickOverflowed = null;
+        const setQuickOverflow = (overflow) => {
+            if (!quickSlot || !overflowSlot || !overflowWrap || quickOverflowed === overflow) return;
+            quickOverflowed = overflow;
+            const target = overflow ? overflowSlot : quickSlot;
+            for (const el of quickControls) target.append(el);
+            overflowWrap.hidden = !overflow;
+            window.cwSyncMoreActiveDot?.();
+        };
+        const row1ClockFitsCentered = (clockEl, leftEl, rightEl) => {
+            if (!clockEl || !leftEl || !rightEl) return true;
+            const deckRect = headerDeck.getBoundingClientRect();
+            const leftRect = leftEl.getBoundingClientRect();
+            const rightRect = rightEl.getBoundingClientRect();
+            const clockW = Math.max(clockEl.offsetWidth, clockEl.scrollWidth);
+            const centerX = deckRect.left + deckRect.width * 0.5;
+            const halfW = clockW * 0.5 + 8;
+            return clockW > 0 && (centerX - halfW) >= leftRect.right && (centerX + halfW) <= rightRect.left;
+        };
         const fitHeaderDensity = (force = false) => {
             if (fittingHeader) return;
             const deckWidth = Math.floor(headerDeck.clientWidth);
@@ -1812,22 +1851,41 @@ async function start() {
             try {
                 lastFitWidth = deckWidth;
                 const clockEl = byId("headerClockMarquee");
+                const stageEl = headerDeck.querySelector(".header-center-stage");
+                const leftEl = headerDeck.querySelector(".header-left-group");
+                const tabsEl = headerDeck.querySelector(".modular-tabs");
+                const rightEl = headerDeck.querySelector(".header-right-group");
                 if (clockEl) {
                     clockEl.classList.remove("is-true-center", "is-true-center-top");
                 }
-                setStagePadRight(headerDeck.querySelector(".header-center-stage"), "");
-                let chosen = "two-tier";
-                for (const mode of ["full", "compact", "abbreviated"]) {
-                    headerDeck.dataset.headerDensity = mode;
-                    if (headerDeck.scrollWidth <= headerDeck.clientWidth + 1) {
-                        chosen = mode;
+                setStagePadRight(stageEl, "");
+                const candidates = [
+                    { mode: "full", overflow: false, needCenteredClock: true },
+                    { mode: "compact", overflow: false, needCenteredClock: true },
+                    { mode: "abbreviated", overflow: true, needCenteredClock: true },
+                    { mode: "minimal", overflow: true, needCenteredClock: false }
+                ];
+                let chosen = candidates[candidates.length - 1];
+                for (const spec of candidates) {
+                    headerDeck.dataset.headerDensity = spec.mode;
+                    setQuickOverflow(spec.overflow);
+                    const leftRect = leftEl?.getBoundingClientRect();
+                    const rightRect = rightEl?.getBoundingClientRect();
+                    const row1Wrapped = leftRect && rightRect && !sameHeaderRow(leftRect, rightRect);
+                    const clockClipped = clockEl && stageEl && clockEl.scrollWidth > stageEl.clientWidth + 1;
+                    const tabsWrapped = spec.mode !== "minimal" && tabsEl && tabsEl.scrollWidth > tabsEl.clientWidth + 1;
+                    const rowOverflow = headerDeck.scrollWidth > headerDeck.clientWidth + 1;
+                    const clockOk = !spec.needCenteredClock || row1ClockFitsCentered(clockEl, leftEl, rightEl);
+                    if (!row1Wrapped && !clockClipped && !tabsWrapped && !rowOverflow && clockOk) {
+                        chosen = spec;
                         break;
                     }
                 }
-                if (headerDeck.dataset.headerDensity !== chosen) {
-                    headerDeck.dataset.headerDensity = chosen;
+                if (headerDeck.dataset.headerDensity !== chosen.mode) {
+                    headerDeck.dataset.headerDensity = chosen.mode;
                 }
-                lastDensity = chosen;
+                setQuickOverflow(chosen.overflow);
+                lastDensity = chosen.mode;
             } finally {
                 fittingHeader = false;
             }
@@ -1921,9 +1979,7 @@ async function start() {
             new MutationObserver((mutations) => {
                 if (fittingHeader) return;
                 const relevant = mutations.some((m) =>
-                    m.attributeName === "hidden"
-                    || m.attributeName === "data-font-size"
-                    || m.attributeName === "style"
+                    m.target !== overflowWrap && m.attributeName === "hidden"
                 );
                 if (relevant) scheduleHeaderFit(true);
             }).observe(headerDeck, { attributes: true, attributeFilter: ["hidden"], subtree: true });
@@ -2079,7 +2135,7 @@ async function start() {
         alerts: "🔔 Alerts", updates: "🔄 Updates", snapshots: "📸 Snapshots", backupsync: "💾 Backup", battery: "🔋 Battery", security: "🛡️ Security",
         gamepad: "🎮 Gamepad Lab", gamingdevices: "🎧 Gaming Devices", rgbstudio: "🌈 RGB Studio",
         profiles: "⚡ Profiles", startup: "🚀 Startup", sharing: "📂 Sharing", apps: "📦 Apps", appstore: "⬇️ Installer",
-        diskmap: "🗺️ Disk Map", devices: "🧩 Devices", organizer: "🗂️ Organizer", thermal: "🌡️ Thermal Lab", plugins: "🧩 Plugins"
+        diskmap: "🗺️ Disk Map", writewatch: "✍️ WriteWatch", devices: "🧩 Devices", organizer: "🗂️ Organizer", thermal: "🌡️ Thermal Lab", plugins: "🧩 Plugins"
     };
 
     const STREAMER_SENSITIVE_VIEWS = new Set([
@@ -2087,7 +2143,7 @@ async function start() {
         "github", "jira", "wsl", "docker", "sshcerts", "homelab",
         "snapshots", "backupsync", "security",
         "gamingdevices",
-        "startup", "sharing", "diskmap", "organizer", "plugins"
+        "startup", "sharing", "diskmap", "writewatch", "organizer", "plugins"
     ]);
     function viewLabel(name) {
         const entry = views.find(([id]) => id === name);
@@ -2138,7 +2194,10 @@ async function start() {
         return panels.open("tab-" + name, button.querySelector("strong")?.textContent || button.textContent, subview);
     }
 
-    byId("popout-active-tab").addEventListener("click", () => void popoutTab(currentView));
+    byId("popout-active-tab").addEventListener("click", () => {
+        closeDropdowns();
+        void popoutTab(currentView);
+    });
 
     async function selectView(name, subview, inline = false) {
         if (!views.some(([view]) => view === name)) return;
@@ -2160,7 +2219,9 @@ async function start() {
         const activePanel = views.find(([view]) => view === name)?.[2];
         closeDropdowns();
         if (prevView && prevView !== name) {
+            if (prevView === "network") networkView?.leave?.();
             if (prevView === "diskmap") diskMap?.leave?.();
+            if (prevView === "writewatch") writeWatch?.leave?.();
             if (prevView === "thermal") thermalLab?.leave?.();
             if (prevView === "gamepad") gamepadLab?.showGamepad(false);
             if (prevView === "gamingdevices") gamepadLab?.leaveGamingDevices?.();
@@ -2236,6 +2297,10 @@ async function start() {
                 const dm = await ensureDiskMap();
                 if (seq !== viewSeq) return;
                 await dm.show(subview);
+            } else if (name === "writewatch") {
+                const ww = await ensureWriteWatch();
+                if (seq !== viewSeq) return;
+                await ww.show();
             } else if (name === "rgbstudio") {
                 const rs = await ensureRgbStudio();
                 if (seq !== viewSeq) return;
@@ -2416,7 +2481,7 @@ async function start() {
         getCurrentView: () => currentView,
         isPopout: () => Boolean(panels.kind),
         refreshCurrentTab: () => refreshTabView(currentView),
-        openCommandPalette: () => byId("btnCommandPalette")?.click(),
+        openCommandPalette: () => byId("cmd-palette-toggle")?.click(),
         showToast,
         openSetupWizard: () => preferences.openSetupWizard(0),
         inspectPid: async (pid) => {
@@ -2552,7 +2617,9 @@ async function start() {
         })),
         // Sub-view deep links
         { cat: "View", label: "🔌 Network: Adapters & IP", hint: "IPv4, DNS presets & link status", hidden: () => hiddenModules.includes("netmanager"), run: () => void selectView("network", "adapters") },
-        { cat: "View", label: "🧪 Network: Active Diagnostics", hint: "Ping, Traceroute, Port Scan, DNS Lookup", hidden: () => hiddenModules.includes("netmanager"), run: () => void selectView("network", "diagnostics") },
+        { cat: "View", label: "🧪 Network: Active Diagnostics", hint: "Ordered 4-stage check, Dropout Recorder, Ping & DNS", hidden: () => hiddenModules.includes("netmanager"), run: () => void selectView("network", "diagnostics") },
+        { cat: "Action", label: "🧭 Network: Run 4-Stage Connection Check", hint: "Adapter → Gateway → DNS → Internet", hidden: () => hiddenModules.includes("netmanager"), run: () => void selectView("network", "diagnostics").then(() => byId("btnNetOrderedCheck")?.click()) },
+        { cat: "Action", label: "✍️ WriteWatch: Monitor Live SSD Writes", hint: "Find apps wearing SSDs, GB/day projections & hot files", hidden: () => hiddenModules.includes("writewatch"), run: () => void selectView("writewatch") },
         { cat: "View", label: "📶 Network: Wi-Fi, Routes & ARP", hint: "Radio telemetry, routing table & neighbors", hidden: () => hiddenModules.includes("netmanager"), run: () => void selectView("network", "wifiroutes") },
         { cat: "View", label: "⚙️ Tasks: Windows Services", hint: "Inspect & control Windows services", hidden: () => hiddenModules.includes("tasksports"), run: () => void selectView("tasks", { pane: "service" }) },
         { cat: "View", label: "🔌 Tasks: Active Sockets & Ports", hint: "TCP/UDP listeners & connections", hidden: () => hiddenModules.includes("tasksports"), run: () => void selectView("tasks", { pane: "socket" }) },
@@ -3295,6 +3362,7 @@ async function start() {
         if (!hudBtn) return;
         hudBtn.classList.toggle("active", Boolean(st?.open));
         hudBtn.setAttribute("aria-pressed", String(Boolean(st?.open)));
+        window.cwSyncMoreActiveDot?.();
         hudSetupCtrl?.sync?.(st);
     };
     const ensureHudSetup = () => hudSetupCtrl ? Promise.resolve(hudSetupCtrl) : loadOnce("hudsetup", async () => {
@@ -3356,6 +3424,7 @@ async function start() {
                 ? "Streamer Mode ON — Dashboard censored & sensitive tabs locked (click to disable)"
                 : "Streamer Mode OFF — click to censor Dashboard info and lock sensitive tabs with a warning";
         }
+        window.cwSyncMoreActiveDot?.();
         if (persist) {
             try { localStorage.setItem(STREAMER_KEY, on ? "1" : "0"); } catch {}
         }
@@ -3547,18 +3616,47 @@ async function start() {
     byId("console-live-toggle")?.addEventListener("click", () => {
         void setLiveSystemConsole(!liveConsoleActive, true);
     });
+    let currentLogFilter = "all";
+    const logFilterLabels = { all: "Options", system: "System", external: "Sources", errors: "Errors" };
+    const applyLogFilter = (mode) => {
+        currentLogFilter = logFilterLabels[mode] ? mode : "all";
+        const box = byId("console-box");
+        box.classList.toggle("filter-errors", currentLogFilter === "errors");
+        box.classList.toggle("filter-system", currentLogFilter === "system");
+        box.classList.toggle("filter-external", currentLogFilter === "external");
+        for (const other of document.querySelectorAll("[data-log-filter]")) {
+            other.classList.toggle("active", other.dataset.logFilter === currentLogFilter);
+        }
+        const optBtn = byId("console-options-btn");
+        const optLabel = byId("console-options-label");
+        if (optLabel) optLabel.textContent = logFilterLabels[currentLogFilter];
+        if (optBtn) optBtn.classList.toggle("has-filter", currentLogFilter !== "all");
+    };
     for (const btn of document.querySelectorAll("[data-log-filter]")) {
-        btn.addEventListener("click", () => {
-            const mode = btn.dataset.logFilter;
-            const box = byId("console-box");
-            box.classList.toggle("filter-errors", mode === "errors");
-            box.classList.toggle("filter-system", mode === "system");
-            box.classList.toggle("filter-external", mode === "external");
-            for (const other of document.querySelectorAll("[data-log-filter]")) {
-                other.classList.toggle("active", other === btn);
-            }
-        });
+        btn.addEventListener("click", () => applyLogFilter(btn.dataset.logFilter));
     }
+    byId("console-options-btn")?.addEventListener("click", async () => {
+        const optBtn = byId("console-options-btn");
+        const srcCount = byId("console-sources-count")?.textContent?.trim();
+        const items = [
+            {
+                id: "live-toggle",
+                group: "Stream",
+                name: liveConsoleActive ? "🟢 Live System Stream: ON" : "🔴 Live System Stream: OFF",
+                active: liveConsoleActive,
+                run: () => setLiveSystemConsole(!liveConsoleActive, true)
+            },
+            { id: "filter-all", group: "Log Filter", name: "All Logs", active: currentLogFilter === "all", run: () => applyLogFilter("all") },
+            { id: "filter-system", group: "Log Filter", name: "System", active: currentLogFilter === "system", run: () => applyLogFilter("system") },
+            { id: "filter-external", group: "Log Filter", name: "Sources", active: currentLogFilter === "external", run: () => applyLogFilter("external") },
+            { id: "filter-errors", group: "Log Filter", name: "Errors", active: currentLogFilter === "errors", run: () => applyLogFilter("errors") },
+            { id: "sources", group: "Actions", name: srcCount ? `📎 External Sources ${srcCount}` : "📎 External Sources…", run: () => byId("console-sources-btn")?.click() },
+            { id: "copy-logs", group: "Actions", name: "📋 Copy Logs", run: () => byId("copy-logs")?.click() },
+            { id: "clear-logs", group: "Actions", name: "✕ Clear Logs", run: () => byId("clear-logs")?.click() }
+        ];
+        const choice = await openInlineDropdown(optBtn, items, { label: "Log Console Options", align: "right", minWidth: 215 });
+        await items.find((item) => item.id === choice)?.run?.();
+    });
     const sourcesDialog = byId("console-sources-dialog");
     const sourcesRows = byId("console-sources-rows");
     const sourceKindSel = byId("console-source-kind");
@@ -3713,6 +3811,7 @@ async function start() {
         }
     });
     byId("refresh").addEventListener("click", async () => {
+        closeDropdowns();
         if (telemetryMode !== "live" && !partitionerPaused) {
             showToast(
                 telemetryMode === "paused"
@@ -4041,7 +4140,10 @@ async function start() {
                             throw new Error("Night Light strength did not match its live Windows state.");
                         }
                     }
-                    if (!document.querySelector(".rust-version").getClientRects().length
+                    const versionEl = document.querySelector(".rust-version");
+                    const versionExpectedVisible = headerDeck.dataset.headerDensity !== "minimal";
+                    if (!versionEl?.textContent?.trim()
+                        || (versionExpectedVisible && !versionEl.getClientRects().length)
                         || byId("lblPendingReboot").textContent !== current.pendingReboot
                         || byId("lblPendingReboot").disabled !== (current.pendingReboot !== "Yes")
                         || byId("lblPsVersion").textContent !== (current.powershell ?? "Check")
@@ -4116,6 +4218,30 @@ async function start() {
                         throw new Error("Power plan did not open as an inline dropdown.");
                     }
                     closeInlineDropdown(false);
+                    // Verify WriteWatch and Disk Map before Tasks & Ports loads tasks.css so standalone lazy CSS stays self-contained
+                    const testCatalog = await invoke("settings_action", { action: { kind: "catalog" } });
+                    await selectView("writewatch");
+                    const wwRect = byId("viewWriteWatchPanel")?.getBoundingClientRect();
+                    if (!wwRect || wwRect.height < 100 || !byId("ww-kpi-rate")?.textContent || !byId("ww-drives-strip")?.children.length) {
+                        throw new Error("WriteWatch rendered blank or failed to render KPIs/drive strip when opened first.");
+                    }
+                    await selectView("diskmap", testCatalog.smokeDiskRoot);
+                    const dmRect = byId("viewDiskMapPanel")?.getBoundingClientRect();
+                    const dmCanvas = byId("disk-map-canvas");
+                    if (!dmRect || dmRect.height < 100 || !dmCanvas || dmCanvas.width === 0
+                        || Number(byId("disk-map-treemap").dataset.tileCount || 0) === 0
+                        || !byId("disk-map-rows").querySelector("tr") || !byId("disk-map-status").textContent.includes("items shown")) {
+                        throw new Error("Disk Map rendered blank or failed to render totals, rows, and Canvas treemap when opened first.");
+                    }
+                    const dmInsights = byId("disk-map-insights");
+                    if (!dmInsights || dmInsights.hidden
+                        || dmInsights.getBoundingClientRect().bottom > byId("disk-map-treemap").getBoundingClientRect().top + 2) {
+                        throw new Error("Disk Map Largest Offenders card did not lead above the treemap.");
+                    }
+                    document.querySelector('[data-disk-mode="extensions"]').click();
+                    if (!byId("disk-map-rows").textContent.includes(".js") || !byId("disk-map-treemap").hidden) {
+                        throw new Error("Disk Map did not switch to the extension breakdown.");
+                    }
                     await selectView("network", "adapters");
                     const adapters = byId("adapterInterfaceContainer");
                     if (!adapters.querySelector(".network-adapter-card, .driver-text-node")) {
@@ -4127,6 +4253,19 @@ async function start() {
                     }
                     if (adapters.scrollWidth > adapters.clientWidth + 1) {
                         throw new Error("Network adapter cards overflowed horizontally.");
+                    }
+                    await selectView("network", "diagnostics");
+                    await networkView.runOrderedCheck();
+                    if (byId("netOrderedStages").querySelectorAll(".net-stage-card.is-pass").length !== 4) {
+                        throw new Error("Ordered 4-stage network check did not render 4 passing stage cards.");
+                    }
+                    await invoke("network_dropout_start", { windowMins: 5, intervalMs: 1000, target: "127.0.0.1" });
+                    await new Promise((r) => setTimeout(r, 150));
+                    const dropSnap = await invoke("network_dropout_status");
+                    const dropExport = await invoke("network_dropout_export", { redacted: true });
+                    await invoke("network_dropout_stop");
+                    if (!dropSnap.target || !dropExport.includes("Intermittent Dropout Report")) {
+                        throw new Error("Network Dropout Recorder did not capture or export redacted report.");
                     }
                     await selectView("network", "wifiroutes");
                     if (!byId("netRoutesContainer").querySelector("pre")) throw new Error("Routes pane did not render");
@@ -4146,18 +4285,6 @@ async function start() {
                             throw new Error("The Top Process action did not open its sampled details.");
                         }
                         byId("dashboard-dialog").close("cancel");
-                    }
-                    const testCatalog = await invoke("settings_action", { action: { kind: "catalog" } });
-                    await selectView("diskmap", testCatalog.smokeDiskRoot);
-                    const dmCanvas = byId("disk-map-canvas");
-                    if (!byId("viewDiskMapPanel").getClientRects().length || !dmCanvas || dmCanvas.width === 0
-                        || Number(byId("disk-map-treemap").dataset.tileCount || 0) === 0
-                        || !byId("disk-map-rows").querySelector("tr") || !byId("disk-map-status").textContent.includes("items shown")) {
-                        throw new Error("Disk Map did not render the scan totals, rows, and Canvas treemap.");
-                    }
-                    document.querySelector('[data-disk-mode="extensions"]').click();
-                    if (!byId("disk-map-rows").textContent.includes(".js") || !byId("disk-map-treemap").hidden) {
-                        throw new Error("Disk Map did not switch to the extension breakdown.");
                     }
                     await selectView("diagx", latestCrash?.key);
                     if (!byId("viewUltimaDiagXPanel").getClientRects().length || byId("diag-channels").childElementCount !== 10
@@ -4222,11 +4349,21 @@ async function start() {
                     await invoke("set_window_lock_mode", { mode: "none" });
                     // Verify newly translated native Rust module views (lazy templates + dynamic JS/CSS)
                     const viewPanels = new Map(views.map(([v, , p]) => [v, p]));
-                    for (const viewName of ["profiles", "startup", "alerts", "snapshots", "backupsync", "battery", "security", "docker", "wsl", "sshcerts", "homelab", "apps", "appstore", "devices", "organizer", "github", "jira", "sharing", "gamepad", "gamingdevices", "rgbstudio", "thermal", "plugins"]) {
+                    for (const viewName of ["profiles", "startup", "alerts", "snapshots", "backupsync", "battery", "security", "docker", "wsl", "sshcerts", "homelab", "apps", "appstore", "devices", "organizer", "writewatch", "github", "jira", "sharing", "gamepad", "gamingdevices", "rgbstudio", "thermal", "plugins"]) {
                         await selectView(viewName);
                         const panelEl = byId(viewPanels.get(viewName));
                         if (!panelEl || !panelEl.getClientRects().length) {
                             throw new Error(`Module view '${viewName}' panel did not become visible.`);
+                        }
+                        if (viewName === "devices") {
+                            const devWrap = panelEl.querySelector(".mod-table-wrap");
+                            const devH = devWrap?.getBoundingClientRect().height || 0;
+                            if (!devWrap || devH < Math.floor(window.innerHeight * 0.45)) {
+                                throw new Error(`Devices & Drivers table wrap did not expand to fill viewport height (${Math.round(devH)}px of ${window.innerHeight}px).`);
+                            }
+                        }
+                        if (viewName === "writewatch" && (!byId("ww-kpi-rate")?.textContent || !byId("ww-drives-strip")?.children.length)) {
+                            throw new Error("WriteWatch did not render live write KPIs and drive wear strip.");
                         }
                         if (viewName === "rgbstudio" && (!byId("rgb-presets-list")?.querySelector(".rgb-preset-chip") || !byId("rgb-effects-grid")?.querySelector(".rgb-effect-btn"))) {
                             throw new Error("RGB Studio did not render its effects and lighting presets.");

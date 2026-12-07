@@ -304,8 +304,9 @@ impl AlertsEngine {
     }
 
     pub fn execute(&self, action: AlertAction) -> Result<(AlertsStore, String), String> {
-        let (snapshot, message) = {
+        let (snapshot, changed, message) = {
             let mut store = self.store.lock().unwrap_or_else(|e| e.into_inner());
+            let mut changed = true;
             let message = match action {
                 AlertAction::SaveRule { mut rule } => {
                     let name = rule.name.trim().to_owned();
@@ -330,6 +331,7 @@ impl AlertsEngine {
                         .iter_mut()
                         .find(|r| r.id == id)
                         .ok_or("Rule not found.")?;
+                    changed = rule.enabled != enabled;
                     rule.enabled = enabled;
                     format!(
                         "{} rule '{}'.",
@@ -356,15 +358,18 @@ impl AlertsEngine {
                     "Restored default watchdog rules.".into()
                 }
                 AlertAction::ClearHistory => {
+                    changed = !store.history.is_empty() || store.unread_count != 0;
                     store.history.clear();
                     store.unread_count = 0;
                     "Cleared alert history.".into()
                 }
                 AlertAction::MarkRead => {
+                    changed = store.unread_count != 0;
                     store.unread_count = 0;
                     "Marked alerts as read.".into()
                 }
                 AlertAction::SetMuted { muted } => {
+                    changed = store.muted != muted;
                     store.muted = muted;
                     if muted {
                         "Smart Alerts globally muted.".into()
@@ -402,9 +407,11 @@ impl AlertsEngine {
                 !store.muted && store.rules.iter().any(|r| r.enabled),
                 Ordering::Release,
             );
-            (store.clone(), message)
+            (store.clone(), changed, message)
         };
-        self.persist(&snapshot);
+        if changed {
+            self.persist(&snapshot);
+        }
         Ok((snapshot, message))
     }
 }

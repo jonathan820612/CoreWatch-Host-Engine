@@ -681,19 +681,21 @@ fn reboot_tracker() -> &'static Mutex<PersistedRebootState> {
 
 pub fn record_pending_reboot(category: impl Into<String>, detail: impl Into<String>) {
     let boot = current_boot_epoch_secs();
+    let category = category.into();
+    let detail = detail.into();
     let mut guard = reboot_tracker().lock().unwrap_or_else(|e| e.into_inner());
+    let mut changed = false;
     if !same_boot_session(guard.boot_epoch_secs, boot) {
         guard.boot_epoch_secs = boot;
         guard.reasons.clear();
+        changed = true;
     }
-    guard.reasons.insert(category.into(), detail.into());
-    if let Some(path) = pending_reboot_store_path() {
-        if let Some(parent) = path.parent() {
-            let _ = fs::create_dir_all(parent);
-        }
-        if let Ok(json) = serde_json::to_string_pretty(&*guard) {
-            let _ = fs::write(path, json);
-        }
+    if guard.reasons.get(&category) != Some(&detail) {
+        guard.reasons.insert(category, detail);
+        changed = true;
+    }
+    if changed && let Some(path) = pending_reboot_store_path() {
+        crate::secrets::write_json_atomic(&path, &*guard);
     }
 }
 

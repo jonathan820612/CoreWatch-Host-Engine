@@ -49,12 +49,14 @@ Development for `v2.3+` through `v3.0` lives on the **`v3.0-dev`** branch; `v3.0
 - [ ] **Optional Quick Health Preset & On-Demand Slowdown Check** *(Cockpit stays default)*:
   - Keep the full live telemetry Dashboard as the default view; offer **Quick Health** as an *optional* compact layout preset (CPU, GPU, RAM, Main Storage, Active Network, Needs Attention) with 1-click drill-down.
   - Expose on-demand **"Why is my PC slow?"**, connection, and storage checks from **Needs Attention**, module tabs, and **Command Palette (`Ctrl+K`)** — combining live telemetry, `historian.rs` spikes, `tasks.rs`, `startup.rs`, and thermal throttle status with before/after verification.
-- [ ] **Ordered Native Connection Check & Dropout Recorder**:
-  - Upgrade Network Manager's connection test into an ordered 4-stage pipeline (**Adapter → Gateway → DNS → Internet**) with jitter/loss diagnostics.
-  - Opt-in short-window **Intermittent Dropout Recorder** (runs only while armed) with 1-click redacted export for ISP/support troubleshooting.
-- [ ] **Smarter Native Disk Map**:
-  - Lead with largest offenders and expected recoverable space ahead of the treemap, with safe Recycle preview.
-  - Native Win32 cloud-file attribute awareness (`FILE_ATTRIBUTE_RECALL_ON_DATA_ACCESS` / offline stubs) so OneDrive online-only files are distinguished from real local disk usage, paired with inline SMART/drive-health warnings.
+- [x] **WriteWatch — Live SSD Write & Wear Monitor (`src/write_watch.rs`, `ui/write-watch.js`)**:
+  - Real-time per-process SSD write rate (`B/s`, `IOPS`, session written, consecutive active write streak, projected `GB/day` & `TB/year`), SMART drive wear/health/temperature bar, non-destructive **Idle Priority** throttle or **End Process** actions, redacted troubleshooting export, and an opt-in Win32 overlapped `ReadDirectoryChangesW` **Live Hot-File Watcher** (`AppData / ProgramData / Temp`, drive, or folder) that stays zero-cost when disarmed.
+- [x] **Ordered Native Connection Check & Dropout Recorder (`src/network_test.rs`, `ui/network.js`)**:
+  - Upgraded Network Manager's diagnostics into an ordered 4-stage pipeline (**Adapter → Gateway → DNS → Internet**) with RTT, jitter, packet-loss diagnostics, and plain-English fault pinpointing.
+  - Opt-in short-window **Intermittent Dropout Recorder** (zero threads/wakeups when disarmed; 5–60 min recording window while armed) with 1-click redacted ISP troubleshooting export.
+- [x] **Smarter Native Disk Map (`src/disk_map.rs`, `ui/disk-map.js`)**:
+  - Leads with **Largest Local Offenders** and **Expected Recoverable Space** ahead of the treemap, paired with a checkable **Safe Recycle Preview** dialog (`disk_map_recycle_batch`) and inline SMART/drive-health warnings.
+  - Native Win32 cloud-file attribute awareness (`FILE_ATTRIBUTE_RECALL_ON_DATA_ACCESS` / `FILE_ATTRIBUTE_OFFLINE` & Cloud Filter reparse tags) distinguishing OneDrive online-only stubs (`0 B local`) from real local disk usage.
 - [x] **Plain-English Crash Brief & Right-Click Context Controls on UltimaDiagX (`src/diagnostics.rs`, `ui/diagnostics.js`)**:
   - Concise top-of-panel **"Why did my PC restart?"** verdict card (evidence strength, likely driver/subsystem, safe next steps, 1-click crash inspection, `±5m` correlation, stop code translation, and redacted brief copy).
   - Full right-click context menus across UltimaDiagX timeline rows, subsystem tiles, root-cause findings, recurring signatures, channels, crash dumps, and header/synopsis (single & atomic bulk **Mark Solved / Restore**, provider/ID filtering, code translation, and full/redacted Markdown report export) plus live subsystem matrix score updates, clickable 3-state **Live Telemetry** header pill (`Live` green / `Paused` yellow / `Off` red + right-click selector), color-coded **Live System / Live Watch ON·OFF** status buttons, hardened bounded safe exit, and single-line `1080×1920` Portrait headers.

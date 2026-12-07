@@ -688,24 +688,36 @@ pub fn download_and_install_update() -> Result<String, String> {
     if !installer_url.starts_with("https://github.com/jonathan820612/CoreWatch-Host-Engine/releases/download/") {
         return Err("Refused update URL outside official GitHub repository.".into());
     }
-    let update_dir = std::env::temp_dir().join("RustCoreWatch-Update");
-    std::fs::create_dir_all(&update_dir).map_err(|e| e.to_string())?;
+    let update_root = std::env::temp_dir().join("RustCoreWatch-Update");
+    if let Ok(entries) = std::fs::read_dir(&update_root) {
+        for entry in entries.flatten() {
+            let _ = std::fs::remove_dir_all(entry.path());
+        }
+    }
+    std::fs::create_dir_all(&update_root).map_err(|e| e.to_string())?;
     if Path::new(&installer_name).file_name().and_then(|name| name.to_str()) != Some(installer_name.as_str())
         || !installer_name.starts_with("RustCoreWatch-") || !installer_name.ends_with("-Setup.exe")
     {
         return Err("Unexpected update installer filename.".into());
     }
-    let update_dir = update_dir.join(format!("{}-{}", std::process::id(),
+    let update_dir = update_root.join(format!("{}-{}", std::process::id(),
         std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default().as_nanos()));
     std::fs::create_dir(&update_dir).map_err(|e| e.to_string())?;
     let dest = update_dir.join(&installer_name);
 
-    let dl = dashboard_runtimes::curl(&installer_url, "104857600")?
+    let dl = match dashboard_runtimes::curl(&installer_url, "104857600")?
         .args(["--max-time", "120", "-o"])
         .arg(&dest)
         .output()
-        .map_err(|e| format!("Download failed: {e}"))?;
+    {
+        Ok(out) => out,
+        Err(e) => {
+            let _ = std::fs::remove_dir_all(&update_dir);
+            return Err(format!("Download failed: {e}"));
+        }
+    };
     if !dl.status.success() || !dest.is_file() {
+        let _ = std::fs::remove_dir_all(&update_dir);
         return Err("Failed downloading RustCoreWatch update installer.".into());
     }
 
@@ -716,7 +728,10 @@ pub fn download_and_install_update() -> Result<String, String> {
         let sums_out = dashboard_runtimes::curl(&sums_url, "65536")?
             .args(["--max-time", "20"])
             .output()
-            .map_err(|e| format!("Checksum fetch failed: {e}"))?;
+            .map_err(|e| {
+                let _ = std::fs::remove_dir_all(&update_dir);
+                format!("Checksum fetch failed: {e}")
+            })?;
         if sums_out.status.success() {
             let sums_txt = String::from_utf8_lossy(&sums_out.stdout);
             if let Some(expected) = parse_sha256_manifest(&sums_txt, &installer_name) {
@@ -725,7 +740,7 @@ pub fn download_and_install_update() -> Result<String, String> {
                 hasher.update(&bytes);
                 let actual = format!("{:x}", hasher.finalize());
                 if actual != expected {
-                    let _ = std::fs::remove_file(&dest);
+                    let _ = std::fs::remove_dir_all(&update_dir);
                     return Err(format!(
                         "SHA-256 verification FAILED (expected {expected}, got {actual}). Update aborted for safety."
                     ));
@@ -737,12 +752,20 @@ pub fn download_and_install_update() -> Result<String, String> {
     use std::os::windows::fs::OpenOptionsExt;
     let installer = std::fs::OpenOptions::new().read(true).share_mode(1)
         .open(&dest).map_err(|error| error.to_string())?;
-    crate::publisher::verify_installer(&dest, &installer)?;
+    if let Err(err) = crate::publisher::verify_installer(&dest, &installer) {
+        drop(installer);
+        let _ = std::fs::remove_dir_all(&update_dir);
+        return Err(err);
+    }
 
-    std::process::Command::new(&dest)
+    if let Err(e) = std::process::Command::new(&dest)
         .args(["/CLOSEAPPLICATIONS", "/RESTARTAPPLICATIONS"])
         .spawn()
-        .map_err(|e| format!("Could not launch verified installer: {e}"))?;
+    {
+        drop(installer);
+        let _ = std::fs::remove_dir_all(&update_dir);
+        return Err(format!("Could not launch verified installer: {e}"));
+    }
     Ok(format!(
         "Publisher signature verified. Launched {installer_name} — follow the installer to finish updating."
     ))

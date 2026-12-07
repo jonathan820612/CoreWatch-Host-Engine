@@ -37,6 +37,8 @@ pub struct Collector {
     hardware: Vec<(&'static str, WMIConnection)>,
     identity: Fields,
     next_identity: Instant,
+    policy_fields: Fields,
+    next_policy: Instant,
     last_crash: Option<crate::event_log::Record>,
     volumes: crate::storage::Collector,
     limits: PerformanceLimits,
@@ -159,6 +161,8 @@ impl Collector {
             .collect(),
             identity: Fields::new(),
             next_identity: Instant::now(),
+            policy_fields: Fields::new(),
+            next_policy: Instant::now(),
             last_crash: None,
             volumes: crate::storage::Collector::default(),
             limits: PerformanceLimits::default(),
@@ -202,6 +206,13 @@ impl Collector {
             self.limits = PerformanceLimits::sample(self.wmi.as_ref());
             self.next_limits = Instant::now() + Duration::from_secs(4);
         }
+        if Instant::now() >= self.next_policy {
+            self.policy_fields = self.read_policy_fields();
+            self.next_policy = Instant::now() + Duration::from_secs(15);
+        }
+        for (&key, value) in &self.policy_fields {
+            f.insert(key, value.clone());
+        }
         self.audio_and_gpu(f, bridge);
         self.limits.apply(f);
         self.network(
@@ -227,6 +238,7 @@ impl Collector {
 
     pub fn invalidate(&mut self) {
         self.next_identity = Instant::now();
+        self.next_policy = Instant::now();
         self.next_limits = Instant::now();
         self.volumes.invalidate();
         if self.storage.is_none() {
@@ -354,6 +366,106 @@ impl Collector {
             );
         }
 
+        put(f, "tpm", read_tpm_status());
+
+        fields
+    }
+
+    fn read_policy_fields(&self) -> Fields {
+        let mut fields = Fields::new();
+        let f = &mut fields;
+        if let Ok(firewall) = crate::devices::Firewall::read() {
+            put(f, "firewall", firewall.status());
+            put(
+                f,
+                "discovery",
+                firewall.group_status(crate::devices::FirewallGroup::Discovery),
+            );
+            put(
+                f,
+                "sharing",
+                firewall.group_status(crate::devices::FirewallGroup::Sharing),
+            );
+        }
+        if let Some(defender) = rows(self.defender.as_ref(), "SELECT RealTimeProtectionEnabled, IsTamperProtected, BehaviorMonitorEnabled, IoavProtectionEnabled FROM MSFT_MpComputerStatus").first() {
+            for (field, property) in [("realtime", "RealTimeProtectionEnabled"), ("tamper", "IsTamperProtected"),
+                ("behavior", "BehaviorMonitorEnabled"), ("ioav", "IoavProtectionEnabled")] {
+                put(f, field, flag(defender, property).map(on_off));
+            }
+        }
+        if let Some(preferences) = rows(
+            self.defender.as_ref(),
+            "SELECT MAPSReporting, PUAProtection, EnableNetworkProtection, EnableControlledFolderAccess FROM MSFT_MpPreference",
+        )
+        .first()
+        {
+            put(
+                f,
+                "cloud",
+                number(preferences, "MAPSReporting").map(|value| on_off(value != 0)),
+            );
+            for (field, property) in [
+                ("pua", "PUAProtection"),
+                ("netProtection", "EnableNetworkProtection"),
+                ("controlledFolder", "EnableControlledFolderAccess"),
+            ] {
+                put(
+                    f,
+                    field,
+                    number(preferences, property).map(|value| match value {
+                        0 => "Off",
+                        2 => "Audit",
+                        _ => "On",
+                    }),
+                );
+            }
+        }
+        let hklm = RegKey::predef(HKEY_LOCAL_MACHINE);
+        put(f, "smartScreen", Some(read_smartscreen_status(&hklm)));
+        put(
+            f,
+            "uac",
+            registry::<u32>(
+                &hklm,
+                r"SOFTWARE\Microsoft\Windows\CurrentVersion\Policies\System",
+                "EnableLUA",
+            )
+            .map(|value| on_off(value != 0)),
+        );
+        put(
+            f,
+            "memoryIntegrity",
+            Some(on_off(
+                registry::<u32>(
+                    &hklm,
+                    r"SYSTEM\CurrentControlSet\Control\DeviceGuard\Scenarios\HypervisorEnforcedCodeIntegrity",
+                    "Enabled",
+                )
+                .is_some_and(|value| value != 0),
+            )),
+        );
+        put(
+            f,
+            "lsaProtection",
+            Some(on_off(
+                registry::<u32>(
+                    &hklm,
+                    r"SYSTEM\CurrentControlSet\Control\Lsa",
+                    "RunAsPPL",
+                )
+                .is_some_and(|value| value != 0),
+            )),
+        );
+        put(
+            f,
+            "rdp",
+            registry::<u32>(
+                &hklm,
+                r"SYSTEM\CurrentControlSet\Control\Terminal Server",
+                "fDenyTSConnections",
+            )
+            .map(|value| on_off(value == 0)),
+        );
         fields
     }
 
@@ -450,74 +562,83 @@ impl Collector {
                 );
             put(f, "cpuTempSource", Some(source));
         }
-        for (provider, connection) in &self.hardware {
-            let sensors = rows(
-                Some(connection),
-                "SELECT Name, Identifier, SensorType, Value FROM Sensor",
-            );
-            if !f.contains_key("cpuTemp") {
-                let candidates = sensors.iter().filter(|row| {
-                    text(row, "SensorType") == Some("Temperature")
-                        && text(row, "Identifier").is_some_and(|id| {
-                            id.starts_with("/amdcpu/") || id.starts_with("/intelcpu/")
+        let need_hw_cpu = !f.contains_key("cpuTemp");
+        let need_hw_gpu = gpu.is_some()
+            && (!f.contains_key("gpuTemp")
+                || !f.contains_key("gpuPower")
+                || !f.contains_key("gpuLoad"));
+        if need_hw_cpu || need_hw_gpu {
+            for (provider, connection) in &self.hardware {
+                let sensors = rows(
+                    Some(connection),
+                    "SELECT Name, Identifier, SensorType, Value FROM Sensor",
+                );
+                if need_hw_cpu && !f.contains_key("cpuTemp") {
+                    let candidates = sensors.iter().filter(|row| {
+                        text(row, "SensorType") == Some("Temperature")
+                            && text(row, "Identifier").is_some_and(|id| {
+                                id.starts_with("/amdcpu/") || id.starts_with("/intelcpu/")
+                            })
+                    });
+                    let names = [
+                        "tctl/tdie",
+                        "cpu package",
+                        "tdie",
+                        "core max",
+                        "core average",
+                    ];
+                    let temp = candidates
+                        .filter_map(|row| {
+                            let name = text(row, "Name")?;
+                            let normalized = name.to_ascii_lowercase();
+                            let rank = names.iter().position(|pick| normalized.contains(pick))?;
+                            Some((rank, sensor_value(row, 0.0, 120.0)?, name))
                         })
-                });
-                let names = [
-                    "tctl/tdie",
-                    "cpu package",
-                    "tdie",
-                    "core max",
-                    "core average",
-                ];
-                let temp = candidates
-                    .filter_map(|row| {
-                        let name = text(row, "Name")?;
-                        let normalized = name.to_ascii_lowercase();
-                        let rank = names.iter().position(|pick| normalized.contains(pick))?;
-                        Some((rank, sensor_value(row, 0.0, 120.0)?, name))
-                    })
-                    .min_by_key(|&(rank, _, _)| rank);
-                if let Some((_, value, sensor)) = temp {
-                    put(f, "cpuTemp", Some(format!("{value:.0}")));
-                    put(
-                        f,
-                        "cpuTempSource",
-                        Some(format!("{provider} WMI · {sensor}")),
-                    );
+                        .min_by_key(|&(rank, _, _)| rank);
+                    if let Some((_, value, sensor)) = temp {
+                        put(f, "cpuTemp", Some(format!("{value:.0}")));
+                        put(
+                            f,
+                            "cpuTempSource",
+                            Some(format!("{provider} WMI · {sensor}")),
+                        );
+                    }
                 }
-            }
-            // Vendor identifiers cannot disambiguate two GPUs from the same vendor.
-            // The platform adapter name must identify a single matching sensor group.
-            if let Some(gpu) = &gpu {
-                let matching_hardware =
-                    rows(Some(connection), "SELECT Name, Identifier FROM Hardware");
-                let mut ids = matching_hardware
-                    .iter()
-                    .filter(|row| {
-                        text(row, "Name").is_some_and(|name| name.eq_ignore_ascii_case(&gpu.name))
-                    })
-                    .filter_map(|row| text(row, "Identifier"));
-                if let Some(identifier) = ids.next().filter(|_| ids.next().is_none()) {
-                    let prefix = format!("{identifier}/");
-                    for (field, ty, name, min, max) in [
-                        ("gpuTemp", "Temperature", "GPU Core", 0.0, 120.0),
-                        ("gpuPower", "Power", "GPU Package", 0.0, 1000.0),
-                        ("gpuLoad", "Load", "GPU Core", 0.0, 100.0),
-                    ] {
-                        if !f.contains_key(field) {
-                            let reading = sensors.iter().find(|row| {
-                                text(row, "SensorType") == Some(ty)
-                                    && text(row, "Name") == Some(name)
-                                    && text(row, "Identifier")
-                                        .is_some_and(|id| id.starts_with(&prefix))
-                            });
-                            put(
-                                f,
-                                field,
-                                reading
-                                    .and_then(|row| sensor_value(row, min, max))
-                                    .map(|value| format!("{value:.0}")),
-                            );
+                // Vendor identifiers cannot disambiguate two GPUs from the same vendor.
+                // The platform adapter name must identify a single matching sensor group.
+                if need_hw_gpu
+                    && let Some(gpu) = &gpu
+                {
+                    let matching_hardware =
+                        rows(Some(connection), "SELECT Name, Identifier FROM Hardware");
+                    let mut ids = matching_hardware
+                        .iter()
+                        .filter(|row| {
+                            text(row, "Name").is_some_and(|name| name.eq_ignore_ascii_case(&gpu.name))
+                        })
+                        .filter_map(|row| text(row, "Identifier"));
+                    if let Some(identifier) = ids.next().filter(|_| ids.next().is_none()) {
+                        let prefix = format!("{identifier}/");
+                        for (field, ty, name, min, max) in [
+                            ("gpuTemp", "Temperature", "GPU Core", 0.0, 120.0),
+                            ("gpuPower", "Power", "GPU Package", 0.0, 1000.0),
+                            ("gpuLoad", "Load", "GPU Core", 0.0, 100.0),
+                        ] {
+                            if !f.contains_key(field) {
+                                let reading = sensors.iter().find(|row| {
+                                    text(row, "SensorType") == Some(ty)
+                                        && text(row, "Name") == Some(name)
+                                        && text(row, "Identifier")
+                                            .is_some_and(|id| id.starts_with(&prefix))
+                                });
+                                put(
+                                    f,
+                                    field,
+                                    reading
+                                        .and_then(|row| sensor_value(row, min, max))
+                                        .map(|value| format!("{value:.0}")),
+                                );
+                            }
                         }
                     }
                 }
@@ -665,99 +786,6 @@ impl Collector {
                 );
             }
         }
-        if let Ok(firewall) = crate::devices::Firewall::read() {
-            put(f, "firewall", firewall.status());
-            put(
-                f,
-                "discovery",
-                firewall.group_status(crate::devices::FirewallGroup::Discovery),
-            );
-            put(
-                f,
-                "sharing",
-                firewall.group_status(crate::devices::FirewallGroup::Sharing),
-            );
-        }
-        if let Some(defender) = rows(self.defender.as_ref(), "SELECT RealTimeProtectionEnabled, IsTamperProtected, BehaviorMonitorEnabled, IoavProtectionEnabled FROM MSFT_MpComputerStatus").first() {
-            for (field, property) in [("realtime", "RealTimeProtectionEnabled"), ("tamper", "IsTamperProtected"),
-                ("behavior", "BehaviorMonitorEnabled"), ("ioav", "IoavProtectionEnabled")] {
-                put(f, field, flag(defender, property).map(on_off));
-            }
-        }
-        if let Some(preferences) = rows(
-            self.defender.as_ref(),
-            "SELECT MAPSReporting, PUAProtection, EnableNetworkProtection, EnableControlledFolderAccess FROM MSFT_MpPreference",
-        )
-        .first()
-        {
-            put(
-                f,
-                "cloud",
-                number(preferences, "MAPSReporting").map(|value| on_off(value != 0)),
-            );
-            for (field, property) in [
-                ("pua", "PUAProtection"),
-                ("netProtection", "EnableNetworkProtection"),
-                ("controlledFolder", "EnableControlledFolderAccess"),
-            ] {
-                put(
-                    f,
-                    field,
-                    number(preferences, property).map(|value| match value {
-                        0 => "Off",
-                        2 => "Audit",
-                        _ => "On",
-                    }),
-                );
-            }
-        }
-        let hklm = RegKey::predef(HKEY_LOCAL_MACHINE);
-        put(f, "smartScreen", Some(read_smartscreen_status(&hklm)));
-        put(
-            f,
-            "uac",
-            registry::<u32>(
-                &hklm,
-                r"SOFTWARE\Microsoft\Windows\CurrentVersion\Policies\System",
-                "EnableLUA",
-            )
-            .map(|value| on_off(value != 0)),
-        );
-        put(
-            f,
-            "memoryIntegrity",
-            Some(on_off(
-                registry::<u32>(
-                    &hklm,
-                    r"SYSTEM\CurrentControlSet\Control\DeviceGuard\Scenarios\HypervisorEnforcedCodeIntegrity",
-                    "Enabled",
-                )
-                .is_some_and(|value| value != 0),
-            )),
-        );
-        put(
-            f,
-            "lsaProtection",
-            Some(on_off(
-                registry::<u32>(
-                    &hklm,
-                    r"SYSTEM\CurrentControlSet\Control\Lsa",
-                    "RunAsPPL",
-                )
-                .is_some_and(|value| value != 0),
-            )),
-        );
-        put(
-            f,
-            "rdp",
-            registry::<u32>(
-                &hklm,
-                r"SYSTEM\CurrentControlSet\Control\Terminal Server",
-                "fDenyTSConnections",
-            )
-            .map(|value| on_off(value == 0)),
-        );
-        put(f, "tpm", read_tpm_status());
     }
 }
 

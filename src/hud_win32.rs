@@ -295,6 +295,8 @@ struct HudRuntime {
 }
 
 static HUD_RT: OnceLock<Arc<HudRuntime>> = OnceLock::new();
+static PERSIST_GEN: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+static PENDING_PERSIST: OnceLock<Mutex<Option<(tauri::AppHandle, HudConfig)>>> = OnceLock::new();
 
 pub fn init(dashboard: Arc<Dashboard>) {
     let _ = HUD_RT.get_or_init(|| {
@@ -361,16 +363,31 @@ fn notify_frontend_and_observe(rt: &HudRuntime) {
     }
 }
 
+fn flush_pending_hud_config() {
+    let payload = PENDING_PERSIST
+        .get()
+        .and_then(|m| m.lock().unwrap_or_else(|e| e.into_inner()).take());
+    if let Some((app, cfg)) = payload {
+        let store = app.state::<Arc<crate::preferences::Store>>();
+        let mut changes = crate::preferences::Changes::default();
+        changes.hud = Some(cfg);
+        let _ = store.update(changes, |_| ());
+    }
+}
+
 fn persist_config_async(rt: &HudRuntime, cfg: HudConfig) {
     let app = rt.app.lock().unwrap_or_else(|e| e.into_inner()).clone();
     if let Some(app) = app
         && !rt.dashboard.smoke_test
     {
+        let gen_id = PERSIST_GEN.fetch_add(1, Ordering::AcqRel) + 1;
+        let lock = PENDING_PERSIST.get_or_init(|| Mutex::new(None));
+        *lock.lock().unwrap_or_else(|e| e.into_inner()) = Some((app, cfg));
         thread::spawn(move || {
-            let store = app.state::<Arc<crate::preferences::Store>>();
-            let mut changes = crate::preferences::Changes::default();
-            changes.hud = Some(cfg);
-            let _ = store.update(changes, |_| ());
+            std::thread::sleep(std::time::Duration::from_millis(450));
+            if PERSIST_GEN.load(Ordering::Acquire) == gen_id {
+                flush_pending_hud_config();
+            }
         });
     }
 }
@@ -1399,6 +1416,7 @@ pub fn apply_config(mut config: HudConfig) -> Result<HudStatus, String> {
 }
 
 pub fn shutdown() {
+    flush_pending_hud_config();
     hud_fps::stop();
     if let Some(rt) = HUD_RT.get() {
         let hwnd = rt.hwnd.load(Ordering::Acquire);

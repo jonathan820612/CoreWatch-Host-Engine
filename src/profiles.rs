@@ -2,7 +2,6 @@ use crate::{dashboard_actions, night_light};
 use serde::{Deserialize, Serialize};
 use std::{
     fs,
-    io::Write,
     path::{Path, PathBuf},
     sync::{Arc, Condvar, Mutex},
     thread,
@@ -243,23 +242,13 @@ impl ProfileManager {
     }
 
     fn persist(&self, state: &ProfilesState) {
-        if let Some(path) = &self.file
-            && let Some(parent) = path.parent()
-        {
-            let _ = fs::create_dir_all(parent);
-            if let Ok(json) = serde_json::to_vec_pretty(state) {
-                if let Ok(mut tmp) = tempfile::NamedTempFile::new_in(parent)
-                    && tmp.write_all(&json).is_ok()
-                    && tmp.persist(path).is_ok()
-                {
-                    return;
-                }
-                let _ = fs::write(path, json);
-            }
+        if let Some(path) = &self.file {
+            crate::secrets::write_json_atomic(path, state);
         }
     }
 
     pub fn execute(&self, action: ProfileAction) -> Result<(ProfilesState, String), String> {
+        let mut changed = true;
         let (snapshot, message) = match action {
             ProfileAction::Activate { id } => {
                 let (spec, need_baseline) = {
@@ -386,6 +375,7 @@ impl ProfileManager {
             ProfileAction::ToggleKeepAwake { enabled } => {
                 self.keep_awake.set(enabled);
                 let mut guard = self.lock_state();
+                changed = guard.keep_awake_active != enabled;
                 guard.keep_awake_active = enabled;
                 let msg = if enabled {
                     "Keep Screen Awake enabled.".into()
@@ -395,7 +385,9 @@ impl ProfileManager {
                 (guard.clone(), msg)
             }
         };
-        self.persist(&snapshot);
+        if changed {
+            self.persist(&snapshot);
+        }
         Ok((snapshot, message))
     }
 

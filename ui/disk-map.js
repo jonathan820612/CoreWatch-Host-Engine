@@ -28,6 +28,7 @@ function createDiskMap(invoke) {
 
     let scanning = false;
     let drivesLoaded = false;
+    let volumesCache = [];
     let root = null;
     let result = null;
     let mode = "entries";
@@ -83,12 +84,14 @@ function createDiskMap(invoke) {
             const volumes = (await invoke("disk_map_drives")).filter((volume) =>
                 ["Local Volume", "Removable", "Optical Drive", "RAM Disk"].includes(volume.drive_type)
             );
+            volumesCache = volumes;
             drive.replaceChildren(...volumes.map((volume) =>
                 new Option(`${volume.label || volume.drive_type} (${volume.mount.slice(0, 2)}) · ${size(volume.used)} used`, volume.mount)
             ));
             if (volumes.some((volume) => volume.mount === selected)) drive.value = selected;
             if (!path.value) path.value = drive.value;
             renderDriveStrip(volumes);
+            renderDriveHealthBanner(root || path.value);
             drivesLoaded = true;
         } catch (error) { status.textContent = String(error); }
         finally { button.disabled = false; }
@@ -116,6 +119,158 @@ function createDiskMap(invoke) {
                 drive.value = v.mount;
                 void scan(v.mount, true);
             });
+            return card;
+        }));
+    }
+
+    function renderDriveHealthBanner(targetPath) {
+        const banner = byId("disk-map-health-banner");
+        if (!banner) return;
+        const target = String(targetPath || drive.value || "").toLowerCase();
+        const vol = volumesCache.find((v) => target.startsWith(v.mount.toLowerCase())) || volumesCache[0];
+        if (!vol) {
+            banner.hidden = true;
+            return;
+        }
+        const warnHealth = vol.health === "Warning";
+        const critHealth = vol.health === "Unhealthy";
+        const highWear = vol.wear_percent != null && vol.wear_percent >= 75;
+        const critWear = vol.wear_percent != null && vol.wear_percent >= 90;
+        const hotTemp = vol.temperature_c != null && vol.temperature_c >= 65;
+        const hasErrors = (vol.read_errors || 0) > 0 || (vol.write_errors || 0) > 0;
+        const severity = critHealth || critWear || hasErrors ? "is-crit" : (warnHealth || highWear || hotTemp ? "is-warn" : "");
+        banner.hidden = false;
+        banner.className = "disk-map-health-banner" + (severity ? " " + severity : "");
+
+        const left = element("div", "panel-actions");
+        const icon = severity === "is-crit" ? "🔴" : severity === "is-warn" ? "⚠️" : "🩺";
+        const healthTxt = vol.health || "Healthy";
+        const details = [
+            `${vol.mount.slice(0, 2)} (${vol.kind || vol.drive_type})`,
+            vol.disk_name || null,
+            `SMART: ${healthTxt}`,
+            vol.wear_percent != null ? `Wear: ${vol.wear_percent}%` : null,
+            vol.temperature_c != null ? `${vol.temperature_c}°C` : null,
+            hasErrors ? `Errors R:${vol.read_errors || 0} / W:${vol.write_errors || 0}` : null
+        ].filter(Boolean).join(" · ");
+        left.append(element("span", "", `${icon} ${details}`));
+
+        const right = element("div", "panel-actions");
+        const wwBtn = action("✍️ WriteWatch", () => void window.cwApp?.selectView?.("writewatch"));
+        wwBtn.title = "Inspect live apps writing to this SSD in WriteWatch";
+        right.append(wwBtn);
+        banner.replaceChildren(left, right);
+    }
+
+    function openRecyclePreviewDialog() {
+        const dlg = byId("disk-map-recycle-dialog");
+        const listEl = byId("disk-map-recycle-list");
+        const summaryEl = byId("disk-map-recycle-summary");
+        const confirmBtn = byId("disk-map-recycle-confirm");
+        if (!dlg || !listEl || !result?.recoverable?.length) return;
+
+        const checkboxes = [];
+        const updateSummary = () => {
+            const chosen = checkboxes.filter((cb) => cb.checked);
+            const total = chosen.reduce((acc, cb) => acc + Number(cb.dataset.bytes || 0), 0);
+            if (summaryEl) {
+                summaryEl.textContent = `${chosen.length} of ${checkboxes.length} safe candidate(s) selected · Reclaims ${size(total)} (moves safely to Windows Recycle Bin; protected OS paths blocked).`;
+            }
+            if (confirmBtn) confirmBtn.disabled = chosen.length === 0;
+        };
+        listEl.replaceChildren(...result.recoverable.map((item) => {
+            const row = element("div", "disk-map-recycle-row");
+            const label = document.createElement("label");
+            const cb = document.createElement("input");
+            cb.type = "checkbox";
+            cb.checked = true;
+            cb.value = item.path;
+            cb.dataset.bytes = String(item.bytes);
+            cb.addEventListener("change", updateSummary);
+            checkboxes.push(cb);
+            label.append(cb, element("span", "", item.name), element("span", "diag-pill diag-neutral", item.category));
+            label.title = `${item.path}\n${item.recoverable_reason || ""}`;
+            row.append(label, element("strong", "", size(item.bytes)));
+            return row;
+        }));
+        updateSummary();
+
+        byId("disk-map-recycle-cancel").onclick = () => dlg.close("cancel");
+        confirmBtn.onclick = async () => {
+            const paths = checkboxes.filter((cb) => cb.checked).map((cb) => cb.value);
+            if (!paths.length) return;
+            confirmBtn.disabled = true;
+            try {
+                const res = await invoke("disk_map_recycle_batch", {
+                    paths,
+                    currentView: result?.root ?? null
+                });
+                dlg.close("confirm");
+                window.showToast?.(`Recycled ${res.recycled} item(s) · Freed ${size(res.freed_bytes)}`, res.errors?.length ? "warn" : "ok", 3000);
+                if (res.scan) {
+                    result = res.scan;
+                    render();
+                } else if (result?.root) {
+                    await scan(result.root, false);
+                }
+            } catch (err) {
+                window.showToast?.(String(err), "crit", 3600);
+                confirmBtn.disabled = false;
+            }
+        };
+        if (!dlg.open) dlg.showModal();
+    }
+
+    function renderInsights() {
+        const box = byId("disk-map-insights");
+        const offendersBox = byId("disk-map-offenders");
+        const recPill = byId("disk-map-recoverable-pill");
+        const cloudPill = byId("disk-map-cloud-pill");
+        const previewBtn = byId("disk-map-preview-recycle");
+        if (!box || !offendersBox || !result) return;
+
+        box.hidden = false;
+        const recBytes = result.recoverable_bytes || 0;
+        const recCount = result.recoverable?.length || 0;
+        if (recPill) {
+            recPill.textContent = recCount
+                ? `Recoverable: ${size(recBytes)} (${recCount} safe)`
+                : "Recoverable: 0 B flagged";
+            recPill.className = "diag-pill " + (recBytes >= 256 * 1024 * 1024 ? "diag-ok" : "diag-neutral");
+        }
+        if (previewBtn) {
+            previewBtn.disabled = recCount === 0;
+            previewBtn.onclick = openRecyclePreviewDialog;
+        }
+        if (cloudPill) {
+            const hasCloud = (result.cloud_files || 0) > 0;
+            cloudPill.hidden = !hasCloud;
+            if (hasCloud) {
+                cloudPill.textContent = `☁️ ${result.cloud_files.toLocaleString()} Cloud-only stubs (${size(result.cloud_bytes || 0)} online · 0 B local)`;
+            }
+        }
+        const offenders = result.offenders || [];
+        if (!offenders.length) {
+            offendersBox.replaceChildren(element("div", "driver-text-node", "No large local offenders found in this view."));
+            return;
+        }
+        offendersBox.replaceChildren(...offenders.slice(0, 6).map((item) => {
+            const card = element("div", "disk-map-offender-card");
+            const meta = element("div", "disk-map-offender-meta");
+            meta.append(
+                element("strong", "", `${item.directory ? "📂 " : "📄 "}${item.name} · ${size(item.bytes)}`),
+                element("small", "", `${item.category}${item.recoverable_reason ? ` · ${item.recoverable_reason}` : ""} · ${item.path}`)
+            );
+            meta.title = item.path;
+            const bar = element("div", "panel-actions");
+            if (item.directory) {
+                bar.append(action("Zoom", () => void navigateTo(item.path, false)));
+            }
+            bar.append(action("Reveal", () => void open(item)));
+            if (item.safe_to_recycle) {
+                bar.append(action("🗑", () => void recycleItem(item), "btn-danger"));
+            }
+            card.append(meta, bar);
             return card;
         }));
     }
@@ -432,13 +587,17 @@ function createDiskMap(invoke) {
         if (!result) return;
 
         renderBreadcrumbs();
+        renderDriveHealthBanner(result.root);
+        renderInsights();
         updateSortHeaders();
         updateSelectionBar();
 
         const items = currentItems();
         const totalBytes = result.bytes || 1;
         const stats = [
-            ["Size", size(result.bytes)],
+            ["Local Size", size(result.bytes)],
+            ...(result.cloud_files ? [["☁️ Cloud-Only", `${size(result.cloud_bytes)} (${result.cloud_files.toLocaleString()} files)`]] : []),
+            ["Recoverable", size(result.recoverable_bytes || 0)],
             ["Files", result.files.toLocaleString()],
             ["Folders", result.folders.toLocaleString()],
             ["Access skipped", result.inaccessible.toLocaleString()],
@@ -461,7 +620,10 @@ function createDiskMap(invoke) {
                 dot.style.backgroundColor = extColorMap.get(item.name.toLowerCase()) || "#4a5568";
                 strong.append(dot, document.createTextNode(item.name));
             } else {
-                strong.textContent = (item.directory ? "📂 " : "📄 ") + item.name;
+                strong.textContent = (item.directory ? "📂 " : item.cloud_only ? "☁️ " : "📄 ") + item.name;
+                if (item.cloud_only) {
+                    strong.append(element("span", "disk-map-cloud-badge", `Cloud-only (${size(item.logical_bytes)} online)`));
+                }
             }
             const detail = element("small", "", item.path ?? (item.top_file ? `Top: ${item.top_file} (${size(item.top_file_size)})` : `${item.files} files`));
             detail.title = detail.textContent;
@@ -481,9 +643,11 @@ function createDiskMap(invoke) {
 
             const infoText = mode === "extensions"
                 ? `${item.files.toLocaleString()} files`
-                : item.directory
-                    ? `${(item.files || 0).toLocaleString()} f · ${(item.dirs || 0).toLocaleString()} d`
-                    : (item.ext || "File");
+                : item.cloud_only
+                    ? "☁️ Online-only (0 B local)"
+                    : item.directory
+                        ? `${(item.files || 0).toLocaleString()} f · ${(item.dirs || 0).toLocaleString()} d`
+                        : (item.ext || "File");
             const infoCell = element("td", "tasks-number", infoText);
             const modCell = element("td", "tasks-number", formatDate(item.modified_ms));
 

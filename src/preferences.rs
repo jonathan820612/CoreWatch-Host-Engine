@@ -350,6 +350,7 @@ pub const INSTALLED_MODULES: &[&str] = &[
     "appstore",
     "devices",
     "organizer",
+    "writewatch",
     "gamepad",
     "gamingdevices",
     "rgbstudio",
@@ -439,6 +440,142 @@ impl HudConfig {
     }
 }
 
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+pub struct CardStyle {
+    pub font_scale: String,
+    pub family: String,
+    pub font: String,
+    pub density: String,
+    pub surface: String,
+    pub header: String,
+}
+
+impl CardStyle {
+    fn normalize(&mut self) {
+        self.font_scale = match self.font_scale.trim() {
+            "1.28" | "1.3" => "1.3",
+            "1.14" | "1.15" => "1.15",
+            "1" => "1",
+            "0.9" | "0.85" => "0.85",
+            "0.82" | "0.7" => "0.7",
+            _ => "",
+        }
+        .into();
+        let clean_family: String = self
+            .family
+            .trim()
+            .chars()
+            .filter(|&c| c != '"' && c != '\\' && !c.is_control())
+            .take(80)
+            .collect();
+        self.family = clean_family;
+        if !matches!(
+            self.font.as_str(),
+            "" | "mono" | "condensed" | "bold" | "italic"
+        ) {
+            self.font.clear();
+        }
+        if !matches!(self.density.as_str(), "" | "compact" | "roomy") {
+            self.density.clear();
+        }
+        if !matches!(self.surface.as_str(), "" | "accent" | "minimal" | "solid") {
+            self.surface.clear();
+        }
+        if !matches!(self.header.as_str(), "" | "compact") {
+            self.header.clear();
+        }
+    }
+
+    fn is_empty(&self) -> bool {
+        self.font_scale.is_empty()
+            && self.family.is_empty()
+            && self.font.is_empty()
+            && self.density.is_empty()
+            && self.surface.is_empty()
+            && self.header.is_empty()
+    }
+}
+
+fn normalize_card_styles(map: &mut BTreeMap<String, CardStyle>) {
+    map.retain(|id, _| CARDS.contains(&id.as_str()));
+    for style in map.values_mut() {
+        style.normalize();
+    }
+    map.retain(|_, style| !style.is_empty());
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+pub struct LayoutProfile {
+    pub id: String,
+    pub name: String,
+    pub layout: Layout,
+    pub font_size: FontSize,
+    pub card_styles: BTreeMap<String, CardStyle>,
+    pub opacity: u8,
+    pub always_on_top: bool,
+    pub saved_at: String,
+}
+
+impl Default for LayoutProfile {
+    fn default() -> Self {
+        Self {
+            id: String::new(),
+            name: String::new(),
+            layout: Layout::default(),
+            font_size: FontSize::default(),
+            card_styles: BTreeMap::new(),
+            opacity: 100,
+            always_on_top: false,
+            saved_at: String::new(),
+        }
+    }
+}
+
+impl LayoutProfile {
+    fn normalize(&mut self) -> bool {
+        self.name = self
+            .name
+            .trim()
+            .chars()
+            .filter(|c| !c.is_control())
+            .take(48)
+            .collect();
+        if self.name.is_empty() {
+            return false;
+        }
+        let sanitize_id = |raw: &str| -> String {
+            raw.chars()
+                .map(|c| {
+                    if c.is_ascii_alphanumeric() || c == '-' || c == '_' {
+                        c.to_ascii_lowercase()
+                    } else {
+                        '-'
+                    }
+                })
+                .collect::<String>()
+                .trim_matches('-')
+                .chars()
+                .take(48)
+                .collect()
+        };
+        let mut clean_id = sanitize_id(self.id.trim());
+        if clean_id.is_empty() {
+            clean_id = sanitize_id(&self.name);
+        }
+        if clean_id.is_empty() {
+            clean_id = "profile".into();
+        }
+        self.id = clean_id;
+        self.layout.normalize();
+        normalize_card_styles(&mut self.card_styles);
+        self.opacity = self.opacity.clamp(50, 100);
+        self.saved_at = self.saved_at.trim().chars().take(40).collect();
+        true
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default, rename_all = "camelCase")]
 pub struct Settings {
@@ -454,6 +591,8 @@ pub struct Settings {
     pub modules: Modules,
     pub privacy: Privacy,
     pub hud: HudConfig,
+    pub card_styles: BTreeMap<String, CardStyle>,
+    pub layout_profiles: Vec<LayoutProfile>,
     pub diagx_dismissed: Vec<crate::event_log::Key>,
 }
 
@@ -472,6 +611,8 @@ impl Default for Settings {
             modules: Modules::default(),
             privacy: Privacy::default(),
             hud: HudConfig::default(),
+            card_styles: BTreeMap::new(),
+            layout_profiles: Vec::new(),
             diagx_dismissed: Vec::new(),
         }
     }
@@ -630,6 +771,13 @@ impl Settings {
         if let Some(uninstalled) = self.modules.uninstalled.as_mut() {
             retain_unique(uninstalled, INSTALLED_MODULES);
         }
+        normalize_card_styles(&mut self.card_styles);
+        let mut seen_profiles = HashSet::new();
+        self.layout_profiles
+            .retain_mut(|profile| profile.normalize() && seen_profiles.insert(profile.id.clone()));
+        if self.layout_profiles.len() > 20 {
+            self.layout_profiles.truncate(20);
+        }
         if !matches!(self.privacy.history_days, 1 | 7 | 30) {
             self.privacy.history_days = Privacy::default().history_days;
         }
@@ -663,6 +811,8 @@ pub struct Changes {
     pub modules: Option<Modules>,
     pub privacy: Option<Privacy>,
     pub hud: Option<HudConfig>,
+    pub card_styles: Option<BTreeMap<String, CardStyle>>,
+    pub layout_profiles: Option<Vec<LayoutProfile>>,
     #[serde(skip)]
     pub diagnostic_mark: Option<(crate::event_log::Key, bool)>,
     #[serde(skip)]
@@ -726,6 +876,12 @@ impl Changes {
         }
         if let Some(hud) = self.hud {
             settings.hud = hud;
+        }
+        if let Some(card_styles) = self.card_styles {
+            settings.card_styles = card_styles;
+        }
+        if let Some(layout_profiles) = self.layout_profiles {
+            settings.layout_profiles = layout_profiles;
         }
         if let Some((key, solved)) = self.diagnostic_mark {
             settings.diagx_dismissed.retain(|current| *current != key);
@@ -1045,7 +1201,6 @@ fn write_atomic(directory: &Path, filename: &str, bytes: &[u8]) -> io::Result<()
     fs::create_dir_all(directory)?;
     let mut temp = tempfile::NamedTempFile::new_in(directory)?;
     temp.write_all(bytes)?;
-    temp.as_file().sync_all()?;
     temp.persist(directory.join(filename))?;
     Ok(())
 }
@@ -1284,5 +1439,73 @@ mod tests {
         };
         layout.normalize();
         assert_eq!(layout.quarter, ["hardware", "identity"]);
+    }
+
+    #[test]
+    fn layout_profiles_and_card_styles_roundtrip_and_normalize() {
+        let path = tempfile::tempdir().unwrap();
+        let store = Store::open(Some(path.path().into()), None);
+        let legacy: Settings = serde_json::from_str(r#"{"opacity": 95}"#).unwrap();
+        assert_eq!(legacy.opacity, 95);
+        assert!(legacy.card_styles.is_empty());
+        assert!(legacy.layout_profiles.is_empty());
+
+        let mut styles = BTreeMap::new();
+        styles.insert(
+            "hardware".into(),
+            CardStyle {
+                font_scale: "1.28".into(),
+                family: "Cascadia \"Mono\\".into(),
+                font: "mono".into(),
+                density: "compact".into(),
+                surface: "accent".into(),
+                header: "compact".into(),
+            },
+        );
+        styles.insert(
+            "invalid-card".into(),
+            CardStyle {
+                font: "bold".into(),
+                ..CardStyle::default()
+            },
+        );
+        let profile = LayoutProfile {
+            id: "".into(),
+            name: "  Streaming Desk  ".into(),
+            layout: Layout::default(),
+            font_size: FontSize::Large,
+            card_styles: styles.clone(),
+            opacity: 20,
+            always_on_top: true,
+            saved_at: "2026-12-03T22:40:00Z".into(),
+        };
+        let empty_profile = LayoutProfile {
+            name: "   ".into(),
+            ..LayoutProfile::default()
+        };
+        let updated = store
+            .update(
+                Changes {
+                    card_styles: Some(styles),
+                    layout_profiles: Some(vec![empty_profile, profile.clone(), profile]),
+                    ..Changes::default()
+                },
+                |_| {},
+            )
+            .unwrap();
+        assert_eq!(updated.card_styles.len(), 1);
+        assert_eq!(updated.card_styles["hardware"].font_scale, "1.3");
+        assert_eq!(updated.card_styles["hardware"].family, "Cascadia Mono");
+        assert_eq!(updated.layout_profiles.len(), 1);
+        let saved = &updated.layout_profiles[0];
+        assert_eq!(saved.id, "streaming-desk");
+        assert_eq!(saved.name, "Streaming Desk");
+        assert_eq!(saved.font_size, FontSize::Large);
+        assert_eq!(saved.opacity, 50);
+        assert!(saved.always_on_top);
+
+        let reloaded = Store::open(Some(path.path().into()), None).state().settings;
+        assert_eq!(reloaded.layout_profiles, updated.layout_profiles);
+        assert_eq!(reloaded.card_styles, updated.card_styles);
     }
 }

@@ -24,7 +24,9 @@
             <button id="corewatch-project" class="icon-square-frame" type="button" aria-label="Open RustCoreWatch on GitHub" title="Open CoreWatch on GitHub (https://github.com/jonathan820612/CoreWatch-Host-Engine)"><img src="icon-64.png" class="header-corner-brand" alt="" draggable="false"></button>
             <span class="header-brand-title" data-tauri-drag-region>RUSTCOREWATCH</span>
             <button id="header-version" class="rust-version rust-version-btn" type="button" title="Click to check for RustCoreWatch updates" aria-label="RustCoreWatch version — click to check for updates">v2.3.0-beta.9</button>
-            <button id="cmd-palette-toggle" class="tab-btn nav-cmdk-btn" type="button" title="Quick Command Palette (Ctrl+K)" aria-label="Quick Command Palette">⌘ <span class="nav-btn-label">Ctrl+K</span></button>
+            <button id="cmd-palette-toggle" class="tab-btn nav-cmdk-btn header-icon-btn" type="button" title="Quick Command Palette (Ctrl+K)" aria-label="Quick Command Palette">⌘<span class="nav-btn-label"> Ctrl+K</span></button>
+            <button id="lock-window" class="tab-btn nav-lock-btn header-icon-btn" type="button" aria-label="Cycle window lock mode" aria-pressed="false" title="Window Unlocked — Click to lock position"><span id="lock-window-icon">🔓</span></button>
+            <button id="pin" class="tab-btn nav-pin-btn header-icon-btn" type="button" aria-label="Keep CoreWatch on top" aria-pressed="false" title="Keep CoreWatch on top">📌</button>
         </div>
         <nav class="modular-tabs" aria-label="RustCoreWatch views">
             <button id="tabDashboard" class="tab-btn active" type="button" aria-controls="viewDashboardGrid" aria-pressed="true" title="Dashboard">📟 <span class="nav-label-full">Dashboard</span><span class="nav-label-short" aria-hidden="true">Dash</span></button>
@@ -78,6 +80,7 @@
                     <button id="tabInstalledApps" class="nav-menu-item" type="button" role="menuitem"><span class="nav-mi-icon">📦</span><span class="nav-mi-body"><strong>App Manager</strong><small>Installed apps, package managers (WinGet / Choco / Scoop) &amp; catalog</small></span></button>
                     <button id="tabAppStore" class="nav-menu-item" type="button" role="menuitem" hidden><span class="nav-mi-icon">⬇️</span><span class="nav-mi-body"><strong>App Installer</strong><small>Package managers &amp; catalog</small></span></button>
                     <button id="tabDiskMap" class="nav-menu-item" type="button" role="menuitem" aria-controls="viewDiskMapPanel"><span class="nav-mi-icon">🗺️</span><span class="nav-mi-body"><strong>Disk Map (Visual Treemap)</strong><small>Fast visual storage treemap, largest files &amp; extensions</small></span></button>
+                    <button id="tabWriteWatch" class="nav-menu-item" type="button" role="menuitem" aria-controls="viewWriteWatchPanel"><span class="nav-mi-icon">✍️</span><span class="nav-mi-body"><strong>WriteWatch (SSD Wear Monitor)</strong><small>Live per-app SSD writes, GB/day burn rates &amp; hot-file watcher</small></span></button>
                     <button id="tabDevices" class="nav-menu-item" type="button" role="menuitem"><span class="nav-mi-icon">🧩</span><span class="nav-mi-body"><strong>Devices &amp; Drivers</strong><small>Signed hardware drivers, driver age &amp; error inspector</small></span></button>
                     <button id="tabOrganizer" class="nav-menu-item" type="button" role="menuitem"><span class="nav-mi-icon">🗂️</span><span class="nav-mi-body"><strong>File Organizer</strong><small>Automated rule-based file sorting with dry-run &amp; undo</small></span></button>
                     <button id="tabThermalLab" class="nav-menu-item" type="button" role="menuitem"><span class="nav-mi-icon">🌡️</span><span class="nav-mi-body"><strong>Thermal &amp; Cooling Lab</strong><small>System temps, AIO/pump, motherboard fan PWM/curve control &amp; bearing health</small></span></button>
@@ -97,24 +100,30 @@
         </div>
         <div class="header-right-group">
             <button id="status" type="button" role="status" title="Left-click: Cycle Telemetry (Live → Paused → Off) · Right-click: Choose mode directly">Starting telemetry…</button>
-            <div class="nav-dropdown nav-mode-dropdown" id="navModePillDropdown">
+            <button id="btnHeaderAlertsBell" class="tab-btn nav-alert-btn" type="button" aria-label="Smart Alerts &amp; Watchdog Rules" title="Smart Alerts &amp; Watchdog Rules">🔔<span id="lblHeaderAlertsCount" class="nav-alert-count" hidden>0</span></button>
+            <span class="header-sep" aria-hidden="true"></span>
+            <span id="headerQuickSlot" class="header-quick-slot"><div class="nav-dropdown nav-mode-dropdown" id="navModePillDropdown">
                 <button id="btnHeaderModePill" class="tab-btn nav-mode-pill" type="button" aria-haspopup="true" aria-expanded="false" title="Switch Active System Profile / Mode">
                     <span id="lblHeaderModeText">🖥️ Normal</span> <span class="nav-caret">▾</span>
                 </button>
                 <div class="nav-dropdown-menu nav-mode-menu" id="navModePillMenu" role="menu"></div>
-            </div>
-            <button id="btnHeaderAlertsBell" class="tab-btn nav-alert-btn" type="button" aria-label="Smart Alerts &amp; Watchdog Rules" title="Smart Alerts &amp; Watchdog Rules">🔔<span id="lblHeaderAlertsCount" class="nav-alert-count" hidden>0</span></button>
-            <button id="btnHeaderHud" class="tab-btn nav-util-btn" type="button" aria-label="Toggle Transparent Micro-HUD Overlay" aria-pressed="false" title="Left-click: Toggle Always-On-Top Micro-HUD · Right-click: Configure HUD, FPS &amp; Metrics">🖥️<span class="nav-btn-label"> HUD</span></button>
-            <button id="btnStreamerMode" class="tab-btn nav-util-btn streamer-mode-btn" type="button" aria-label="Toggle Streamer Mode (censor sensitive info)" aria-pressed="false" title="Streamer Mode: censor IPs, MAC, Hostname, SSID, SSH &amp; Homelab details">🎥<span class="nav-btn-label"> Streamer</span></button>
-            <button id="dock-toggle" class="tab-btn" type="button" aria-label="Toggle Telemetry Dock" aria-controls="dashboard-dock" aria-expanded="false" title="Telemetry dock" hidden>◫ <span id="dock-count"></span></button>
-            <button id="popout-active-tab" class="tab-btn nav-util-btn" type="button" aria-label="Pop out the current tab" title="Pop out the current tab" hidden>↗<span class="nav-btn-label"> Pop out</span></button>
-            <button id="layout-toggle" class="tab-btn nav-util-btn" type="button" aria-label="Dashboard layout" aria-controls="layout-panel" aria-expanded="false" title="Dashboard layout">✏️<span class="nav-btn-label"> Layout</span></button>
-            <button id="appearance-toggle" class="tab-btn" type="button" aria-label="Appearance" aria-controls="appearance-panel" aria-expanded="false" title="Theme &amp; Appearance Studio">🎨</button>
-            <button id="refresh" class="tab-btn" type="button" aria-label="Refresh telemetry" title="Refresh telemetry">↻</button>
-            <button id="lock-window" class="tab-btn nav-lock-btn" type="button" aria-label="Cycle window lock mode" title="Window Unlocked — Click to lock position">🔓</button>
-            <button id="pin" class="tab-btn nav-pin-btn" type="button" aria-label="Keep CoreWatch on top" aria-pressed="false" title="Keep CoreWatch on top">📌</button>
-            <button id="header-kofi-btn" class="tab-btn nav-kofi-btn" type="button" aria-label="Support RustCoreWatch on Ko-fi" title="Support RustCoreWatch on Ko-fi (ko-fi.com/rustcorewatch)"><svg class="kofi-icon-svg" viewBox="0 0 24 24" width="14" height="14" aria-hidden="true"><path fill="currentColor" d="M3.5 6.5h12.2c.6 0 1 .4 1 1v1.1h1.1c2 0 3.7 1.5 3.7 3.5s-1.7 3.5-3.7 3.5h-1.2c-.4 2.1-2.2 3.7-4.5 3.7H7.9C5.5 19.3 3.5 17.3 3.5 14.9V6.5zm13.2 4v3.2h1.1c.9 0 1.7-.7 1.7-1.6s-.8-1.6-1.7-1.6h-1.1z"/><path fill="#ff5e5b" d="M10.1 15.8c-.2 0-.4-.1-.5-.2l-2.3-2.2c-.8-.7-.8-2 0-2.7.7-.7 1.9-.7 2.6 0l.2.2.2-.2c.7-.7 1.9-.7 2.6 0 .8.7.8 2 0 2.7l-2.3 2.2c-.1.1-.3.2-.5.2z"/></svg></button>
+            </div><button id="btnHeaderHud" class="tab-btn nav-util-btn" type="button" aria-label="Toggle Transparent Micro-HUD Overlay" aria-pressed="false" title="Left-click: Toggle Always-On-Top Micro-HUD · Right-click: Configure HUD, FPS &amp; Metrics">🖥️<span class="nav-btn-label"> HUD</span></button><button id="btnStreamerMode" class="tab-btn nav-util-btn streamer-mode-btn" type="button" aria-label="Toggle Streamer Mode (censor sensitive info)" aria-pressed="false" title="Streamer Mode: censor IPs, MAC, Hostname, SSID, SSH &amp; Homelab details">🎥<span class="nav-overflow-label"> Streamer</span></button><button id="dock-toggle" class="tab-btn" type="button" aria-label="Toggle Telemetry Dock" aria-controls="dashboard-dock" aria-expanded="false" title="Telemetry dock" hidden>◫ <span id="dock-count"></span></button><button id="popout-active-tab" class="tab-btn nav-util-btn" type="button" aria-label="Pop out the current tab" title="Pop out the current tab" hidden>↗<span class="nav-overflow-label"> Pop out</span></button><button id="refresh" class="tab-btn" type="button" aria-label="Refresh telemetry" title="Refresh telemetry">↻<span class="nav-overflow-label"> Refresh</span></button></span>
             <button id="preferences-toggle" class="tab-btn nav-settings-btn" type="button" aria-label="Settings" aria-controls="preferences-panel" aria-expanded="false" title="Application Settings (Ctrl+,)">⚙️</button>
+            <div class="nav-dropdown nav-more-dropdown" id="navHeaderMoreDropdown">
+                <button id="btnHeaderMore" class="tab-btn nav-more-btn" type="button" aria-haspopup="true" aria-expanded="false" aria-label="Customize &amp; window tools" title="Quick Controls, Layout, Theme Studio &amp; Support">⋯</button>
+                <div class="nav-dropdown-menu nav-more-menu" id="navHeaderMoreMenu" role="menu">
+                    <div id="navHeaderMoreOverflowWrap" class="nav-more-overflow-wrap" hidden>
+                        <div class="nav-more-overflow-title">Quick Controls</div>
+                        <div id="navHeaderMoreOverflow" class="nav-more-overflow"></div>
+                        <div class="nav-menu-sep" role="separator"></div>
+                    </div>
+                    <button id="layout-toggle" class="nav-menu-item" type="button" role="menuitem" aria-label="Dashboard layout" aria-controls="layout-panel" aria-expanded="false" title="Edit Dashboard cards, order &amp; sizing"><span class="nav-mi-icon">✏️</span><span class="nav-mi-body"><strong>Dashboard Layout</strong><small>Reorder cards, Half / Quarter / Wide &amp; metrics</small></span></button>
+                    <button id="appearance-toggle" class="nav-menu-item" type="button" role="menuitem" aria-label="Appearance" aria-controls="appearance-panel" aria-expanded="false" title="Theme &amp; Appearance Studio"><span class="nav-mi-icon">🎨</span><span class="nav-mi-body"><strong>Theme &amp; Appearance Studio</strong><small>Color presets, wallpaper &amp; card translucency</small></span></button>
+                    <div class="nav-menu-sep" role="separator"></div>
+                    <button id="header-kofi-btn" class="nav-menu-item nav-kofi-menu-item" type="button" role="menuitem" aria-label="Support RustCoreWatch on Ko-fi" title="Support RustCoreWatch on Ko-fi (ko-fi.com/rustcorewatch)"><span class="nav-mi-icon"><svg class="kofi-icon-svg" viewBox="0 0 24 24" width="15" height="15" aria-hidden="true"><path fill="currentColor" d="M3.5 6.5h12.2c.6 0 1 .4 1 1v1.1h1.1c2 0 3.7 1.5 3.7 3.5s-1.7 3.5-3.7 3.5h-1.2c-.4 2.1-2.2 3.7-4.5 3.7H7.9C5.5 19.3 3.5 17.3 3.5 14.9V6.5zm13.2 4v3.2h1.1c.9 0 1.7-.7 1.7-1.6s-.8-1.6-1.7-1.6h-1.1z"/><path fill="#ff5e5b" d="M10.1 15.8c-.2 0-.4-.1-.5-.2l-2.3-2.2c-.8-.7-.8-2 0-2.7.7-.7 1.9-.7 2.6 0l.2.2.2-.2c.7-.7 1.9-.7 2.6 0 .8.7.8 2 0 2.7l-2.3 2.2c-.1.1-.3.2-.5.2z"/></svg></span><span class="nav-mi-body"><strong>Support on Ko-fi</strong><small>ko-fi.com/rustcorewatch</small></span></button>
+                </div>
+            </div>
+            <span class="header-sep" aria-hidden="true"></span>
             <button id="minimize" class="tab-btn window-control" type="button" aria-label="Minimize">−</button>
             <button id="maximize" class="tab-btn window-control" type="button" aria-label="Maximize or restore">□</button>
             <button id="fullscreen" class="tab-btn window-control" type="button" aria-label="Toggle Full Screen (F11)" aria-pressed="false" title="Full Screen (F11)">⛶</button>
@@ -431,6 +440,7 @@
                 <h2 data-abbr="📑 LOG PROFILE CONSOLE|📑 LOG P. CONSOLE|📑 LOG P.C.|📑 L.P.C">📑 LOG PROFILE CONSOLE</h2>
                 <div class="mod-toolbar">
                     <button id="console-live-toggle" type="button" class="console-clear-btn console-live-btn" aria-pressed="false" title="Toggle Live System Console Mode: stream Windows Event Logs, process launches/exits, service changes &amp; volume mounts"><span class="console-live-dot" aria-hidden="true"></span><span id="console-live-label" data-abbr="Live System: OFF|Live: OFF|Live|OFF">Live System: OFF</span></button>
+                    <button id="console-options-btn" type="button" class="console-clear-btn console-options-btn" aria-haspopup="true" aria-expanded="false" title="Log filter, External Sources, Copy &amp; Clear actions">⚙ <span id="console-options-label">Options</span> ▾</button>
                     <button id="console-sources-btn" type="button" class="console-clear-btn" title="Import &amp; live-tail external log files, Windows Event Log channels, or HTTP/HTTPS log URLs"><span class="cw-abbr-text" data-abbr="📎 Sources|📎 Src|📎">📎 Sources</span><span id="console-sources-count"></span></button>
                     <button id="console-filter-all" type="button" class="filter-pill active" data-log-filter="all">All</button>
                     <button id="console-filter-system" type="button" class="filter-pill" data-log-filter="system" data-abbr="System|Sys|S">System</button>
@@ -473,6 +483,56 @@
 
         <!-- SUB-VIEW B: ACTIVE NETWORK DIAGNOSTICS TOOLKIT -->
         <div id="netSubDiagnostics" class="organizer-scroll-area" hidden>
+            <!-- Ordered 4-Stage Connection Check (Adapter -> Gateway -> DNS -> Internet) -->
+            <div class="organizer-section" id="netOrderedCheckBox">
+                <div class="organizer-section-header">
+                    <h3>🧭 Ordered 4-Stage Connection Check</h3>
+                    <div class="panel-actions">
+                        <span id="netOrderedStamp" class="diagx-stamp-text">Adapter → Gateway → DNS → Internet</span>
+                        <button type="button" id="btnNetOrderedCheck" class="console-clear-btn btn-accent-action">▶ Run 4-Stage Check</button>
+                    </div>
+                </div>
+                <div id="netOrderedStages" class="net-pipeline">
+                    <div class="net-stage-card"><span class="net-stage-name">1. Adapter</span><strong class="net-stage-head">Ready</strong><small>Link &amp; IPv4 route</small></div>
+                    <div class="net-stage-card"><span class="net-stage-name">2. Gateway</span><strong class="net-stage-head">Ready</strong><small>Local router RTT / jitter</small></div>
+                    <div class="net-stage-card"><span class="net-stage-name">3. DNS</span><strong class="net-stage-head">Ready</strong><small>Hostname resolution</small></div>
+                    <div class="net-stage-card"><span class="net-stage-name">4. Internet</span><strong class="net-stage-head">Ready</strong><small>Upstream ICMP &amp; HTTPS</small></div>
+                </div>
+                <div id="netOrderedVerdict" class="net-verdict-banner" hidden>
+                    <div>
+                        <strong id="netOrderedVerdictTitle"></strong>
+                        <p id="netOrderedVerdictDetail" class="dashboard-hint"></p>
+                    </div>
+                    <button type="button" id="btnNetOrderedFlushDns" class="console-clear-btn" hidden>🧹 Flush DNS</button>
+                </div>
+            </div>
+
+            <!-- Opt-In Intermittent Dropout Recorder -->
+            <div class="organizer-section" id="netDropoutBox">
+                <div class="organizer-section-header">
+                    <h3>📉 Intermittent Dropout Recorder <span class="diag-pill diag-neutral" id="netDropoutStatePill">Disarmed · 0 idle cost</span></h3>
+                    <div class="panel-actions">
+                        <select id="selNetDropoutWindow" class="tab-sort-select" aria-label="Dropout recording window">
+                            <option value="5">5 min window</option>
+                            <option value="15" selected>15 min window</option>
+                            <option value="30">30 min window</option>
+                            <option value="60">60 min window</option>
+                        </select>
+                        <button type="button" id="btnNetDropoutToggle" class="console-clear-btn btn-accent-action">● Arm Recorder</button>
+                        <button type="button" id="btnNetDropoutExport" class="console-clear-btn" disabled>📋 Copy Redacted ISP Report</button>
+                    </div>
+                </div>
+                <div id="netDropoutMetrics" class="net-stat-strip">
+                    <span class="diag-pill diag-neutral">Uptime: —</span>
+                    <span class="diag-pill diag-neutral">Dropouts: 0</span>
+                    <span class="diag-pill diag-neutral">Avg RTT: —</span>
+                    <span class="diag-pill diag-neutral">P95 RTT: —</span>
+                    <span class="diag-pill diag-neutral">Jitter: —</span>
+                </div>
+                <div id="netDropoutStrip" class="net-dropout-strip" aria-label="Live dropout timeline"></div>
+                <div id="netDropoutEvents" class="net-dropout-events"></div>
+            </div>
+
             <!-- Unified Target & Quick Presets Bar -->
             <div class="organizer-section">
                 <div class="organizer-section-header">
@@ -658,6 +718,7 @@
             <div class="panel-actions"><button id="disk-map-refresh" class="console-clear-btn" type="button">Refresh Drives</button><button id="disk-map-scan" class="console-clear-btn btn-accent-action" type="button">Scan Now</button><button id="disk-map-cancel" class="console-clear-btn" type="button" hidden>Cancel Scan</button></div>
         </header>
         <div id="disk-map-drives-strip" class="disk-map-drives-strip" aria-label="Quick drive selector"></div>
+        <div id="disk-map-health-banner" class="disk-map-health-banner" hidden></div>
         <div class="disk-map-controls">
             <label>Volume <select id="disk-map-drive" class="tab-sort-select"></select></label>
             <label>Scan path <input id="disk-map-path" class="tab-search-input" type="text" spellcheck="false"></label>
@@ -665,6 +726,19 @@
             <label>Filter <input id="disk-map-filter" class="tab-search-input" type="search" placeholder="Name, path, or extension"></label>
         </div>
         <div id="disk-map-stats" class="tasks-summary"></div>
+        <div id="disk-map-insights" class="disk-map-insights" hidden>
+            <div class="disk-map-insights-head">
+                <div class="disk-map-insights-kpis">
+                    <strong>🔥 Largest Local Offenders &amp; Cleanup</strong>
+                    <span id="disk-map-recoverable-pill" class="diag-pill diag-ok">Recoverable: 0 B</span>
+                    <span id="disk-map-cloud-pill" class="diag-pill diag-neutral" hidden>☁️ Cloud-only: 0 B</span>
+                </div>
+                <div class="panel-actions">
+                    <button id="disk-map-preview-recycle" class="console-clear-btn btn-accent-action" type="button" disabled>🗑 Safe Recycle Preview…</button>
+                </div>
+            </div>
+            <div id="disk-map-offenders" class="disk-map-offenders-list"></div>
+        </div>
         <div class="disk-map-navigation">
             <div class="panel-actions" aria-label="Disk Map view">
                 <button class="filter-pill active" type="button" data-disk-mode="entries">Directory Tree</button>
@@ -690,7 +764,89 @@
             <div id="disk-map-tooltip" class="disk-map-tooltip" hidden></div>
         </div>
         <div class="tasks-scroll" tabindex="0" aria-label="Disk Map results" id="disk-map-table" hidden>
-            <table class="tasks-table"><thead id="disk-map-thead"><tr><th data-sort="name">Item / Path</th><th data-sort="bytes">Size ▼</th><th data-sort="pct">%</th><th data-sort="info">Files / Info</th><th data-sort="modified">Modified</th><th>Actions</th></tr></thead><tbody id="disk-map-rows"></tbody></table>
+            <table class="tasks-table"><thead id="disk-map-thead"><tr><th data-sort="name">Item / Path</th><th data-sort="bytes">Local Size ▼</th><th data-sort="pct">%</th><th data-sort="info">Files / Cloud Status</th><th data-sort="modified">Modified</th><th>Actions</th></tr></thead><tbody id="disk-map-rows"></tbody></table>
+        </div>
+        <dialog id="disk-map-recycle-dialog" class="dashboard-dialog" aria-labelledby="disk-map-recycle-title">
+            <form method="dialog" class="disk-map-recycle-form">
+                <h2 id="disk-map-recycle-title">🗑 Safe Recycle Preview</h2>
+                <p id="disk-map-recycle-summary" class="dashboard-hint">Review recoverable temp files, crash dumps, caches, and installer archives. Selected items move safely to the Windows Recycle Bin; protected OS paths are blocked.</p>
+                <div id="disk-map-recycle-list" class="disk-map-recycle-list"></div>
+                <div class="network-actions">
+                    <button id="disk-map-recycle-cancel" type="button" class="console-clear-btn">Cancel</button>
+                    <button id="disk-map-recycle-confirm" type="button" class="console-clear-btn btn-danger">Move Selected to Recycle Bin</button>
+                </div>
+            </form>
+        </dialog>
+    </section>
+    </template>
+    <template id="tpl-viewWriteWatchPanel">
+    <section id="viewWriteWatchPanel" class="tab-view-panel tasks-panel" hidden aria-labelledby="ww-title">
+        <header class="tasks-header console-header-row">
+            <h2 id="ww-title" data-abbr="✍️ WriteWatch · Live SSD Write &amp; Wear Monitor|✍️ WriteWatch · SSD Monitor|✍️ WriteWatch">✍️ WriteWatch · Live SSD Write &amp; Wear Monitor</h2>
+            <div class="panel-actions">
+                <button id="ww-live-btn" type="button" class="console-clear-btn console-live-btn is-on" aria-pressed="true"><span class="console-live-dot" aria-hidden="true"></span><span id="ww-live-label">Live Monitor: ON</span></button>
+                <button id="ww-reset-btn" type="button" class="console-clear-btn">Reset Session</button>
+                <button id="ww-report-btn" type="button" class="console-clear-btn btn-accent-action">📋 Copy Report</button>
+            </div>
+        </header>
+        <div id="ww-drives-strip" class="ww-drives-strip" aria-label="SSD SMART health &amp; wear status"></div>
+        <div class="ww-overview-row">
+            <div class="ww-kpi-card"><span>Live Write Rate</span><strong id="ww-kpi-rate">0 B/s</strong></div>
+            <div class="ww-kpi-card"><span>Session Written</span><strong id="ww-kpi-session">0 B</strong></div>
+            <div class="ww-kpi-card"><span>Projected Daily Burn</span><strong id="ww-kpi-daily">0.0 GB</strong></div>
+            <div class="ww-kpi-card"><span>Flagged Writers</span><strong id="ww-kpi-flagged">0 (0 const)</strong></div>
+            <div class="ww-spark-card">
+                <div class="ww-spark-head"><span>Write Rate History</span><span id="ww-spark-peak">Sampling…</span></div>
+                <svg id="ww-spark-svg" class="ww-spark-svg" viewBox="0 0 240 30" preserveAspectRatio="none" aria-hidden="true">
+                    <polygon id="ww-spark-area" fill="rgba(56, 178, 172, 0.22)" points=""></polygon>
+                    <polyline id="ww-spark-line" fill="none" stroke="#38b2ac" stroke-width="1.6" points=""></polyline>
+                </svg>
+            </div>
+        </div>
+        <div class="ww-toolbar">
+            <div class="panel-actions" aria-label="Filter processes by write severity">
+                <button type="button" class="filter-pill active" data-ww-filter="all" aria-pressed="true">All Active</button>
+                <button type="button" class="filter-pill" data-ww-filter="flagged" aria-pressed="false">⚠ Flagged</button>
+                <button type="button" class="filter-pill" data-ww-filter="constant" aria-pressed="false">🔁 Constant Writers</button>
+                <button type="button" class="filter-pill" data-ww-filter="critical" aria-pressed="false">🔥 Heavy Burn</button>
+            </div>
+            <input id="ww-search" class="tab-search-input" type="search" aria-label="Filter processes or hot paths" placeholder="Filter app name, PID, path, or hot file…">
+        </div>
+        <p id="ww-status" class="sharing-status" role="status">Starting WriteWatch IO profiler…</p>
+        <div class="ww-split">
+            <div class="ww-pane">
+                <div class="ww-pane-head">
+                    <h3>📊 Live Process SSD Writers</h3>
+                    <span class="dashboard-hint">Ranked by real-time write B/s &amp; session bytes</span>
+                </div>
+                <div class="ww-table-scroll">
+                    <table class="tasks-table">
+                        <thead><tr><th>Process / Path</th><th>Live Write</th><th>Write IOPS</th><th>Session Written</th><th>Est. GB/Day</th><th>Verdict</th><th>Actions</th></tr></thead>
+                        <tbody id="ww-proc-rows"></tbody>
+                    </table>
+                </div>
+            </div>
+            <div class="ww-pane">
+                <div class="ww-pane-head">
+                    <h3>📁 Opt-In Live Hot-File Watcher</h3>
+                </div>
+                <div class="ww-watcher-controls">
+                    <select id="ww-watch-scope" class="tab-sort-select" aria-label="Directory watcher scope">
+                        <option value="noisy">AppData, ProgramData &amp; Temp</option>
+                        <option value="drive">Specific Drive (e.g. C:\)</option>
+                        <option value="folder">Custom Folder Path</option>
+                    </select>
+                    <input id="ww-watch-path" class="tab-search-input" type="text" placeholder="e.g. C:\ or C:\Users\..." hidden>
+                    <button id="ww-watch-toggle" type="button" class="console-clear-btn btn-accent-action">● Arm File Watcher</button>
+                </div>
+                <p id="ww-watcher-meta" class="dashboard-hint" style="padding: 4px 9px; margin: 0;">Idle (0 overhead) — Arm watcher to pinpoint exact files being written right now.</p>
+                <div class="ww-table-scroll">
+                    <table class="tasks-table">
+                        <thead><tr><th>Modified File Path</th><th>Hits</th><th>Delta Est.</th><th>Actions</th></tr></thead>
+                        <tbody id="ww-hot-rows"></tbody>
+                    </table>
+                </div>
+            </div>
         </div>
     </section>
     </template>
@@ -1853,6 +2009,14 @@
             <button type="button" class="console-clear-btn btn-accent-action panel-dismiss" aria-label="Close layout">Done</button>
         </header>
         <div class="dashboard-panel-body">
+            <fieldset class="dashboard-option-group"><legend>Saved Layout Profiles</legend>
+                <div class="layout-profile-save-row">
+                    <input id="layout-profile-name" type="text" maxlength="48" placeholder="Profile name (e.g. Daily, Streaming)…" aria-label="Layout profile name">
+                    <button id="layout-profile-save" type="button" class="console-clear-btn btn-accent-action">💾 Save Current</button>
+                </div>
+                <p class="dashboard-hint">Saves card order, sizes, heights, dock/hidden state, global font size, per-card fonts &amp; opacity.</p>
+                <ul id="layout-profile-list" class="layout-profile-list" aria-label="Saved layout profiles"></ul>
+            </fieldset>
             <fieldset class="dashboard-option-group"><legend>Layout Presets</legend><div id="layout-presets" class="grid-presets"></div></fieldset>
             <fieldset class="dashboard-option-group"><legend>Telemetry Frames</legend><ol id="layout-cards" class="layout-card-list" aria-label="Card order, width, and placement"></ol></fieldset>
             <fieldset class="dashboard-option-group"><legend>Sections Inside Frames</legend><div id="layout-metrics" class="layout-metric-list"></div></fieldset>

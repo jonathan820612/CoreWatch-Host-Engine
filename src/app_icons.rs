@@ -357,7 +357,7 @@ pub fn serve_icon(request: &tauri::http::Request<Vec<u8>>) -> tauri::http::Respo
             Some(bytes) => tauri::http::Response::builder()
                 .status(200)
                 .header("Content-Type", "image/x-icon")
-                .header("Cache-Control", "public, max-age=3600")
+                .header("Cache-Control", "no-store")
                 .body(bytes.clone())
                 .unwrap(),
             None => tauri::http::Response::builder()
@@ -379,7 +379,7 @@ pub fn serve_icon(request: &tauri::http::Request<Vec<u8>>) -> tauri::http::Respo
         Some(bytes) => tauri::http::Response::builder()
             .status(200)
             .header("Content-Type", "image/x-icon")
-            .header("Cache-Control", "public, max-age=3600")
+            .header("Cache-Control", "no-store")
             .body(bytes)
             .unwrap(),
         None => tauri::http::Response::builder()

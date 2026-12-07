@@ -169,9 +169,6 @@ pub fn include_disabled(rows: &mut Vec<native::Adapter>, connection: &WMIConnect
             physical: true,
             mac: entry.mac_address,
             link_bps: 0,
-            counters: (0, 0),
-            luid: 0,
-            eligible: false,
         });
     }
 }
@@ -827,7 +824,7 @@ fn resolve(target: &str, port: u16) -> Result<Vec<SocketAddr>, String> {
         .map_err(|error| format!("DNS resolution failed: {error}"))
 }
 
-fn resolve_ipv4(target: &str) -> Result<Ipv4Addr, String> {
+pub(crate) fn resolve_ipv4(target: &str) -> Result<Ipv4Addr, String> {
     resolve(target, 0)?
         .into_iter()
         .find_map(|entry| match entry.ip() {

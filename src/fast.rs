@@ -65,11 +65,14 @@ fn top_process(system: &System, cores: f32) -> Option<TopProcess> {
         if process.pid().as_u32() <= 4 {
             return false;
         }
-        let name = process.name().to_string_lossy().to_ascii_lowercase();
-        !matches!(
-            name.trim_end_matches(".exe"),
-            "idle" | "system" | "memory compression"
-        )
+        let raw = process.name().to_string_lossy();
+        let trimmed = raw
+            .strip_suffix(".exe")
+            .or_else(|| raw.strip_suffix(".EXE"))
+            .unwrap_or(raw.as_ref());
+        !trimmed.eq_ignore_ascii_case("idle")
+            && !trimmed.eq_ignore_ascii_case("system")
+            && !trimmed.eq_ignore_ascii_case("memory compression")
     });
     let ram = eligible
         .clone()
@@ -173,13 +176,15 @@ impl Collector {
                 true,
                 ProcessRefreshKind::nothing().with_cpu().with_memory(),
             );
-            current.cpu_name = self
-                .system
-                .cpus()
-                .first()
-                .map_or("", |cpu| cpu.brand())
-                .trim()
-                .to_owned();
+            if current.cpu_name.is_empty() {
+                current.cpu_name = self
+                    .system
+                    .cpus()
+                    .first()
+                    .map_or("", |cpu| cpu.brand())
+                    .trim()
+                    .to_owned();
+            }
             self.fallback_mhz = self
                 .system
                 .cpus()
@@ -205,12 +210,7 @@ impl Collector {
         self.primed = true;
 
         let now = Instant::now();
-        current.traffic = native::adapters().and_then(|adapters| {
-            let counters = adapters
-                .into_iter()
-                .filter(|nic| nic.online && nic.eligible)
-                .map(|nic| (nic.luid, nic.counters))
-                .collect();
+        current.traffic = native::adapter_counters().and_then(|counters| {
             let previous = self.previous_network.replace((now, counters))?;
             let current = self.previous_network.as_ref()?;
             traffic_delta(

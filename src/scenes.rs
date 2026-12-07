@@ -163,14 +163,20 @@ impl ScenesEngine {
     }
 
     fn persist_locked(&self, st: &ScenesStore) {
-        if let Some(ref p) = self.file
-            && let Ok(bytes) = serde_json::to_vec_pretty(st)
-        {
-            if let Some(parent) = p.parent() {
-                let _ = fs::create_dir_all(parent);
-            }
-            let _ = fs::write(p, bytes);
+        if let Some(ref p) = self.file {
+            crate::secrets::write_json_atomic(p, st);
         }
+    }
+
+    pub fn has_active_triggers(&self) -> bool {
+        let st = self.store.lock().unwrap_or_else(|e| e.into_inner());
+        if !st.auto_trigger_enabled {
+            return false;
+        }
+        st.auto_triggered_by.is_some()
+            || Self::all_scenes_locked(&st)
+                .iter()
+                .any(|s| !s.trigger_processes.is_empty())
     }
 
     fn all_scenes_locked(st: &ScenesStore) -> Vec<AutomationScene> {
@@ -205,9 +211,11 @@ impl ScenesEngine {
 
     pub fn mark_active(&self, id: &str, triggered_by: Option<String>) -> ScenesSnapshot {
         let mut st = self.store.lock().unwrap_or_else(|e| e.into_inner());
-        st.active_scene_id = id.to_owned();
-        st.auto_triggered_by = triggered_by;
-        self.persist_locked(&st);
+        if st.active_scene_id != id || st.auto_triggered_by != triggered_by {
+            st.active_scene_id = id.to_owned();
+            st.auto_triggered_by = triggered_by;
+            self.persist_locked(&st);
+        }
         ScenesSnapshot {
             active_scene_id: st.active_scene_id.clone(),
             default_scene_id: st.default_scene_id.clone(),
@@ -223,8 +231,10 @@ impl ScenesEngine {
         if !exists {
             return Err("Scene not found.".into());
         }
-        st.default_scene_id = id.to_owned();
-        self.persist_locked(&st);
+        if st.default_scene_id != id {
+            st.default_scene_id = id.to_owned();
+            self.persist_locked(&st);
+        }
         Ok(ScenesSnapshot {
             active_scene_id: st.active_scene_id.clone(),
             default_scene_id: st.default_scene_id.clone(),
@@ -236,11 +246,12 @@ impl ScenesEngine {
 
     pub fn set_auto_trigger(&self, enabled: bool) -> ScenesSnapshot {
         let mut st = self.store.lock().unwrap_or_else(|e| e.into_inner());
-        st.auto_trigger_enabled = enabled;
-        if !enabled {
-            st.auto_triggered_by = None;
+        let next_trigger = if enabled { st.auto_triggered_by.clone() } else { None };
+        if st.auto_trigger_enabled != enabled || st.auto_triggered_by != next_trigger {
+            st.auto_trigger_enabled = enabled;
+            st.auto_triggered_by = next_trigger;
+            self.persist_locked(&st);
         }
-        self.persist_locked(&st);
         ScenesSnapshot {
             active_scene_id: st.active_scene_id.clone(),
             default_scene_id: st.default_scene_id.clone(),

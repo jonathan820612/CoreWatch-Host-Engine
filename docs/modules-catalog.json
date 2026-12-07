@@ -3,8 +3,8 @@
   "presets": [
     {
       "id": "full",
-      "name": "Full Installation — All 25 Tabs & Modules (Recommended)",
-      "description": "Installs RustCoreWatch Dashboard plus all 25 built-in native Rust modules across Network, System, Ops & Guard, Dev & Work, RGB Studio, and Thermal & Cooling Lab."
+      "name": "Full Installation — All 26 Tabs & Modules (Recommended)",
+      "description": "Installs RustCoreWatch Dashboard plus all 26 built-in native Rust modules across Network, System, Ops & Guard, Dev & Work, WriteWatch, RGB Studio, and Thermal & Cooling Lab."
     },
     {
       "id": "essentials",
@@ -362,6 +362,22 @@
       "description": "Multithreaded WizTree-style visual storage treemap, largest files, and extension breakdown.",
       "files": [
         "src\\disk_map.rs"
+      ],
+      "installerTypes": ["full", "essentials", "gamer", "itpro", "developer"],
+      "defaultEnabled": true
+    },
+    {
+      "id": "writewatch",
+      "name": "WriteWatch (Live SSD Write & Wear Monitor)",
+      "shortName": "WriteWatch",
+      "icon": "✍️",
+      "group": "Apps & Storage",
+      "navSlot": "system",
+      "tabButtonId": "tabWriteWatch",
+      "panelId": "viewWriteWatchPanel",
+      "description": "Live per-app SSD write tracker, GB/day burn-rate projections, drive SMART wear status, and opt-in hot-file directory watcher.",
+      "files": [
+        "src\\write_watch.rs"
       ],
       "installerTypes": ["full", "essentials", "gamer", "itpro", "developer"],
       "defaultEnabled": true

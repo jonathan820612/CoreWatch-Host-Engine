@@ -42,6 +42,12 @@ impl HardwareModules {
         if !modules.available("gamepad") {
             crate::vigem::stop_if_running();
         }
+        if !modules.available("writewatch") {
+            app.state::<Arc<Dashboard>>().write_watch.stop_watcher();
+        }
+        if !modules.available("netmanager") {
+            app.state::<Arc<Dashboard>>().dropout_recorder.stop();
+        }
     }
 }
 
@@ -50,13 +56,16 @@ fn command_module(command: &str) -> Option<&'static str> {
         "network_adapters"
         | "network_tables"
         | "run_network_diagnostic"
-        | "configure_network_adapter" => return Some("netmanager"),
+        | "configure_network_adapter"
+        | "network_ordered_check" => return Some("netmanager"),
         _ => {}
     }
     let prefixes = [
         ("diagnostics_", "diagx"),
         ("tasks_", "tasksports"),
+        ("network_dropout_", "netmanager"),
         ("disk_map_", "diskmap"),
+        ("writewatch_", "writewatch"),
         ("dp_", "diskmap"),
         ("startup_", "startup"),
         ("profiles_", "profiles"),

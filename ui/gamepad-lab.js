@@ -358,9 +358,11 @@ function createGamepadLab(invoke) {
     let hidScanQueued = false;
 
     function updateFrame() {
-        if (!activeGamepadView) return;
+        if (!activeGamepadView || document.hidden) {
+            rafId = null;
+            return;
+        }
         rafId = requestAnimationFrame(updateFrame);
-        if (document.hidden) return;
         const inp = readActiveInput();
 
         // Polling rate Hz measurement
@@ -539,13 +541,22 @@ function createGamepadLab(invoke) {
         lastRenderKey = "";
         if (rafId) { cancelAnimationFrame(rafId); rafId = null; }
         if (xinputTimer) { clearInterval(xinputTimer); xinputTimer = null; }
-        if (activeGamepadView) {
+        if (activeGamepadView && !document.hidden) {
             void pollXInputBackend(true);
             void refreshVigemStatus();
             xinputTimer = setInterval(() => { if (activeGamepadView && !document.hidden) void pollXInputBackend(false); }, 150);
             rafId = requestAnimationFrame(updateFrame);
         }
     }
+    document.addEventListener("visibilitychange", () => {
+        if (!activeGamepadView) return;
+        if (document.hidden) {
+            if (rafId) { cancelAnimationFrame(rafId); rafId = null; }
+            if (xinputTimer) { clearInterval(xinputTimer); xinputTimer = null; }
+        } else {
+            setGamepadVisible(true);
+        }
+    });
 
     // Wire Gamepad Lab buttons
     byId("gp-slot-select")?.addEventListener("change", (ev) => {

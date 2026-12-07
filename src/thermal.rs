@@ -979,6 +979,7 @@ struct EngineInner {
     last_storage: Option<(Instant, Vec<crate::hw_sensors::NativeDriveTemp>)>,
     config: ThermalConfig,
     baselines: HashMap<String, ChannelBaseline>,
+    baselines_unsaved: bool,
     temp_history: HashMap<String, VecDeque<f64>>,
     temp_minmax: HashMap<String, (f64, f64)>,
     trackers: HashMap<String, ChannelTracker>,
@@ -1032,6 +1033,7 @@ impl ThermalEngine {
                 last_storage: None,
                 config,
                 baselines,
+                baselines_unsaved: false,
                 temp_history: HashMap::new(),
                 temp_minmax: HashMap::new(),
                 trackers: HashMap::new(),
@@ -1085,7 +1087,10 @@ impl ThermalEngine {
             session.reset_all();
         }
         guard.session = None;
-        self.save_baselines_locked(&guard.baselines);
+        if guard.baselines_unsaved {
+            self.save_baselines_locked(&guard.baselines);
+            guard.baselines_unsaved = false;
+        }
     }
 
     fn apply_control_channel(guard: &mut EngineInner, control_id: &str, pct: u8) -> Result<(), String> {
@@ -1120,20 +1125,14 @@ impl ThermalEngine {
     }
 
     fn save_config_locked(&self, cfg: &ThermalConfig) {
-        if let Some(dir) = &self.data_dir
-            && let Ok(bytes) = serde_json::to_vec_pretty(cfg)
-        {
-            let _ = fs::create_dir_all(dir);
-            let _ = fs::write(dir.join(CONFIG_FILE), bytes);
+        if let Some(dir) = &self.data_dir {
+            crate::secrets::write_json_atomic(&dir.join(CONFIG_FILE), cfg);
         }
     }
 
     fn save_baselines_locked(&self, baselines: &HashMap<String, ChannelBaseline>) {
-        if let Some(dir) = &self.data_dir
-            && let Ok(bytes) = serde_json::to_vec_pretty(baselines)
-        {
-            let _ = fs::create_dir_all(dir);
-            let _ = fs::write(dir.join(BASELINE_FILE), bytes);
+        if let Some(dir) = &self.data_dir {
+            crate::secrets::write_json_atomic(&dir.join(BASELINE_FILE), baselines);
         }
     }
 
@@ -2014,19 +2013,28 @@ impl ThermalEngine {
                     _ => None,
                 };
                 if let Some(b) = bucket_opt {
-                    let base = guard.baselines.entry(id.clone()).or_default();
-                    let entry = base.buckets.entry(b).or_insert((f64::from(r), 0));
-                    if entry.1 == 0 {
-                        entry.0 = f64::from(r);
-                    } else if entry.1 < 200 {
-                        // Slow EMA so normal variance settles while gradual degradation remains detectable
-                        entry.0 = entry.0 * 0.96 + f64::from(r) * 0.04;
+                    let mut learned = false;
+                    {
+                        let base = guard.baselines.entry(id.clone()).or_default();
+                        let entry = base.buckets.entry(b).or_insert((f64::from(r), 0));
+                        if entry.1 < 200 {
+                            if entry.1 == 0 {
+                                entry.0 = f64::from(r);
+                            } else {
+                                // Slow EMA so normal variance settles while gradual degradation remains detectable
+                                entry.0 = entry.0 * 0.96 + f64::from(r) * 0.04;
+                            }
+                            entry.1 += 1;
+                            learned = true;
+                            if matches!(entry.1, 1 | 10 | 50 | 200) {
+                                baselines_dirty = true;
+                            }
+                        }
+                        baseline_samples_now = base.buckets.values().map(|v| v.1).sum();
                     }
-                    entry.1 = entry.1.saturating_add(1);
-                    if entry.1 == 1 || entry.1 == 5 || entry.1.is_multiple_of(10) {
-                        baselines_dirty = true;
+                    if learned {
+                        guard.baselines_unsaved = true;
                     }
-                    baseline_samples_now = base.buckets.values().map(|v| v.1).sum();
                 }
             }
 
@@ -2092,6 +2100,7 @@ impl ThermalEngine {
         }
         if baselines_dirty {
             self.save_baselines_locked(&guard.baselines);
+            guard.baselines_unsaved = false;
         }
 
         // Temperature & AIO heat-soak diagnostics (ignore user-hidden sensors & silenced alerts)

@@ -12,25 +12,25 @@ use sysinfo::{DiskKind, Disks};
 use windows_sys::Win32::Storage::FileSystem::GetDriveTypeW;
 use wmi::WMIConnection;
 
-#[derive(Serialize)]
+#[derive(Clone, Serialize)]
 pub struct Volume {
     pub mount: String,
     pub label: String,
-    filesystem: String,
+    pub filesystem: String,
     pub total: u64,
     pub used: u64,
     pub drive_type: &'static str,
     pub kind: &'static str,
-    removable: bool,
-    health: Option<&'static str>,
-    wear_percent: Option<u64>,
+    pub removable: bool,
+    pub health: Option<&'static str>,
+    pub wear_percent: Option<u64>,
     pub temperature_c: Option<u64>,
     pub disk_name: Option<String>,
-    read_errors: Option<u64>,
-    write_errors: Option<u64>,
-    active_percent: Option<u64>,
-    latency_ms: Option<f64>,
-    queue_length: Option<f64>,
+    pub read_errors: Option<u64>,
+    pub write_errors: Option<u64>,
+    pub active_percent: Option<u64>,
+    pub latency_ms: Option<f64>,
+    pub queue_length: Option<f64>,
 }
 
 #[derive(Default)]

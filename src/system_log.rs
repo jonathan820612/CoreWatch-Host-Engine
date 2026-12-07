@@ -264,14 +264,8 @@ fn ensure_sources_loaded(st: &mut TailState) {
 }
 
 fn persist_sources(st: &TailState) {
-    let Some(path) = st.sources_path.as_ref() else {
-        return;
-    };
-    if let Some(parent) = path.parent() {
-        let _ = fs::create_dir_all(parent);
-    }
-    if let Ok(json) = serde_json::to_string_pretty(&st.external_sources) {
-        let _ = fs::write(path, json);
+    if let Some(path) = st.sources_path.as_ref() {
+        crate::secrets::write_json_atomic(path, &st.external_sources);
     }
 }
 

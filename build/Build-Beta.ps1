@@ -149,7 +149,7 @@ Write-Host "=================================================================" -
 
 # 2. Refresh crisp 8-size icons\icon.ico & generate modern Dark/Light wizard PNG artwork
 Add-Type -AssemblyName System.Drawing
-$SourcePng = Join-Path $ProjectRoot "ui\icon.png"
+$SourcePng = Join-Path $ProjectRoot "images\Icon.png"
 if (-not (Test-Path -LiteralPath $SourcePng)) {
     throw "Missing source icon: $SourcePng"
 }

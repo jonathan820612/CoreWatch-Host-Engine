@@ -1935,3 +1935,92 @@
     color: #fff;
 }
 
+/* Ordered 4-Stage Connection Check & Dropout Recorder */
+.net-pipeline {
+    display: grid;
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    gap: 6px;
+    margin-top: 6px;
+}
+.net-stage-card {
+    display: flex;
+    flex-direction: column;
+    gap: 3px;
+    padding: 7px 9px;
+    border-radius: 3px;
+    border: 1px solid var(--cw-border);
+    background: rgba(var(--cw-bg-inset-rgb), var(--cw-inset-alpha));
+}
+.net-stage-card.is-pass {
+    border-color: rgba(72, 187, 120, 0.65);
+    background: rgba(72, 187, 120, 0.08);
+}
+.net-stage-card.is-warn {
+    border-color: rgba(236, 201, 75, 0.72);
+    background: rgba(236, 201, 75, 0.09);
+}
+.net-stage-card.is-fail {
+    border-color: rgba(245, 101, 101, 0.78);
+    background: rgba(245, 101, 101, 0.11);
+}
+.net-stage-name {
+    font-size: calc(10px * var(--cw-font-scale, 1));
+    text-transform: uppercase;
+    letter-spacing: 0.4px;
+    color: var(--cw-text-muted);
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+}
+.net-stage-head {
+    font-size: calc(11.5px * var(--cw-font-scale, 1));
+    color: var(--cw-text-primary);
+}
+.net-stage-card small {
+    font-size: calc(9.5px * var(--cw-font-scale, 1));
+    color: var(--cw-text-muted);
+}
+.net-verdict-banner {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    margin-top: 7px;
+    padding: 7px 10px;
+    border-radius: 3px;
+    border: 1px solid var(--cw-border-strong);
+    background: rgba(var(--cw-bg-inset-rgb), var(--cw-inset-alpha));
+}
+.net-verdict-banner.is-pass { border-left: 3px solid #48bb78; }
+.net-verdict-banner.is-warn { border-left: 3px solid #ecc94b; }
+.net-verdict-banner.is-fail { border-left: 3px solid #f56565; }
+.net-dropout-strip {
+    display: flex;
+    align-items: flex-end;
+    gap: 2px;
+    height: 28px;
+    margin-top: 6px;
+    padding: 3px 5px;
+    border: 1px solid var(--cw-border);
+    border-radius: 3px;
+    background: rgba(var(--cw-bg-inset-rgb), var(--cw-inset-alpha));
+    overflow: hidden;
+}
+.net-dropout-bar {
+    flex: 1 1 3px;
+    max-width: 8px;
+    min-height: 4px;
+    border-radius: 1px;
+    background: #48bb78;
+}
+.net-dropout-bar.is-warn { background: #ecc94b; }
+.net-dropout-bar.is-drop { background: #f56565; height: 100% !important; }
+.net-dropout-events {
+    margin-top: 6px;
+    max-height: 120px;
+    overflow: auto;
+}
+@media (max-width: 900px) {
+    .net-pipeline { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+

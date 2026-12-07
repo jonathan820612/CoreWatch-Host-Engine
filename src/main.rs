@@ -63,6 +63,7 @@ mod update_center;
 mod vigem;
 mod webview_mem;
 mod window_menu;
+mod write_watch;
 mod wsl;
 
 use preferences::PollingProfile;
@@ -130,6 +131,8 @@ struct Dashboard {
     hardware_modules: module_access::HardwareModules,
     sensors: sensors::SensorBridge,
     disk_scan: Arc<disk_map::State>,
+    write_watch: Arc<write_watch::WriteWatchState>,
+    dropout_recorder: Arc<network_test::DropoutRecorder>,
     diagnostics_report: Mutex<Option<Arc<diagnostics::Report>>>,
     window_lock_mode: Mutex<preferences::WindowLockMode>,
     locked_position: Mutex<Option<tauri::PhysicalPosition<i32>>>,
@@ -849,11 +852,100 @@ async fn settings_action(
     }).await.map_err(|error| error.to_string())?
 }
 
+fn current_volumes(dashboard: &Dashboard) -> Vec<storage::Volume> {
+    if let Some((_, details)) = lock_or_recover(&dashboard.details).as_ref()
+        && !details.volumes.is_empty()
+    {
+        return details.volumes.clone();
+    }
+    storage::volumes()
+}
+
 #[tauri::command]
-async fn disk_map_drives() -> Result<Vec<storage::Volume>, String> {
-    tauri::async_runtime::spawn_blocking(storage::volumes)
+async fn disk_map_drives(dashboard: State<'_, Arc<Dashboard>>) -> Result<Vec<storage::Volume>, String> {
+    let dash = dashboard.inner().clone();
+    tauri::async_runtime::spawn_blocking(move || current_volumes(&dash))
         .await
         .map_err(|error| error.to_string())
+}
+
+#[tauri::command]
+async fn disk_map_recycle_batch(
+    dashboard: State<'_, Arc<Dashboard>>,
+    paths: Vec<std::path::PathBuf>,
+    current_view: Option<std::path::PathBuf>,
+) -> Result<disk_map::BatchRecycleResult, String> {
+    if dashboard.smoke_test {
+        return Err("Recycle actions are disabled during smoke tests.".into());
+    }
+    let disk = dashboard.disk_scan.clone();
+    let res = tauri::async_runtime::spawn_blocking(move || {
+        disk.recycle_batch(&paths, current_view.as_deref())
+    })
+    .await
+    .map_err(|error| error.to_string())??;
+    dashboard.wake();
+    Ok(res)
+}
+
+#[tauri::command]
+async fn writewatch_sample(
+    dashboard: State<'_, Arc<Dashboard>>,
+) -> Result<write_watch::WriteWatchSnapshot, String> {
+    let dash = dashboard.inner().clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        let drives = current_volumes(&dash);
+        dash.write_watch.sample(drives)
+    })
+    .await
+    .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+async fn writewatch_reset(
+    dashboard: State<'_, Arc<Dashboard>>,
+) -> Result<write_watch::WriteWatchSnapshot, String> {
+    let dash = dashboard.inner().clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        dash.write_watch.reset_session();
+        let drives = current_volumes(&dash);
+        dash.write_watch.sample(drives)
+    })
+    .await
+    .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+async fn writewatch_watch_start(
+    dashboard: State<'_, Arc<Dashboard>>,
+    scope: String,
+    custom_path: Option<String>,
+) -> Result<(), String> {
+    let dash = dashboard.inner().clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        dash.write_watch.start_watcher(&scope, custom_path.as_deref())
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+fn writewatch_watch_stop(dashboard: State<'_, Arc<Dashboard>>) {
+    dashboard.write_watch.stop_watcher();
+}
+
+#[tauri::command]
+async fn writewatch_action(
+    dashboard: State<'_, Arc<Dashboard>>,
+    action: write_watch::WriteWatchAction,
+) -> Result<String, String> {
+    let dash = dashboard.inner().clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        let drives = current_volumes(&dash);
+        dash.write_watch.run_action(action, drives, dash.smoke_test)
+    })
+    .await
+    .map_err(|e| e.to_string())?
 }
 
 #[tauri::command]
@@ -1424,6 +1516,8 @@ pub(crate) fn perform_safe_shutdown(app: &tauri::AppHandle) {
             }
             if let Some(d) = dash {
                 d.sensors.stop();
+                d.write_watch.stop_watcher();
+                d.dropout_recorder.stop();
             }
             vigem::stop_if_running();
             let _ = done_tx.send(());
@@ -1544,6 +1638,56 @@ async fn test_network(state: State<'_, Arc<Dashboard>>) -> Result<network_test::
 }
 
 #[tauri::command]
+async fn network_ordered_check(
+    state: State<'_, Arc<Dashboard>>,
+) -> Result<network_test::OrderedCheckResult, String> {
+    if state.testing_network.swap(true, Ordering::AcqRel) {
+        return Err("A network test is already running.".to_owned());
+    }
+    let _reset = AtomicResetGuard(&state.testing_network);
+    let smoke = state.smoke_test;
+    tauri::async_runtime::spawn_blocking(move || network_test::run_ordered_check(smoke))
+        .await
+        .map_err(|error| error.to_string())
+}
+
+#[tauri::command]
+async fn network_dropout_start(
+    state: State<'_, Arc<Dashboard>>,
+    window_mins: Option<u32>,
+    interval_ms: Option<u32>,
+    target: Option<String>,
+) -> Result<network_test::DropoutSnapshot, String> {
+    let rec = state.dropout_recorder.clone();
+    let smoke = state.smoke_test;
+    tauri::async_runtime::spawn_blocking(move || {
+        rec.start(window_mins.unwrap_or(15), interval_ms.unwrap_or(2000), target, smoke)
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+async fn network_dropout_stop(
+    state: State<'_, Arc<Dashboard>>,
+) -> Result<network_test::DropoutSnapshot, String> {
+    let rec = state.dropout_recorder.clone();
+    tauri::async_runtime::spawn_blocking(move || rec.stop())
+        .await
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn network_dropout_status(state: State<'_, Arc<Dashboard>>) -> network_test::DropoutSnapshot {
+    state.dropout_recorder.status()
+}
+
+#[tauri::command]
+fn network_dropout_export(state: State<'_, Arc<Dashboard>>, redacted: Option<bool>) -> String {
+    state.dropout_recorder.export_report(redacted.unwrap_or(true))
+}
+
+#[tauri::command]
 async fn dp_list_disks(rescan: Option<bool>) -> Result<disk_partitioner::DiskPartitionerState, String> {
     let do_rescan = rescan.unwrap_or(false);
     tauri::async_runtime::spawn_blocking(move || {
@@ -1619,13 +1763,20 @@ async fn rgb_state(
 
 #[tauri::command]
 async fn rgb_action(
+    app: tauri::AppHandle,
     engine: State<'_, Arc<rgb_studio::RgbEngine>>,
+    dashboard: State<'_, Arc<Dashboard>>,
     action: rgb_studio::RgbAction,
 ) -> Result<rgb_studio::RgbStateSnapshot, String> {
     let engine = engine.inner().clone();
-    tauri::async_runtime::spawn_blocking(move || engine.execute(action))
+    let dash = dashboard.inner().clone();
+    let res = tauri::async_runtime::spawn_blocking(move || engine.execute(action))
         .await
-        .map_err(|e| e.to_string())?
+        .map_err(|e| e.to_string())?;
+    let bg = app.state::<Arc<smart_alerts::AlertsEngine>>().has_enabled_rules()
+        || app.state::<Arc<rgb_studio::RgbEngine>>().needs_thermal_telemetry();
+    dash.sync_watchdog(bg);
+    res
 }
 
 #[tauri::command]
@@ -2106,13 +2257,20 @@ fn alerts_state(engine: State<'_, Arc<smart_alerts::AlertsEngine>>) -> smart_ale
 
 #[tauri::command]
 async fn alerts_action(
+    app: tauri::AppHandle,
     engine: State<'_, Arc<smart_alerts::AlertsEngine>>,
+    dashboard: State<'_, Arc<Dashboard>>,
     action: smart_alerts::AlertAction,
 ) -> Result<(smart_alerts::AlertsStore, String), String> {
     let engine = engine.inner().clone();
-    tauri::async_runtime::spawn_blocking(move || engine.execute(action))
+    let dash = dashboard.inner().clone();
+    let res = tauri::async_runtime::spawn_blocking(move || engine.execute(action))
         .await
-        .map_err(|e| e.to_string())?
+        .map_err(|e| e.to_string())?;
+    let bg = app.state::<Arc<smart_alerts::AlertsEngine>>().has_enabled_rules()
+        || app.state::<Arc<rgb_studio::RgbEngine>>().needs_thermal_telemetry();
+    dash.sync_watchdog(bg);
+    res
 }
 
 #[tauri::command]
@@ -2842,22 +3000,26 @@ fn start_details_worker(
                     top_fan_rpm,
                     cooling_health,
                 });
-                // Evaluate process-triggered Automation Scenes every 6s
-                if store.module_available("profiles") && last_scene_check.elapsed() >= Duration::from_secs(6) {
+                // Evaluate process-triggered Automation Scenes every 6s (only when auto-trigger is enabled)
+                if store.module_available("profiles")
+                    && last_scene_check.elapsed() >= Duration::from_secs(6)
+                {
                     last_scene_check = Instant::now();
-                    proc_sys.refresh_processes_specifics(
-                        sysinfo::ProcessesToUpdate::All,
-                        true,
-                        sysinfo::ProcessRefreshKind::nothing(),
-                    );
-                    let names: Vec<String> = proc_sys
-                        .processes()
-                        .values()
-                        .map(|p| p.name().to_string_lossy().to_ascii_lowercase())
-                        .collect();
-                    if let Some((scene, trig)) = scenes.evaluate_process_triggers(&names) {
-                        let _ = apply_scene_orchestration(&app, &scene, false);
-                        let _ = scenes.mark_active(&scene.id, trig);
+                    if scenes.has_active_triggers() {
+                        proc_sys.refresh_processes_specifics(
+                            sysinfo::ProcessesToUpdate::All,
+                            true,
+                            sysinfo::ProcessRefreshKind::nothing(),
+                        );
+                        let names: Vec<String> = proc_sys
+                            .processes()
+                            .values()
+                            .map(|p| p.name().to_string_lossy().to_ascii_lowercase())
+                            .collect();
+                        if let Some((scene, trig)) = scenes.evaluate_process_triggers(&names) {
+                            let _ = apply_scene_orchestration(&app, &scene, false);
+                            let _ = scenes.mark_active(&scene.id, trig);
+                        }
                     }
                 }
             }
@@ -3196,10 +3358,16 @@ fn acquire_single_instance(handoff: bool) -> Option<SingleInstanceGuard> {
 
 fn build_webview2_memory_args(low_memory: bool) -> String {
     // Tier 1 (always on, zero UI tradeoff): strip unused Edge/Chromium subsystems, cap renderer
-    // count, disable shader disk cache, extensions, spellcheck, sync, and background pings.
+    // and disk/media cache sizes (UI assets are embedded in-binary), and disable metrics/crashpad disk churn.
     let mut flags = String::from(
         "--disable-features=msSmartScreenProtection,msWebOOUI,msEdgeReadingView,Translate,MediaRouter \
          --disable-gpu-shader-disk-cache \
+         --disk-cache-size=1048576 \
+         --media-cache-size=1048576 \
+         --disable-breakpad \
+         --disable-metrics \
+         --disable-metrics-reporting \
+         --disable-domain-reliability \
          --renderer-process-limit=1 \
          --disable-background-networking \
          --no-pings \
@@ -3209,15 +3377,12 @@ fn build_webview2_memory_args(low_memory: bool) -> String {
          --disable-spell-checking",
     );
     // Tier 2 (Settings -> General -> Low-Memory Mode, or --low-memory CLI flag):
-    // disables Chromium's dedicated GPU compositor process, caps V8 heap + disk/media caches,
-    // and prefers memory efficiency over throughput (~180-260 MB RAM saved).
+    // disables Chromium's dedicated GPU compositor process and caps V8 heap (~180-260 MB RAM saved).
     if low_memory {
         flags.push_str(
             " --disable-gpu \
               --disable-gpu-compositing \
               --process-per-site \
-              --disk-cache-size=1048576 \
-              --media-cache-size=1048576 \
               --js-flags=\"--max-old-space-size=128 --optimize-for-size\"",
         );
     }
@@ -3426,6 +3591,12 @@ fn main() {
             disk_map_open,
             disk_map_node,
             disk_map_recycle,
+            disk_map_recycle_batch,
+            writewatch_sample,
+            writewatch_reset,
+            writewatch_watch_start,
+            writewatch_watch_stop,
+            writewatch_action,
             dp_list_disks,
             dp_action,
             startup_list,
@@ -3502,6 +3673,11 @@ fn main() {
             set_dashboard_wallpaper,
             remove_dashboard_wallpaper,
             test_network,
+            network_ordered_check,
+            network_dropout_start,
+            network_dropout_stop,
+            network_dropout_status,
+            network_dropout_export,
             network_adapters,
             network_tables,
             run_network_diagnostic,

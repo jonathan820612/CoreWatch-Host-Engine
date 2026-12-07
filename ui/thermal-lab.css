@@ -469,32 +469,6 @@
     color: var(--cw-text-muted);
     font-family: 'Consolas', monospace;
 }
-.thermal-historian-card {
-    background: var(--cw-bg-inset);
-    border: 1px solid var(--cw-border);
-    border-radius: 5px;
-    padding: 10px 12px;
-    display: flex;
-    flex-direction: column;
-    gap: 8px;
-}
-.thermal-historian-chart {
-    width: 100%;
-    min-height: 110px;
-    background: var(--cw-bg-surface);
-    border: 1px solid var(--cw-border);
-    border-radius: 4px;
-    padding: 6px;
-    box-sizing: border-box;
-}
-.thermal-historian-svg {
-    width: 100%;
-    height: 102px;
-    display: block;
-}
-
-/* Live System Console & Live Watch toggle styles live in dashboard.css so they apply before lazy-loading Thermal Lab. */
-.console-box.filter-system > div:not(.log-sys) { display: none; }
 
 @media (max-width: 820px) {
     .thermal-kpi-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }

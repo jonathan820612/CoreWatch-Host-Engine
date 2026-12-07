@@ -95,6 +95,10 @@ function createDashboardLayout(save, panels) {
         try { localStorage.setItem(CARD_STYLES_KEY, JSON.stringify(styles)); } catch {}
     };
     let cardStyles = loadCardStyles();
+    const persistCardStyles = (styles) => {
+        saveCardStyles(styles);
+        void save({ cardStyles: styles });
+    };
     const hasCustomCardStyle = (cfg) => Boolean(
         cfg && (cfg.fontScale || cfg.family || cfg.font || cfg.density || cfg.surface || cfg.header)
     );
@@ -239,7 +243,7 @@ function createDashboardLayout(save, panels) {
         if (hasCustomCardStyle(nextCfg)) nextAll[activeStyleCardId] = nextCfg;
         else delete nextAll[activeStyleCardId];
         cardStyles = nextAll;
-        saveCardStyles(cardStyles);
+        persistCardStyles(cardStyles);
         applyCardStyle(cards.get(activeStyleCardId), activeStyleCardId);
         applyStyleConfigToElement(stylePreviewEl, nextCfg);
     };
@@ -251,7 +255,7 @@ function createDashboardLayout(save, panels) {
         const nextAll = { ...cardStyles };
         delete nextAll[activeStyleCardId];
         cardStyles = nextAll;
-        saveCardStyles(cardStyles);
+        persistCardStyles(cardStyles);
         syncStyleDialogFields(activeStyleCardId);
         applyCardStyle(cards.get(activeStyleCardId), activeStyleCardId);
         window.showToast?.("Reset card font & style to defaults", "info", 1800);
@@ -263,13 +267,13 @@ function createDashboardLayout(save, panels) {
             for (const id of cards.keys()) nextAll[id] = { ...cfg };
         }
         cardStyles = nextAll;
-        saveCardStyles(cardStyles);
+        persistCardStyles(cardStyles);
         applyAllCardStyles();
         window.showToast?.("Applied style settings to all Dashboard cards", "ok", 2000);
     });
     byId("card-style-reset-all")?.addEventListener("click", () => {
         cardStyles = {};
-        saveCardStyles(cardStyles);
+        persistCardStyles(cardStyles);
         if (activeStyleCardId) syncStyleDialogFields(activeStyleCardId);
         applyAllCardStyles();
         window.showToast?.("Reset all Dashboard cards to global defaults", "info", 1800);
@@ -846,6 +850,31 @@ function createDashboardLayout(save, panels) {
     applyAllCardStyles();
     return {
         apply,
+        getLayout: () => ({
+            ...layout,
+            order: [...layout.order],
+            wide: [...layout.wide],
+            quarter: [...(layout.quarter || [])],
+            hidden: [...layout.hidden],
+            docked: [...(layout.docked || [])],
+            collapsed: [...layout.collapsed],
+            hiddenMetrics: [...layout.hiddenMetrics],
+            heights: { ...(layout.heights || {}) }
+        }),
+        getCardStyles: () => JSON.parse(JSON.stringify(cardStyles)),
+        setCardStyles: (nextStyles, { persist = false } = {}) => {
+            const cleaned = {};
+            if (nextStyles && typeof nextStyles === "object" && !Array.isArray(nextStyles)) {
+                for (const [id, cfg] of Object.entries(nextStyles)) {
+                    if (cards.has(id) && hasCustomCardStyle(cfg)) cleaned[id] = { ...cfg };
+                }
+            }
+            cardStyles = cleaned;
+            if (persist) persistCardStyles(cardStyles);
+            else saveCardStyles(cardStyles);
+            applyAllCardStyles();
+            if (activeStyleCardId && styleDialog?.open) syncStyleDialogFields(activeStyleCardId);
+        },
         syncPopouts: () => apply(layout),
         toggleDock: () => showDock(!dockPanel.matches(":popover-open")),
         editing: (editing) => {

@@ -171,16 +171,15 @@
     display: none;
 }
 .mod-table-wrap {
-    flex: 1 1 380px;
-    min-height: 180px;
+    flex: 1 1 0;
+    min-height: 140px;
     overflow: auto;
-    resize: vertical;
     border: 1px solid var(--cw-border);
     border-radius: 3px;
 }
 .tasks-scroll {
-    resize: vertical;
-    min-height: 180px;
+    flex: 1 1 0;
+    min-height: 140px;
 }
 .cw-app-icon {
     width: 16px;

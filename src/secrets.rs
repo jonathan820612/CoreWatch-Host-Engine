@@ -197,22 +197,26 @@ pub fn base64_decode(input: &str) -> Option<Vec<u8>> {
     Some(out)
 }
 
-/// Crash-safe atomic JSON write helper using a temp file in the destination directory.
-pub fn write_json_atomic<T: Serialize + ?Sized>(path: &Path, value: &T) {
+/// Crash-safe atomic byte write helper using a temp file in the destination directory.
+pub fn write_bytes_atomic(path: &Path, bytes: &[u8]) {
     let Some(parent) = path.parent() else {
         return;
     };
     let _ = fs::create_dir_all(parent);
-    let Ok(bytes) = serde_json::to_vec_pretty(value) else {
-        return;
-    };
     if let Ok(mut tmp) = tempfile::NamedTempFile::new_in(parent)
-        && tmp.write_all(&bytes).is_ok()
+        && tmp.write_all(bytes).is_ok()
         && tmp.persist(path).is_ok()
     {
         return;
     }
     let _ = fs::write(path, bytes);
+}
+
+/// Crash-safe atomic JSON write helper using a temp file in the destination directory.
+pub fn write_json_atomic<T: Serialize + ?Sized>(path: &Path, value: &T) {
+    if let Ok(bytes) = serde_json::to_vec_pretty(value) {
+        write_bytes_atomic(path, &bytes);
+    }
 }
 
 #[derive(Debug, Clone)]

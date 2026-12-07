@@ -118,6 +118,7 @@ Name: "tabs\system\sharing"; Description: "SMB Sharing Center"; Types: full itpr
 Name: "tabs\system\apps"; Description: "Installed Apps & App Mover"; Types: full essentials developer itpro
 Name: "tabs\system\appstore"; Description: "App Installer & Launcher"; Types: full essentials developer itpro
 Name: "tabs\system\diskmap"; Description: "Disk Map (Visual Treemap)"; Types: full essentials gamer developer itpro
+Name: "tabs\system\writewatch"; Description: "WriteWatch (Live SSD Write & Wear Monitor)"; Types: full essentials gamer developer itpro
 Name: "tabs\system\devices"; Description: "Devices & Drivers Tree"; Types: full itpro
 Name: "tabs\system\organizer"; Description: "File Organizer"; Types: full essentials
 Name: "tabs\system\thermal"; Description: "Thermal & Cooling Lab (Temps, AIO/Pump, Fan Control & Health Diagnostics)"; Types: full essentials gamer developer itpro
@@ -429,6 +430,7 @@ begin
     AppendModuleIfSelected('tabs\system\apps', 'apps', ModList, NotFirst);
     AppendModuleIfSelected('tabs\system\appstore', 'appstore', ModList, NotFirst);
     AppendModuleIfSelected('tabs\system\diskmap', 'diskmap', ModList, NotFirst);
+    AppendModuleIfSelected('tabs\system\writewatch', 'writewatch', ModList, NotFirst);
     AppendModuleIfSelected('tabs\gaming\gamepad', 'gamepad', ModList, NotFirst);
     AppendModuleIfSelected('tabs\gaming\gamingdevices', 'gamingdevices', ModList, NotFirst);
     AppendModuleIfSelected('tabs\gaming\rgbstudio', 'rgbstudio', ModList, NotFirst);

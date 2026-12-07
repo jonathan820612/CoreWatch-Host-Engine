@@ -19,8 +19,11 @@ function createNetworkView(invoke) {
     let routeSort = { key: "metric", dir: 1 };
     let arpFilter = "";
     let arpSort = { key: "ip", dir: 1 };
+    let dropoutTimer = 0;
+    let netTabVisible = true;
 
     async function select(name) {
+        netTabVisible = true;
         selected = name;
         for (const [key, id] of Object.entries(panes)) byId(id).hidden = key !== name;
         for (const button of subTabs) {
@@ -29,6 +32,7 @@ function createNetworkView(invoke) {
             button.setAttribute("aria-pressed", String(active));
         }
         if (name === "adapters" && !adaptersLoaded || name === "wifiroutes" && !tablesLoaded) await refresh();
+        if (name === "diagnostics") void refreshDropoutStatus();
     }
 
     async function refresh() {
@@ -395,7 +399,181 @@ function createNetworkView(invoke) {
         } catch (error) { status(String(error)); }
         finally { btn.disabled = false; }
     });
-    return { select, refresh, setGateway: (value) => { gateway = value ?? ""; } };
+
+    const orderedBtn = byId("btnNetOrderedCheck");
+    const orderedFlushBtn = byId("btnNetOrderedFlushDns");
+    function renderOrderedCheck(res) {
+        const grid = byId("netOrderedStages");
+        const verdictBox = byId("netOrderedVerdict");
+        if (!grid || !res) return;
+        show("netOrderedStamp", `${res.adapterName || "Offline"} · Checked`);
+        grid.replaceChildren(...(res.stages || []).map((st) => {
+            const card = element("div", `net-stage-card is-${st.status}`);
+            const top = element("span", "net-stage-name", st.name);
+            const badge = element("span", "diag-pill " + (st.status === "pass" ? "diag-ok" : st.status === "warn" ? "diag-warn" : "diag-crit"),
+                st.status.toUpperCase());
+            top.append(badge);
+            card.append(top, element("strong", "net-stage-head", st.headline), element("small", "", st.detail));
+            return card;
+        }));
+        if (verdictBox) {
+            verdictBox.hidden = false;
+            verdictBox.className = "net-verdict-banner " + (res.verdict === "healthy" ? "is-pass" : res.verdict === "degraded" ? "is-warn" : "is-fail");
+            show("netOrderedVerdictTitle", res.verdictTitle);
+            show("netOrderedVerdictDetail", `${res.verdictDetail} — ${res.recommendation}`);
+            if (orderedFlushBtn) orderedFlushBtn.hidden = res.verdict !== "dns_failure";
+        }
+    }
+    async function runOrderedCheck() {
+        if (!orderedBtn || orderedBtn.disabled) return;
+        orderedBtn.disabled = true;
+        orderedBtn.textContent = "Running 4 Stages…";
+        show("netOrderedStamp", "Probing Adapter → Gateway → DNS → Internet…");
+        try {
+            const res = await invoke("network_ordered_check");
+            renderOrderedCheck(res);
+            status(res.verdictTitle);
+        } catch (err) {
+            status(String(err));
+        } finally {
+            orderedBtn.disabled = false;
+            orderedBtn.textContent = "▶ Run 4-Stage Check";
+        }
+    }
+    orderedBtn?.addEventListener("click", () => void runOrderedCheck());
+    orderedFlushBtn?.addEventListener("click", () => byId("flush-dns")?.click());
+
+    const dropoutToggleBtn = byId("btnNetDropoutToggle");
+    const dropoutExportBtn = byId("btnNetDropoutExport");
+    const dropoutStatePill = byId("netDropoutStatePill");
+    const dropoutWindowSel = byId("selNetDropoutWindow");
+    function stopDropoutPoll() {
+        if (dropoutTimer) {
+            clearInterval(dropoutTimer);
+            dropoutTimer = 0;
+        }
+    }
+    function startDropoutPoll() {
+        stopDropoutPoll();
+        dropoutTimer = setInterval(() => {
+            if (netTabVisible && selected === "diagnostics" && !document.hidden) {
+                void refreshDropoutStatus();
+            }
+        }, 2000);
+    }
+    function renderDropoutRecorder(snap) {
+        if (!snap) return;
+        if (dropoutToggleBtn) {
+            dropoutToggleBtn.textContent = snap.armed ? "■ Stop Recorder" : "● Arm Recorder";
+            dropoutToggleBtn.classList.toggle("btn-danger", snap.armed);
+            dropoutToggleBtn.classList.toggle("btn-accent-action", !snap.armed);
+        }
+        if (dropoutStatePill) {
+            dropoutStatePill.textContent = snap.armed
+                ? `Recording ${snap.elapsedSecs}s / ${snap.windowMins * 60}s`
+                : snap.totalSamples > 0
+                    ? `Stopped · ${snap.totalSamples} probes logged`
+                    : "Disarmed · 0 idle cost";
+            dropoutStatePill.className = "diag-pill " + (snap.armed ? "diag-ok" : snap.droppedSamples > 0 ? "diag-warn" : "diag-neutral");
+        }
+        if (dropoutExportBtn) dropoutExportBtn.disabled = snap.totalSamples === 0;
+        if (snap.armed) startDropoutPoll();
+        else stopDropoutPoll();
+
+        const metrics = byId("netDropoutMetrics");
+        if (metrics) {
+            const uptimeCls = snap.uptimePct >= 99 ? "diag-ok" : snap.uptimePct >= 95 ? "diag-warn" : "diag-crit";
+            metrics.replaceChildren(
+                element("span", "diag-pill " + uptimeCls, `Uptime: ${snap.uptimePct.toFixed(1)}%`),
+                element("span", "diag-pill " + (snap.droppedSamples ? "diag-crit" : "diag-ok"), `Dropouts: ${snap.events?.length || 0} (${snap.droppedSamples} lost)`),
+                element("span", "diag-pill diag-neutral", `Avg RTT: ${snap.avgLatencyMs != null ? snap.avgLatencyMs.toFixed(1) + " ms" : "—"}`),
+                element("span", "diag-pill diag-neutral", `P95 RTT: ${snap.p95LatencyMs != null ? snap.p95LatencyMs.toFixed(1) + " ms" : "—"}`),
+                element("span", "diag-pill diag-neutral", `Jitter: ${snap.avgJitterMs != null ? snap.avgJitterMs.toFixed(1) + " ms" : "—"}`)
+            );
+        }
+        const strip = byId("netDropoutStrip");
+        if (strip) {
+            const samples = snap.recentSamples || [];
+            if (!samples.length) {
+                strip.replaceChildren(element("span", "dashboard-hint", "Arm the recorder to track brief Wi-Fi, router, DNS, or ISP drops."));
+            } else {
+                const maxMs = Math.max(20, ...samples.map((s) => s.targetMs || 0));
+                strip.replaceChildren(...samples.map((s) => {
+                    const bar = element("span", `net-dropout-bar is-${s.status}`);
+                    const hPct = s.targetMs == null ? 100 : Math.max(18, Math.min(100, Math.round((s.targetMs / maxMs) * 100)));
+                    bar.style.height = `${hPct}%`;
+                    bar.title = s.targetMs == null ? `Timeout (${s.status})` : `${s.targetMs} ms (GW: ${s.gatewayMs ?? "—"} ms)`;
+                    return bar;
+                }));
+            }
+        }
+        const evBox = byId("netDropoutEvents");
+        if (evBox) {
+            const evs = snap.events || [];
+            if (!evs.length) {
+                evBox.replaceChildren();
+            } else {
+                const table = element("table", "tp-data-table");
+                const head = table.createTHead().insertRow();
+                for (const c of ["Offset", "Duration", "Layer", "Detail", "Peak RTT"]) head.append(element("th", "", c));
+                const body = table.createTBody();
+                for (const ev of evs.slice().reverse().slice(0, 30)) {
+                    const tr = body.insertRow();
+                    tr.append(
+                        element("td", "", `+${ev.startedOffsetS}s`),
+                        element("td", "", `${ev.durationS}s`),
+                        element("td", "", ev.layer),
+                        element("td", "", ev.detail),
+                        element("td", "", ev.peakLatencyMs != null ? `${ev.peakLatencyMs} ms` : "Timeout")
+                    );
+                }
+                evBox.replaceChildren(table);
+            }
+        }
+    }
+    async function refreshDropoutStatus() {
+        try {
+            const snap = await invoke("network_dropout_status");
+            renderDropoutRecorder(snap);
+        } catch { /* ignore */ }
+    }
+    dropoutToggleBtn?.addEventListener("click", async () => {
+        dropoutToggleBtn.disabled = true;
+        try {
+            const current = await invoke("network_dropout_status");
+            const next = current.armed
+                ? await invoke("network_dropout_stop")
+                : await invoke("network_dropout_start", {
+                    windowMins: Number(dropoutWindowSel?.value || 15),
+                    intervalMs: 2000,
+                    target: byId("netDiagTargetInput")?.value.trim() || null
+                });
+            renderDropoutRecorder(next);
+            window.showToast?.(next.armed ? "Dropout Recorder armed" : "Dropout Recorder stopped", "info", 1800);
+        } catch (err) {
+            status(String(err));
+            window.showToast?.(String(err), "warn", 3200);
+        } finally {
+            dropoutToggleBtn.disabled = false;
+        }
+    });
+    dropoutExportBtn?.addEventListener("click", async () => {
+        try {
+            const report = await invoke("network_dropout_export", { redacted: true });
+            await navigator.clipboard.writeText(report);
+            window.showToast?.("Copied redacted ISP troubleshooting report", "ok", 2200);
+        } catch (err) {
+            status(String(err));
+        }
+    });
+
+    return {
+        select,
+        refresh,
+        runOrderedCheck,
+        setGateway: (value) => { gateway = value ?? ""; },
+        leave: () => { netTabVisible = false; stopDropoutPoll(); }
+    };
 }
 
 function renderOutput(id, text) {

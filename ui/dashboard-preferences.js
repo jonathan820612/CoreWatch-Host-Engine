@@ -13,6 +13,9 @@ function createDashboardPreferences(core, nativeWindow, temperatureChanged, modu
     let telemetry = { pollingProfile: "balanced", temperatureUnit: "C" };
     let pending = Promise.resolve();
     let openPanel = null;
+    let latestSettings = null;
+    let savedProfiles = [];
+    let cardStylesBootSynced = false;
 
     function enqueue(operation) {
         const next = pending.then(operation);
@@ -67,7 +70,7 @@ function createDashboardPreferences(core, nativeWindow, temperatureChanged, modu
         trigger.classList.remove("active");
         if (name === "layout") layout.editing(false);
         if (name === "appearance") appearance.commit();
-        if (restoreFocus) trigger.focus();
+        if (restoreFocus) closeMoreFocusFallback(trigger);
     }
 
     function open(name, toggle = false) {
@@ -89,6 +92,11 @@ function createDashboardPreferences(core, nativeWindow, temperatureChanged, modu
         trigger.classList.add("active");
         if (name === "layout") layout.editing(true);
         if (name === "preferences") void settingsPanel.opened();
+    }
+    function closeMoreFocusFallback(trigger) {
+        if (!trigger) return;
+        if (trigger.offsetParent) trigger.focus();
+        else byId("btnHeaderMore")?.focus();
     }
 
     for (const name of panelIds) {
@@ -130,6 +138,18 @@ function createDashboardPreferences(core, nativeWindow, temperatureChanged, modu
     }
 
     const dragRegions = [...document.querySelectorAll("[data-tauri-drag-region]")];
+    const lockIconEl = byId("lock-window-icon");
+    const lockLabelEl = byId("lock-window-label");
+    const pinLabelEl = byId("pin-state-label");
+    const moreBtnEl = byId("btnHeaderMore");
+    function syncMoreActiveDot() {
+        if (!moreBtnEl) return;
+        const hudOpen = byId("btnHeaderHud")?.classList.contains("active");
+        const streamerOn = byId("btnStreamerMode")?.classList.contains("active");
+        const overflowed = byId("navHeaderMoreOverflow")?.childElementCount > 0;
+        moreBtnEl.classList.toggle("has-active-dot", Boolean(overflowed && (hudOpen || streamerOn)));
+    }
+    window.cwSyncMoreActiveDot = syncMoreActiveDot;
     function showLockMode(mode) {
         windowLockMode = mode || "none";
         document.documentElement.dataset.windowLock = windowLockMode;
@@ -140,17 +160,23 @@ function createDashboardPreferences(core, nativeWindow, temperatureChanged, modu
         }
         if (!lockBtn) return;
         const labels = {
-            none: ["🔓", "Window Unlocked — Click to lock position"],
-            position: ["🔒", "Window Position Locked — Click to lock position & size"],
-            all: ["🔐", "Window Position & Size Locked — Click to unlock"]
+            none: ["🔓", "Window Lock: Unlocked", "Window Unlocked — Click to lock position"],
+            position: ["🔒", "Window Lock: Position", "Window Position Locked — Click to lock position & size"],
+            all: ["🔐", "Window Lock: Pos & Size", "Window Position & Size Locked — Click to unlock"]
         };
-        const [icon, title] = labels[windowLockMode] || labels.none;
-        lockBtn.textContent = icon;
+        const [icon, menuText, title] = labels[windowLockMode] || labels.none;
+        if (lockIconEl && lockLabelEl) {
+            lockIconEl.textContent = icon;
+            lockLabelEl.textContent = menuText;
+        } else {
+            lockBtn.textContent = icon;
+        }
         lockBtn.title = title;
         lockBtn.classList.toggle("lock-pos", windowLockMode === "position");
         lockBtn.classList.toggle("lock-all", windowLockMode === "all");
         lockBtn.classList.toggle("active", locked);
         lockBtn.setAttribute("aria-pressed", String(locked));
+        syncMoreActiveDot();
     }
 
     async function cycleLockMode() {
@@ -170,7 +196,176 @@ function createDashboardPreferences(core, nativeWindow, temperatureChanged, modu
     }
     lockBtn?.addEventListener("click", () => void cycleLockMode());
 
+    const profileNameInput = byId("layout-profile-name");
+    const profileSaveBtn = byId("layout-profile-save");
+    const profileListEl = byId("layout-profile-list");
+    const FONT_SIZE_NAMES = { small: "Small", normal: "Normal", large: "Large", xlarge: "X-Large" };
+
+    function summarizeProfile(profile) {
+        const parts = [`Font: ${FONT_SIZE_NAMES[profile.fontSize] || "Normal"}`];
+        const l = profile.layout || {};
+        if (l.docked?.length) parts.push(`${l.docked.length} docked`);
+        if (l.hidden?.length) parts.push(`${l.hidden.length} hidden`);
+        const customFonts = Object.keys(profile.cardStyles || {}).length;
+        if (customFonts) parts.push(`${customFonts} card style${customFonts === 1 ? "" : "s"}`);
+        if (typeof profile.opacity === "number" && profile.opacity < 100) parts.push(`${profile.opacity}% opacity`);
+        return parts.join(" · ");
+    }
+
+    function slugifyProfileId(name) {
+        const slug = String(name || "")
+            .trim()
+            .toLowerCase()
+            .replace(/[^a-z0-9_-]+/g, "-")
+            .replace(/^-+|-+$/g, "")
+            .slice(0, 48);
+        return slug || ("profile-" + Date.now().toString(36));
+    }
+
+    function buildProfileSnapshot(name, existingId = null) {
+        const curGeneral = settingsPanel.getSettings()?.general || latestSettings?.general || {};
+        return {
+            id: existingId || slugifyProfileId(name),
+            name,
+            layout: layout.getLayout(),
+            fontSize: curGeneral.fontSize || document.documentElement.dataset.fontSize || "normal",
+            cardStyles: layout.getCardStyles(),
+            opacity: Number(opacity.value) || 100,
+            alwaysOnTop: pin?.getAttribute("aria-pressed") === "true",
+            savedAt: new Date().toISOString()
+        };
+    }
+
+    async function persistProfiles(nextProfiles, successToast) {
+        status.textContent = "Saving profile…";
+        try {
+            const saved = await save({ layoutProfiles: nextProfiles });
+            savedProfiles = Array.isArray(saved.layoutProfiles) ? saved.layoutProfiles : [];
+            renderSavedProfiles();
+            status.textContent = "Saved";
+            if (successToast) window.showToast?.(successToast, "ok", 2200);
+        } catch (error) {
+            status.textContent = String(error);
+            window.showToast?.("Could not save layout profile: " + String(error), "warn", 3200);
+        }
+    }
+
+    async function applySavedProfile(profileId) {
+        const target = savedProfiles.find((p) => p.id === profileId);
+        if (!target) return;
+        status.textContent = "Applying profile…";
+        const prevPinned = pin?.getAttribute("aria-pressed") === "true";
+        const nextPinned = Boolean(target.alwaysOnTop);
+        try {
+            if (prevPinned !== nextPinned) {
+                await nativeWindow.setAlwaysOnTop(nextPinned).catch(() => {});
+            }
+            const curGeneral = settingsPanel.getSettings()?.general || latestSettings?.general || {};
+            const saved = await save({
+                layout: target.layout,
+                general: { ...curGeneral, fontSize: target.fontSize || "normal" },
+                cardStyles: target.cardStyles || {},
+                opacity: typeof target.opacity === "number" ? target.opacity : 100,
+                alwaysOnTop: nextPinned
+            });
+            apply(saved);
+            showPin(Boolean(saved.alwaysOnTop));
+            status.textContent = "Applied " + target.name;
+            window.showToast?.(`Applied layout profile: ${target.name}`, "ok", 2400);
+        } catch (error) {
+            if (prevPinned !== nextPinned) {
+                await nativeWindow.setAlwaysOnTop(prevPinned).catch(() => {});
+            }
+            status.textContent = String(error);
+            window.showToast?.("Could not apply layout profile: " + String(error), "warn", 3200);
+        }
+    }
+
+    function renderSavedProfiles() {
+        if (!profileListEl) return;
+        profileListEl.replaceChildren();
+        if (!savedProfiles.length) {
+            profileListEl.append(element("li", "layout-profile-empty", "No saved profiles yet — name and save your current layout above."));
+            return;
+        }
+        for (const profile of savedProfiles) {
+            const li = element("li", "layout-profile-item");
+            li.dataset.profileId = profile.id;
+            const meta = element("div", "layout-profile-meta");
+            meta.append(element("strong", "", profile.name), element("small", "", summarizeProfile(profile)));
+            const actions = element("div", "layout-profile-actions");
+            const applyBtn = element("button", "console-clear-btn btn-accent-action", "Apply");
+            applyBtn.type = "button";
+            applyBtn.dataset.profileApply = profile.id;
+            applyBtn.title = `Apply saved layout & font profile "${profile.name}"`;
+            applyBtn.addEventListener("click", () => void applySavedProfile(profile.id));
+            const updateBtn = element("button", "console-clear-btn", "↻");
+            updateBtn.type = "button";
+            updateBtn.dataset.profileUpdate = profile.id;
+            updateBtn.title = `Overwrite "${profile.name}" with current layout & fonts`;
+            updateBtn.setAttribute("aria-label", `Update ${profile.name}`);
+            updateBtn.addEventListener("click", () => {
+                const nextProfiles = savedProfiles.map((p) => (p.id === profile.id ? buildProfileSnapshot(profile.name, profile.id) : p));
+                void persistProfiles(nextProfiles, `Updated layout profile: ${profile.name}`);
+            });
+            const delBtn = element("button", "console-clear-btn btn-danger", "✕");
+            delBtn.type = "button";
+            delBtn.dataset.profileDelete = profile.id;
+            delBtn.title = `Delete "${profile.name}"`;
+            delBtn.setAttribute("aria-label", `Delete ${profile.name}`);
+            delBtn.addEventListener("click", () => {
+                const nextProfiles = savedProfiles.filter((p) => p.id !== profile.id);
+                void persistProfiles(nextProfiles, `Deleted layout profile: ${profile.name}`);
+            });
+            actions.append(applyBtn, updateBtn, delBtn);
+            li.append(meta, actions);
+            profileListEl.append(li);
+        }
+    }
+
+    function saveCurrentAsProfile() {
+        const raw = profileNameInput?.value.trim() || "";
+        const name = (raw || `Layout ${savedProfiles.length + 1}`).slice(0, 48);
+        const existingIndex = savedProfiles.findIndex((p) => p.name.toLowerCase() === name.toLowerCase());
+        let nextProfiles;
+        let toast;
+        if (existingIndex >= 0) {
+            const existing = savedProfiles[existingIndex];
+            nextProfiles = savedProfiles.map((p, i) => (i === existingIndex ? buildProfileSnapshot(name, existing.id) : p));
+            toast = `Updated layout profile: ${name}`;
+        } else {
+            let candidateId = slugifyProfileId(name);
+            let n = 2;
+            while (savedProfiles.some((p) => p.id === candidateId)) {
+                candidateId = `${slugifyProfileId(name).slice(0, 42)}-${n++}`;
+            }
+            nextProfiles = [buildProfileSnapshot(name, candidateId), ...savedProfiles].slice(0, 20);
+            toast = `Saved layout profile: ${name}`;
+        }
+        if (profileNameInput) profileNameInput.value = "";
+        void persistProfiles(nextProfiles, toast);
+    }
+    profileSaveBtn?.addEventListener("click", saveCurrentAsProfile);
+    profileNameInput?.addEventListener("keydown", (ev) => {
+        if (ev.key === "Enter") {
+            ev.preventDefault();
+            saveCurrentAsProfile();
+        }
+    });
+
     function apply(settings) {
+        latestSettings = settings;
+        savedProfiles = Array.isArray(settings.layoutProfiles) ? settings.layoutProfiles : [];
+        if (!cardStylesBootSynced) {
+            cardStylesBootSynced = true;
+            if (settings.cardStyles && Object.keys(settings.cardStyles).length) {
+                layout.setCardStyles(settings.cardStyles, { persist: false });
+            } else if (Object.keys(layout.getCardStyles()).length) {
+                void save({ cardStyles: layout.getCardStyles() });
+            }
+        } else if (settings.cardStyles) {
+            layout.setCardStyles(settings.cardStyles, { persist: false });
+        }
         layout.apply(settings.layout);
         applyTelemetry(settings.telemetry);
         appearance.setTheme(settings.theme);
@@ -178,6 +373,7 @@ function createDashboardPreferences(core, nativeWindow, temperatureChanged, modu
         showLockMode(settings.windowLockMode || "none");
         opacity.value = settings.opacity;
         show("layout-opacity-value", opacity.value + "%");
+        renderSavedProfiles();
     }
 
     async function changeTelemetry() {
@@ -216,7 +412,10 @@ function createDashboardPreferences(core, nativeWindow, temperatureChanged, modu
     function showPin(pinned) {
         pin.setAttribute("aria-pressed", String(pinned));
         pin.classList.toggle("active", pinned);
+        pin.title = pinned ? "Always on Top: On — Click to unpin" : "Keep CoreWatch on top";
+        if (pinLabelEl) pinLabelEl.textContent = pinned ? "Always on Top: On" : "Always on Top: Off";
         layoutPin.checked = pinned;
+        syncMoreActiveDot();
     }
 
     async function togglePin() {
@@ -425,10 +624,61 @@ async function verifyDashboardPreferences(core, preferences, events, maximized) 
             "A display setting exceeded its compact row.");
     }
     orientation.textContent = orientationLabel;
-    if (innerWidth <= 1379) {
-        const tabs = header.querySelector(".modular-tabs").getBoundingClientRect();
-        const tools = header.querySelector(".header-right-group").getBoundingClientRect();
-        require(tabs.top >= tools.bottom - 1, "Dashboard navigation did not move below the utility buttons.");
+    const tabs = header.querySelector(".modular-tabs").getBoundingClientRect();
+    const tools = header.querySelector(".header-right-group").getBoundingClientRect();
+    const clockEl = byId("headerClockMarquee");
+    const clockRect = clockEl?.getBoundingClientRect();
+    require(tabs.top >= tools.bottom - 1, "Dashboard tabs did not sit cleanly on Row 2 below Row 1 controls.");
+    require(header.scrollWidth <= header.clientWidth + 1, "Dashboard header overflowed horizontally.");
+    if (clockRect) {
+        const leftEl = header.querySelector(".header-left-group");
+        const leftRect = leftEl.getBoundingClientRect();
+        const deckRect = header.getBoundingClientRect();
+        require(leftEl.contains(byId("cmd-palette-toggle")) && leftEl.contains(byId("lock-window")) && leftEl.contains(byId("pin")),
+            "Window Lock and Always on Top were not placed next to Ctrl+K in header-left-group.");
+        const row1Heights = ["cmd-palette-toggle", "lock-window", "pin", "preferences-toggle", "btnHeaderMore"]
+            .map((id) => byId(id)?.getBoundingClientRect().height || 0)
+            .filter((h) => h > 0);
+        require(row1Heights.length === 5 && (Math.max(...row1Heights) - Math.min(...row1Heights)) <= 1.5,
+            "Header Row 1 utility buttons did not maintain uniform height.");
+        require(clockRect.left >= leftRect.right - 1 && clockRect.right <= tools.left + 1,
+            "Header clock overlapped adjacent Row 1 controls.");
+        if (header.dataset.headerDensity !== "minimal") {
+            const clockMid = clockRect.left + clockRect.width * 0.5;
+            const deckMid = deckRect.left + deckRect.width * 0.5;
+            require(Math.abs(clockMid - deckMid) <= 6 && clockEl.classList.contains("is-true-center-top"),
+                "Header clock was not centered on Row 1.");
+        }
+    }
+    const moreBtn = byId("btnHeaderMore");
+    const moreMenu = byId("navHeaderMoreMenu");
+    const modeMenu = byId("navModePillMenu");
+    if (moreBtn && moreMenu) {
+        moreBtn.click();
+        require(moreMenu.classList.contains("open") && moreMenu.getClientRects().length > 0,
+            "Header More menu did not open.");
+        if (modeMenu) {
+            require(getComputedStyle(modeMenu).display === "none",
+                "Nested Mode menu leaked open when More menu opened.");
+        }
+        const layoutItem = byId("layout-toggle");
+        const r = layoutItem.getBoundingClientRect();
+        const hit = document.elementFromPoint(r.left + r.width * 0.5, r.top + r.height * 0.5);
+        require(hit && layoutItem.contains(hit), "More menu item was obstructed by an overlapping overlay.");
+        if (byId("navHeaderMoreOverflow")?.contains(byId("btnHeaderModePill")) && modeMenu) {
+            byId("btnHeaderModePill").click();
+            require(getComputedStyle(modeMenu).display !== "none" && getComputedStyle(modeMenu).position === "static"
+                && moreMenu.classList.contains("open"),
+                "Overflow Mode submenu did not expand inline inside the More menu.");
+            byId("btnHeaderModePill").click();
+            require(getComputedStyle(modeMenu).display === "none", "Overflow Mode submenu did not collapse.");
+        }
+        moreBtn.click();
+        require(!moreMenu.classList.contains("open"), "Clicking More button a second time did not close the More menu.");
+        moreBtn.click();
+        require(moreMenu.classList.contains("open"), "Reopening More menu failed.");
+        document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+        require(!moreMenu.classList.contains("open"), "Escape did not close the More menu.");
     }
     if (innerWidth <= 760) {
         const columns = getComputedStyle(grid).gridTemplateColumns.split(" ");
@@ -584,6 +834,46 @@ async function verifyDashboardPreferences(core, preferences, events, maximized) 
     } finally {
         stopListening();
     }
+    byId("layout-cards").querySelector('[data-layout-card="console"] button[aria-label^="Dock "]').click();
+    await preferences.settled();
+    require(byId("dock-cards").contains(consoleCard), "The Console did not move to the telemetry dock.");
+    byId("dock-toggle").click();
+    require(byId("dashboard-dock").matches(":popover-open"), "The telemetry dock did not open for the docked Console.");
+    require(consoleCard.querySelector(".console-header-row").getBoundingClientRect().height <= 42,
+        "Docked Log Console header wrapped past a single row.");
+    const consoleOptBtn = byId("console-options-btn");
+    require(getComputedStyle(consoleOptBtn).display !== "none",
+        "Docked Log Console Options dropdown button is hidden.");
+    consoleOptBtn.click();
+    require(menu.matches(":popover-open") && byId("dashboard-dock").matches(":popover-open"),
+        "Opening docked Log Console Options dismissed the telemetry dock.");
+    escape();
+    byId("dock-close").click();
+    const smokeFontLarge = document.querySelector('input[name="cwFontSize"][value="large"]');
+    const smokeFontNormal = document.querySelector('input[name="cwFontSize"][value="normal"]');
+    smokeFontLarge.click();
+    await preferences.settled();
+    document.querySelector('[data-layout-preset="network"]').click();
+    await preferences.settled();
+    byId("layout-profile-name").value = "Smoke Profile";
+    byId("layout-profile-save").click();
+    await preferences.settled();
+    const afterSave = await core.invoke("dashboard_preferences");
+    const savedSmoke = afterSave.settings.layoutProfiles.find((p) => p.name === "Smoke Profile");
+    require(savedSmoke && savedSmoke.fontSize === "large" && savedSmoke.layout.hiddenMetrics.includes("hw-pagefile"),
+        "Saved layout profile did not persist font size and layout snapshot through IPC.");
+    byId("reset-dashboard-layout").click();
+    smokeFontNormal.click();
+    await preferences.settled();
+    require(document.documentElement.dataset.fontSize === "normal" && !grid.querySelector('[data-metric-key="hw-pagefile"]').classList.contains("metric-hidden"),
+        "Baseline reset before applying saved layout profile failed.");
+    byId("layout-profile-list").querySelector(`[data-profile-apply="${savedSmoke.id}"]`).click();
+    await preferences.settled();
+    require(document.documentElement.dataset.fontSize === "large" && grid.querySelector('[data-metric-key="hw-pagefile"]').classList.contains("metric-hidden"),
+        "Applying saved layout profile did not restore font size and layout.");
+    byId("layout-profile-list").querySelector(`[data-profile-delete="${savedSmoke.id}"]`).click();
+    smokeFontNormal.click();
+    await preferences.settled();
     const opacity = byId("layout-opacity");
     opacity.value = "90";
     opacity.dispatchEvent(new Event("change"));

@@ -121,7 +121,7 @@ type PluginRunCache = HashMap<String, (Option<PluginRunOutput>, Option<String>)>
 
 pub struct PluginsEngine {
     plugins_dir: PathBuf,
-    state_file: PathBuf,
+    state_file: Option<PathBuf>,
     state: Mutex<PluginsState>,
     outputs: Mutex<PluginRunCache>,
 }
@@ -157,13 +157,13 @@ fn create_starter_files(dir: &Path, files: &[(&str, &[u8])]) -> Result<bool, Str
 
 impl PluginsEngine {
     pub fn open(data_dir: Option<&Path>) -> Self {
-        let base = data_dir
-            .map(Path::to_path_buf)
-            .unwrap_or_else(|| PathBuf::from("."));
-        let plugins_dir = base.join("plugins");
-        let state_file = base.join(STATE_FILE);
-        let state = fs::read(&state_file)
-            .ok()
+        let plugins_dir = data_dir
+            .map(|d| d.join("plugins"))
+            .unwrap_or_else(|| std::env::temp_dir().join("RustCoreWatch-Smoke-Plugins"));
+        let state_file = data_dir.map(|d| d.join(STATE_FILE));
+        let state = state_file
+            .as_ref()
+            .and_then(|p| fs::read(p).ok())
             .and_then(|b| serde_json::from_slice::<PluginsState>(&b).ok())
             .unwrap_or_default();
         Self {
@@ -175,11 +175,8 @@ impl PluginsEngine {
     }
 
     fn save_state(&self, st: &PluginsState) {
-        if let Some(parent) = self.state_file.parent() {
-            let _ = fs::create_dir_all(parent);
-        }
-        if let Ok(bytes) = serde_json::to_vec_pretty(st) {
-            let _ = fs::write(&self.state_file, bytes);
+        if let Some(ref path) = self.state_file {
+            crate::secrets::write_json_atomic(path, st);
         }
     }
 
@@ -261,12 +258,15 @@ impl PluginsEngine {
             PluginAction::Refresh => Ok((self.snapshot(), "Plugin catalog rescanned.".into())),
             PluginAction::SetEnabled { id, enabled } => {
                 let mut st = self.state.lock().unwrap_or_else(|e| e.into_inner());
+                let before_len = st.disabled.len();
                 if enabled {
                     st.disabled.retain(|d| d != &id);
                 } else if !st.disabled.iter().any(|d| d == &id) {
                     st.disabled.push(id.clone());
                 }
-                self.save_state(&st);
+                if st.disabled.len() != before_len {
+                    self.save_state(&st);
+                }
                 drop(st);
                 Ok((
                     self.snapshot(),

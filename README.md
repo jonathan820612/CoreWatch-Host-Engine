@@ -1,6 +1,6 @@
 <div align="center">
 
-<img src="ui/icon.png" alt="RustCoreWatch Logo" width="88" />
+<img src="images/Icon.png" alt="RustCoreWatch Logo" width="88" />
 
 # RustCoreWatch
 
