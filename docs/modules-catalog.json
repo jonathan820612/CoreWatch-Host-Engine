@@ -3,28 +3,28 @@
   "presets": [
     {
       "id": "full",
-      "name": "Full Installation — All 26 Tabs & Modules (Recommended)",
-      "description": "Installs RustCoreWatch Dashboard plus all 26 built-in native Rust modules across Network, System, Ops & Guard, Dev & Work, WriteWatch, RGB Studio, and Thermal & Cooling Lab."
+      "name": "Full Installation — All 27 Tabs & Modules (Recommended)",
+      "description": "Installs RustCoreWatch Dashboard plus all 27 built-in native Rust modules across Network, System, Ops & Guard, Dev & Work, WriteWatch, RGB Studio, and Thermal & Cooling Lab."
     },
     {
       "id": "essentials",
       "name": "Home & Essentials",
-      "description": "Dashboard, Tasks & Ports, UltimaDiagX, Smart Alerts, Update Center, Snapshots, Battery & BT, Backup Sync, Security, Profiles, Startup, Apps, App Installer, Disk Map, Organizer, and RGB Studio."
+      "description": "Dashboard, Tasks & Ports, UltimaDiagX, Smart Alerts, Snapshots, Battery & BT, Backup Sync, Security, Profiles, Startup, App Center, Disk Map, Organizer, and RGB Studio."
     },
     {
       "id": "gamer",
       "name": "Gamer & RGB Enthusiast",
-      "description": "Dashboard, Network, Tasks & Ports, UltimaDiagX, RGB Studio, Profiles, Smart Alerts, Update Center, Startup Apps, and Disk Map."
+      "description": "Dashboard, Network, Tasks & Ports, UltimaDiagX, RGB Studio, Profiles, Smart Alerts, App Center, Startup Apps, and Disk Map."
     },
     {
       "id": "itpro",
       "name": "IT & SysAdmin Suite",
-      "description": "Dashboard, Network, Tasks & Ports, UltimaDiagX, Smart Alerts, Update Center, Snapshots, Backup Sync, Security, SSH & Certs, Homelab, Profiles, Startup, Sharing, Apps, Disk Map, and Devices."
+      "description": "Dashboard, Network, Tasks & Ports, UltimaDiagX, Smart Alerts, Snapshots, Backup Sync, Security, SSH & Certs, Homelab, Profiles, Startup, Sharing, App Center, Disk Map, and Devices."
     },
     {
       "id": "developer",
       "name": "Developer Workstation",
-      "description": "Dashboard, Network, Tasks & Ports, UltimaDiagX, GitHub, Jira, WSL, Docker, SSH & Certs, Homelab, Smart Alerts, Update Center, Backup Sync, Profiles, Startup, Apps, App Installer, Disk Map, and RGB Studio."
+      "description": "Dashboard, Network, Tasks & Ports, UltimaDiagX, GitHub, Jira, WSL, Docker, SSH & Certs, Homelab, Smart Alerts, Backup Sync, Profiles, Startup, App Center, Disk Map, and RGB Studio."
     }
   ],
   "modules": [
@@ -191,22 +191,6 @@
       "defaultEnabled": true
     },
     {
-      "id": "updates",
-      "name": "Unified Update Center",
-      "shortName": "Update Center",
-      "icon": "🔄",
-      "group": "Ops & Guard",
-      "navSlot": "ops",
-      "tabButtonId": "tabUpdateCenter",
-      "panelId": "viewUpdateCenterPanel",
-      "description": "Unified scan of WinGet upgrades, Windows Updates, PowerShell/runtimes, and CoreWatch self-updates with pin/ignore list.",
-      "files": [
-        "src\\update_center.rs"
-      ],
-      "installerTypes": ["full", "essentials", "gamer", "itpro", "developer"],
-      "defaultEnabled": true
-    },
-    {
       "id": "snapshots",
       "name": "System Snapshots & Diff",
       "shortName": "Snapshots & Diff",
@@ -320,34 +304,20 @@
     },
     {
       "id": "apps",
-      "name": "Installed Apps & App Mover",
-      "shortName": "Installed Apps",
+      "name": "App Center (Apps, Updates & Package Managers)",
+      "shortName": "App Center",
       "icon": "📦",
       "group": "Apps & Storage",
       "navSlot": "system",
       "tabButtonId": "tabInstalledApps",
       "panelId": "viewInstalledAppsPanel",
-      "description": "Software inventory, folder size calculator, uninstall/modify controls, and cross-drive App Mover.",
+      "description": "Unified software inventory, WinGet/PowerShell/CoreWatch update scanning, interactive & one-click upgrades, package search, and curated app launcher.",
       "files": [
-        "src\\installed_apps.rs"
-      ],
-      "installerTypes": ["full", "essentials", "itpro", "developer"],
-      "defaultEnabled": true
-    },
-    {
-      "id": "appstore",
-      "name": "App Installer & Launcher",
-      "shortName": "App Installer",
-      "icon": "⬇️",
-      "group": "Apps & Storage",
-      "navSlot": "system",
-      "tabButtonId": "tabAppStore",
-      "panelId": "viewAppInstallerPanel",
-      "description": "Curated software catalog, WinGet search, batch installs, bulk upgrades, and direct app launching.",
-      "files": [
+        "src\\installed_apps.rs",
+        "src\\update_center.rs",
         "src\\app_installer.rs"
       ],
-      "installerTypes": ["full", "essentials", "itpro", "developer"],
+      "installerTypes": ["full", "essentials", "gamer", "itpro", "developer"],
       "defaultEnabled": true
     },
     {

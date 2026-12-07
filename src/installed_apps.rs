@@ -24,6 +24,7 @@ pub struct InstalledApp {
     pub scope: String,
     pub source: String,
     pub is_system: bool,
+    pub launch_target: Option<String>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -31,6 +32,99 @@ pub struct InstalledApp {
 pub enum AppAction {
     OpenFolder { path: String },
     Uninstall { id: String },
+    Launch { target: String },
+}
+
+fn is_launchable_exe_name(file_name: &str) -> bool {
+    let low = file_name.to_ascii_lowercase();
+    if !low.ends_with(".exe") {
+        return false;
+    }
+    const BLOCKED_SUBSTRINGS: &[&str] = &[
+        "unins",
+        "uninstall",
+        "setup",
+        "msiexec",
+        "rundll32",
+        "maintenancetool",
+        "crashpad",
+        "updater",
+        "elevate",
+        "cmd.exe",
+    ];
+    !BLOCKED_SUBSTRINGS.iter().any(|b| low.contains(b))
+}
+
+fn parse_display_icon_exe(raw: &str) -> Option<String> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return None;
+    }
+    let cleaned = trimmed.split(',').next().unwrap_or(trimmed).trim();
+    let candidate = if let Some(rest) = cleaned.strip_prefix('"') {
+        rest.split('"').next().unwrap_or("").trim()
+    } else if let Some(idx) = cleaned.to_ascii_lowercase().find(".exe") {
+        cleaned[..idx + 4].trim()
+    } else {
+        cleaned.split_whitespace().next().unwrap_or("").trim()
+    };
+    if candidate.is_empty() {
+        return None;
+    }
+    let path = Path::new(candidate);
+    let fname = path.file_name().and_then(|n| n.to_str())?;
+    (is_launchable_exe_name(fname) && path.is_file()).then(|| candidate.to_owned())
+}
+
+fn infer_launch_exe(display_icon: &str, install_location: &str, name: &str) -> Option<String> {
+    if let Some(target) = crate::app_installer::resolve_launch_target(None, name, install_location)
+    {
+        return Some(target);
+    }
+    if let Some(icon_exe) = parse_display_icon_exe(display_icon) {
+        return Some(icon_exe);
+    }
+    let loc = install_location.trim();
+    if loc.is_empty() {
+        return None;
+    }
+    let dir = Path::new(loc);
+    if !dir.is_dir() {
+        return None;
+    }
+    let candidates: Vec<PathBuf> = std::fs::read_dir(dir)
+        .ok()?
+        .flatten()
+        .map(|e| e.path())
+        .filter(|p| {
+            p.is_file()
+                && p.file_name()
+                    .and_then(|n| n.to_str())
+                    .is_some_and(is_launchable_exe_name)
+        })
+        .collect();
+    if candidates.len() == 1 {
+        return Some(candidates[0].to_string_lossy().into_owned());
+    }
+    let app_tokens: Vec<String> = name
+        .to_ascii_lowercase()
+        .split(|c: char| !c.is_ascii_alphanumeric())
+        .filter(|t| t.len() >= 2)
+        .map(str::to_owned)
+        .collect();
+    let mut best: Option<(usize, PathBuf)> = None;
+    for cand in candidates {
+        let stem = cand
+            .file_stem()
+            .and_then(|s| s.to_str())
+            .unwrap_or("")
+            .to_ascii_lowercase();
+        let score = app_tokens.iter().filter(|t| stem.contains(t.as_str())).count();
+        if score > 0 && best.as_ref().is_none_or(|(b, _)| score > *b) {
+            best = Some((score, cand));
+        }
+    }
+    best.map(|(_, p)| p.to_string_lossy().into_owned())
 }
 
 fn infer_folder_from_cmd(raw: &str) -> Option<String> {
@@ -163,6 +257,11 @@ pub fn list() -> Vec<InstalledApp> {
                     .unwrap_or(raw_loc)
             };
             let is_system = classify_system(&name, &publisher);
+            let launch_target = if is_system {
+                None
+            } else {
+                infer_launch_exe(&display_icon, &install_location, &name)
+            };
 
             apps.push(InstalledApp {
                 id: format!("{scope}|{key_name}"),
@@ -176,6 +275,7 @@ pub fn list() -> Vec<InstalledApp> {
                 scope: scope.into(),
                 source: "Windows".into(),
                 is_system,
+                launch_target,
             });
         }
     }
@@ -215,6 +315,12 @@ fn append_scoop_apps(apps: &mut Vec<InstalledApp>, seen: &mut HashSet<String>) {
         if !seen.insert(dedup_key) {
             continue;
         }
+        let install_location = if current.is_dir() {
+            current.to_string_lossy().into_owned()
+        } else {
+            path.to_string_lossy().into_owned()
+        };
+        let launch_target = infer_launch_exe("", &install_location, &name);
         apps.push(InstalledApp {
             id: format!("Scoop|{name}"),
             name: name.clone(),
@@ -222,15 +328,12 @@ fn append_scoop_apps(apps: &mut Vec<InstalledApp>, seen: &mut HashSet<String>) {
             publisher: "Scoop".into(),
             install_date: String::new(),
             estimated_size_kb: 0,
-            install_location: if current.is_dir() {
-                current.to_string_lossy().into_owned()
-            } else {
-                path.to_string_lossy().into_owned()
-            },
+            install_location,
             uninstall_string: format!("scoop uninstall {name}"),
             scope: "Scoop".into(),
             source: "Scoop".into(),
             is_system: false,
+            launch_target,
         });
     }
 }
@@ -286,6 +389,7 @@ fn append_choco_apps(apps: &mut Vec<InstalledApp>, seen: &mut HashSet<String>) {
             scope: "Chocolatey".into(),
             source: "Chocolatey".into(),
             is_system: false,
+            launch_target: None,
         });
     }
 }
@@ -356,5 +460,23 @@ pub fn execute(action: AppAction) -> Result<String, String> {
                 .map_err(|e| format!("Failed launching uninstaller: {e}"))?;
             Ok(format!("Launched uninstaller for '{}'.", app.name))
         }
+        AppAction::Launch { target } => crate::app_installer::launch_app(&target),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn launch_exe_filter_blocks_uninstallers_and_helpers() {
+        assert!(is_launchable_exe_name("Docker Desktop.exe"));
+        assert!(is_launchable_exe_name("EpicGamesLauncher.exe"));
+        assert!(!is_launchable_exe_name("unins000.exe"));
+        assert!(!is_launchable_exe_name("Uninstall.exe"));
+        assert!(!is_launchable_exe_name("setup.exe"));
+        assert!(!is_launchable_exe_name("crashpad_handler.exe"));
+        assert!(!is_launchable_exe_name("updater.exe"));
+        assert!(!is_launchable_exe_name("app.dll"));
     }
 }

@@ -33,10 +33,10 @@ function createSetupWizard(core, callbacks) {
 
     const moduleRolePresets = {
         all: null, // All catalog modules
-        essentials: ["tasksports", "diagx", "alerts", "updates", "snapshots", "backupsync", "battery", "security", "profiles", "startup", "apps", "appstore", "diskmap", "writewatch", "organizer", "gamepad", "gamingdevices", "rgbstudio", "thermal", "plugins"],
-        gamer: ["netmanager", "tasksports", "diagx", "alerts", "updates", "profiles", "startup", "diskmap", "writewatch", "gamepad", "gamingdevices", "rgbstudio", "thermal", "plugins"],
-        developer: ["netmanager", "tasksports", "diagx", "github", "jira", "wsl", "docker", "sshcerts", "homelab", "alerts", "updates", "backupsync", "profiles", "startup", "apps", "appstore", "diskmap", "writewatch", "gamepad", "gamingdevices", "rgbstudio", "thermal", "plugins"],
-        itpro: ["netmanager", "tasksports", "diagx", "sshcerts", "homelab", "alerts", "updates", "snapshots", "backupsync", "security", "profiles", "startup", "sharing", "apps", "appstore", "diskmap", "writewatch", "devices", "thermal", "plugins"],
+        essentials: ["tasksports", "diagx", "alerts", "snapshots", "backupsync", "battery", "security", "profiles", "startup", "apps", "diskmap", "writewatch", "organizer", "gamepad", "gamingdevices", "rgbstudio", "thermal", "plugins"],
+        gamer: ["netmanager", "tasksports", "diagx", "alerts", "profiles", "startup", "apps", "diskmap", "writewatch", "gamepad", "gamingdevices", "rgbstudio", "thermal", "plugins"],
+        developer: ["netmanager", "tasksports", "diagx", "github", "jira", "wsl", "docker", "sshcerts", "homelab", "alerts", "backupsync", "profiles", "startup", "apps", "diskmap", "writewatch", "gamepad", "gamingdevices", "rgbstudio", "thermal", "plugins"],
+        itpro: ["netmanager", "tasksports", "diagx", "sshcerts", "homelab", "alerts", "snapshots", "backupsync", "security", "profiles", "startup", "sharing", "apps", "diskmap", "writewatch", "devices", "thermal", "plugins"],
         minimal: []
     };
 

@@ -9,7 +9,7 @@ The adaptive command header adapts cleanly across narrow, standard, 1080p maximi
 
 ## 1. Left Utility Strip
 - **Brand Icon (`CoreWatch`)**: Click to open the project repository (`CoreWatch-Host-Engine`).
-- **Version Badge (`v2.4.0-beta.1`)**: Click to jump to **Unified Update Center** and check for newer builds.
+- **Version Badge (`v2.4.0-beta.1`)**: Click to immediately check for newer RustCoreWatch releases (see **🧰 System → [📦 App Center](App-Center.md)** for full application & package updates).
 - **`⌘ Ctrl+K` Command Palette**: Fuzzy-search any module tab, action, preset, settings panel, or diagnostic tool.
 - **`🔓` Window Lock Mode**: Cycles `Unlocked → Position Locked → Position & Size Locked` so you never accidentally drag or resize your monitoring window.
 - **`📌` Always on Top**: Pins RustCoreWatch above other windows (also saved in Layout Profiles).

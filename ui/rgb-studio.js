@@ -284,7 +284,7 @@ function createRgbStudio(invoke) {
             guide.append(
                 element("strong", "", "No RGB controllers detected yet"),
                 element("div", "", "RustCoreWatch scans hardware natively without OpenRGB across 4 built-in drivers:"),
-                element("div", "", "• Native USB HID: Gigabyte RGB Fusion 2.0 motherboards & ARGB headers (IT5702/IT8297/IT5711), Razer Chroma keyboards & mice."),
+                element("div", "", "• Native USB HID: Gigabyte RGB Fusion 2.0, ASUS Aura USB, MSI Mystic Light & ASRock Polychrome motherboards/ARGB headers, plus Razer Chroma keyboards & mice."),
                 element("div", "", "• Native GPU NVAPI: ASUS TUF/ROG NVIDIA GPUs (ENE Aura I2C via nvapi64.dll)."),
                 element("div", "", "• Native RAM SMBus (PawnIO): Corsair Vengeance/Dominator & G.Skill/ENE RGB RAM (requires Administrator + PawnIO)."),
                 element("div", "", "• Windows 11 Dynamic Lighting: Native HID LampArray peripherals."),

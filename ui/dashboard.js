@@ -1536,7 +1536,7 @@ async function start() {
     const MODULES_HUB_PANELS = [
         "viewProfilesPanel", "viewStartupPanel", "viewSmartAlertsPanel", "viewBatteryPanel",
         "viewSnapshotsPanel", "viewSshCertsPanel", "viewBackupSyncPanel", "viewSecurityRepairPanel",
-        "viewDockerPanel", "viewInstalledAppsPanel", "viewUpdateCenterPanel", "viewHomelabPanel",
+        "viewDockerPanel", "viewInstalledAppsPanel", "viewHomelabPanel",
         "viewPluginsPanel"
     ];
     const EXTRA_MODULES_PANELS = [
@@ -1732,7 +1732,7 @@ async function start() {
         ["sshcerts", "tabSshCerts", "viewSshCertsPanel", "sshcerts", "tabDevMenu"],
         ["homelab", "tabHomelab", "viewHomelabPanel", "homelab", "tabDevMenu"],
         ["alerts", "tabSmartAlerts", "viewSmartAlertsPanel", "alerts", "tabOpsMenu"],
-        ["updates", "tabUpdateCenter", "viewUpdateCenterPanel", "updates", "tabOpsMenu"],
+        ["updates", "tabInstalledApps", "viewInstalledAppsPanel", "apps", "tabSystemMenu"],
         ["snapshots", "tabSnapshots", "viewSnapshotsPanel", "snapshots", "tabOpsMenu"],
         ["backupsync", "tabBackupSync", "viewBackupSyncPanel", "backupsync", "tabOpsMenu"],
         ["battery", "tabBatteryPeripherals", "viewBatteryPanel", "battery", "tabOpsMenu"],
@@ -2152,9 +2152,9 @@ async function start() {
     };
     const shortMenuNames = {
         github: "🐙 GitHub", jira: "📋 Jira", wsl: "🐧 WSL", docker: "🐳 Docker", sshcerts: "🔐 SSH", homelab: "🌐 Homelab",
-        alerts: "🔔 Alerts", updates: "🔄 Updates", snapshots: "📸 Snapshots", backupsync: "💾 Backup", battery: "🔋 Battery", security: "🛡️ Security",
+        alerts: "🔔 Alerts", updates: "📦 App Center", snapshots: "📸 Snapshots", backupsync: "💾 Backup", battery: "🔋 Battery", security: "🛡️ Security",
         gamepad: "🎮 Gamepad Lab", gamingdevices: "🎧 Gaming Devices", rgbstudio: "🌈 RGB Studio",
-        profiles: "⚡ Profiles", startup: "🚀 Startup", sharing: "📂 Sharing", apps: "📦 Apps", appstore: "⬇️ Installer",
+        profiles: "⚡ Profiles", startup: "🚀 Startup", sharing: "📂 Sharing", apps: "📦 App Center", appstore: "⬇️ Installer",
         diskmap: "🗺️ Disk Map", writewatch: "✍️ WriteWatch", devices: "🧩 Devices", organizer: "🗂️ Organizer", thermal: "🌡️ Thermal Lab", plugins: "🧩 Plugins"
     };
 
@@ -2341,10 +2341,10 @@ async function start() {
                 const [, em] = await Promise.all([ensureModulesHub(), ensureExtraModules()]);
                 if (seq !== viewSeq) return;
                 await em.show("appstore");
-            } else if (name === "apps") {
+            } else if (name === "apps" || name === "updates") {
                 const [mh] = await Promise.all([ensureModulesHub(), ensureExtraModules()]);
                 if (seq !== viewSeq) return;
-                await mh.show("apps");
+                await mh.show(name);
             } else if (MODULES_HUB_VIEWS.has(name)) {
                 const mh = await ensureModulesHub();
                 if (seq !== viewSeq) return;
@@ -2862,7 +2862,7 @@ async function start() {
         { cat: "Action", label: "↻ Refresh Telemetry Now", hint: "Force immediate sensor & metric poll", run: () => byId("refresh").click() },
         { cat: "Action", label: "🌐 Test Network Mesh", hint: "Cloudflare Latency, Jitter & Speed test", run: () => { void selectView("dashboard").then(() => byId("test-network").click()); } },
         { cat: "Action", label: "📋 Copy System Logs", hint: "Copy console output to clipboard", run: () => byId("copy-logs").click() },
-        { cat: "Action", label: "🔄 Scan All Updates (WinGet + PS)", hint: "Open Unified Update Center and scan", hidden: () => hiddenModules.includes("updates"), run: () => void selectView("updates") },
+        { cat: "Action", label: "🔄 Scan All Updates (WinGet + PS)", hint: "Open App Center Updates and scan", hidden: () => hiddenModules.includes("apps"), run: () => void selectView("updates") },
         { cat: "Action", label: "🌐 Probe All Homelab Nodes", hint: "Check reachability across all hosts", hidden: () => hiddenModules.includes("homelab"), run: () => void selectView("homelab").then(() => byId("homelab-probe-all")?.click()) },
         // Window & Layout
         { cat: "Window", label: "✨ First-Launch Setup Wizard", hint: "Theme, Layout, Telemetry, Privilege Mode & Tabs", run: () => preferences.openSetupWizard(0) },

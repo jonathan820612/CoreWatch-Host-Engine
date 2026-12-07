@@ -1,19 +1,10 @@
-# 🔄 Unified Update Center
+# 🔄 Unified Update Center *(Merged into 📦 App Center)*
 
-<!-- SCREENSHOT: update-center.png -->
-*![Unified Update Center Screenshot Placeholder](assets/update-center.png)*
+> [!NOTE]
+> Starting in `v2.4.0-beta.1`, **Unified Update Center** has been merged into **[📦 App Center](App-Center.md)** (`🧰 System` → **`📦 App Center`** → **`Updates`** tab).
 
-Menu location: **`🛡️ Ops & Guard`** → **`🔄 Unified Update Center`**.
-
----
-
-## Functions & Features
-- **Unified Scan Across 4 Update Sources**:
-  1. **WinGet Upgrades** (`winget upgrade` with clean ANSI-spinner stripping)
-  2. **Windows Updates**
-  3. **PowerShell & Runtimes** (PowerShell, .NET, Java, Node, Python)
-  4. **RustCoreWatch Self-Updater**
-- **Package Controls**:
-  - **Upgrade Selected** or **Upgrade All**
-  - **Pin / Ignore Package** to exclude specific packages from upgrade prompts
-- **Verified Self-Updates**: Downloads installer releases with publisher/Authenticode (`CoreWatch`) and SHA-256 verification before launch.
+Please see **[📦 App Center](App-Center.md)** for full documentation covering:
+- **Updates** (`WinGet`, PowerShell/runtimes, and SHA-256 + Authenticode-verified RustCoreWatch self-updates)
+- **Inline Installed-App Update Flags** & top-of-list sorting
+- **`▶ Launch`** and **`>_` Interactive Terminal** upgrade fallbacks with WinGet exit-code guidance
+- **Automatic False-Positive & Track-Mismatch Detection** plus version-aware **`Skip v<version>`** and **`Pin / Ignore`**

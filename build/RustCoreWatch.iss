@@ -1,5 +1,5 @@
 ; RustCoreWatch Modular Installer Script for Inno Setup 6.7+
-; Modern Windows 11 dynamic Light/Dark UI, grouped 25-tab modular selection,
+; Modern Windows 11 dynamic Light/Dark UI, grouped 27-tab modular selection,
 ; optional Hardware Sensor Helper & PawnIO, Low-Memory Mode, and Finish-page Start with Windows toggle.
 
 #ifndef MyAppName
@@ -73,7 +73,7 @@ SelectComponentsDesc=Choose a preset or pick the exact tabs and modules you want
 SelectComponentsLabel2=Manage modules in Settings or by re-running Setup.
 
 [Types]
-Name: "full"; Description: "Full Suite — All 25 Tabs & Modules (Recommended)"
+Name: "full"; Description: "Full Suite — All 27 Tabs & Modules (Recommended)"
 Name: "essentials"; Description: "Home & Essentials — Telemetry, Diagnostics, Protection, Storage & RGB"
 Name: "gamer"; Description: "Gamer & RGB Enthusiast — Telemetry, RGB Studio, Profiles, Network & Alerts"
 Name: "developer"; Description: "Developer Workstation — Full Dev & Work, Network, Diagnostics & RGB"
@@ -100,7 +100,6 @@ Name: "tabs\dev\homelab"; Description: "Multi-PC / Homelab Monitor"; Types: full
 
 Name: "tabs\ops"; Description: "Ops & Guard"; Types: full essentials gamer developer itpro
 Name: "tabs\ops\alerts"; Description: "Smart Alerts & Watchdog Rules"; Types: full essentials gamer developer itpro
-Name: "tabs\ops\updates"; Description: "Unified Update Center"; Types: full essentials gamer developer itpro
 Name: "tabs\ops\snapshots"; Description: "System Snapshots & Diff"; Types: full essentials itpro
 Name: "tabs\ops\backupsync"; Description: "Backup & Folder Sync Manager"; Types: full essentials developer itpro
 Name: "tabs\ops\battery"; Description: "Battery & Wireless Peripherals"; Types: full essentials
@@ -115,8 +114,7 @@ Name: "tabs\system"; Description: "System & Hardware"; Types: full essentials ga
 Name: "tabs\system\profiles"; Description: "System Profiles & Modes"; Types: full essentials gamer developer itpro
 Name: "tabs\system\startup"; Description: "Startup Apps Manager"; Types: full essentials gamer developer itpro
 Name: "tabs\system\sharing"; Description: "SMB Sharing Center"; Types: full itpro
-Name: "tabs\system\apps"; Description: "Installed Apps & App Mover"; Types: full essentials developer itpro
-Name: "tabs\system\appstore"; Description: "App Installer & Launcher"; Types: full essentials developer itpro
+Name: "tabs\system\apps"; Description: "App Center (Apps, Updates & Package Managers)"; Types: full essentials gamer developer itpro
 Name: "tabs\system\diskmap"; Description: "Disk Map (Visual Treemap)"; Types: full essentials gamer developer itpro
 Name: "tabs\system\writewatch"; Description: "WriteWatch (Live SSD Write & Wear Monitor)"; Types: full essentials gamer developer itpro
 Name: "tabs\system\devices"; Description: "Devices & Drivers Tree"; Types: full itpro
@@ -418,7 +416,6 @@ begin
     AppendModuleIfSelected('tabs\dev\homelab', 'homelab', ModList, NotFirst);
 
     AppendModuleIfSelected('tabs\ops\alerts', 'alerts', ModList, NotFirst);
-    AppendModuleIfSelected('tabs\ops\updates', 'updates', ModList, NotFirst);
     AppendModuleIfSelected('tabs\ops\snapshots', 'snapshots', ModList, NotFirst);
     AppendModuleIfSelected('tabs\ops\backupsync', 'backupsync', ModList, NotFirst);
     AppendModuleIfSelected('tabs\ops\battery', 'battery', ModList, NotFirst);
@@ -428,7 +425,6 @@ begin
     AppendModuleIfSelected('tabs\system\startup', 'startup', ModList, NotFirst);
     AppendModuleIfSelected('tabs\system\sharing', 'sharing', ModList, NotFirst);
     AppendModuleIfSelected('tabs\system\apps', 'apps', ModList, NotFirst);
-    AppendModuleIfSelected('tabs\system\appstore', 'appstore', ModList, NotFirst);
     AppendModuleIfSelected('tabs\system\diskmap', 'diskmap', ModList, NotFirst);
     AppendModuleIfSelected('tabs\system\writewatch', 'writewatch', ModList, NotFirst);
     AppendModuleIfSelected('tabs\gaming\gamepad', 'gamepad', ModList, NotFirst);

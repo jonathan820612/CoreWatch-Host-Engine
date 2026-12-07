@@ -1,15 +1,17 @@
-use crate::{app_settings, dashboard_runtimes, secrets};
+use crate::{app_installer, app_settings, dashboard_runtimes, installed_apps, secrets};
 use serde::{Deserialize, Serialize};
 use std::{
-    collections::HashSet,
+    collections::{BTreeMap, HashSet},
     fs,
     os::windows::process::CommandExt,
-    path::Path,
+    path::{Path, PathBuf},
     process::Command,
     thread,
+    time::UNIX_EPOCH,
 };
 
 const IGNORED_FILE: &str = "ignored-updates.json";
+const SKIPPED_VERSIONS_FILE: &str = "skipped-update-versions.json";
 const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -21,6 +23,12 @@ pub struct WingetUpgrade {
     pub available: String,
     pub source: String,
     pub ignored: bool,
+    pub skipped: bool,
+    pub likely_false_positive: bool,
+    pub false_positive_reason: Option<String>,
+    pub release_date: Option<String>,
+    pub installer_type: Option<String>,
+    pub launch_target: Option<String>,
 }
 
 #[derive(Serialize)]
@@ -30,6 +38,7 @@ pub struct UpdateScan {
     pub winget_error: Option<String>,
     pub upgrades: Vec<WingetUpgrade>,
     pub ignored_ids: Vec<String>,
+    pub skipped_versions: BTreeMap<String, String>,
     pub powershell: Option<dashboard_runtimes::PowerShellUpdate>,
     pub corewatch: Option<app_settings::ReleaseStatus>,
 }
@@ -38,8 +47,12 @@ pub struct UpdateScan {
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum UpdateAction {
     UpgradePackage { id: String },
+    UpgradeInteractive { id: String },
     UpgradeBatch { ids: Vec<String> },
     ToggleIgnore { id: String, ignored: bool },
+    SkipVersion { id: String, version: String },
+    UnskipVersion { id: String },
+    Launch { target: String },
     OpenWindowsUpdate,
 }
 
@@ -59,6 +72,21 @@ fn save_ignored(dir: Option<&Path>, set: &HashSet<String>) -> Result<(), String>
     let mut list: Vec<String> = set.iter().cloned().collect();
     list.sort();
     secrets::write_json_atomic(&base.join(IGNORED_FILE), &list);
+    Ok(())
+}
+
+fn load_skipped_versions(dir: Option<&Path>) -> BTreeMap<String, String> {
+    dir.map(|d| d.join(SKIPPED_VERSIONS_FILE))
+        .and_then(|p| fs::read_to_string(p).ok())
+        .and_then(|raw| serde_json::from_str::<BTreeMap<String, String>>(&raw).ok())
+        .unwrap_or_default()
+}
+
+fn save_skipped_versions(dir: Option<&Path>, map: &BTreeMap<String, String>) -> Result<(), String> {
+    let Some(base) = dir else {
+        return Ok(());
+    };
+    secrets::write_json_atomic(&base.join(SKIPPED_VERSIONS_FILE), map);
     Ok(())
 }
 
@@ -133,6 +161,12 @@ pub fn parse_winget_table(stdout: &str, ignored: &HashSet<String>) -> Vec<Winget
                 version: cols[2].clone(),
                 available: cols[3].clone(),
                 source: cols.get(4).cloned().unwrap_or_else(|| "winget".to_owned()),
+                skipped: false,
+                likely_false_positive: false,
+                false_positive_reason: None,
+                release_date: None,
+                installer_type: None,
+                launch_target: None,
             });
         }
     }
@@ -213,51 +247,277 @@ fn split_columns(line: &str, offsets: Option<&[usize]>) -> Vec<String> {
     out
 }
 
+fn find_installed_match<'a>(
+    apps: &'a [installed_apps::InstalledApp],
+    pkg_name: &str,
+    pkg_id: &str,
+) -> Option<&'a installed_apps::InstalledApp> {
+    let clean_name = pkg_name.trim_end_matches('…').trim().to_ascii_lowercase();
+    let id_tail = pkg_id
+        .rsplit('.')
+        .next()
+        .unwrap_or("")
+        .trim()
+        .to_ascii_lowercase();
+    apps.iter()
+        .find(|a| {
+            let low = a.name.to_ascii_lowercase();
+            !clean_name.is_empty() && (low == clean_name || low.starts_with(&clean_name) || clean_name.starts_with(&low))
+        })
+        .or_else(|| {
+            (id_tail.len() >= 4).then(|| {
+                apps.iter()
+                    .find(|a| a.name.to_ascii_lowercase().replace(' ', "").contains(&id_tail))
+            })?
+        })
+}
+
+#[derive(Debug, Default, Clone)]
+struct WingetShowMeta {
+    release_date: Option<String>,
+    installer_type: Option<String>,
+}
+
+fn parse_ymd_to_days(ymd: &str) -> Option<i64> {
+    let mut parts = ymd.trim().split('-');
+    let y: i64 = parts.next()?.parse().ok()?;
+    let m: i64 = parts.next()?.parse().ok()?;
+    let d: i64 = parts.next()?.parse().ok()?;
+    if parts.next().is_some() || !(1970..=2200).contains(&y) || !(1..=12).contains(&m) || !(1..=31).contains(&d) {
+        return None;
+    }
+    let y = y - i64::from(m <= 2);
+    let era = if y >= 0 { y } else { y - 399 } / 400;
+    let yoe = y - era * 400;
+    let doy = (153 * (m + if m > 2 { -3 } else { 9 }) + 2) / 5 + d - 1;
+    let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
+    Some(era * 146_097 + doe - 719_468)
+}
+
+fn days_to_ymd(days: i64) -> String {
+    let z = days + 719_468;
+    let era = if z >= 0 { z } else { z - 146_096 } / 146_097;
+    let doe = z - era * 146_097;
+    let yoe = (doe - doe / 1460 + doe / 36524 - doe / 146_096) / 365;
+    let y = yoe + era * 400;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let d = doy - (153 * mp + 2) / 5 + 1;
+    let m = mp + if mp < 10 { 3 } else { -9 };
+    let y = y + i64::from(m <= 2);
+    format!("{y:04}-{m:02}-{d:02}")
+}
+
+fn exe_modified_days(path: &str) -> Option<i64> {
+    let secs = fs::metadata(path)
+        .ok()?
+        .modified()
+        .ok()?
+        .duration_since(UNIX_EPOCH)
+        .ok()?
+        .as_secs();
+    Some((secs / 86_400) as i64)
+}
+
+fn parse_winget_show_metadata(stdout: &str) -> WingetShowMeta {
+    let cleaned = strip_ansi_and_progress(stdout);
+    let mut meta = WingetShowMeta::default();
+    for raw_line in cleaned.lines() {
+        let line = raw_line.rsplit('\r').next().unwrap_or(raw_line).trim();
+        if meta.release_date.is_none()
+            && let Some(rest) = line.strip_prefix("Release Date:")
+        {
+            let val = rest.trim();
+            if parse_ymd_to_days(val).is_some() {
+                meta.release_date = Some(val.to_owned());
+            }
+        }
+        if meta.installer_type.is_none()
+            && let Some(rest) = line.strip_prefix("Installer Type:")
+        {
+            let val = rest.trim();
+            if !val.is_empty() {
+                meta.installer_type = Some(val.to_owned());
+            }
+        }
+        if meta.release_date.is_some() && meta.installer_type.is_some() {
+            break;
+        }
+    }
+    meta
+}
+
+fn fetch_winget_show_meta(id: &str) -> WingetShowMeta {
+    if !valid_winget_id(id) {
+        return WingetShowMeta::default();
+    }
+    let Ok(out) = Command::new("winget.exe")
+        .args([
+            "show",
+            "--id",
+            id,
+            "--exact",
+            "--source",
+            "winget",
+            "--accept-source-agreements",
+            "--disable-interactivity",
+        ])
+        .creation_flags(CREATE_NO_WINDOW)
+        .output()
+    else {
+        return WingetShowMeta::default();
+    };
+    parse_winget_show_metadata(&String::from_utf8_lossy(&out.stdout))
+}
+
+fn leading_major(ver: &str) -> Option<u32> {
+    let trimmed = ver.trim().trim_start_matches(['v', 'V']);
+    let head = trimmed.split('.').next()?;
+    let digits: String = head.chars().take_while(|c| c.is_ascii_digit()).collect();
+    (!digits.is_empty()).then(|| digits.parse().ok()).flatten()
+}
+
+struct FalsePositiveContext<'a> {
+    installed_version: &'a str,
+    available_version: &'a str,
+    installed_exe_days: Option<i64>,
+    release_date: Option<&'a str>,
+    installer_type: Option<&'a str>,
+    app_scope: Option<&'a str>,
+    install_location: Option<&'a str>,
+    uninstall_string: Option<&'a str>,
+}
+
+fn evaluate_false_positive(ctx: &FalsePositiveContext<'_>) -> Option<String> {
+    let mut reasons = Vec::new();
+    if let (Some(exe_d), Some(rel_str)) = (ctx.installed_exe_days, ctx.release_date)
+        && let Some(rel_d) = parse_ymd_to_days(rel_str)
+    {
+        let diff = exe_d - rel_d;
+        if diff > 7 {
+            reasons.push(format!(
+                "Installed binary ({}) is {diff}d newer than WinGet release ({rel_str})",
+                days_to_ymd(exe_d)
+            ));
+        }
+    }
+    if let Some(itype) = ctx.installer_type
+        && (itype.eq_ignore_ascii_case("wix") || itype.eq_ignore_ascii_case("msi"))
+    {
+        let per_user = ctx.app_scope.is_some_and(|s| s.eq_ignore_ascii_case("Current User"))
+            || ctx
+                .install_location
+                .is_some_and(|p| p.to_ascii_lowercase().contains(r"\appdata\local\"));
+        let is_msi = ctx
+            .uninstall_string
+            .is_some_and(|u| u.to_ascii_lowercase().contains("msiexec"));
+        if per_user && !is_msi {
+            reasons.push(format!("Per-user non-MSI install vs WinGet {itype} package"));
+        }
+    }
+    if leading_major(ctx.installed_version) == Some(0)
+        && leading_major(ctx.available_version).is_some_and(|m| m >= 1)
+    {
+        reasons.push(format!(
+            "Installed {} appears to be a 0.x preview/rewrite track vs WinGet {}",
+            ctx.installed_version, ctx.available_version
+        ));
+    }
+    (!reasons.is_empty()).then(|| reasons.join(" · "))
+}
+
 pub fn scan(dir: Option<&Path>) -> UpdateScan {
     let ignored = load_ignored(dir);
-    // Run WinGet upgrade scan, PowerShell 7 GitHub check, and CoreWatch release check in parallel!
-    let ((winget_available, winget_error, upgrades), powershell, corewatch) = thread::scope(|s| {
-        let h_wg = s.spawn(|| {
-            // Query --source winget explicitly to avoid activating the msstore COM/WinRT broker
-            // (which triggers DistributedCOM 10016 warnings and store errors, especially when elevated).
-            match Command::new("winget.exe")
-                .args([
-                    "upgrade",
-                    "--source",
-                    "winget",
-                    "--accept-source-agreements",
-                    "--disable-interactivity",
-                ])
-                .creation_flags(CREATE_NO_WINDOW)
-                .output()
-            {
-                Ok(out) => {
-                    let text = String::from_utf8_lossy(&out.stdout);
-                    let list = parse_winget_table(&text, &ignored);
-                    let err = if list.is_empty() && !out.status.success() {
-                        let stderr = String::from_utf8_lossy(&out.stderr).trim().to_owned();
-                        let fallback = if stderr.is_empty() {
-                            String::from_utf8_lossy(&out.stdout).trim().to_owned()
+    let skipped_versions = load_skipped_versions(dir);
+    // Run WinGet upgrade scan, installed-app inventory, PowerShell 7 check, and CoreWatch release check in parallel!
+    let ((winget_available, winget_error, mut upgrades), installed, powershell, corewatch) =
+        thread::scope(|s| {
+            let h_wg = s.spawn(|| {
+                // Query --source winget explicitly to avoid activating the msstore COM/WinRT broker
+                // (which triggers DistributedCOM 10016 warnings and store errors, especially when elevated).
+                match Command::new("winget.exe")
+                    .args([
+                        "upgrade",
+                        "--source",
+                        "winget",
+                        "--accept-source-agreements",
+                        "--disable-interactivity",
+                    ])
+                    .creation_flags(CREATE_NO_WINDOW)
+                    .output()
+                {
+                    Ok(out) => {
+                        let text = String::from_utf8_lossy(&out.stdout);
+                        let list = parse_winget_table(&text, &ignored);
+                        let err = if list.is_empty() && !out.status.success() {
+                            let stderr = String::from_utf8_lossy(&out.stderr).trim().to_owned();
+                            let fallback = if stderr.is_empty() {
+                                String::from_utf8_lossy(&out.stdout).trim().to_owned()
+                            } else {
+                                stderr
+                            };
+                            (!fallback.is_empty()).then_some(fallback)
                         } else {
-                            stderr
+                            None
                         };
-                        (!fallback.is_empty()).then_some(fallback)
-                    } else {
-                        None
-                    };
-                    (true, err, list)
+                        (true, err, list)
+                    }
+                    Err(e) => (false, Some(format!("WinGet CLI unavailable: {e}")), Vec::new()),
                 }
-                Err(e) => (false, Some(format!("WinGet CLI unavailable: {e}")), Vec::new()),
-            }
+            });
+            let h_apps = s.spawn(installed_apps::list);
+            let h_ps = s.spawn(|| dashboard_runtimes::powershell_update().ok());
+            let h_cw = s.spawn(|| app_settings::release_status().ok());
+            (
+                h_wg.join().unwrap_or((false, Some("WinGet worker failed".into()), Vec::new())),
+                h_apps.join().unwrap_or_default(),
+                h_ps.join().ok().flatten(),
+                h_cw.join().ok().flatten(),
+            )
         });
-        let h_ps = s.spawn(|| dashboard_runtimes::powershell_update().ok());
-        let h_cw = s.spawn(|| app_settings::release_status().ok());
-        (
-            h_wg.join().unwrap_or((false, Some("WinGet worker failed".into()), Vec::new())),
-            h_ps.join().ok().flatten(),
-            h_cw.join().ok().flatten(),
-        )
-    });
+
+    let meta_count = upgrades.len().min(16);
+    let metas: Vec<WingetShowMeta> = if meta_count > 0 {
+        thread::scope(|s| {
+            let handles: Vec<_> = upgrades[..meta_count]
+                .iter()
+                .map(|u| s.spawn(|| fetch_winget_show_meta(&u.id)))
+                .collect();
+            handles
+                .into_iter()
+                .map(|h| h.join().unwrap_or_default())
+                .collect()
+        })
+    } else {
+        Vec::new()
+    };
+
+    for (idx, up) in upgrades.iter_mut().enumerate() {
+        up.skipped = skipped_versions
+            .get(&up.id)
+            .is_some_and(|v| v == &up.available);
+        let matched = find_installed_match(&installed, &up.name, &up.id);
+        let install_loc = matched.map(|m| m.install_location.as_str()).unwrap_or("");
+        up.launch_target = app_installer::resolve_launch_target(Some(&up.id), &up.name, install_loc)
+            .or_else(|| matched.and_then(|m| m.launch_target.clone()));
+
+        let meta = metas.get(idx).cloned().unwrap_or_default();
+        let exe_days = up.launch_target.as_deref().and_then(exe_modified_days);
+        let fp_reason = evaluate_false_positive(&FalsePositiveContext {
+            installed_version: &up.version,
+            available_version: &up.available,
+            installed_exe_days: exe_days,
+            release_date: meta.release_date.as_deref(),
+            installer_type: meta.installer_type.as_deref(),
+            app_scope: matched.map(|m| m.scope.as_str()),
+            install_location: matched.map(|m| m.install_location.as_str()),
+            uninstall_string: matched.map(|m| m.uninstall_string.as_str()),
+        });
+        up.release_date = meta.release_date;
+        up.installer_type = meta.installer_type;
+        up.likely_false_positive = fp_reason.is_some();
+        up.false_positive_reason = fp_reason;
+    }
 
     let mut ignored_ids: Vec<String> = ignored.into_iter().collect();
     ignored_ids.sort();
@@ -267,6 +527,7 @@ pub fn scan(dir: Option<&Path>) -> UpdateScan {
         winget_error,
         upgrades,
         ignored_ids,
+        skipped_versions,
         powershell,
         corewatch,
     }
@@ -279,6 +540,59 @@ fn valid_winget_id(id: &str) -> bool {
         && id
             .chars()
             .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '-' | '_' | '+'))
+}
+
+fn clean_winget_tail(raw: &str) -> String {
+    let cleaned = strip_ansi_and_progress(raw);
+    let lines: Vec<&str> = cleaned
+        .lines()
+        .map(|l| l.rsplit('\r').next().unwrap_or(l).trim())
+        .filter(|l| !l.is_empty() && l.len() > 2)
+        .collect();
+    let tail_start = lines.len().saturating_sub(3);
+    lines[tail_start..].join(" | ")
+}
+
+fn classify_winget_upgrade_result(
+    clean_id: &str,
+    code: Option<i32>,
+    stdout: &str,
+    stderr: &str,
+) -> Result<String, String> {
+    const EXIT_REBOOT_3010: i32 = 3010;
+    const WINGET_REBOOT_REQUIRED: i32 = -1978334962; // 0x8A15010E
+    const WINGET_UPDATE_NOT_APPLICABLE: i32 = -1978335189; // 0x8A15002B
+    const WINGET_INSTALLER_FAIL: i32 = -1978335207; // 0x8A150019
+    const WINGET_APP_IN_USE: i32 = -1978334963; // 0x8A15010D
+    const WINGET_NEEDS_ADMIN: i32 = -1978335146; // 0x8A150056
+    const WINGET_ELEVATION_REQUIRED: i32 = -1978334967; // 0x8A150109
+
+    match code {
+        Some(0) => Ok(format!("Upgraded {clean_id} via WinGet.")),
+        Some(EXIT_REBOOT_3010 | WINGET_REBOOT_REQUIRED) => Ok(format!(
+            "Upgraded {clean_id} via WinGet (reboot required to finish)."
+        )),
+        Some(WINGET_UPDATE_NOT_APPLICABLE) => Err(format!(
+            "WinGet reports no applicable silent upgrade for {clean_id} (this app likely self-updates — click ▶ Launch to update inside the app, or use >_ Terminal)."
+        )),
+        Some(WINGET_INSTALLER_FAIL | WINGET_APP_IN_USE) => {
+            let detail = clean_winget_tail(stdout);
+            Err(format!(
+                "{clean_id} could not upgrade silently (app may be running or needs interactive setup) — try >_ Terminal or ▶ Launch.{}",
+                if detail.is_empty() { String::new() } else { format!(" [{detail}]") }
+            ))
+        }
+        Some(WINGET_NEEDS_ADMIN | WINGET_ELEVATION_REQUIRED) => Err(format!(
+            "{clean_id} requires Administrator elevation — try >_ Terminal or run RustCoreWatch as Admin."
+        )),
+        _ => {
+            let detail = clean_winget_tail(if stdout.trim().is_empty() { stderr } else { stdout });
+            let code_label = code.map_or_else(|| "unknown".into(), |c| format!("0x{:08X}", c as u32));
+            Err(format!(
+                "WinGet upgrade for {clean_id} failed ({code_label}): {detail}"
+            ))
+        }
+    }
 }
 
 fn upgrade_one(clean: &str) -> Result<String, String> {
@@ -300,20 +614,51 @@ fn upgrade_one(clean: &str) -> Result<String, String> {
         .creation_flags(CREATE_NO_WINDOW)
         .output()
         .map_err(|e| format!("Failed launching winget: {e}"))?;
-    if out.status.success() {
-        Ok(format!("Upgraded {clean} via WinGet."))
-    } else {
-        Err(format!(
-            "WinGet upgrade for {clean} returned {}: {}",
-            out.status,
-            String::from_utf8_lossy(&out.stdout).trim()
-        ))
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    classify_winget_upgrade_result(clean, out.status.code(), &stdout, &stderr)
+}
+
+fn find_windows_terminal() -> Option<PathBuf> {
+    if let Ok(path_env) = std::env::var("PATH") {
+        for dir in std::env::split_paths(&path_env) {
+            let wt = dir.join("wt.exe");
+            if wt.is_file() {
+                return Some(wt);
+            }
+        }
     }
+    std::env::var("LOCALAPPDATA")
+        .ok()
+        .map(|l| PathBuf::from(l).join(r"Microsoft\WindowsApps\wt.exe"))
+        .filter(|p| p.is_file())
+}
+
+fn upgrade_interactive(clean: &str) -> Result<String, String> {
+    if !valid_winget_id(clean) {
+        return Err(format!("Invalid WinGet package identifier: {clean}"));
+    }
+    let winget_cmd = format!(
+        "winget upgrade --id {clean} --exact --source winget --interactive --accept-package-agreements --accept-source-agreements"
+    );
+    if let Some(wt) = find_windows_terminal() {
+        Command::new(wt)
+            .args(["cmd", "/K", &winget_cmd])
+            .spawn()
+            .map_err(|e| format!("Failed launching Windows Terminal: {e}"))?;
+    } else {
+        Command::new("cmd.exe")
+            .args(["/C", "start", "", "cmd.exe", "/K", &winget_cmd])
+            .spawn()
+            .map_err(|e| format!("Failed launching interactive terminal: {e}"))?;
+    }
+    Ok(format!("Opened interactive WinGet terminal upgrade for {clean}."))
 }
 
 pub fn execute(dir: Option<&Path>, action: UpdateAction) -> Result<String, String> {
     match action {
         UpdateAction::UpgradePackage { id } => upgrade_one(id.trim()),
+        UpdateAction::UpgradeInteractive { id } => upgrade_interactive(id.trim()),
         UpdateAction::UpgradeBatch { ids } => {
             if ids.is_empty() {
                 return Err("Select at least one package to upgrade.".into());
@@ -350,6 +695,21 @@ pub fn execute(dir: Option<&Path>, action: UpdateAction) -> Result<String, Strin
                 format!("Unpinned '{id}'.")
             })
         }
+        UpdateAction::SkipVersion { id, version } => {
+            let mut map = load_skipped_versions(dir);
+            map.insert(id.clone(), version.clone());
+            save_skipped_versions(dir, &map)?;
+            Ok(format!(
+                "Skipped '{id}' v{version} (will alert again if a newer version is released)."
+            ))
+        }
+        UpdateAction::UnskipVersion { id } => {
+            let mut map = load_skipped_versions(dir);
+            map.remove(&id);
+            save_skipped_versions(dir, &map)?;
+            Ok(format!("Cleared skipped version for '{id}'."))
+        }
+        UpdateAction::Launch { target } => app_installer::launch_app(&target),
         UpdateAction::OpenWindowsUpdate => {
             crate::dashboard_actions::shell_open("ms-settings:windowsupdate", None, false)?;
             Ok("Opened Windows Update Settings.".into())
@@ -384,5 +744,92 @@ Long Truncated Name… Foo.Bar.Pkg         1.0.0    1.1.0      winget
         assert_eq!(rows[1].available, "1.96.2");
         assert!(!rows[1].ignored);
         assert_eq!(rows[2].id, "Foo.Bar.Pkg");
+    }
+
+    #[test]
+    fn winget_exit_codes_classify_reboot_self_update_and_elevation() {
+        assert!(classify_winget_upgrade_result("Pkg.A", Some(0), "", "").is_ok());
+        let reboot = classify_winget_upgrade_result("Pkg.A", Some(3010), "", "").unwrap();
+        assert!(reboot.contains("reboot required"));
+
+        let not_app = classify_winget_upgrade_result(
+            "Docker.DockerDesktop",
+            Some(-1978335189),
+            "",
+            "",
+        )
+        .unwrap_err();
+        assert!(not_app.contains("Launch"));
+
+        let admin = classify_winget_upgrade_result(
+            "Microsoft.PowerShell",
+            Some(-1978334967),
+            "",
+            "",
+        )
+        .unwrap_err();
+        assert!(admin.contains("Administrator"));
+    }
+
+    #[test]
+    fn civil_date_roundtrip_and_winget_show_metadata_parsing() {
+        for sample in ["2024-02-29", "2026-09-24", "2026-12-05"] {
+            let days = parse_ymd_to_days(sample).expect("valid date");
+            assert_eq!(days_to_ymd(days), sample);
+        }
+        assert!(parse_ymd_to_days("2026-13-01").is_none());
+
+        let show_out = "\
+   - \rFound Epic Games Launcher [EpicGames.EpicGamesLauncher]
+Version: 1.3.210.0
+Publisher: Epic Games, Inc.
+  Installer Type: wix
+  Release Date: 2026-09-24
+";
+        let meta = parse_winget_show_metadata(show_out);
+        assert_eq!(meta.release_date.as_deref(), Some("2026-09-24"));
+        assert_eq!(meta.installer_type.as_deref(), Some("wix"));
+    }
+
+    #[test]
+    fn false_positive_detector_flags_epic_preview_and_clears_legit_updates() {
+        let epic = evaluate_false_positive(&FalsePositiveContext {
+            installed_version: "0.130.0",
+            available_version: "1.3.210.0",
+            installed_exe_days: parse_ymd_to_days("2026-12-05"),
+            release_date: Some("2026-09-24"),
+            installer_type: Some("wix"),
+            app_scope: Some("Current User"),
+            install_location: Some(r"C:\Users\Test\AppData\Local\Epic Games\Launcher"),
+            uninstall_string: Some(r"C:\Users\Test\AppData\Local\Epic Games\Launcher\Uninstall.exe"),
+        })
+        .expect("Epic preview rewrite must be flagged");
+        assert!(epic.contains("newer than WinGet release"));
+        assert!(epic.contains("Per-user non-MSI"));
+        assert!(epic.contains("0.x preview/rewrite"));
+
+        let pwsh = evaluate_false_positive(&FalsePositiveContext {
+            installed_version: "7.5.10.0",
+            available_version: "7.7.0.0",
+            installed_exe_days: parse_ymd_to_days("2026-11-10"),
+            release_date: Some("2026-11-10"),
+            installer_type: Some("msix"),
+            app_scope: Some("Machine (64-bit)"),
+            install_location: Some(r"C:\Program Files\PowerShell\7"),
+            uninstall_string: Some("msiexec /X{1234}"),
+        });
+        assert!(pwsh.is_none());
+
+        let docker = evaluate_false_positive(&FalsePositiveContext {
+            installed_version: "4.100.1",
+            available_version: "4.102.0",
+            installed_exe_days: parse_ymd_to_days("2026-12-01"),
+            release_date: Some("2026-12-02"),
+            installer_type: Some("exe"),
+            app_scope: Some("Machine (64-bit)"),
+            install_location: Some(r"C:\Program Files\Docker\Docker"),
+            uninstall_string: Some(r"C:\Program Files\Docker\Docker\Docker Desktop Installer.exe"),
+        });
+        assert!(docker.is_none());
     }
 }

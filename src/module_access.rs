@@ -83,7 +83,7 @@ fn command_module(command: &str) -> Option<&'static str> {
         ("security_", "security"),
         ("docker_", "docker"),
         ("installed_apps_", "apps"),
-        ("update_center_", "updates"),
+        ("update_center_", "apps"),
         ("homelab_", "homelab"),
         ("wsl_", "wsl"),
         ("sharing_", "sharing"),

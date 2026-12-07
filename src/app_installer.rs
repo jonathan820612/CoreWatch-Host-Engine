@@ -67,6 +67,78 @@ struct CatalogSpec {
     known_paths: &'static [&'static str],
 }
 
+fn spec_matches_name(spec: &CatalogSpec, low_name: &str) -> bool {
+    spec.match_names.iter().any(|needle| match *needle {
+        "git" => low_name == "git" || low_name.starts_with("git "),
+        "love" | "löve" => {
+            low_name == "love"
+                || low_name == "löve"
+                || low_name.starts_with("love ")
+                || low_name.starts_with("löve ")
+        }
+        "itch" => {
+            low_name == "itch" || low_name.starts_with("itch ") || low_name.contains("itch.io")
+        }
+        "tiled" => low_name == "tiled" || low_name.starts_with("tiled "),
+        "godot engine" => {
+            low_name.contains("godot engine")
+                && !low_name.contains("mono")
+                && !low_name.contains(".net")
+        }
+        _ => low_name.contains(needle),
+    })
+}
+
+fn find_spec_launch_target(
+    spec: &CatalogSpec,
+    install_location: &str,
+    path_dirs: &[PathBuf],
+) -> Option<String> {
+    if spec.launch_bins.is_empty() {
+        return None;
+    }
+    let dir_hit = find_exe_in_dir(install_location, spec.launch_bins);
+    let known_hit = spec
+        .known_paths
+        .iter()
+        .find_map(|tpl| expand_known_path(tpl))
+        .filter(|p| {
+            p.extension()
+                .and_then(|e| e.to_str())
+                .is_some_and(|e| e.eq_ignore_ascii_case("exe"))
+        });
+    let path_hit = spec
+        .launch_bins
+        .iter()
+        .find_map(|b| find_in_path(b, path_dirs));
+    dir_hit
+        .or(known_hit)
+        .or(path_hit)
+        .map(|p| p.to_string_lossy().into_owned())
+}
+
+pub fn resolve_launch_target(
+    pkg_id: Option<&str>,
+    app_name: &str,
+    install_location: &str,
+) -> Option<String> {
+    let specs = catalog_specs();
+    let low_name = app_name.trim().to_ascii_lowercase();
+    let matched = pkg_id
+        .map(str::trim)
+        .filter(|id| !id.is_empty())
+        .and_then(|id| specs.iter().find(|s| s.id.eq_ignore_ascii_case(id)))
+        .or_else(|| {
+            (!low_name.is_empty())
+                .then(|| specs.iter().find(|s| spec_matches_name(s, &low_name)))
+                .flatten()
+        })?;
+    let path_dirs: Vec<PathBuf> = env::var_os("PATH")
+        .map(|p| env::split_paths(&p).filter(|d| d.is_dir()).collect())
+        .unwrap_or_default();
+    find_spec_launch_target(matched, install_location, &path_dirs)
+}
+
 fn find_in_path(exe: &str, path_dirs: &[PathBuf]) -> Option<PathBuf> {
     for dir in path_dirs {
         let cand = dir.join(exe);
@@ -118,12 +190,7 @@ fn find_exe_in_dir(dir: &str, bins: &[&str]) -> Option<PathBuf> {
     None
 }
 
-pub fn catalog() -> Vec<CatalogApp> {
-    let installed_list = installed_apps::list();
-    let path_dirs: Vec<PathBuf> = env::var_os("PATH")
-        .map(|p| env::split_paths(&p).filter(|d| d.is_dir()).collect())
-        .unwrap_or_default();
-
+fn catalog_specs() -> Vec<CatalogSpec> {
     let spec = |id, name, category, description, essential, match_names, launch_bins, known_paths| {
         CatalogSpec {
             id,
@@ -137,7 +204,7 @@ pub fn catalog() -> Vec<CatalogApp> {
         }
     };
 
-    let specs = vec![
+    vec![
         // Developer
         spec("Microsoft.VisualStudioCode", "Visual Studio Code", "Developer", "Lightweight extensible code editor", true,
             &["visual studio code"], &["Code.exe"],
@@ -314,34 +381,25 @@ pub fn catalog() -> Vec<CatalogApp> {
             &["epic games launcher"], &["EpicGamesLauncher.exe"], &[r"%ProgramFiles(x86)%\Epic Games\Launcher\Portal\Binaries\Win64\EpicGamesLauncher.exe"]),
         spec("Playnite.Playnite", "Playnite", "Gaming", "Unified open-source game library manager", false,
             &["playnite"], &["Playnite.DesktopApp.exe"], &[r"%LOCALAPPDATA%\Playnite\Playnite.DesktopApp.exe"]),
-    ];
+    ]
+}
+
+pub fn catalog() -> Vec<CatalogApp> {
+    let installed_list = installed_apps::list();
+    let path_dirs: Vec<PathBuf> = env::var_os("PATH")
+        .map(|p| env::split_paths(&p).filter(|d| d.is_dir()).collect())
+        .unwrap_or_default();
+    let specs = catalog_specs();
 
     let mut items: Vec<CatalogApp> = specs
         .into_iter()
         .map(|s| {
             let matched = installed_list.iter().find(|inst| {
                 let low = inst.name.to_ascii_lowercase();
-                s.match_names.iter().any(|needle| match *needle {
-                    "git" => low == "git" || low.starts_with("git "),
-                    "love" | "löve" => {
-                        low == "love"
-                            || low == "löve"
-                            || low.starts_with("love ")
-                            || low.starts_with("löve ")
-                    }
-                    "itch" => low == "itch" || low.starts_with("itch ") || low.contains("itch.io"),
-                    "tiled" => low == "tiled" || low.starts_with("tiled "),
-                    "godot engine" => {
-                        low.contains("godot engine")
-                            && !low.contains("mono")
-                            && !low.contains(".net")
-                    }
-                    _ => low.contains(needle),
-                })
+                spec_matches_name(&s, &low)
             });
 
             let known_hit = s.known_paths.iter().find_map(|tpl| expand_known_path(tpl));
-            let dir_hit = matched.and_then(|m| find_exe_in_dir(&m.install_location, s.launch_bins));
             let path_hit = if !s.launch_bins.is_empty() {
                 s.launch_bins
                     .iter()
@@ -355,21 +413,8 @@ pub fn catalog() -> Vec<CatalogApp> {
                 .map(|m| m.version.clone())
                 .filter(|v| !v.is_empty());
 
-            // Only expose a launch target for launchable apps (not runtimes/drivers/CLI-only libs)
-            let launch_target = if !s.launch_bins.is_empty() {
-                dir_hit
-                    .or_else(|| {
-                        known_hit.filter(|p| {
-                            p.extension()
-                                .and_then(|e| e.to_str())
-                                .is_some_and(|e| e.eq_ignore_ascii_case("exe"))
-                        })
-                    })
-                    .or(path_hit)
-                    .map(|p| p.to_string_lossy().into_owned())
-            } else {
-                None
-            };
+            let install_loc = matched.map(|m| m.install_location.as_str()).unwrap_or("");
+            let launch_target = find_spec_launch_target(&s, install_loc, &path_dirs);
 
             CatalogApp {
                 id: s.id,

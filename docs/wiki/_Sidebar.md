@@ -18,7 +18,6 @@
 
 ### 🛡️ Ops & Guard
 * [🔔 Smart Alerts](Smart-Alerts.md)
-* [🔄 Unified Update Center](Unified-Update-Center.md)
 * [📸 Snapshots & Diff](System-Snapshots-and-Diff.md)
 * [💾 Backup & Folder Sync](Backup-and-Folder-Sync.md)
 * [🔋 Battery & Peripherals](Battery-and-Peripherals.md)
@@ -33,7 +32,7 @@
 * [⚡ System Profiles & Modes](System-Profiles-and-Modes.md)
 * [🚀 Startup Apps](Startup-Apps.md)
 * [📂 Sharing Center](Sharing-Center.md)
-* [📦 App Manager](App-Manager.md)
+* [📦 App Center](App-Center.md)
 * [🗺️ Disk Map & Partitioner](Disk-Map.md)
 * [✍️ WriteWatch](WriteWatch.md)
 * [🧩 Devices & Drivers](Devices-and-Drivers.md)

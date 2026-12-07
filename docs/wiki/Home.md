@@ -1,6 +1,6 @@
 # RustCoreWatch Official Wiki
 
-Welcome to the official **RustCoreWatch** documentation & modding wiki (`v2.3.x`).  
+Welcome to the official **RustCoreWatch** documentation & modding wiki (`v2.4.0-beta.1`).  
 This wiki mirrors the **exact navigation bar and module layout inside RustCoreWatch** so every button and dropdown menu item has its own dedicated guide.
 
 > [!NOTE]
@@ -34,11 +34,10 @@ This wiki mirrors the **exact navigation bar and module layout inside RustCoreWa
 
 ### 🛡️ Ops & Guard *(Dropdown)*
 1. **[🔔 Smart Alerts & Watchdog](Smart-Alerts.md)**
-2. **[🔄 Unified Update Center](Unified-Update-Center.md)**
-3. **[📸 System Snapshots & Diff](System-Snapshots-and-Diff.md)**
-4. **[💾 Backup & Folder Sync](Backup-and-Folder-Sync.md)**
-5. **[🔋 Battery & Peripherals](Battery-and-Peripherals.md)**
-6. **[🛡️ Security & Repair](Security-and-Repair.md)**
+2. **[📸 System Snapshots & Diff](System-Snapshots-and-Diff.md)**
+3. **[💾 Backup & Folder Sync](Backup-and-Folder-Sync.md)**
+4. **[🔋 Battery & Peripherals](Battery-and-Peripherals.md)**
+5. **[🛡️ Security & Repair](Security-and-Repair.md)**
 
 ---
 
@@ -53,7 +52,7 @@ This wiki mirrors the **exact navigation bar and module layout inside RustCoreWa
 1. **[⚡ System Profiles & Modes](System-Profiles-and-Modes.md)** *(includes Automation Scenes)*
 2. **[🚀 Startup Apps](Startup-Apps.md)**
 3. **[📂 Sharing Center](Sharing-Center.md)**
-4. **[📦 App Manager](App-Manager.md)** *(Installed Apps, App Mover & App Installer)*
+4. **[📦 App Center](App-Center.md)** *(Installed Apps, Updates, Package Managers & Curated Catalog)*
 5. **[🗺️ Disk Map](Disk-Map.md)** *(includes Disk Partitioner)*
 6. **[✍️ WriteWatch](WriteWatch.md)**
 7. **[🧩 Devices & Drivers](Devices-and-Drivers.md)**
