@@ -22,11 +22,11 @@ pub struct AutomationScene {
     pub description: String,
     #[serde(default)]
     pub builtin: bool,
-    /// Optional system profile id ("normal" | "gaming" | "work" | "quiet" | "benchmark")
+    /// Optional system profile id ("normal" | "work" | "gaming" | "streaming" | "night")
     pub system_profile: Option<String>,
     /// Optional Thermal Lab preset ("auto" | "silent" | "balanced" | "performance" | "max")
     pub thermal_preset: Option<String>,
-    /// Optional RGB Studio preset id ("gaming-crimson" | "stealth-blackout" | "thermal-cpu" | "theme-sync" | custom)
+    /// Optional RGB Studio preset id ("theme-sync" | "corewatch-cyber" | "gaming-crimson" | "thermal-cpu" | "thermal-gpu" | "blackout" | custom)
     pub rgb_preset: Option<String>,
     /// Optional Transparent Micro-HUD visibility override
     pub hud_visible: Option<bool>,
@@ -120,9 +120,9 @@ pub fn builtin_scenes() -> Vec<AutomationScene> {
             icon: "🌙".into(),
             description: "Quiet power plan, Silent fan curves, full RGB Blackout, Micro-HUD OFF, Alerts muted.".into(),
             builtin: true,
-            system_profile: Some("quiet".into()),
+            system_profile: Some("night".into()),
             thermal_preset: Some("silent".into()),
-            rgb_preset: Some("stealth-blackout".into()),
+            rgb_preset: Some("blackout".into()),
             hud_visible: Some(false),
             mute_alerts: Some(true),
             trigger_processes: Vec::new(),
@@ -148,14 +148,26 @@ pub struct ScenesEngine {
     store: Mutex<ScenesStore>,
 }
 
+fn normalize_scene_ids(scene: &mut AutomationScene) {
+    if scene.system_profile.as_deref() == Some("quiet") {
+        scene.system_profile = Some("night".into());
+    }
+    if scene.rgb_preset.as_deref() == Some("stealth-blackout") {
+        scene.rgb_preset = Some("blackout".into());
+    }
+}
+
 impl ScenesEngine {
     pub fn open(data_dir: Option<&Path>) -> Self {
         let file = data_dir.map(|d| d.join(SCENES_FILE));
-        let store = file
+        let mut store = file
             .as_ref()
             .and_then(|p| fs::read(p).ok())
             .and_then(|b| serde_json::from_slice::<ScenesStore>(&b).ok())
             .unwrap_or_default();
+        for scene in &mut store.custom_scenes {
+            normalize_scene_ids(scene);
+        }
         Self {
             file,
             store: Mutex::new(store),
@@ -283,6 +295,7 @@ impl ScenesEngine {
             .map(|p| p.trim().to_ascii_lowercase())
             .filter(|p| !p.is_empty())
             .collect();
+        normalize_scene_ids(&mut scene);
         let mut st = self.store.lock().unwrap_or_else(|e| e.into_inner());
         if let Some(existing) = st.custom_scenes.iter_mut().find(|s| s.id == scene.id) {
             *existing = scene;
@@ -375,5 +388,37 @@ mod tests {
         let rev = eng.evaluate_process_triggers(&["explorer.exe".into()]).unwrap();
         assert_eq!(rev.0.id, "focus-workstation");
         assert!(rev.1.is_none());
+    }
+
+    #[test]
+    fn all_builtin_scenes_reference_valid_profiles_thermal_and_rgb_presets() {
+        let profiles = crate::profiles::default_profiles();
+        let rgb_presets = crate::rgb_studio::builtin_presets();
+        for sc in builtin_scenes() {
+            if let Some(ref pid) = sc.system_profile {
+                assert!(
+                    profiles.iter().any(|p| &p.id == pid),
+                    "Scene '{}' references unknown system profile '{}'",
+                    sc.id,
+                    pid
+                );
+            }
+            if let Some(ref th) = sc.thermal_preset {
+                assert!(
+                    matches!(th.as_str(), "auto" | "silent" | "balanced" | "performance" | "max"),
+                    "Scene '{}' references unknown thermal preset '{}'",
+                    sc.id,
+                    th
+                );
+            }
+            if let Some(ref rid) = sc.rgb_preset {
+                assert!(
+                    rgb_presets.iter().any(|r| &r.id == rid),
+                    "Scene '{}' references unknown RGB preset '{}'",
+                    sc.id,
+                    rid
+                );
+            }
+        }
     }
 }

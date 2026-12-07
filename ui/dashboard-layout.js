@@ -31,6 +31,13 @@ const dashboardPresets = {
         wide: ["network"],
         hidden: ["identity", "infra", "security", "console"],
         hiddenMetrics: ["hw-pagefile", "net-speedtest"]
+    },
+    QuickHealth: {
+        ...fullDashboardLayout,
+        order: ["hardware", "storage", "network", "security", "identity", "infra", "console"],
+        wide: ["network"],
+        hidden: ["identity", "infra", "security", "console"],
+        hiddenMetrics: ["hw-vram", "hw-pagefile", "hw-topproc", "net-drivers", "net-speedtest"]
     }
 };
 
@@ -574,10 +581,17 @@ function createDashboardLayout(save, panels) {
         if (!dockCount()) showDock(false);
         else syncPullTab();
         window.cwApp?.syncAdaptiveLabels?.(true);
+        window.dispatchEvent(new CustomEvent("cw-layout-changed"));
     }
 
     for (const [name, preset] of Object.entries(dashboardPresets)) {
-        const labels = { Full: "🖥 Full Diagnostic", Hardware: "⚡ Hardware Bench", Network: "📡 NetOps Focus", Compact: "🎯 Compact Strip" };
+        const labels = {
+            Full: "🖥 Full Diagnostic",
+            Hardware: "⚡ Hardware Bench",
+            Network: "📡 NetOps Focus",
+            Compact: "🎯 Compact Strip",
+            QuickHealth: "🩺 Quick Health"
+        };
         const button = actionButton(labels[name], () => change(preset));
         button.className = "filter-pill";
         button.dataset.layoutPreset = name.toLowerCase();
@@ -850,6 +864,17 @@ function createDashboardLayout(save, panels) {
     applyAllCardStyles();
     return {
         apply,
+        applyPreset: (name) => {
+            const preset = dashboardPresets[name];
+            if (!preset) return false;
+            change(preset);
+            return true;
+        },
+        isQuickHealth: () => {
+            const qh = dashboardPresets.QuickHealth;
+            const keys = ["order", "wide", "quarter", "hidden", "docked", "collapsed", "hiddenMetrics"];
+            return keys.every((k) => (qh[k] || []).join() === (layout[k] || []).join());
+        },
         getLayout: () => ({
             ...layout,
             order: [...layout.order],

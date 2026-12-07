@@ -251,15 +251,16 @@ impl ProfileManager {
         let mut changed = true;
         let (snapshot, message) = match action {
             ProfileAction::Activate { id } => {
+                let canonical_id = if id == "quiet" { "night" } else { id.as_str() };
                 let (spec, need_baseline) = {
                     let guard = self.lock_state();
                     let spec = guard
                         .profiles
                         .iter()
-                        .find(|p| p.id == id)
+                        .find(|p| p.id == canonical_id)
                         .cloned()
                         .ok_or("Selected profile was not found.")?;
-                    (spec, guard.baseline.is_none() && id != "normal")
+                    (spec, guard.baseline.is_none() && canonical_id != "normal")
                 };
                 // Run slow OS actions (powercfg, Night Light, registry) OUTSIDE self.state mutex.
                 let captured_baseline = need_baseline.then(capture_baseline);
@@ -413,6 +414,7 @@ fn capture_baseline() -> Baseline {
 
 fn apply_power_plan(kind: &str) -> Option<String> {
     let plans = dashboard_actions::power_plans().ok()?;
+    let has_guid = |guid: &str| plans.iter().find(|p| p.id.eq_ignore_ascii_case(guid));
     let target = match kind.to_ascii_lowercase().as_str() {
         "high" => plans
             .iter()
@@ -420,15 +422,22 @@ fn apply_power_plan(kind: &str) -> Option<String> {
                 let n = p.name.to_ascii_lowercase();
                 n.contains("ultimate") || n.contains("high performance") || n.contains("amd ryzen high")
             })
+            .or_else(|| has_guid("e9a42b02-d5df-448d-aa00-03f14749eb61"))
+            .or_else(|| has_guid("8c5e7fda-e8bf-4a96-9a85-a6e23a8c635c"))
             .or_else(|| plans.first()),
         "saver" => plans
             .iter()
             .find(|p| p.name.to_ascii_lowercase().contains("power saver"))
-            .or_else(|| plans.iter().find(|p| p.name.to_ascii_lowercase().contains("balanced"))),
+            .or_else(|| has_guid("a1841308-3541-4fab-bc81-f71556f20b4a"))
+            .or_else(|| plans.iter().find(|p| p.name.to_ascii_lowercase().contains("balanced")))
+            .or_else(|| has_guid("381b4222-f694-41f0-9685-ff5bb260df2e"))
+            .or_else(|| plans.first()),
         "keep" => return None,
         _ => plans
             .iter()
-            .find(|p| p.name.to_ascii_lowercase().contains("balanced")),
+            .find(|p| p.name.to_ascii_lowercase().contains("balanced"))
+            .or_else(|| has_guid("381b4222-f694-41f0-9685-ff5bb260df2e"))
+            .or_else(|| plans.first()),
     }?;
     if dashboard_actions::set_power_plan(&target.id).is_ok() {
         Some(target.name.clone())

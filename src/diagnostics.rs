@@ -1573,6 +1573,7 @@ mod tests {
                 channel: channel.into(),
                 record: 1,
                 time_ms: 1,
+                solved_at_ms: None,
             },
             provider: provider.into(),
             event_id: 1001,
@@ -1609,7 +1610,12 @@ mod tests {
             "Host <REDACTED-IP> failed (loopback 127.0.0.1 ok, v10.0.26200.8037)"
         );
         let kp41 = Record {
-            key: Key { channel: "System".into(), record: 99, time_ms: 5000 },
+            key: Key {
+                channel: "System".into(),
+                record: 99,
+                time_ms: 5000,
+                solved_at_ms: None,
+            },
             provider: "Microsoft-Windows-Kernel-Power".into(),
             event_id: 41,
             level: 1,

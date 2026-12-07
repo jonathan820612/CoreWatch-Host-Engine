@@ -45,6 +45,22 @@ function createDiagnosticsView(invoke) {
     const signature = (key) => `${key.channel}|${key.record}|${key.time_ms}`;
     const title = (event) => `${event.provider} · ${event.event_id}`;
     const time = (value) => value == null ? "—" : new Date(value).toLocaleString();
+    const shortTime = (value) => {
+        if (value == null) return "—";
+        const d = new Date(value);
+        return d.toLocaleString([], { month: "numeric", day: "numeric", hour: "numeric", minute: "2-digit", second: "2-digit" });
+    };
+    const shortChannel = (ch) => {
+        if (!ch) return "";
+        if (!ch.includes("/")) return ch;
+        const head = ch.split("/")[0].replace(/^Microsoft-Windows-/, "");
+        return head || ch;
+    };
+    const eventPreview = (event) => {
+        if (event.summary) return event.summary;
+        const line = String(event.message || "").split(/\r?\n/).map((s) => s.trim()).find(Boolean) || "";
+        return line.length > 120 ? `${line.slice(0, 117)}…` : line;
+    };
     const severity = (value) => ({ 1: "Critical", 2: "Error", 3: "Warning" }[value] ?? "Information");
     const color = (value) => value <= 2 ? "diag-crit" : value === 3 ? "diag-warn" : "diag-neutral";
 
@@ -53,7 +69,10 @@ function createDiagnosticsView(invoke) {
         marks = new Set(markKeys.map(signature));
         if (restoreAllBtn) {
             restoreAllBtn.hidden = !markKeys.length;
-            if (markKeys.length) restoreAllBtn.textContent = `↩ Restore Solved (${markKeys.length})`;
+            if (markKeys.length) {
+                restoreAllBtn.textContent = `↩ Restore Solved (${markKeys.length})`;
+                restoreAllBtn.title = "Restore all solved events (solved issues are automatically purged after 72 hours)";
+            }
         }
     }
 
@@ -718,13 +737,24 @@ function createDiagnosticsView(invoke) {
             const cls = [marks.has(sig) ? "diag-solved" : "", selectedSig === sig ? "is-selected" : ""].filter(Boolean).join(" ");
             const tr = element("tr", cls);
             tr.dataset.eventSig = sig;
+            const timeCell = element("td", "diag-time-cell", shortTime(event.key.time_ms));
+            timeCell.title = time(event.key.time_ms);
+            const tone = element("td", "diag-sev-cell");
+            tone.append(element("span", `diag-pill ${color(event.level)}`, severity(event.level)));
+            const provider = element("td", "tasks-main-cell diag-event-cell");
+            const eventHead = element("div", "diag-event-head");
             const eventButton = actionButton(title(event), () => inspect(event));
             eventButton.className = "diag-event-link clickable-value";
-            const provider = element("td", "tasks-main-cell");
-            provider.append(eventButton, element("small", "", event.key.channel));
-            const tone = element("td", "");
-            tone.append(element("span", `diag-pill ${color(event.level)}`, severity(event.level)));
-            tr.append(element("td", "", time(event.key.time_ms)), tone, provider, element("td", "", event.subsystem || event.category));
+            eventButton.title = `${title(event)} — Click to inspect`;
+            const chPill = element("span", "diag-channel-pill", shortChannel(event.key.channel));
+            chPill.title = event.key.channel;
+            eventHead.append(eventButton, chPill);
+            const previewText = eventPreview(event);
+            const snippet = element("span", "diag-event-snippet", previewText);
+            if (previewText) snippet.title = previewText;
+            provider.append(eventHead, snippet);
+            const subsysCell = element("td", "diag-subsys-cell", event.subsystem || event.category);
+            tr.append(timeCell, tone, provider, subsysCell);
             if (typeof bindContextMenu === "function") {
                 bindContextMenu(tr, `${title(event)} actions`, () => buildEventContextMenu(event));
             }

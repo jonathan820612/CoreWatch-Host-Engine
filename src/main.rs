@@ -49,6 +49,7 @@ mod secrets;
 mod security_repair;
 mod sensors;
 mod sharing;
+mod slowdown_check;
 mod smart_alerts;
 mod snapshots;
 mod ssh_certs;
@@ -158,7 +159,7 @@ async fn diagnostics_scan(
     *lock_or_recover(&dashboard.diagnostics_report) = Some(report.clone());
     Ok(DiagnosticsFrame {
         report,
-        dismissed: store.state().settings.diagx_dismissed,
+        dismissed: store.prune_expired_diagx(),
     })
 }
 
@@ -633,6 +634,36 @@ async fn set_window_lock_mode(
 #[tauri::command]
 fn refresh(state: State<'_, Arc<Dashboard>>) {
     state.wake();
+}
+
+#[tauri::command]
+async fn slowdown_check(
+    app: tauri::AppHandle,
+    dashboard: State<'_, Arc<Dashboard>>,
+    store: State<'_, Arc<preferences::Store>>,
+    historian: State<'_, Arc<historian::HistorianEngine>>,
+    baseline: Option<slowdown_check::SlowdownBaseline>,
+) -> Result<slowdown_check::SlowdownReport, String> {
+    let dash = dashboard.inner().clone();
+    let hist = historian.inner().clone();
+    let thermal = app
+        .try_state::<Arc<thermal::ThermalEngine>>()
+        .filter(|_| store.module_available("thermal") && dash.hardware_modules.usable("thermal"))
+        .map(|s| s.inner().clone());
+    tauri::async_runtime::spawn_blocking(move || {
+        let fast = lock_or_recover(&dash.fast).clone();
+        let details = lock_or_recover(&dash.details).as_ref().map(|(_, d)| d.clone());
+        slowdown_check::run(slowdown_check::AnalysisInput {
+            fast: fast.as_deref(),
+            details: details.as_deref(),
+            historian: &hist,
+            thermal: thermal.as_deref(),
+            baseline,
+            smoke_test: dash.smoke_test,
+        })
+    })
+    .await
+    .map_err(|e| e.to_string())
 }
 
 #[tauri::command]
@@ -2064,32 +2095,45 @@ fn apply_scene_orchestration(
     if let Some(ref prof_id) = scene.system_profile
         && let Some(mgr) = app.try_state::<Arc<profiles::ProfileManager>>()
     {
-        let _ = mgr.execute(profiles::ProfileAction::Activate { id: prof_id.clone() });
-        log.push(format!("Profile:{prof_id}"));
+        match mgr.execute(profiles::ProfileAction::Activate { id: prof_id.clone() }) {
+            Ok(_) => {
+                let _ = tauri::Emitter::emit_to(app, "main", "profiles-changed", ());
+                log.push(format!("Profile: {prof_id}"));
+            }
+            Err(err) => log.push(format!("Profile {prof_id} failed: {err}")),
+        }
     }
     if let Some(ref preset) = scene.thermal_preset
         && let Some(th) = app.try_state::<Arc<thermal::ThermalEngine>>()
     {
-        let _ = th.execute(thermal::ThermalAction::ApplyPreset {
+        match th.execute(thermal::ThermalAction::ApplyPreset {
             preset: preset.clone(),
-        });
-        log.push(format!("Cooling:{preset}"));
+        }) {
+            Ok(_) => log.push(format!("Cooling: {preset}")),
+            Err(err) => log.push(format!("Cooling {preset} failed: {err}")),
+        }
     }
     if let Some(ref rgb_id) = scene.rgb_preset
         && let Some(rgb) = app.try_state::<Arc<rgb_studio::RgbEngine>>()
     {
-        let _ = rgb.execute(rgb_studio::RgbAction::ApplyPreset { id: rgb_id.clone() });
-        log.push(format!("RGB:{rgb_id}"));
+        match rgb.execute(rgb_studio::RgbAction::ApplyPreset { id: rgb_id.clone() }) {
+            Ok(_) => log.push(format!("RGB: {rgb_id}")),
+            Err(err) => log.push(format!("RGB {rgb_id} failed: {err}")),
+        }
     }
     if let Some(hud_on) = scene.hud_visible {
-        let _ = set_hud_visible(app, hud_on);
-        log.push(format!("HUD:{}", if hud_on { "ON" } else { "OFF" }));
+        match set_hud_visible(app, hud_on) {
+            Ok(_) => log.push(format!("HUD: {}", if hud_on { "ON" } else { "OFF" })),
+            Err(err) => log.push(format!("HUD failed: {err}")),
+        }
     }
     if let Some(muted) = scene.mute_alerts
         && let Some(al) = app.try_state::<Arc<smart_alerts::AlertsEngine>>()
     {
-        let _ = al.execute(smart_alerts::AlertAction::SetMuted { muted });
-        log.push(format!("Alerts:{}", if muted { "Muted" } else { "Active" }));
+        match al.execute(smart_alerts::AlertAction::SetMuted { muted }) {
+            Ok(_) => log.push(format!("Alerts: {}", if muted { "Muted" } else { "Active" })),
+            Err(err) => log.push(format!("Alerts failed: {err}")),
+        }
     }
     log
 }
@@ -2114,6 +2158,10 @@ async fn scenes_action(
             let scene = engine.find_scene(&id).ok_or("Scene not found.")?;
             let steps = apply_scene_orchestration(&app, &scene, smoke);
             let snap = engine.mark_active(&id, None);
+            let bg = !dash.smoke_test
+                && (app.state::<Arc<smart_alerts::AlertsEngine>>().has_enabled_rules()
+                    || app.state::<Arc<rgb_studio::RgbEngine>>().needs_thermal_telemetry());
+            dash.sync_watchdog(bg);
             dash.wake();
             let detail = if steps.is_empty() {
                 format!("Activated Scene '{}'.", scene.name)
@@ -3552,6 +3600,7 @@ fn main() {
         .invoke_handler(module_access::guard(tauri::generate_handler![
             snapshot,
             refresh,
+            slowdown_check,
             benchmark_idle_prepare,
             benchmark_idle_sample,
             benchmark_idle_finish,

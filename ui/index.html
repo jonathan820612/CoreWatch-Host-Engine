@@ -147,8 +147,13 @@
         </div>
     </header>
     <div id="dashboard-attention-bar" class="dashboard-attention-bar" role="region" aria-label="Items needing attention" hidden>
-        <span class="attention-bar-title">⚠ Needs Attention</span>
+        <span id="attention-bar-title" class="attention-bar-title">⚠ Needs Attention</span>
         <div id="dashboard-attention-items" class="attention-bar-items"></div>
+        <div class="attention-quick-actions" aria-label="On-demand health checks">
+            <button id="btnAttSlowdownCheck" type="button" class="attention-pill attention-action-pill" title="Diagnose CPU, RAM, startup, thermal throttling &amp; 24h spikes">🐢 Why is my PC slow?</button>
+            <button id="btnAttNetCheck" type="button" class="attention-pill attention-action-pill" title="Run ordered 4-stage Adapter → Gateway → DNS → Internet check">🌐 Connection</button>
+            <button id="btnAttDiskCheck" type="button" class="attention-pill attention-action-pill" title="Inspect storage offenders, OneDrive stubs &amp; recoverable space">💾 Storage</button>
+        </div>
     </div>
     <div id="viewDashboardGrid" class="dashboard-grid">
         
@@ -631,7 +636,7 @@
     <section id="viewTasksPortsPanel" class="tab-view-panel tasks-panel" hidden aria-labelledby="tasks-title">
         <header class="tasks-header">
             <h2 id="tasks-title">🧭 Tasks, Windows Services &amp; Open Ports Inspector</h2>
-            <div class="panel-actions"><span id="tasks-stamp">Snapshot: —</span><button id="tasks-live" type="button" class="console-clear-btn" aria-pressed="false">Live: OFF</button><button id="tasks-refresh" type="button" class="console-clear-btn btn-accent-action">Refresh Snapshot</button></div>
+            <div class="panel-actions"><button id="tasks-slowdown-btn" type="button" class="console-clear-btn" title="Run on-demand Why is my PC slow? diagnostic">🐢 Slowdown Check</button><span id="tasks-stamp">Snapshot: —</span><button id="tasks-live" type="button" class="console-clear-btn" aria-pressed="false">Live: OFF</button><button id="tasks-refresh" type="button" class="console-clear-btn btn-accent-action">Refresh Snapshot</button></div>
         </header>
         <p class="tasks-intro">Inspect local process resources, stopped automatic services, and TCP or UDP sockets by owning process.</p>
         <div id="tasks-summary" class="tasks-summary"></div>
@@ -715,7 +720,7 @@
     <section id="viewDiskMapPanel" class="tab-view-panel tasks-panel" hidden aria-labelledby="disk-map-title">
         <header class="tasks-header">
             <h2 id="disk-map-title">🗺️ Disk Map &amp; Storage Inspector</h2>
-            <div class="panel-actions"><button id="disk-map-refresh" class="console-clear-btn" type="button">Refresh Drives</button><button id="disk-map-scan" class="console-clear-btn btn-accent-action" type="button">Scan Now</button><button id="disk-map-cancel" class="console-clear-btn" type="button" hidden>Cancel Scan</button></div>
+            <div class="panel-actions"><button id="disk-map-slowdown-btn" class="console-clear-btn" type="button" title="Run on-demand Why is my PC slow? check">🐢 Slowdown Check</button><button id="disk-map-refresh" class="console-clear-btn" type="button">Refresh Drives</button><button id="disk-map-scan" class="console-clear-btn btn-accent-action" type="button">Scan Now</button><button id="disk-map-cancel" class="console-clear-btn" type="button" hidden>Cancel Scan</button></div>
         </header>
         <div id="disk-map-drives-strip" class="disk-map-drives-strip" aria-label="Quick drive selector"></div>
         <div id="disk-map-health-banner" class="disk-map-health-banner" hidden></div>
@@ -871,9 +876,9 @@
                 <form id="scenes-add-form" class="mod-form">
                     <label>Scene Name<input name="name" class="tab-search-input" placeholder="e.g. Render Studio" required></label>
                     <label>Icon<input name="icon" class="tab-search-input" value="🎬" maxlength="4"></label>
-                    <label>System Profile<select name="systemProfile" class="tab-sort-select"><option value="">No Change</option><option value="normal">Normal</option><option value="gaming">Gaming</option><option value="work">Work</option><option value="quiet">Quiet</option></select></label>
+                    <label>System Profile<select name="systemProfile" class="tab-sort-select"><option value="">No Change</option><option value="normal">Normal</option><option value="work">Work / Focus</option><option value="gaming">Gaming</option><option value="streaming">Streaming / Present</option><option value="night">Night</option></select></label>
                     <label>Thermal Preset<select name="thermalPreset" class="tab-sort-select"><option value="">No Change</option><option value="auto">Auto (BIOS)</option><option value="silent">Silent</option><option value="balanced">Balanced</option><option value="performance">Performance</option><option value="max">Max 100%</option></select></label>
-                    <label>RGB Preset<select name="rgbPreset" class="tab-sort-select"><option value="">No Change</option><option value="theme-sync">Theme Sync</option><option value="gaming-crimson">Gaming Crimson</option><option value="thermal-cpu">Thermal CPU</option><option value="stealth-blackout">Stealth Blackout</option></select></label>
+                    <label>RGB Preset<select name="rgbPreset" class="tab-sort-select"><option value="">No Change</option><option value="theme-sync">Theme Accent Sync</option><option value="corewatch-cyber">CoreWatch Cyber</option><option value="gaming-crimson">Gaming Crimson</option><option value="thermal-cpu">Thermal CPU Guard</option><option value="thermal-gpu">Thermal GPU Guard</option><option value="rainbow-wave">Rainbow Wave</option><option value="warm-desk">Warm Desk Amber</option><option value="emerald-pulse">Emerald Breathe</option><option value="blackout">Stealth Blackout</option></select></label>
                     <label>Micro-HUD<select name="hudVisible" class="tab-sort-select"><option value="">No Change</option><option value="true">Show HUD</option><option value="false">Hide HUD</option></select></label>
                     <label>Auto-Trigger Exes (comma)<input name="triggers" class="tab-search-input" placeholder="blender.exe, obs64.exe"></label>
                     <button class="console-clear-btn btn-accent-action" type="submit">+ Save Scene</button>
@@ -904,6 +909,7 @@
             <h2 data-abbr="🚀 STARTUP APPS MANAGER|🚀 STARTUP APPS|🚀 STARTUP">🚀 STARTUP APPS MANAGER</h2>
             <div class="mod-toolbar">
                 <input id="startup-search" class="tab-search-input" aria-label="Filter startup entries" placeholder="Filter startup entries… (/)">
+                <button id="startup-slowdown-btn" class="console-clear-btn" type="button" title="Run on-demand Why is my PC slow? check">🐢 Slowdown Check</button>
                 <button id="startup-refresh-btn" class="console-clear-btn" type="button">↻ Refresh</button>
             </div>
         </div>
@@ -1616,6 +1622,7 @@
             <h2 id="thermalLabTitle" data-abbr="🌡️ THERMAL &amp; COOLING LAB|🌡️ THERMAL LAB|🌡️ THERMAL">🌡️ THERMAL &amp; COOLING LAB</h2>
             <div class="panel-actions">
                 <span id="thermal-overall-pill" class="diag-pill diag-ok">Cooling Health: 100% · Healthy</span>
+                <button id="thermal-slowdown-btn" type="button" class="console-clear-btn" title="Run on-demand Why is my PC slow? check">🐢 Slowdown Check</button>
                 <button id="thermal-run-check" type="button" class="console-clear-btn btn-accent-action">🩺 Run Fan &amp; Pump Health Check</button>
                 <button id="thermal-reset-auto" type="button" class="console-clear-btn">↩ Reset All Auto</button>
                 <button id="thermal-refresh" type="button" class="console-clear-btn">↻ Refresh</button>
@@ -2602,6 +2609,50 @@
             <button id="card-style-apply-all" class="console-clear-btn" type="button">Apply to All Cards</button>
             <button id="card-style-reset-all" class="console-clear-btn" type="button">Reset All</button>
             <button id="card-style-done" class="console-clear-btn btn-accent-action" type="button">Done</button>
+        </div>
+    </dialog>
+    <dialog id="cwSlowdownModal" class="dashboard-dialog slowdown-dialog" aria-labelledby="cwSlowdownTitle">
+        <div class="slowdown-head">
+            <div class="slowdown-title-wrap">
+                <h2 id="cwSlowdownTitle">🩺 Why Is My PC Slow? — On-Demand Diagnostic</h2>
+                <p id="sd-summary" class="dashboard-hint">Analyzing live telemetry, active processes, startup load, 24h Historian spikes &amp; thermal throttling…</p>
+            </div>
+            <div class="panel-actions">
+                <span id="sd-score" class="diag-pill diag-neutral">—</span>
+                <button id="sd-close-x" type="button" class="console-clear-btn" aria-label="Close">✕</button>
+            </div>
+        </div>
+        <div id="sd-verdict-banner" class="slowdown-verdict">Running diagnostic…</div>
+        <div id="sd-kpis" class="slowdown-kpi-grid"></div>
+        <div id="sd-diffs-wrap" class="slowdown-section" hidden>
+            <h3>⚖️ Before vs. After Verification</h3>
+            <div id="sd-diffs" class="slowdown-diff-grid"></div>
+        </div>
+        <div id="sd-findings-wrap" class="slowdown-section">
+            <h3>🔍 Findings &amp; Recommended Next Steps</h3>
+            <div id="sd-findings" class="slowdown-findings"></div>
+        </div>
+        <div class="slowdown-two-col">
+            <div class="slowdown-section">
+                <h3>🔥 Top CPU &amp; RAM Consumers</h3>
+                <div id="sd-processes" class="slowdown-mini-list"></div>
+            </div>
+            <div class="slowdown-section">
+                <h3>🚀 Enabled Startup &amp; 24h Historian Trend</h3>
+                <p id="sd-historian" class="dashboard-hint" style="margin-bottom:6px;"></p>
+                <div id="sd-startup" class="slowdown-mini-list"></div>
+            </div>
+        </div>
+        <div class="display-layout-actions" style="margin-top:10px;">
+            <div class="display-layout-actions-left">
+                <button id="sd-recheck-btn" type="button" class="console-clear-btn btn-accent-action">↻ Re-check (Before / After)</button>
+                <button id="sd-copy-btn" type="button" class="console-clear-btn">📋 Copy Redacted Brief</button>
+                <button id="sd-net-btn" type="button" class="console-clear-btn">🌐 Connection Check</button>
+                <button id="sd-disk-btn" type="button" class="console-clear-btn">💾 Storage Check</button>
+            </div>
+            <div class="display-layout-actions-right">
+                <button id="sd-close-btn" type="button" class="console-clear-btn">Close</button>
+            </div>
         </div>
     </dialog>
     <div id="cwToastStack" class="cw-toast-stack" aria-live="polite" aria-atomic="false"></div>

@@ -27,7 +27,8 @@ function createSetupWizard(core, callbacks) {
         ["Full", "🖥 Full Diagnostic", "All 6 cards visible with full-width Network & Log Console."],
         ["Hardware", "⚡ Hardware Bench", "Focus on CPU, GPU, Storage & Infrastructure telemetry."],
         ["Network", "📡 NetOps Focus", "Network card pinned wide at top alongside Hardware & Storage."],
-        ["Compact", "🎯 Compact Strip", "Minimal 3-card dashboard for low-footprint monitoring."]
+        ["Compact", "🎯 Compact Strip", "Minimal 3-card dashboard for low-footprint monitoring."],
+        ["QuickHealth", "🩺 Quick Health", "Optional compact health view: CPU, GPU, RAM, Main Storage, Active Network & Needs Attention."]
     ];
 
     const moduleRolePresets = {

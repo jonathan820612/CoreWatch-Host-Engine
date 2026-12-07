@@ -358,6 +358,16 @@ pub fn builtin_presets() -> Vec<RgbPreset> {
             builtin: true,
         },
         RgbPreset {
+            id: "gaming-crimson".into(),
+            name: "Gaming Crimson".into(),
+            effect: RgbEffect::DualPulse,
+            primary_hex: "#ef4444".into(),
+            secondary_hex: "#b91c1c".into(),
+            brightness: 95,
+            speed: 55,
+            builtin: true,
+        },
+        RgbPreset {
             id: "theme-sync".into(),
             name: "Theme Accent Sync".into(),
             effect: RgbEffect::ThemeSync,
@@ -1941,12 +1951,21 @@ impl RgbEngine {
                 let mut guard = self.lock_inner();
                 let mut all = builtin_presets();
                 all.extend(guard.config.custom_presets.clone());
+                let lookup_id = if id == "stealth-blackout" {
+                    "blackout"
+                } else {
+                    id.as_str()
+                };
                 let preset = all
                     .into_iter()
-                    .find(|p| p.id == id)
+                    .find(|p| p.id == lookup_id)
                     .ok_or("Selected RGB preset was not found.")?;
                 guard.config.effect = preset.effect;
                 self.sync_thermal_flag(preset.effect);
+                if preset.effect == RgbEffect::Blackout {
+                    guard.config.pinned_devices.clear();
+                    guard.alert_flash_until = None;
+                }
                 if preset.effect != RgbEffect::ThemeSync {
                     guard.config.primary_hex = preset.primary_hex.clone();
                 } else {
@@ -2507,5 +2526,35 @@ mod tests {
         let half = c.scale(50);
         assert_eq!(half, RgbColor { r: 25, g: 65, b: 103 });
         assert!(RgbColor::from_hex("not-hex").is_none());
+    }
+
+    #[test]
+    fn blackout_and_gaming_crimson_presets_apply_cleanly() {
+        let eng = RgbEngine::open(None, true);
+        let snap = eng
+            .execute(RgbAction::ApplyPreset {
+                id: "gaming-crimson".into(),
+            })
+            .unwrap();
+        assert_eq!(snap.config.effect, RgbEffect::DualPulse);
+        assert_eq!(snap.config.brightness, 95);
+
+        let snap = eng
+            .execute(RgbAction::SetDevicePinned {
+                device_id: "hid:test".into(),
+                pinned: true,
+            })
+            .unwrap();
+        assert!(snap.config.pinned_devices.contains(&"hid:test".to_owned()));
+
+        let snap = eng
+            .execute(RgbAction::ApplyPreset {
+                id: "stealth-blackout".into(),
+            })
+            .unwrap();
+        assert_eq!(snap.config.effect, RgbEffect::Blackout);
+        assert_eq!(snap.config.brightness, 0);
+        assert_eq!(snap.live_color_hex, "#000000");
+        assert!(snap.config.pinned_devices.is_empty());
     }
 }

@@ -5,7 +5,7 @@ use std::{
     io::{self, Read, Write},
     path::{Path, PathBuf},
     sync::Mutex,
-    time::Duration,
+    time::{Duration, SystemTime, UNIX_EPOCH},
 };
 use tauri::http::{Method, Request, Response, StatusCode, header};
 
@@ -14,6 +14,33 @@ const WALLPAPER_FILE: &str = "dashboard-wallpaper";
 pub const WALLPAPER_SCHEME: &str = "corewatch-wallpaper";
 pub const MAX_IMAGE_BYTES: usize = 12 * 1024 * 1024;
 const MAX_SETTINGS_BYTES: usize = 1024 * 1024;
+pub const DIAGX_SOLVED_RETENTION_MS: u64 = 72 * 60 * 60 * 1000;
+
+fn now_epoch_ms() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, |d| d.as_millis() as u64)
+}
+
+fn prune_diagx_dismissed(keys: &mut Vec<crate::event_log::Key>, now_ms: u64) -> bool {
+    let before = keys.len();
+    let cutoff = now_ms.saturating_sub(DIAGX_SOLVED_RETENTION_MS);
+    let mut seen = HashSet::new();
+    keys.retain(|key| {
+        if !crate::diagnostics::valid_key(key) {
+            return false;
+        }
+        let stamp = key.solved_at_ms.unwrap_or(key.time_ms);
+        if now_ms >= DIAGX_SOLVED_RETENTION_MS && stamp < cutoff {
+            return false;
+        }
+        seen.insert(key.clone())
+    });
+    if keys.len() > 1024 {
+        keys.drain(..keys.len() - 1024);
+    }
+    keys.len() != before
+}
 pub const CARDS: &[&str] = &[
     "hardware", "identity", "storage", "infra", "network", "security", "console",
 ];
@@ -781,13 +808,7 @@ impl Settings {
         if !matches!(self.privacy.history_days, 1 | 7 | 30) {
             self.privacy.history_days = Privacy::default().history_days;
         }
-        let mut seen = HashSet::new();
-        self.diagx_dismissed
-            .retain(|key| crate::diagnostics::valid_key(key) && seen.insert(key.clone()));
-        if self.diagx_dismissed.len() > 1024 {
-            self.diagx_dismissed
-                .drain(..self.diagx_dismissed.len() - 1024);
-        }
+        prune_diagx_dismissed(&mut self.diagx_dismissed, now_epoch_ms());
     }
 }
 
@@ -883,18 +904,23 @@ impl Changes {
         if let Some(layout_profiles) = self.layout_profiles {
             settings.layout_profiles = layout_profiles;
         }
-        if let Some((key, solved)) = self.diagnostic_mark {
+        if let Some((mut key, solved)) = self.diagnostic_mark {
             settings.diagx_dismissed.retain(|current| *current != key);
             if solved {
+                key.solved_at_ms = Some(now_epoch_ms());
                 settings.diagx_dismissed.push(key);
             }
         }
-        if let Some((keys, solved)) = self.diagnostic_marks_batch {
-            let key_set: HashSet<&crate::event_log::Key> = keys.iter().collect();
+        if let Some((mut keys, solved)) = self.diagnostic_marks_batch {
+            let key_set: HashSet<crate::event_log::Key> = keys.iter().cloned().collect();
             settings
                 .diagx_dismissed
                 .retain(|current| !key_set.contains(current));
             if solved {
+                let now = now_epoch_ms();
+                for k in &mut keys {
+                    k.solved_at_ms = Some(now);
+                }
                 settings.diagx_dismissed.extend(keys);
             }
         }
@@ -1009,6 +1035,18 @@ impl Store {
             initialized: saved.initialized,
             wallpaper_version: saved.wallpaper_mime.map(|_| saved.wallpaper_generation),
         }
+    }
+
+    pub fn prune_expired_diagx(&self) -> Vec<crate::event_log::Key> {
+        let mut saved = self.saved.lock().unwrap_or_else(|e| e.into_inner());
+        let changed = prune_diagx_dismissed(&mut saved.settings.diagx_dismissed, now_epoch_ms());
+        if changed
+            && let Some(path) = &self.directory
+            && let Ok(bytes) = serde_json::to_vec_pretty(&saved.settings)
+        {
+            let _ = write_atomic(path, SETTINGS_FILE, &bytes);
+        }
+        saved.settings.diagx_dismissed.clone()
     }
 
     pub fn polling_profile(&self) -> PollingProfile {
@@ -1507,5 +1545,36 @@ mod tests {
         let reloaded = Store::open(Some(path.path().into()), None).state().settings;
         assert_eq!(reloaded.layout_profiles, updated.layout_profiles);
         assert_eq!(reloaded.card_styles, updated.card_styles);
+    }
+
+    #[test]
+    fn diagx_solved_keys_purge_after_72_hours_and_match_without_timestamp() {
+        let now = 1_700_000_000_000u64;
+        let fresh = crate::event_log::Key {
+            channel: "System".into(),
+            record: 10,
+            time_ms: now - DIAGX_SOLVED_RETENTION_MS - 60_000,
+            solved_at_ms: Some(now - 3_600_000), // Solved 1h ago even though event is >72h old -> kept
+        };
+        let expired = crate::event_log::Key {
+            channel: "System".into(),
+            record: 11,
+            time_ms: now - 10_000,
+            solved_at_ms: Some(now - DIAGX_SOLVED_RETENTION_MS - 1_000), // Solved >72h ago -> purged
+        };
+        let legacy_expired = crate::event_log::Key {
+            channel: "Application".into(),
+            record: 12,
+            time_ms: now - DIAGX_SOLVED_RETENTION_MS - 5_000,
+            solved_at_ms: None, // Legacy entry falls back to event time_ms -> purged
+        };
+        let mut fresh_no_ts = fresh.clone();
+        fresh_no_ts.solved_at_ms = None;
+        assert_eq!(fresh, fresh_no_ts);
+
+        let mut keys = vec![fresh.clone(), expired, legacy_expired];
+        assert!(prune_diagx_dismissed(&mut keys, now));
+        assert_eq!(keys.len(), 1);
+        assert_eq!(keys[0].record, 10);
     }
 }

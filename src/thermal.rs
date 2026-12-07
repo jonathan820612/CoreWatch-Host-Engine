@@ -601,7 +601,7 @@ fn is_bogus_temp_reading(category: &str, name: &str, value_c: f64) -> bool {
     // Unconnected motherboard SuperIO thermistor pins commonly float at 125–128°C (0x7F/0x80 ADC rail)
     if category == "motherboard" {
         let n = name.to_ascii_lowercase();
-        if (n.starts_with("temperature #") || n.starts_with("board temp #"))
+        if (n.starts_with("temperature #") || n.starts_with("board temp #") || n.contains(" temp #"))
             && (value_c >= 120.0 || value_c <= 3.0)
         {
             return true;
@@ -1294,7 +1294,10 @@ impl ThermalEngine {
                     "active"
                 } else {
                     match &native_sio {
-                        Ok(Some(_)) => "active",
+                        Ok(Some(sio)) if !sio.fans.is_empty() || !sio.temperatures.is_empty() => {
+                            "active"
+                        }
+                        Ok(Some(_)) => "unavailable",
                         Ok(None) if !elevated => "admin_required",
                         Ok(None) => "standby",
                         Err(_) if !elevated => "admin_required",
@@ -1308,11 +1311,21 @@ impl ThermalEngine {
                     format!("LibreHardwareMonitor active: {t_cnt} temps, {f_cnt} fans, {c_cnt} PWM controls")
                 } else {
                     match &native_sio {
+                        Ok(Some(sio)) if !sio.fans.is_empty() || !sio.temperatures.is_empty() => {
+                            format!(
+                                "{}: {} temps, {} fans",
+                                sio.chips.join(", "),
+                                sio.temperatures.len(),
+                                sio.fans.len()
+                            )
+                        }
                         Ok(Some(sio)) => format!(
-                            "{}: {} temps, {} fans",
-                            sio.chips.join(", "),
-                            sio.temperatures.len(),
-                            sio.fans.len()
+                            "SuperIO chip(s) {} returned 0 EC fan/temp channels",
+                            if sio.chips.is_empty() {
+                                "none".to_owned()
+                            } else {
+                                sio.chips.join(", ")
+                            }
                         ),
                         Ok(None) if !elevated => {
                             format!("Restart as Admin for motherboard SuperIO fans & PWM control (PawnIO: {pawn_io_srv})")
@@ -1342,16 +1355,30 @@ impl ThermalEngine {
             ProviderStatus {
                 id: "smart_acpi",
                 name: "NVMe / SMART",
-                state: if !storage_temps.is_empty() || !acpi_temps.is_empty() {
+                state: if !storage_temps.is_empty() {
                     "active"
+                } else if !elevated {
+                    "admin_required"
                 } else {
                     "standby"
                 },
-                detail: format!(
-                    "{} native IOCTL drive sensor(s), {} ACPI zone(s)",
-                    storage_temps.len(),
-                    acpi_temps.len()
-                ),
+                detail: if !storage_temps.is_empty() {
+                    format!(
+                        "{} drive sensor(s), {} ACPI zone(s)",
+                        storage_temps.len(),
+                        acpi_temps.len()
+                    )
+                } else if !elevated {
+                    format!(
+                        "0 drive sensors (elevate for SMART/NVMe), {} ACPI zone(s)",
+                        acpi_temps.len()
+                    )
+                } else {
+                    format!(
+                        "0 drive sensors reported, {} ACPI zone(s)",
+                        acpi_temps.len()
+                    )
+                },
             },
             ProviderStatus {
                 id: "hwinfo",

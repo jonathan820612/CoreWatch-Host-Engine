@@ -214,6 +214,7 @@ function createModulesHub(invoke, helpers) {
                     scenesData = next;
                     renderScenesPanel();
                     void loadProfiles();
+                    window.__TAURI__?.event?.emit?.("profiles-changed").catch(() => {});
                     show("profiles-status", msg);
                     toast(msg, "ok");
                 } catch (e) { show("profiles-status", String(e)); }

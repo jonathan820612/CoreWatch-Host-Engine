@@ -13,11 +13,29 @@ const MAX_RENDER_BYTES: usize = 256 * 1024;
 const UNIX_EPOCH_TICKS: u64 = 116_444_736_000_000_000;
 pub const CRASH_QUERY: &str = "*[System[(Provider[@Name='Microsoft-Windows-Kernel-Power'] and EventID=41) or ((Provider[@Name='Microsoft-Windows-WER-SystemErrorReporting'] or Provider[@Name='BugCheck']) and EventID=1001)]]";
 
-#[derive(Debug, Clone, Eq, PartialEq, Hash, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Key {
     pub channel: String,
     pub record: u64,
     pub time_ms: u64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub solved_at_ms: Option<u64>,
+}
+
+impl PartialEq for Key {
+    fn eq(&self, other: &Self) -> bool {
+        self.channel == other.channel && self.record == other.record && self.time_ms == other.time_ms
+    }
+}
+
+impl Eq for Key {}
+
+impl std::hash::Hash for Key {
+    fn hash<H: std::hash::Hasher>(&self, state: &mut H) {
+        self.channel.hash(state);
+        self.record.hash(state);
+        self.time_ms.hash(state);
+    }
 }
 
 #[derive(Clone, Serialize)]
@@ -210,6 +228,7 @@ impl Reader {
                 channel: channel.into(),
                 record,
                 time_ms,
+                solved_at_ms: None,
             },
             provider,
             event_id,

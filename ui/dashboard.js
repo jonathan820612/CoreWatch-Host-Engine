@@ -826,9 +826,14 @@ function renderDetails(details, isSmoke = false) {
 
 let lastAttentionSig = "";
 let lastAttentionCount = 0;
+let lastRenderedDetails = null;
+const isQuickHealthPresetActive = () => Boolean(document.querySelector('[data-layout-preset="quickhealth"]')?.classList.contains("active"));
 function renderAttentionBar(details) {
+    if (details) lastRenderedDetails = details;
+    else details = lastRenderedDetails;
     const barEl = byId("dashboard-attention-bar");
     const itemsEl = byId("dashboard-attention-items");
+    const titleEl = byId("attention-bar-title");
     if (!barEl || !itemsEl || !details) return;
     const fields = details.fields || {};
     const items = [];
@@ -891,21 +896,29 @@ function renderAttentionBar(details) {
         }
     }
     lastAttentionCount = items.length;
-    const sig = items.map((i) => `${i.sev}:${i.label}`).join("|");
+    const qhActive = isQuickHealthPresetActive();
+    const sig = (qhActive ? "QH|" : "") + (items.map((i) => `${i.sev}:${i.label}`).join("|") || "NOMINAL");
     if (sig !== lastAttentionSig) {
         lastAttentionSig = sig;
         const hasCrit = items.some((i) => i.sev === "crit");
         barEl.classList.toggle("is-crit", hasCrit);
-        itemsEl.replaceChildren(...items.map((item) => {
-            const btn = element("button", `attention-pill sev-${item.sev}`, item.label);
-            btn.type = "button";
-            btn.title = item.tip;
-            btn.addEventListener("click", item.run);
-            return btn;
-        }));
+        barEl.classList.toggle("is-quick-health", qhActive && !items.length);
+        if (titleEl) {
+            titleEl.textContent = items.length ? "⚠ Needs Attention" : "🩺 Quick Health";
+        }
+        const renderNodes = items.length
+            ? items.map((item) => {
+                const btn = element("button", `attention-pill sev-${item.sev}`, item.label);
+                btn.type = "button";
+                btn.title = item.tip;
+                btn.addEventListener("click", item.run);
+                return btn;
+            })
+            : [element("span", "attention-pill", "✅ Core Systems Nominal")];
+        itemsEl.replaceChildren(...renderNodes);
     }
     const onDash = !byId("viewDashboardGrid")?.hidden;
-    barEl.hidden = !onDash || items.length === 0;
+    barEl.hidden = !onDash || (items.length === 0 && !qhActive);
 }
 
 function tint(id, style) {
@@ -1570,7 +1583,7 @@ async function start() {
         return writeWatch;
     });
     const ensureDiagnostics = () => diagnostics ? Promise.resolve(diagnostics) : loadOnce("diagx", async () => {
-        await Promise.all([ensureStyle("style-modules.css"), ensureStyle("diagnostics.css"), ensureScript("diagnostics.js")]);
+        await Promise.all([ensureStyle("style-modules.css"), ensureStyle("tasks.css"), ensureStyle("diagnostics.css"), ensureScript("diagnostics.js")]);
         withPanelsMounted(["viewUltimaDiagXPanel"], () => { diagnostics = createDiagnosticsView(invoke); });
         return diagnostics;
     });
@@ -2235,7 +2248,7 @@ async function start() {
         }
         currentView = name;
         const attBar = byId("dashboard-attention-bar");
-        if (attBar) attBar.hidden = name !== "dashboard" || lastAttentionCount === 0;
+        if (attBar) attBar.hidden = name !== "dashboard" || (lastAttentionCount === 0 && !isQuickHealthPresetActive());
         byId("popout-active-tab").hidden = Boolean(panels.kind) || name === "dashboard";
         syncLiveConsoleTimer();
         preferences.viewChanged(name === "dashboard");
@@ -2482,6 +2495,8 @@ async function start() {
         isPopout: () => Boolean(panels.kind),
         refreshCurrentTab: () => refreshTabView(currentView),
         openCommandPalette: () => byId("cmd-palette-toggle")?.click(),
+        openSlowdownCheck: (recheck = false) => openSlowdownCheck(recheck),
+        applyLayoutPreset: (name) => Boolean(document.querySelector(`[data-layout-preset="${String(name || "").toLowerCase()}"]`)?.click(), document.querySelector(`[data-layout-preset="${String(name || "").toLowerCase()}"]`)),
         showToast,
         openSetupWizard: () => preferences.openSetupWizard(0),
         inspectPid: async (pid) => {
@@ -2593,6 +2608,187 @@ async function start() {
     byId("lblLastCrash").addEventListener("click", () => { if (latestCrash) void selectView("diagx", latestCrash.key); });
     openStorageMap = (mount) => selectView("diskmap", mount);
 
+    // Quick Health 1-click drill-downs + Needs Attention Quick Checks + On-Demand Slowdown Check modal
+    window.addEventListener("cw-layout-changed", () => renderAttentionBar(null));
+    const slowdownModal = byId("cwSlowdownModal");
+    let slowdownBaseline = null;
+    let lastSlowdownReport = null;
+    let slowdownBusy = false;
+    function formatSlowdownBrief(rep) {
+        const lines = [
+            `# RustCoreWatch Slowdown Check — Score ${rep.score}/100 (${rep.verdict})`,
+            rep.summary,
+            `Live: CPU ${rep.baseline.cpuPct.toFixed(0)}% · RAM ${rep.baseline.ramPct.toFixed(0)}% · Startup Enabled ${rep.baseline.startupEnabled} · Throttle ${rep.baseline.throttleState} · Plan ${rep.baseline.powerPlan}`,
+            `24h Historian: ${rep.historianNote}`,
+            ""
+        ];
+        if (rep.diffs?.length) {
+            lines.push("## Before vs After");
+            for (const d of rep.diffs) lines.push(`- ${d.label}: ${d.before} -> ${d.after} (${d.delta})`);
+            lines.push("");
+        }
+        if (rep.findings?.length) {
+            lines.push("## Findings");
+            for (const f of rep.findings) lines.push(`- [${f.severity.toUpperCase()}] ${f.title}: ${f.detail}`);
+        }
+        const userMatch = (rep.startupEnabledNames || []).join(", ");
+        if (userMatch) lines.push("", `Startup Enabled (${rep.baseline.startupEnabled}): ${userMatch}`);
+        return lines.join("\n").replace(/\\Users\\[^\\\s]+/gi, "\\Users\\<USER>");
+    }
+    function renderSlowdownReport(rep) {
+        lastSlowdownReport = rep;
+        const scoreEl = byId("sd-score");
+        const verdictEl = byId("sd-verdict-banner");
+        const kpisEl = byId("sd-kpis");
+        const diffsWrap = byId("sd-diffs-wrap");
+        const diffsEl = byId("sd-diffs");
+        const findingsEl = byId("sd-findings");
+        const procsEl = byId("sd-processes");
+        const histEl = byId("sd-historian");
+        const startupEl = byId("sd-startup");
+        if (scoreEl) {
+            scoreEl.textContent = `Score: ${rep.score}/100`;
+            scoreEl.className = "diag-pill " + (rep.severity === "crit" ? "diag-crit" : rep.severity === "warn" ? "diag-warn" : "diag-ok");
+        }
+        if (verdictEl) {
+            verdictEl.textContent = rep.verdict;
+            verdictEl.className = "slowdown-verdict is-" + (rep.severity || "ok");
+        }
+        show("sd-summary", rep.summary);
+        if (kpisEl) {
+            const b = rep.baseline || {};
+            const kpis = [
+                ["CPU Load", `${(b.cpuPct ?? 0).toFixed(0)}%`],
+                ["RAM Usage", `${(b.ramPct ?? 0).toFixed(0)}%`],
+                ["Commit", b.commitPct != null ? `${b.commitPct.toFixed(0)}%` : "—"],
+                ["CPU Temp", b.cpuTempC != null ? fmtTemp(b.cpuTempC) : "—"],
+                ["Startup Enabled", String(b.startupEnabled ?? 0)],
+                ["Throttle", b.throttleState || "None"]
+            ];
+            kpisEl.replaceChildren(...kpis.map(([lbl, val]) => {
+                const box = element("div", "slowdown-kpi");
+                box.append(element("span", "", lbl), element("strong", "", val));
+                return box;
+            }));
+        }
+        if (diffsWrap && diffsEl) {
+            const diffs = rep.diffs || [];
+            diffsWrap.hidden = !diffs.length;
+            diffsEl.replaceChildren(...diffs.map((d) => {
+                const card = element("div", "slowdown-diff-card" + (d.improved ? " is-improved" : ""));
+                card.append(
+                    element("strong", "", `${d.label}: ${d.delta}`),
+                    element("span", "dashboard-hint", `${d.before} → ${d.after}`)
+                );
+                return card;
+            }));
+        }
+        if (findingsEl) {
+            const list = rep.findings || [];
+            findingsEl.replaceChildren(...(list.length ? list.map((f) => {
+                const row = element("div", `slowdown-finding sev-${f.severity}`);
+                const body = element("div", "");
+                body.append(element("strong", "", `[${f.category}] ${f.title}`), element("p", "dashboard-hint", f.detail));
+                const btn = actionButton(f.actionLabel || "Inspect →", () => {
+                    if (slowdownModal?.open) slowdownModal.close();
+                    if (f.drillView) void selectView(f.drillView, f.drillArg ?? undefined);
+                });
+                row.append(body, btn);
+                return row;
+            }) : [element("div", "dashboard-hint", "✅ No active CPU, memory, thermal, startup, storage, or network bottlenecks detected.")]));
+        }
+        if (procsEl) {
+            const rows = [];
+            for (const p of (rep.topCpu || []).slice(0, 3)) {
+                rows.push({ left: `🔥 ${p.name} (PID ${p.pid})`, right: `${p.cpuPct.toFixed(1)}% CPU · ${p.ramMb} MiB` });
+            }
+            for (const p of (rep.topRam || []).slice(0, 3)) {
+                if ((rep.topCpu || []).slice(0, 3).some((c) => c.pid === p.pid)) continue;
+                rows.push({ left: `📟 ${p.name} (PID ${p.pid})`, right: `${p.ramMb} MiB RAM` });
+            }
+            procsEl.replaceChildren(...(rows.length ? rows.map((r) => {
+                const div = element("div", "slowdown-mini-row");
+                div.append(element("span", "", r.left), element("strong", "", r.right));
+                return div;
+            }) : [element("div", "dashboard-hint", "No high resource consumers sampled.")]));
+        }
+        if (histEl) histEl.textContent = rep.historianNote || "Collecting 24h baseline…";
+        if (startupEl) {
+            const names = rep.startupEnabledNames || [];
+            startupEl.replaceChildren(...(names.length ? names.slice(0, 6).map((n) => {
+                const div = element("div", "slowdown-mini-row");
+                div.append(element("span", "", n), element("span", "dashboard-hint", "Enabled"));
+                return div;
+            }) : [element("div", "dashboard-hint", "No enabled startup entries found.")]));
+        }
+    }
+    async function openSlowdownCheck(recheck = false) {
+        if (!slowdownModal || slowdownBusy) return;
+        slowdownBusy = true;
+        if (!recheck) slowdownBaseline = null;
+        if (!slowdownModal.open) slowdownModal.showModal();
+        const verdictEl = byId("sd-verdict-banner");
+        const recheckBtn = byId("sd-recheck-btn");
+        if (verdictEl) verdictEl.textContent = recheck ? "Re-measuring to compute Before vs After diff…" : "Sampling live CPU, RAM, startup & throttling…";
+        if (recheckBtn) recheckBtn.disabled = true;
+        try {
+            const report = await invoke("slowdown_check", { baseline: recheck ? slowdownBaseline : null });
+            if (!recheck || !slowdownBaseline) slowdownBaseline = report.baseline;
+            renderSlowdownReport(report);
+        } catch (err) {
+            if (verdictEl) verdictEl.textContent = `Slowdown check failed: ${err}`;
+        } finally {
+            slowdownBusy = false;
+            if (recheckBtn) recheckBtn.disabled = false;
+        }
+    }
+    byId("sd-close-x")?.addEventListener("click", () => slowdownModal?.close());
+    byId("sd-close-btn")?.addEventListener("click", () => slowdownModal?.close());
+    byId("sd-recheck-btn")?.addEventListener("click", () => void openSlowdownCheck(true));
+    byId("sd-copy-btn")?.addEventListener("click", async () => {
+        if (!lastSlowdownReport) return;
+        try {
+            await navigator.clipboard.writeText(formatSlowdownBrief(lastSlowdownReport));
+            showToast("Copied redacted Slowdown Check brief", "ok", 2200);
+        } catch (err) {
+            showToast(String(err), "warn");
+        }
+    });
+    byId("sd-net-btn")?.addEventListener("click", () => {
+        if (slowdownModal?.open) slowdownModal.close();
+        if (!hiddenModules.includes("netmanager")) void selectView("network", "diagnostics").then(() => byId("btnNetOrderedCheck")?.click());
+    });
+    byId("sd-disk-btn")?.addEventListener("click", () => {
+        if (slowdownModal?.open) slowdownModal.close();
+        if (!hiddenModules.includes("diskmap")) void selectView("diskmap");
+    });
+    byId("btnAttSlowdownCheck")?.addEventListener("click", () => void openSlowdownCheck(false));
+    byId("btnAttNetCheck")?.addEventListener("click", () => {
+        if (!hiddenModules.includes("netmanager")) void selectView("network", "diagnostics").then(() => byId("btnNetOrderedCheck")?.click());
+    });
+    byId("btnAttDiskCheck")?.addEventListener("click", () => {
+        if (!hiddenModules.includes("diskmap")) void selectView("diskmap");
+    });
+    byId("tabViewHost")?.addEventListener("click", (ev) => {
+        const btn = ev.target instanceof Element ? ev.target.closest("#tasks-slowdown-btn, #disk-map-slowdown-btn, #startup-slowdown-btn, #thermal-slowdown-btn") : null;
+        if (btn) void openSlowdownCheck(false);
+    });
+    for (const [id, view, sub, title] of [
+        ["lblCpuLoad", "tasks", undefined, "Click to inspect active CPU processes in Tasks & Ports"],
+        ["lblRamUsage", "tasks", undefined, "Click to inspect memory consumers in Tasks & Ports"],
+        ["lblGpuLoad", "thermal", undefined, "Click to open Thermal & Cooling Lab"],
+        ["badgeThrottleState", "slowdown", undefined, "Click to run on-demand Slowdown Check"]
+    ]) {
+        const el = byId(id);
+        if (!el) continue;
+        el.classList.add("cw-metric-drillable");
+        el.title = title;
+        el.addEventListener("click", () => {
+            if (view === "slowdown") void openSlowdownCheck(false);
+            else if (!hiddenModules.includes(view === "tasks" ? "tasksports" : view)) void selectView(view, sub);
+        });
+    }
+
     // Supercharged Quick Command Palette (Ctrl+K)
     const cmdModal = byId("cwCommandPaletteModal");
     const cmdInput = byId("cmdkSearchInput");
@@ -2618,8 +2814,11 @@ async function start() {
         // Sub-view deep links
         { cat: "View", label: "🔌 Network: Adapters & IP", hint: "IPv4, DNS presets & link status", hidden: () => hiddenModules.includes("netmanager"), run: () => void selectView("network", "adapters") },
         { cat: "View", label: "🧪 Network: Active Diagnostics", hint: "Ordered 4-stage check, Dropout Recorder, Ping & DNS", hidden: () => hiddenModules.includes("netmanager"), run: () => void selectView("network", "diagnostics") },
-        { cat: "Action", label: "🧭 Network: Run 4-Stage Connection Check", hint: "Adapter → Gateway → DNS → Internet", hidden: () => hiddenModules.includes("netmanager"), run: () => void selectView("network", "diagnostics").then(() => byId("btnNetOrderedCheck")?.click()) },
+        { cat: "Check", label: "🐢 Why is my PC slow? (Slowdown Check)", hint: "Live telemetry, 24h Historian spikes, tasks, startup & throttling + Before/After diff", run: () => void openSlowdownCheck(false) },
+        { cat: "Check", label: "🌐 Connection Health Check (4-Stage Pipeline)", hint: "Adapter → Gateway → DNS → Internet", hidden: () => hiddenModules.includes("netmanager"), run: () => void selectView("network", "diagnostics").then(() => byId("btnNetOrderedCheck")?.click()) },
+        { cat: "Check", label: "💾 Storage Health & Recoverable Space (Disk Map)", hint: "Largest local offenders, OneDrive cloud stubs & SMART status", hidden: () => hiddenModules.includes("diskmap"), run: () => void selectView("diskmap") },
         { cat: "Action", label: "✍️ WriteWatch: Monitor Live SSD Writes", hint: "Find apps wearing SSDs, GB/day projections & hot files", hidden: () => hiddenModules.includes("writewatch"), run: () => void selectView("writewatch") },
+        { cat: "Layout", label: "🩺 Layout Preset: Quick Health (Compact)", hint: "Optional compact view: CPU, GPU, RAM, Storage, Network & Needs Attention", run: () => { void selectView("dashboard").then(() => document.querySelector('[data-layout-preset="quickhealth"]')?.click()); } },
         { cat: "View", label: "📶 Network: Wi-Fi, Routes & ARP", hint: "Radio telemetry, routing table & neighbors", hidden: () => hiddenModules.includes("netmanager"), run: () => void selectView("network", "wifiroutes") },
         { cat: "View", label: "⚙️ Tasks: Windows Services", hint: "Inspect & control Windows services", hidden: () => hiddenModules.includes("tasksports"), run: () => void selectView("tasks", { pane: "service" }) },
         { cat: "View", label: "🔌 Tasks: Active Sockets & Ports", hint: "TCP/UDP listeners & connections", hidden: () => hiddenModules.includes("tasksports"), run: () => void selectView("tasks", { pane: "socket" }) },
@@ -4218,7 +4417,13 @@ async function start() {
                         throw new Error("Power plan did not open as an inline dropdown.");
                     }
                     closeInlineDropdown(false);
-                    // Verify WriteWatch and Disk Map before Tasks & Ports loads tasks.css so standalone lazy CSS stays self-contained
+                    // Verify UltimaDiagX, WriteWatch, and Disk Map before Tasks & Ports loads tasks.css so standalone lazy CSS stays self-contained
+                    await selectView("diagx");
+                    const diagCounts = byId("diag-counts");
+                    const diagPanelRect = byId("viewUltimaDiagXPanel")?.getBoundingClientRect();
+                    if (!diagPanelRect || diagPanelRect.height < 100 || !diagCounts || getComputedStyle(diagCounts).display !== "flex") {
+                        throw new Error("UltimaDiagX did not load tasks.css / diagnostics.css cleanly when opened standalone.");
+                    }
                     const testCatalog = await invoke("settings_action", { action: { kind: "catalog" } });
                     await selectView("writewatch");
                     const wwRect = byId("viewWriteWatchPanel")?.getBoundingClientRect();
@@ -4413,8 +4618,8 @@ async function start() {
                         throw new Error(`Setup Wizard Step 1 did not render all ${appearancePalettes.length} theme presets.`);
                     }
                     byId("cwWizardNext").click();
-                    if (wizard.querySelectorAll("[data-wizard-layout]").length !== 4 || wizard.querySelectorAll(".cw-wizard-card-row").length !== fullDashboardLayout.order.length) {
-                        throw new Error("Setup Wizard Step 2 did not render layout presets and all telemetry cards.");
+                    if (wizard.querySelectorAll("[data-wizard-layout]").length !== 5 || wizard.querySelectorAll(".cw-wizard-card-row").length !== fullDashboardLayout.order.length) {
+                        throw new Error("Setup Wizard Step 2 did not render all 5 layout presets and telemetry cards.");
                     }
                     byId("cwWizardNext").click();
                     if (wizard.querySelectorAll("[data-wizard-priv]").length !== 2 || wizard.querySelectorAll("[data-wizard-poll]").length !== 3) {
@@ -4436,6 +4641,22 @@ async function start() {
                         throw new Error("Micro-HUD Setup screen did not render all 9 modular metrics and HUD-ONLY FPS badge.");
                     }
                     hudDlg.close();
+                    // Verify optional Quick Health layout preset & On-Demand Slowdown Check + Before/After diff
+                    document.querySelector('[data-layout-preset="quickhealth"]')?.click();
+                    const qhBar = byId("dashboard-attention-bar");
+                    if (!qhBar || qhBar.hidden || !byId("layout-toggle")) {
+                        throw new Error("Quick Health layout preset did not surface Needs Attention / Quick Health bar.");
+                    }
+                    document.querySelector('[data-layout-preset="full"]')?.click();
+                    await openSlowdownCheck(false);
+                    if (!slowdownModal?.open || !byId("sd-score")?.textContent.includes("/100")) {
+                        throw new Error("On-Demand Slowdown Check modal did not open and score live system state.");
+                    }
+                    await openSlowdownCheck(true);
+                    if (byId("sd-diffs-wrap")?.hidden || !byId("sd-diffs")?.children.length) {
+                        throw new Error("Slowdown Check Re-check did not render Before vs After verification deltas.");
+                    }
+                    slowdownModal.close();
                     if (smokeErrors.length) {
                         throw new Error("Runtime JS/console errors detected: " + smokeErrors.join(" | "));
                     }
