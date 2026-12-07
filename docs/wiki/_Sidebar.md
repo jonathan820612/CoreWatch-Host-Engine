@@ -1,9 +1,45 @@
-### RustCoreWatch Wiki
+### 🏠 [Wiki Home](Home.md)
+* [Header & Workspace Controls](Header-and-Workspace.md)
 
-* **[Home & Architecture](Home.md)**
-* **[Dashboard & Quick Health Check](Dashboard-and-Quick-Health.md)**
-* **[Network, Tasks & UltimaDiagX](Core-Diagnostics-and-Network.md)**
-* **[System, Storage & Thermal Lab](System-and-Storage-Modules.md)**
-* **[Ops & Guard Modules](Ops-and-Guard-Modules.md)**
-* **[Dev & Work + Gaming & RGB](Dev-Work-and-Gaming-Modules.md)**
-* **[Modding & Plugin SDK Guide](Modding-and-Plugin-SDK.md)**
+### Top-Bar Tabs
+* [📟 Dashboard](Dashboard.md)
+* [🩺 Quick Health Check](Quick-Health-Check.md)
+* [📡 Network](Network.md)
+* [🧭 Tasks & Ports](Tasks-and-Ports.md)
+* [🩺 UltimaDiagX](UltimaDiagX.md)
+
+### 💻 Dev & Work
+* [🐙 GitHub Manager](GitHub-Manager.md)
+* [📋 Jira Manager](Jira-Manager.md)
+* [🐧 WSL Manager](WSL-Manager.md)
+* [🐳 Docker & Dev Services](Docker-and-Dev-Services.md)
+* [🔐 SSH & Certificates](SSH-and-Certificates.md)
+* [🌐 Multi-PC / Homelab](Multi-PC-Homelab.md)
+
+### 🛡️ Ops & Guard
+* [🔔 Smart Alerts](Smart-Alerts.md)
+* [🔄 Unified Update Center](Unified-Update-Center.md)
+* [📸 Snapshots & Diff](System-Snapshots-and-Diff.md)
+* [💾 Backup & Folder Sync](Backup-and-Folder-Sync.md)
+* [🔋 Battery & Peripherals](Battery-and-Peripherals.md)
+* [🛡️ Security & Repair](Security-and-Repair.md)
+
+### 🎮 Gaming
+* [🎮 Gamepad & Controller Lab](Gamepad-and-Controller-Lab.md)
+* [🎧 Gaming & Wireless Devices](Gaming-and-Wireless-Devices.md)
+* [🌈 RGB Lighting Studio](RGB-Lighting-Studio.md)
+
+### 🧰 System
+* [⚡ System Profiles & Modes](System-Profiles-and-Modes.md)
+* [🚀 Startup Apps](Startup-Apps.md)
+* [📂 Sharing Center](Sharing-Center.md)
+* [📦 App Manager](App-Manager.md)
+* [🗺️ Disk Map & Partitioner](Disk-Map.md)
+* [✍️ WriteWatch](WriteWatch.md)
+* [🧩 Devices & Drivers](Devices-and-Drivers.md)
+* [🗂️ File Organizer](File-Organizer.md)
+* [🌡️ Thermal & Cooling Lab](Thermal-and-Cooling-Lab.md)
+* [🧩 Plugins & SDK](Plugins-and-Extension-SDK.md)
+
+### 🛠️ Developer & Modding
+* [Modding & Plugin SDK Guide](Modding-and-Plugin-SDK.md)

@@ -1,52 +1,81 @@
 # RustCoreWatch Official Wiki
 
 Welcome to the official **RustCoreWatch** documentation & modding wiki (`v2.3.x`).  
-RustCoreWatch is a **100% native Rust + Tauri v2 + WebView2** Windows 10/11 telemetry host engine, thermal & fan control lab, hardware RGB studio, crash diagnostics workstation, and developer/sysadmin workbench — built with zero background PowerShell processes and direct Win32 kernel/driver bindings.
+This wiki mirrors the **exact navigation bar and module layout inside RustCoreWatch** so every button and dropdown menu item has its own dedicated guide.
 
 > [!NOTE]
-> **Screenshot Placeholders:** Sections throughout this wiki contain `<!-- SCREENSHOT: ... -->` markers and `![Screenshot Placeholder](...)` tags ready for screenshots to be dropped into `docs/wiki/assets/`.
+> **Screenshots:** Each page includes a `<!-- SCREENSHOT: ... -->` placeholder ready for you to add screenshots to `docs/wiki/assets/`.
 
 ---
 
-## Navigation & Wiki Sections
+## Navigation Directory (Matches App Top Bar)
 
-1. **[Dashboard & Quick Health Guide](Dashboard-and-Quick-Health.md)**
-   - Adaptive Command Header, Window Controls (`Lock`, `Pin`, `F11`), `Ctrl+K` Command Palette
-   - All 7 Dashboard Cards, Per-Card Typography & Style, Layout Profiles, Theme Studio & Micro-HUD
-   - **How the Quick Health Check Works** (`Quick Health` Strip + On-Demand `"Why is my PC slow?"` Check & Before/After Diff Verifier)
-2. **[Core Telemetry, Network & Diagnostics](Core-Diagnostics-and-Network.md)**
-   - **Network Manager**: Adapters, Ordered 4-Stage Connection Check, Intermittent Dropout Recorder, Wi-Fi & Routing
-   - **Tasks, Services & Ports**: Live Process Monitor, Services Inspector, Listening TCP/UDP Sockets
-   - **UltimaDiagX**: 10-Channel Event Scanner, Crash Brief, 8-Subsystem Matrix, Error Code Translator, Solved Event Retention (72h Auto-Purge)
-3. **[System, Storage & Thermal Modules](System-and-Storage-Modules.md)**
-   - **Thermal & Cooling Lab**, **WriteWatch (SSD Wear & Live Write Monitor)**, **Disk Map**, **System Profiles & Automation Scenes**, **Startup Apps**, **Installed Apps & App Mover**, **App Installer**, **Devices & Drivers Tree**, **File Organizer**, **SMB Sharing Center**
-4. **[Ops & Guard Modules](Ops-and-Guard-Modules.md)**
-   - **Smart Alerts & Watchdog**, **Unified Update Center**, **System Snapshots & Diff**, **Backup & Folder Sync**, **Battery & Wireless Peripherals**, **Security & Repair Toolkit**
-5. **[Dev & Work + Gaming Modules](Dev-Work-and-Gaming-Modules.md)**
-   - **GitHub Manager**, **Jira Manager**, **WSL Manager**, **Docker & Local Dev Services**, **SSH & Certificates**, **Multi-PC / Homelab Monitor**, **Gamepad & Controller Lab**, **Gaming & Wireless Devices**, **RGB Lighting Studio**
-6. **[Modding, Customization & Plugin SDK Guide](Modding-and-Plugin-SDK.md)**
-   - Complete Plugin SDK reference (`plugin.json`, `stdin` telemetry JSON, `stdout` card schema)
-   - PowerShell, Python, Node.js, **Single-File Auto-Compiled Rust (`.rs`)**, and **Precompiled Cargo `.exe`** tutorials
-   - Theme presets, Custom Layout Profiles, Card Style Overrides, and Data Directories
+### Header & Core Controls
+- **[Header, Quick Controls & Workspace](Header-and-Workspace.md)** — `⌘ Ctrl+K`, `🔓 Lock`, `📌 Pin`, Clock, `Live telemetry`, `🔔 Bell`, Mode Pill, `🖥️ HUD`, `🎥 Streamer`, `↻ Refresh`, `⚙️ Settings`, `⋯ Menu`, `⛶ F11 Full Screen`, Layout Profiles & Theme Studio
+
+### Top-Bar Tabs
+- **[📟 Dashboard](Dashboard.md)** — Hardware Metrics, System Identity, Storage, System Infrastructure, Network Profile, Windows Security, & Log Console
+- **[🩺 Quick Health Check](Quick-Health-Check.md)** — `Quick Health` Dashboard Preset, Needs Attention Strip & On-Demand `"Why is my PC slow?"` Before/After Verifier
+- **[📡 Network](Network.md)** — Adapters, Ordered 4-Stage Connection Check, Intermittent Dropout Recorder, Ping, Traceroute, Port Tester, Wi-Fi & Routing
+- **[🧭 Tasks & Ports](Tasks-and-Ports.md)** — Processes, Windows Services Health Inspector, & Open TCP/UDP Ports
+- **[🩺 UltimaDiagX](UltimaDiagX.md)** — 10-Channel Event Scanner, Crash Brief, 8-Subsystem Matrix, Error Code Translator & 72h Solved Auto-Purge
 
 ---
 
-## How RustCoreWatch Telemetry Works
+### 💻 Dev & Work *(Dropdown)*
+1. **[🐙 GitHub Manager](GitHub-Manager.md)**
+2. **[📋 Jira Manager](Jira-Manager.md)**
+3. **[🐧 WSL Manager](WSL-Manager.md)**
+4. **[🐳 Docker & Dev Services](Docker-and-Dev-Services.md)**
+5. **[🔐 SSH & Certificates](SSH-and-Certificates.md)**
+6. **[🌐 Multi-PC / Homelab](Multi-PC-Homelab.md)**
 
-| Subsystem | Native API / Driver Pipeline | Privileges |
+---
+
+### 🛡️ Ops & Guard *(Dropdown)*
+1. **[🔔 Smart Alerts & Watchdog](Smart-Alerts.md)**
+2. **[🔄 Unified Update Center](Unified-Update-Center.md)**
+3. **[📸 System Snapshots & Diff](System-Snapshots-and-Diff.md)**
+4. **[💾 Backup & Folder Sync](Backup-and-Folder-Sync.md)**
+5. **[🔋 Battery & Peripherals](Battery-and-Peripherals.md)**
+6. **[🛡️ Security & Repair](Security-and-Repair.md)**
+
+---
+
+### 🎮 Gaming *(Dropdown)*
+1. **[🎮 Gamepad & Controller Lab](Gamepad-and-Controller-Lab.md)**
+2. **[🎧 Gaming & Wireless Devices](Gaming-and-Wireless-Devices.md)**
+3. **[🌈 RGB Lighting Studio](RGB-Lighting-Studio.md)**
+
+---
+
+### 🧰 System *(Dropdown)*
+1. **[⚡ System Profiles & Modes](System-Profiles-and-Modes.md)** *(includes Automation Scenes)*
+2. **[🚀 Startup Apps](Startup-Apps.md)**
+3. **[📂 Sharing Center](Sharing-Center.md)**
+4. **[📦 App Manager](App-Manager.md)** *(Installed Apps, App Mover & App Installer)*
+5. **[🗺️ Disk Map](Disk-Map.md)** *(includes Disk Partitioner)*
+6. **[✍️ WriteWatch](WriteWatch.md)**
+7. **[🧩 Devices & Drivers](Devices-and-Drivers.md)**
+8. **[🗂️ File Organizer](File-Organizer.md)**
+9. **[🌡️ Thermal & Cooling Lab](Thermal-and-Cooling-Lab.md)**
+10. **[🧩 Plugins & Extension SDK](Plugins-and-Extension-SDK.md)**
+
+---
+
+### Developer & Modding Documentation
+- **[🛠️ Modding, Customization & Plugin SDK Guide](Modding-and-Plugin-SDK.md)** — Full `plugin.json` schema, `stdin`/`stdout` JSON protocol, PowerShell / Python / Node / Auto-compiled `.rs` / Cargo `.exe` tutorials, Theme & Layout Profiles
+
+---
+
+## Native Telemetry Architecture Overview
+
+| Data Source | Native Backend | Privilege Required |
 | --- | --- | --- |
-| **CPU, RAM, GPU, Network (Fast Loop)** | Win32 PDH counters, `GlobalMemoryStatusEx`, `GetSystemTimes`, `nvml.dll`, `GetIfTable2` | Standard User |
-| **CPU Die Temps & Package Power** | Direct PawnIO Kernel Driver (`AMDFamily17.bin` SMN `0x59800` / `IntelMSR.bin` MSR `0x19C` + RAPL) | Admin + PawnIO |
-| **Motherboard Fans, PWM & Temps** | Direct PawnIO `LpcIO.bin` (ITE `IT8688E`/`IT8792E` & Nuvoton `NCT677x`/`NCT679x`), plus USB HID AIO & HWiNFO64 SM2 / LHM WMI | Admin + PawnIO (HWiNFO/AIO work in Standard User) |
-| **Storage SMART & Temperatures** | Multi-tier Win32 `IOCTL_STORAGE_QUERY_PROPERTY` (Props 14/15 & NVMe Log Page `0x02`), `IOCTL_ATA_PASS_THROUGH`, plus WMI `MSFT_Disk` / `MSFT_StorageReliabilityCounter` | Mixed (full SMART/NVMe/ATA requires Admin) |
-| **GPU Temps, Fans, Clocks & RGB** | NVIDIA `nvml.dll` (`nvapi64.dll` for GPU RGB), DXGI/WMI fallback | Standard User |
-| **Windows Event Logs & BSODs** | Native `wevtapi.dll` (`EvtQuery`, `EvtRender`, `EvtFormatMessage`) + `C:\Windows\Minidump` & `MEMORY.DMP` parser | Standard User (some Security/WHEA records benefit from Admin) |
-| **WriteWatch Live I/O** | Win32 `GetProcessIoCounters` delta sampling across live processes + optional opt-in `ReadDirectoryChangesW` watcher | Standard User |
-| **Secrets & Credentials** | Windows DPAPI (`CryptProtectData` per-user encrypted blobs) in `%LOCALAPPDATA%\CoreWatch\` | Standard User |
-
-### Data & Configuration Locations
-- **Preferences, Theme, Card Styles, Layout Profiles, DiagX Solved Keys**: `%LOCALAPPDATA%\CoreWatch\dashboard-preferences.json`
-- **Custom Wallpaper**: `%LOCALAPPDATA%\CoreWatch\dashboard-wallpaper`
-- **Plugin Discovery Folders**: `%LOCALAPPDATA%\CoreWatch\plugins\<id>\` and `<install-dir>\plugins\<id>\`
-- **24h Historian Metrics**: `%LOCALAPPDATA%\CoreWatch\historian.json` (low-write dirty-flagged cache)
-- **Telemetry / Export Output**: `%USERPROFILE%\Documents\CoreWatch Exports\` (or custom folder in **Settings → Directories**)
+| **CPU, RAM, GPU, Net (Fast Loop)** | Win32 PDH, `GlobalMemoryStatusEx`, `GetSystemTimes`, `nvml.dll`, `GetIfTable2` | Standard User |
+| **CPU Die Temps & Package Power** | PawnIO Kernel Driver (`AMDFamily17.bin` SMN / `IntelMSR.bin` MSR + RAPL) | Admin + PawnIO |
+| **Motherboard Fans, PWM & Temps** | PawnIO `LpcIO.bin` (ITE / Nuvoton SuperIO) + USB AIO HID + HWiNFO SM2 / LHM WMI | Admin + PawnIO |
+| **Storage SMART & SSD Temps** | Win32 `IOCTL_STORAGE_QUERY_PROPERTY` (14/15/NVMe 0x02), `IOCTL_ATA_PASS_THROUGH`, `MSFT_StorageReliabilityCounter` | Mixed (full SMART/NVMe/ATA requires Admin) |
+| **Windows Event Logs & BSODs** | `wevtapi.dll` + `%SystemRoot%\Minidump` / `MEMORY.DMP` parser | Standard User |
+| **Live Per-App SSD Writes** | `GetProcessIoCounters` delta sampler + optional `ReadDirectoryChangesW` watcher | Standard User |
+| **Credentials & API Tokens** | Windows DPAPI (`CryptProtectData`) | Standard User |
