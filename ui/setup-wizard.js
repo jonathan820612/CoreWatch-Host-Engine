@@ -33,9 +33,9 @@ function createSetupWizard(core, callbacks) {
 
     const moduleRolePresets = {
         all: null, // All catalog modules
-        essentials: ["tasksports", "diagx", "alerts", "snapshots", "backupsync", "battery", "security", "profiles", "startup", "apps", "diskmap", "writewatch", "organizer", "gamepad", "gamingdevices", "rgbstudio", "thermal", "plugins"],
-        gamer: ["netmanager", "tasksports", "diagx", "alerts", "profiles", "startup", "apps", "diskmap", "writewatch", "gamepad", "gamingdevices", "rgbstudio", "thermal", "plugins"],
-        developer: ["netmanager", "tasksports", "diagx", "github", "jira", "wsl", "docker", "sshcerts", "homelab", "alerts", "backupsync", "profiles", "startup", "apps", "diskmap", "writewatch", "gamepad", "gamingdevices", "rgbstudio", "thermal", "plugins"],
+        essentials: ["tasksports", "diagx", "alerts", "snapshots", "backupsync", "battery", "security", "profiles", "startup", "apps", "diskmap", "writewatch", "organizer", "gamepad", "gamingdevices", "rgbstudio", "gameblackbox", "gameprofiles", "thermal", "plugins"],
+        gamer: ["netmanager", "tasksports", "diagx", "alerts", "profiles", "startup", "apps", "diskmap", "writewatch", "gamepad", "gamingdevices", "rgbstudio", "gameblackbox", "gameprofiles", "thermal", "plugins"],
+        developer: ["netmanager", "tasksports", "diagx", "github", "jira", "wsl", "docker", "sshcerts", "homelab", "alerts", "backupsync", "profiles", "startup", "apps", "diskmap", "writewatch", "gamepad", "gamingdevices", "rgbstudio", "gameblackbox", "gameprofiles", "thermal", "plugins"],
         itpro: ["netmanager", "tasksports", "diagx", "sshcerts", "homelab", "alerts", "snapshots", "backupsync", "security", "profiles", "startup", "sharing", "apps", "diskmap", "writewatch", "devices", "thermal", "plugins"],
         minimal: []
     };

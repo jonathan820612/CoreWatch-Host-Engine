@@ -437,6 +437,38 @@
       "defaultEnabled": true
     },
     {
+      "id": "gameblackbox",
+      "name": "Game Blackbox (Flight Recorder & A/B Verifier)",
+      "shortName": "Game Blackbox",
+      "icon": "📦",
+      "group": "Gaming",
+      "navSlot": "gaming",
+      "tabButtonId": "tabGameBlackbox",
+      "panelId": "viewGameBlackboxPanel",
+      "description": "Zero-idle 90s rolling flight recorder (DXGI/DWM frametimes, background CPU spikes, thermals & throttling) with ranked suspects and Before/After A/B fix verification.",
+      "files": [
+        "src\\game_blackbox.rs"
+      ],
+      "installerTypes": ["full", "essentials", "gamer", "developer"],
+      "defaultEnabled": true
+    },
+    {
+      "id": "gameprofiles",
+      "name": "Per-Game Performance & Telemetry Profiles",
+      "shortName": "Game Profiles",
+      "icon": "🎮",
+      "group": "Gaming",
+      "navSlot": "gaming",
+      "tabButtonId": "tabGameProfiles",
+      "panelId": "viewGameProfilesPanel",
+      "description": "Vendor-agnostic, zero-hook per-executable profiles with Hybrid P/E-Core & Dual-CCD X3D affinity routing, EcoQoS background throttling, 100% OS auto-revert, and Blackbox Proof Mode.",
+      "files": [
+        "src\\game_profiles.rs"
+      ],
+      "installerTypes": ["full", "essentials", "gamer", "developer"],
+      "defaultEnabled": true
+    },
+    {
       "id": "thermal",
       "name": "Thermal & Cooling Lab (Temps, AIO/Pump & Fan Health)",
       "shortName": "Thermal Lab",

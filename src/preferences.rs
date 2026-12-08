@@ -344,13 +344,14 @@ pub enum WindowLockMode {
     All,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
 pub struct WindowBounds {
     pub x: i32,
     pub y: i32,
     pub width: u32,
     pub height: u32,
+    pub maximized: bool,
 }
 
 pub const INSTALLED_MODULES: &[&str] = &[
@@ -381,6 +382,8 @@ pub const INSTALLED_MODULES: &[&str] = &[
     "gamepad",
     "gamingdevices",
     "rgbstudio",
+    "gameblackbox",
+    "gameprofiles",
     "thermal",
     "plugins",
 ];
@@ -1256,6 +1259,7 @@ mod tests {
                 y: 0,
                 width: 7680,
                 height: 4320,
+                maximized: false,
             }),
             modules: Some(Modules {
                 disabled: Vec::new(),
@@ -1401,6 +1405,7 @@ mod tests {
                         y: 50,
                         width: 1200,
                         height: 900,
+                        maximized: true,
                     }),
                     ..Changes::default()
                 },
@@ -1410,9 +1415,15 @@ mod tests {
         assert_eq!(next.general.font_size, FontSize::Large);
         assert_eq!(next.window_lock_mode, WindowLockMode::Position);
         assert_eq!(next.window_bounds.unwrap().width, 1200);
+        assert!(next.window_bounds.unwrap().maximized);
         let reloaded = Store::open(Some(path.path().into()), None).state().settings;
         assert_eq!(reloaded.general.font_size, FontSize::Large);
         assert_eq!(reloaded.window_lock_mode, WindowLockMode::Position);
+        assert_eq!(reloaded.window_bounds, next.window_bounds);
+        let legacy: WindowBounds =
+            serde_json::from_str(r#"{"x":10,"y":20,"width":1100,"height":850}"#).unwrap();
+        assert!(!legacy.maximized);
+        assert_eq!(legacy.width, 1100);
     }
 
     #[test]

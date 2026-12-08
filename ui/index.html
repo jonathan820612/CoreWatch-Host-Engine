@@ -64,6 +64,8 @@
                     <span id="lblGamingMenuText"><span class="nav-label-full">🎮 Gaming</span><span class="nav-label-short" aria-hidden="true">🎮 Game</span></span> <span class="nav-caret">▾</span>
                 </button>
                 <div class="nav-dropdown-menu" id="navGamingMenu" role="menu">
+                    <button id="tabGameBlackbox" class="nav-menu-item" type="button" role="menuitem"><span class="nav-mi-icon">📦</span><span class="nav-mi-body"><strong>Game Blackbox</strong><small>90s flight recorder, ranked stutter/throttle suspects &amp; A/B fix verifier</small></span></button>
+                    <button id="tabGameProfiles" class="nav-menu-item" type="button" role="menuitem"><span class="nav-mi-icon">🎮</span><span class="nav-mi-body"><strong>Game Profiles</strong><small>Auto P-Core/CCD0 routing, EcoQoS background control &amp; Proof Mode</small></span></button>
                     <button id="tabGamepadLab" class="nav-menu-item" type="button" role="menuitem"><span class="nav-mi-icon">🕹️</span><span class="nav-mi-body"><strong>Input &amp; HID Lab</strong><small>Gamepad, ANSI keyboard, mouse, generic HID, virtual devices &amp; latency benches</small></span></button>
                     <button id="tabGamingDevices" class="nav-menu-item" type="button" role="menuitem"><span class="nav-mi-icon">🎧</span><span class="nav-mi-body"><strong>Gaming &amp; Wireless Devices</strong><small>Wired/wireless controllers, earbuds, headsets, paired phones &amp; audio switch</small></span></button>
                     <button id="tabRgbStudio" class="nav-menu-item" type="button" role="menuitem"><span class="nav-mi-icon">🌈</span><span class="nav-mi-body"><strong>RGB Lighting Studio</strong><small>Standalone Native USB HID, GPU NVAPI, RAM SMBus &amp; Thermal Reactive</small></span></button>
@@ -1690,12 +1692,6 @@
             <h2 id="gamepadLabTitle" data-abbr="🕹️ INPUT &amp; HID DIAGNOSTICS LAB|🕹️ INPUT &amp; HID LAB|🕹️ INPUT LAB">🕹️ INPUT &amp; HID DIAGNOSTICS LAB</h2>
             <div class="mod-toolbar">
                 <span id="il-capture-badge" class="diag-pill task-proto-tcp" title="Foreground-only Raw Input capture automatically pauses when unfocused">XInput + W3C Live</span>
-                <select id="gp-slot-select" class="tab-sort-select" aria-label="Controller slot">
-                    <option value="0">Slot 1 (Primary)</option>
-                    <option value="1">Slot 2</option>
-                    <option value="2">Slot 3</option>
-                    <option value="3">Slot 4</option>
-                </select>
                 <button id="gp-reset-btn" class="console-clear-btn" type="button" data-abbr="↺ Reset Trails|↺ Trails|↺">↺ Reset Trails</button>
                 <button id="gp-rescan-btn" class="console-clear-btn" type="button" data-abbr="↻ Rescan HID|↻ HID|↻">↻ Rescan HID</button>
                 <button id="gp-open-joycpl" class="console-clear-btn btn-accent-action" type="button" data-abbr="🎯 Windows Calibration (joy.cpl)|🎯 Calibration (joy.cpl)|🎯 joy.cpl">🎯 Windows Calibration (joy.cpl)</button>
@@ -1716,53 +1712,75 @@
         <div id="input-pane-gamepad" class="il-pane">
             <div id="gp-kpi" class="mod-kpi-strip"></div>
             <div class="mod-scroll">
-                <div class="mod-card">
-                    <div class="mod-card-head">
-                        <strong>🎮 Interactive Virtual Controller Visualizer</strong>
-                        <select id="gp-shell-select" class="tab-sort-select" aria-label="Controller shell legend">
-                            <option value="xbox">Xbox Layout (A / B / X / Y)</option>
-                            <option value="playstation">PlayStation Layout (✕ / ○ / □ / △)</option>
-                            <option value="switch">Nintendo Switch Layout (B / A / Y / X)</option>
-                        </select>
-                    </div>
-                    <div id="il-gamepad-svg-host" class="il-svg-host"></div>
-                </div>
-                <div class="mod-card">
+                <div class="mod-card" data-il-collapse="gp-active">
                     <div class="mod-card-head">
                         <strong id="gp-active-name">No Controller Active</strong>
-                        <label style="display:inline-flex;align-items:center;gap:6px;font-size:11px;color:var(--cw-text-secondary);">
-                            Test Deadzone <input id="gp-dz-slider" type="range" min="0" max="25" value="5" style="width:90px;"> <strong id="gp-dz-val">5%</strong>
-                        </label>
+                        <div class="il-head-actions">
+                            <select id="gp-slot-select" class="tab-sort-select" aria-label="XInput Controller Slot" title="Select which connected XInput controller slot (1–4) to inspect and test">
+                                <option value="0">Slot 1 (Primary)</option>
+                                <option value="1">Slot 2</option>
+                                <option value="2">Slot 3</option>
+                                <option value="3">Slot 4</option>
+                            </select>
+                            <label style="display:inline-flex;align-items:center;gap:6px;font-size:11px;color:var(--cw-text-secondary);">
+                                Test Deadzone <input id="gp-dz-slider" type="range" min="0" max="25" value="5" style="width:90px;"> <strong id="gp-dz-val">5%</strong>
+                            </label>
+                        </div>
                     </div>
                     <div id="gp-active-sub" class="mod-card-sub">Supports Xbox (XInput), DualSense, DualShock 4, Switch Pro, 8BitDo, HOTAS &amp; HID Joysticks.</div>
-                    <div id="gp-hid-list" class="panel-actions" style="margin-top:4px;"></div>
+                    <div id="gp-hid-list" class="panel-actions" style="margin-top:2px;"></div>
                 </div>
-                <div class="gp-sticks-row">
-                    <div class="gp-stick-card">
-                        <strong>🕹️ Left Analog Stick (Drift &amp; Circularity)</strong>
-                        <div class="gp-stick-body">
-                            <canvas id="gp-canvas-l" class="gp-stick-canvas" width="156" height="156"></canvas>
-                            <div class="gp-stick-stats">
-                                <span id="gp-l-xy">X: 0.000  Y: 0.000</span>
-                                <strong id="gp-l-mag">Offset: 0.0%</strong>
-                                <span id="gp-l-circ">Circularity Err: Rotate 360°</span>
+
+                <div class="gp-hero-grid">
+                    <div class="mod-card" data-il-collapse="gp-visualizer">
+                        <div class="mod-card-head">
+                            <strong>🎮 Virtual Controller Visualizer</strong>
+                            <div class="il-head-actions">
+                                <select id="gp-shell-select" class="tab-sort-select" aria-label="Controller shell legend">
+                                    <option value="xbox">Xbox (A / B / X / Y)</option>
+                                    <option value="playstation">PlayStation (✕ / ○ / □ / △)</option>
+                                    <option value="switch">Nintendo (B / A / Y / X)</option>
+                                </select>
+                            </div>
+                        </div>
+                        <div id="il-gamepad-svg-host" class="il-svg-host"></div>
+                    </div>
+
+                    <div class="mod-card" data-il-collapse="gp-sticks">
+                        <div class="mod-card-head">
+                            <strong>🕹️ Analog Sticks (Drift &amp; Circularity)</strong>
+                        </div>
+                        <div class="gp-sticks-row">
+                            <div class="gp-stick-card">
+                                <strong>Left Stick</strong>
+                                <div class="gp-stick-body">
+                                    <canvas id="gp-canvas-l" class="gp-stick-canvas" width="156" height="156"></canvas>
+                                    <div class="gp-stick-stats">
+                                        <span id="gp-l-xy">X: 0.000  Y: 0.000</span>
+                                        <strong id="gp-l-mag">Offset: 0.0%</strong>
+                                        <span id="gp-l-circ">Circularity Err: Rotate 360°</span>
+                                    </div>
+                                </div>
+                            </div>
+                            <div class="gp-stick-card">
+                                <strong>Right Stick</strong>
+                                <div class="gp-stick-body">
+                                    <canvas id="gp-canvas-r" class="gp-stick-canvas" width="156" height="156"></canvas>
+                                    <div class="gp-stick-stats">
+                                        <span id="gp-r-xy">X: 0.000  Y: 0.000</span>
+                                        <strong id="gp-r-mag">Offset: 0.0%</strong>
+                                        <span id="gp-r-circ">Circularity Err: Rotate 360°</span>
+                                    </div>
+                                </div>
                             </div>
                         </div>
                     </div>
-                    <div class="gp-stick-card">
-                        <strong>🕹️ Right Analog Stick (Drift &amp; Circularity)</strong>
-                        <div class="gp-stick-body">
-                            <canvas id="gp-canvas-r" class="gp-stick-canvas" width="156" height="156"></canvas>
-                            <div class="gp-stick-stats">
-                                <span id="gp-r-xy">X: 0.000  Y: 0.000</span>
-                                <strong id="gp-r-mag">Offset: 0.0%</strong>
-                                <span id="gp-r-circ">Circularity Err: Rotate 360°</span>
-                            </div>
-                        </div>
-                    </div>
                 </div>
-                <div class="mod-card">
-                    <strong>🎚️ Analog Trigger Travel Check (LT / RT)</strong>
+
+                <div class="mod-card" data-il-collapse="gp-io-rumble">
+                    <div class="mod-card-head">
+                        <strong>🎛️ Triggers, Live Button Matrix &amp; Rumble Test</strong>
+                    </div>
                     <div class="gp-trigger-row">
                         <div>
                             <div class="mod-card-head"><span class="mod-card-sub">Left Trigger (LT / L2)</span><strong id="gp-lt-val" class="mod-card-sub">0%</strong></div>
@@ -1773,31 +1791,29 @@
                             <div class="gp-trigger-bar-wrap"><div id="gp-rt-fill" class="gp-trigger-bar-fill"></div></div>
                         </div>
                     </div>
-                </div>
-                <div class="mod-card">
-                    <strong>🔘 Live Button Matrix &amp; Switch Chatter Detector</strong>
                     <div id="gp-buttons-grid" class="gp-buttons-grid"></div>
-                </div>
-                <div class="mod-card">
-                    <strong>📳 XInput Dual-Motor Vibration / Rumble Test</strong>
-                    <div class="mod-card-sub">🛡️ <strong>Auto-Stop Safety:</strong> Vibration motors automatically cut off after <strong>3 seconds max</strong> (and on app exit) to prevent motor overheating or wear.</div>
-                    <div class="gp-rumble-row">
-                        <label>Left Heavy <input id="gp-rumble-l-pct" type="range" min="10" max="100" value="80"></label>
-                        <label>Right Light <input id="gp-rumble-r-pct" type="range" min="10" max="100" value="80"></label>
-                        <button id="gp-rumble-left" class="console-clear-btn" type="button">Pulse Left</button>
-                        <button id="gp-rumble-right" class="console-clear-btn" type="button">Pulse Right</button>
-                        <button id="gp-rumble-both" class="console-clear-btn btn-accent-action" type="button">📳 Pulse Both</button>
-                        <button id="gp-rumble-stop" class="console-clear-btn btn-danger" type="button">Stop Rumble</button>
+                    <div class="gp-io-divider">
+                        <div class="gp-io-subhead">
+                            <strong>📳 XInput Dual-Motor Vibration / Rumble Test</strong>
+                            <span class="mod-card-sub">🛡️ Auto-Stop: Motors cut off after <strong>3s max</strong> &amp; on exit.</span>
+                        </div>
+                        <div class="gp-rumble-row">
+                            <label>Left Heavy <input id="gp-rumble-l-pct" type="range" min="10" max="100" value="80"></label>
+                            <label>Right Light <input id="gp-rumble-r-pct" type="range" min="10" max="100" value="80"></label>
+                            <button id="gp-rumble-left" class="console-clear-btn" type="button">Pulse Left</button>
+                            <button id="gp-rumble-right" class="console-clear-btn" type="button">Pulse Right</button>
+                            <button id="gp-rumble-both" class="console-clear-btn btn-accent-action" type="button">📳 Pulse Both</button>
+                            <button id="gp-rumble-stop" class="console-clear-btn btn-danger" type="button">Stop Rumble</button>
+                        </div>
                     </div>
                 </div>
-                <div class="mod-card">
-                    <strong>🩺 Automated Controller Diagnostics</strong>
-                    <pre id="gp-diag-findings" class="mod-pre"></pre>
-                </div>
-                <div class="mod-card">
+
+                <div class="mod-card" data-il-collapse="gp-calibration">
                     <div class="mod-card-head">
                         <strong>🛠️ Software Calibration, Drift/Trigger Repair &amp; Virtual Controller Bridge</strong>
-                        <span id="gp-vigem-badge" class="diag-pill diag-neutral">Checking ViGEmBus…</span>
+                        <div class="il-head-actions">
+                            <span id="gp-vigem-badge" class="diag-pill diag-neutral">Checking ViGEmBus…</span>
+                        </div>
                     </div>
                     <div class="mod-card-sub">Fix weak triggers (e.g. 58% max → 100%), resting stick drift, and switch chatter via native Windows DirectInput Calibration or the optional 250 Hz ViGEmBus Virtual Xbox 360 Bridge.</div>
                     <div class="panel-actions">
@@ -1863,6 +1879,13 @@
                         <button id="gp-open-xbox" class="console-clear-btn" type="button">❎ Xbox Accessories</button>
                     </div>
                 </div>
+
+                <div class="mod-card" data-il-collapse="gp-diagnostics">
+                    <div class="mod-card-head">
+                        <strong>🩺 Automated Controller Diagnostics</strong>
+                    </div>
+                    <pre id="gp-diag-findings" class="mod-pre"></pre>
+                </div>
             </div>
         </div>
 
@@ -1899,29 +1922,37 @@
             <div id="il-mouse-kpi" class="mod-kpi-strip"></div>
             <div class="mod-scroll">
                 <div class="il-two-col">
-                    <div class="mod-card">
+                    <div class="mod-card" data-il-collapse="mouse-viz">
                         <div class="mod-card-head">
                             <strong>🖱️ Interactive Virtual Mouse</strong>
-                            <button id="il-mouse-reset" class="console-clear-btn" type="button">↺ Reset Stats</button>
+                            <div class="il-head-actions">
+                                <button id="il-mouse-reset" class="console-clear-btn" type="button">↺ Reset Stats</button>
+                            </div>
                         </div>
                         <div id="il-mouse-svg-host" class="il-svg-host"></div>
                     </div>
-                    <div class="mod-card">
+                    <div class="mod-card" data-il-collapse="mouse-trail">
                         <div class="mod-card-head">
                             <strong>📐 Raw Motion Trail &amp; Angle-Snapping Check</strong>
-                            <button id="il-mouse-clear-trail" class="console-clear-btn" type="button">🧹 Clear Trail</button>
+                            <div class="il-head-actions">
+                                <button id="il-mouse-clear-trail" class="console-clear-btn" type="button">🧹 Clear Trail</button>
+                            </div>
                         </div>
                         <div class="mod-card-sub">Draw slow diagonals or smooth circles to inspect sensor jitter or firmware angle-snapping.</div>
                         <canvas id="il-mouse-trail" class="il-trail-canvas" width="380" height="200"></canvas>
                     </div>
                 </div>
                 <div class="il-two-col">
-                    <div class="mod-card">
-                        <strong>⏱️ Switch Double-Click &amp; Bounce Detector (&lt; 40 ms)</strong>
+                    <div class="mod-card" data-il-collapse="mouse-chatter">
+                        <div class="mod-card-head">
+                            <strong>⏱️ Switch Double-Click &amp; Bounce Detector (&lt; 40 ms)</strong>
+                        </div>
                         <div id="il-mouse-chatter" class="il-chatter-list"></div>
                     </div>
-                    <div class="mod-card">
-                        <strong>📏 DPI / CPI Ruler Calibration Bench</strong>
+                    <div class="mod-card" data-il-collapse="mouse-dpi">
+                        <div class="mod-card-head">
+                            <strong>📏 DPI / CPI Ruler Calibration Bench</strong>
+                        </div>
                         <div class="mod-card-sub">Click <strong>Start Measure</strong>, then slide your mouse straight by your physical ruler distance to verify true sensor DPI.</div>
                         <div class="il-dpi-controls">
                             <label>Target DPI <input id="il-dpi-target" type="number" min="50" max="50000" value="800" class="tab-search-input" style="width:90px;"></label>
@@ -1931,6 +1962,7 @@
                                 <option value="in">inches</option>
                             </select>
                             <button id="il-dpi-start" class="console-clear-btn btn-accent-action" type="button">▶ Start / Zero Measure</button>
+                            <button id="il-dpi-stop" class="console-clear-btn btn-danger" type="button" disabled>■ Stop</button>
                         </div>
                         <div class="gp-preview-strip">
                             <span class="mod-kpi-chip">Measured: <strong id="il-dpi-measured">—</strong></span>
@@ -1939,8 +1971,10 @@
                         <div id="il-dpi-counts" class="mod-card-sub" style="margin-top:4px;">Ready to measure.</div>
                     </div>
                 </div>
-                <div class="mod-card">
-                    <strong>📈 Hardware Mouse Polling Interval Scope (125 – 8000 Hz)</strong>
+                <div class="mod-card" data-il-collapse="mouse-poll">
+                    <div class="mod-card-head">
+                        <strong>📈 Hardware Mouse Polling Interval Scope (125 – 8000 Hz)</strong>
+                    </div>
                     <canvas id="il-mouse-poll-canvas" class="il-poll-canvas" width="760" height="150"></canvas>
                 </div>
             </div>
@@ -2083,6 +2117,137 @@
         <div class="mod-card-sub" style="padding: 0 2px;">🛡️ <strong>SDK Guardrail:</strong> Disabled plugins cannot run, external absolute/UNC paths are blocked, <code>rustc</code> compiles time out at 60s, and timeouts terminate full child process trees. Only install trusted plugins when elevated.</div>
         <div class="mod-scroll">
             <div id="plugins-grid" class="mod-grid"></div>
+        </div>
+    </section>
+    </template>
+
+    <template id="tpl-viewGameBlackboxPanel">
+    <section id="viewGameBlackboxPanel" class="tab-view-panel mod-panel" hidden aria-labelledby="gameBlackboxTitle">
+        <div class="mod-head">
+            <h2 id="gameBlackboxTitle" data-abbr="📦 GAME BLACKBOX · FLIGHT RECORDER &amp; A/B VERIFIER|📦 GAME BLACKBOX|📦 BLACKBOX">📦 GAME BLACKBOX · FLIGHT RECORDER &amp; A/B VERIFIER</h2>
+            <div class="mod-toolbar">
+                <button id="gbb-arm-btn" class="console-clear-btn btn-accent-action" type="button" data-abbr="🛡️ Arm Recorder|🛡️ Arm|🛡️">🛡️ Arm Flight Recorder</button>
+                <button id="gbb-autostamp-btn" class="console-clear-btn btn-accent-action" type="button" data-abbr="⚡ Auto-Stamp: ON|⚡ Auto|⚡" title="Automatically stamp severe stutter, long-frame, or thermal throttle spikes">⚡ Auto-Stamp Hitches: ON</button>
+                <button id="gbb-stamp-btn" class="console-clear-btn btn-accent-action" type="button" data-abbr="⚡ Stamp Incident (T−90s)|⚡ Stamp|⚡" title="Freeze trailing 90s telemetry into an analyzed incident (Ctrl+Shift+F9)">⚡ Stamp Incident (T−90s)</button>
+                <button id="gbb-refresh-btn" class="console-clear-btn" type="button" data-abbr="↻ Refresh|↻">↻ Refresh</button>
+            </div>
+        </div>
+        <p id="gbb-status" class="mod-status" role="status">Zero idle overhead while disarmed. Arm before gaming, then Stamp (or press Ctrl+Shift+F9) right after any hitch or stutter.</p>
+        <div id="gbb-kpi" class="mod-kpi-strip"></div>
+        <div class="gbb-stamp-bar">
+            <input id="gbb-label-input" class="tab-search-input" type="text" placeholder="Optional session / incident label (e.g. Valorant Stutter #1)…">
+            <input id="gbb-fix-tag-input" class="tab-search-input" type="text" placeholder="Optional change tag (e.g. 120 FPS Cap, Closed Chrome, High Fan Curve)…">
+        </div>
+        <div class="mod-scroll">
+            <div class="gbb-grid">
+                <div class="gbb-col">
+                    <div class="mod-card">
+                        <strong id="gbb-chart-title">Flight Recorder Timeline</strong>
+                        <div id="gbb-chart-wrap" class="gbb-chart-wrap"></div>
+                        <div class="gbb-legend">
+                            <span>Orange: Frame Time (ms)</span>
+                            <span>Blue: CPU Load (%)</span>
+                            <span>Gold/Red Bars: Stutters (&gt;2× median) / Thermal Throttle</span>
+                        </div>
+                    </div>
+                    <div class="mod-card">
+                        <strong>🕵️ Ranked Root-Cause Suspects</strong>
+                        <div id="gbb-suspects" class="gbb-suspect-list"></div>
+                    </div>
+                </div>
+                <div class="gbb-col">
+                    <div class="mod-card">
+                        <strong>⚖️ Before / After "Did My Fix Help?" Verifier</strong>
+                        <div id="gbb-verify-host"></div>
+                    </div>
+                    <div class="mod-card">
+                        <strong>📼 Stamped Incident Captures</strong>
+                        <div id="gbb-incidents" class="gbb-incident-list"></div>
+                    </div>
+                </div>
+            </div>
+        </div>
+    </section>
+    </template>
+
+    <template id="tpl-viewGameProfilesPanel">
+    <section id="viewGameProfilesPanel" class="tab-view-panel mod-panel" hidden aria-labelledby="gameProfilesTitle">
+        <div class="mod-head">
+            <h2 id="gameProfilesTitle" data-abbr="🎮 PER-GAME PERFORMANCE PROFILES|🎮 GAME PROFILES|🎮 GAMES">🎮 PER-GAME PERFORMANCE &amp; TELEMETRY PROFILES</h2>
+            <div class="mod-toolbar">
+                <button id="gp2-autowatch-btn" class="console-clear-btn btn-accent-action" type="button" data-abbr="👁️ Auto-Watch: ON|👁️ Auto">👁️ Auto-Watch: ON</button>
+                <button id="gp2-revert-btn" class="console-clear-btn" type="button" data-abbr="↩ Revert Active|↩ Revert" disabled>↩ Revert &amp; Restore OS</button>
+                <button id="gp2-refresh-btn" class="console-clear-btn" type="button" data-abbr="↻ Refresh|↻">↻ Refresh</button>
+            </div>
+        </div>
+        <p id="gp2-status" class="mod-status" role="status">Vendor-agnostic, zero-hook, anti-cheat-safe per-game profiles with Hybrid P/E-Core &amp; Dual-CCD X3D routing, EcoQoS background control, 100% exit auto-revert, and Blackbox Proof Mode.</p>
+        <div class="mod-scroll">
+            <div class="gp2-top-grid">
+                <div class="mod-card">
+                    <strong>🧬 CPU Topology &amp; Active Session</strong>
+                    <div id="gp2-topology-host" style="margin-top:6px;">Detecting CPU topology…</div>
+                    <div id="gp2-active-host" style="margin-top:8px;"></div>
+                </div>
+                <div class="mod-card">
+                    <strong>➕ Add / Edit Per-Game Profile</strong>
+                    <div class="gp2-form-grid" style="margin-top:8px;">
+                        <label>Game Title<input id="gp2-f-name" class="tab-search-input" placeholder="e.g. Battlefield 2042"></label>
+                        <label>Executable (.exe)<input id="gp2-f-exe" class="tab-search-input" placeholder="e.g. bf2042.exe"></label>
+                        <label>Core Routing
+                            <select id="gp2-f-routing" class="tab-sort-select">
+                                <option value="optimal_game">Optimal (P-Cores / CCD0)</option>
+                                <option value="none">All Cores</option>
+                            </select>
+                        </label>
+                        <label>Process Priority
+                            <select id="gp2-f-prio" class="tab-sort-select">
+                                <option value="above_normal">Above Normal (Safe)</option>
+                                <option value="high">High</option>
+                                <option value="normal">Normal</option>
+                            </select>
+                        </label>
+                        <label>Power Plan
+                            <select id="gp2-f-power" class="tab-sort-select">
+                                <option value="gaming">High Performance / Gaming</option>
+                                <option value="balanced">Balanced</option>
+                                <option value="">No Change</option>
+                            </select>
+                        </label>
+                        <label>Cooling Curve
+                            <select id="gp2-f-thermal" class="tab-sort-select">
+                                <option value="performance">Performance</option>
+                                <option value="balanced">Balanced</option>
+                                <option value="max">Max Cooling</option>
+                                <option value="">No Change</option>
+                            </select>
+                        </label>
+                        <label>RGB Preset
+                            <select id="gp2-f-rgb" class="tab-sort-select">
+                                <option value="">No Change</option>
+                                <option value="gaming-crimson">Gaming Crimson</option>
+                                <option value="corewatch-cyber">CoreWatch Cyber</option>
+                                <option value="thermal-gpu">Thermal GPU Guard</option>
+                                <option value="blackout">Stealth Blackout</option>
+                            </select>
+                        </label>
+                        <label>Micro-HUD Layout
+                            <select id="gp2-f-hud" class="tab-sort-select">
+                                <option value="">No Change</option>
+                                <option value="compact">Compact Strip</option>
+                                <option value="horizontal">Horizontal Bar</option>
+                                <option value="vertical">Vertical Stack</option>
+                            </select>
+                        </label>
+                    </div>
+                    <div class="gp2-check-row">
+                        <label><input id="gp2-f-noise" type="checkbox" checked>EcoQoS throttle browsers/Discord</label>
+                        <label><input id="gp2-f-night" type="checkbox" checked>Pause Night Light</label>
+                        <label><input id="gp2-f-blackbox" type="checkbox" checked>Auto-Arm Game Blackbox</label>
+                        <button id="gp2-save-btn" type="button" class="console-clear-btn btn-accent-action">💾 Save Profile</button>
+                    </div>
+                </div>
+            </div>
+            <div id="gp2-profiles-list" class="gp2-list"></div>
         </div>
     </section>
     </template>

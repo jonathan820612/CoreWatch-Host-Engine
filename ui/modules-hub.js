@@ -1454,48 +1454,22 @@ function createModulesHub(invoke, helpers) {
             const isMismatch = Boolean(up && !up.ignored && !up.skipped && up.likelyFalsePositive);
             const acts = element("div", "panel-actions");
             if (hasUpdate) {
-                const upBtn = actionButton("⬆ Upgrade", () => void withBusy("updates-mut", upBtn, async () => {
-                    show("apps-status", `Upgrading ${a.name} (${up.id}) via WinGet…`);
-                    try {
-                        const msg = await invoke("update_center_action", { action: { kind: "upgrade_package", id: up.id } });
-                        show("apps-status", msg);
-                        toast(msg, "ok");
-                        await Promise.all([loadUpdates(), loadInstalledApps()]);
-                    } catch (e) {
-                        show("apps-status", String(e));
-                        toast(String(e), "warn", 5000);
-                    }
-                }));
+                const upBusy = batchUpgrading || upgradingIds.has(up.id);
+                const upBtn = actionButton(
+                    upgradingIds.has(up.id) ? "⏳ Upgrading…" : "⬆ Upgrade",
+                    () => void runPackageUpgrade(up, "apps-status", a.name)
+                );
                 upBtn.className = "console-clear-btn btn-accent-action";
+                upBtn.disabled = upBusy;
                 upBtn.title = `Upgrade ${up.id} from ${a.version || up.version} to ${up.available}`;
                 acts.append(upBtn);
 
-                const termBtn = actionButton(">_", () => void withBusy("updates-mut", termBtn, async () => {
-                    try {
-                        const msg = await invoke("update_center_action", { action: { kind: "upgrade_interactive", id: up.id } });
-                        show("apps-status", msg);
-                        toast(msg, "info");
-                    } catch (e) {
-                        show("apps-status", String(e));
-                        toast(String(e), "crit");
-                    }
-                }));
+                const termBtn = actionButton(">_", (ev) => void runInteractiveUpgrade(up, "apps-status", ev.currentTarget));
                 termBtn.title = `Run interactive WinGet upgrade in terminal for ${up.id}`;
                 acts.append(termBtn);
             }
             if (hasUpdate || isMismatch) {
-                const skipBtn = actionButton("Skip", () => void withBusy("updates-mut", skipBtn, async () => {
-                    try {
-                        const msg = await invoke("update_center_action", { action: { kind: "skip_version", id: up.id, version: up.available } });
-                        selectedUpgradeIds.delete(up.id);
-                        show("apps-status", msg);
-                        toast(msg, "ok");
-                        await loadUpdates();
-                    } catch (e) {
-                        show("apps-status", String(e));
-                        toast(String(e), "crit");
-                    }
-                }));
+                const skipBtn = actionButton("Skip", (ev) => void runPackageMetaAction(up, { kind: "skip_version", id: up.id, version: up.available }, "apps-status", ev.currentTarget));
                 skipBtn.title = `Skip WinGet v${up.available} until a newer version is released`;
                 acts.append(skipBtn);
             }
@@ -1599,13 +1573,13 @@ function createModulesHub(invoke, helpers) {
     }
     byId("apps-refresh-btn")?.addEventListener("click", () => {
         void loadInstalledApps();
-        void loadUpdates();
+        void loadUpdates(true);
         window.dispatchEvent(new CustomEvent("cw-appmgr-refresh"));
     });
     byId("apps-search")?.addEventListener("input", renderInstalledApps);
     window.addEventListener("cw-apps-changed", () => {
         void loadInstalledApps();
-        void loadUpdates();
+        void loadUpdates(true);
     });
 
     function selectAppMgrPane(pane) {
@@ -1631,13 +1605,103 @@ function createModulesHub(invoke, helpers) {
     // =========================================================================
     let lastUpdateScan = null;
     const selectedUpgradeIds = new Set();
+    const upgradingIds = new Set();
+    let batchUpgrading = false;
+    let updatesScanPromise = null;
+    let updatesScanQueued = false;
 
     function updateBatchUpgradeBtn() {
         const btn = byId("updates-upgrade-selected");
         if (btn) {
-            btn.disabled = selectedUpgradeIds.size === 0 || busyKeys.has("updates-mut");
-            btn.textContent = `⬆️ Upgrade Selected (${selectedUpgradeIds.size})`;
+            btn.disabled = selectedUpgradeIds.size === 0 || batchUpgrading;
+            btn.textContent = batchUpgrading
+                ? `⏳ Upgrading Selected (${selectedUpgradeIds.size})…`
+                : `⬆️ Upgrade Selected (${selectedUpgradeIds.size})`;
         }
+    }
+
+    function syncUpgradeUiState() {
+        if (installedApps.length) renderInstalledApps();
+        if (lastUpdateScan) renderUpdatesTable();
+        updateAppCenterBadges(lastUpdateScan?.upgrades || []);
+        updateBatchUpgradeBtn();
+    }
+
+    async function runPackageUpgrade(up, statusTarget, displayName) {
+        if (!up?.id) return;
+        if (batchUpgrading) {
+            toast("Batch upgrade is currently running — please wait for it to finish.", "info");
+            return;
+        }
+        if (upgradingIds.has(up.id)) {
+            toast(`${displayName || up.name} is already upgrading…`, "info");
+            return;
+        }
+        upgradingIds.add(up.id);
+        syncUpgradeUiState();
+        show(statusTarget, `Upgrading ${displayName || up.name} (${up.id}) via WinGet…`);
+        let ok = false;
+        try {
+            const msg = await invoke("update_center_action", { action: { kind: "upgrade_package", id: up.id } });
+            selectedUpgradeIds.delete(up.id);
+            show(statusTarget, msg);
+            if (statusTarget !== "updates-status") show("updates-status", msg);
+            toast(msg, "ok");
+            ok = true;
+        } catch (e) {
+            const err = String(e);
+            show(statusTarget, err);
+            if (statusTarget !== "updates-status") show("updates-status", err);
+            toast(err, "warn", 5000);
+        } finally {
+            upgradingIds.delete(up.id);
+            syncUpgradeUiState();
+        }
+        if (ok) {
+            await Promise.all([loadUpdates(true), loadInstalledApps()]);
+        }
+    }
+
+    async function runInteractiveUpgrade(up, statusTarget, btn) {
+        if (!up?.id) return;
+        await withBusy(`interactive:${up.id}`, btn, async () => {
+            try {
+                const msg = await invoke("update_center_action", { action: { kind: "upgrade_interactive", id: up.id } });
+                show(statusTarget, msg);
+                toast(msg, "info");
+            } catch (e) {
+                const err = String(e);
+                show(statusTarget, err);
+                toast(err, "crit");
+            }
+        });
+    }
+
+    async function runPackageMetaAction(up, action, statusTarget, btn) {
+        if (!up?.id) return;
+        await withBusy(`meta:${up.id}`, btn, async () => {
+            try {
+                const msg = await invoke("update_center_action", { action });
+                if (action.kind === "skip_version") {
+                    up.skipped = true;
+                    selectedUpgradeIds.delete(up.id);
+                } else if (action.kind === "unskip_version") {
+                    up.skipped = false;
+                } else if (action.kind === "toggle_ignore") {
+                    up.ignored = Boolean(action.ignored);
+                    if (up.ignored) selectedUpgradeIds.delete(up.id);
+                }
+                if (msg) {
+                    show(statusTarget, msg);
+                    toast(msg, "ok");
+                }
+                syncUpgradeUiState();
+            } catch (e) {
+                const err = String(e);
+                show(statusTarget, err);
+                toast(err, "crit");
+            }
+        });
     }
 
     function renderUpdatesTable() {
@@ -1669,9 +1733,9 @@ function createModulesHub(invoke, helpers) {
             });
         const selectAll = byId("updates-select-all");
         if (selectAll) {
-            const selectable = filtered.filter(isActionableUpgrade);
+            const selectable = filtered.filter((u) => isActionableUpgrade(u) && !upgradingIds.has(u.id));
             const checkedCount = selectable.filter((u) => selectedUpgradeIds.has(u.id)).length;
-            selectAll.disabled = !selectable.length;
+            selectAll.disabled = !selectable.length || batchUpgrading;
             selectAll.checked = selectable.length > 0 && checkedCount === selectable.length;
             selectAll.indeterminate = checkedCount > 0 && checkedCount < selectable.length;
         }
@@ -1692,7 +1756,7 @@ function createModulesHub(invoke, helpers) {
             const isMismatch = !u.ignored && !u.skipped && Boolean(u.likelyFalsePositive);
             const cb = document.createElement("input");
             cb.type = "checkbox";
-            cb.disabled = !actionable;
+            cb.disabled = !actionable || upgradingIds.has(u.id) || batchUpgrading;
             cb.checked = actionable && selectedUpgradeIds.has(u.id);
             cb.setAttribute("aria-label", `Select ${u.name} for upgrade`);
             cb.addEventListener("change", () => {
@@ -1702,56 +1766,24 @@ function createModulesHub(invoke, helpers) {
             });
             const acts = element("div", "panel-actions");
             if (!u.ignored && !u.skipped) {
-                const up = actionButton(isMismatch ? "Force Upgrade" : "Upgrade", () => void withBusy("updates-mut", up, async () => {
-                    show("updates-status", `Upgrading ${u.name}…`);
-                    let msg = null;
-                    let errMsg = null;
-                    try { msg = await invoke("update_center_action", { action: { kind: "upgrade_package", id: u.id } }); }
-                    catch (e) { errMsg = String(e); }
-                    if (errMsg) {
-                        show("updates-status", errMsg);
-                        toast(errMsg, "warn", 5000);
-                    } else {
-                        selectedUpgradeIds.delete(u.id);
-                        await Promise.all([loadUpdates(), installedApps.length ? loadInstalledApps() : Promise.resolve()]);
-                        if (msg) { show("updates-status", msg); toast(msg, "ok"); }
-                    }
-                }));
+                const isUpgrading = upgradingIds.has(u.id);
+                const up = actionButton(
+                    isUpgrading ? "⏳ Upgrading…" : (isMismatch ? "Force Upgrade" : "Upgrade"),
+                    () => void runPackageUpgrade(u, "updates-status", u.name)
+                );
+                up.disabled = isUpgrading || batchUpgrading;
                 if (actionable) up.className = "console-clear-btn btn-accent-action";
                 acts.append(up);
 
-                const termBtn = actionButton(">_", () => void withBusy("updates-mut", termBtn, async () => {
-                    try {
-                        const msg = await invoke("update_center_action", { action: { kind: "upgrade_interactive", id: u.id } });
-                        show("updates-status", msg);
-                        toast(msg, "info");
-                    } catch (e) {
-                        show("updates-status", String(e));
-                        toast(String(e), "crit");
-                    }
-                }));
+                const termBtn = actionButton(">_", (ev) => void runInteractiveUpgrade(u, "updates-status", ev.currentTarget));
                 termBtn.title = `Run interactive WinGet upgrade in terminal for ${u.id}`;
                 acts.append(termBtn);
 
-                const skipBtn = actionButton(`Skip v${u.available}`, () => void withBusy("updates-mut", skipBtn, async () => {
-                    try {
-                        const msg = await invoke("update_center_action", { action: { kind: "skip_version", id: u.id, version: u.available } });
-                        selectedUpgradeIds.delete(u.id);
-                        show("updates-status", msg);
-                        toast(msg, "ok");
-                        await loadUpdates();
-                    } catch (e) { show("updates-status", String(e)); }
-                }));
+                const skipBtn = actionButton(`Skip v${u.available}`, (ev) => void runPackageMetaAction(u, { kind: "skip_version", id: u.id, version: u.available }, "updates-status", ev.currentTarget));
                 skipBtn.title = `Skip v${u.available} until WinGet publishes a newer version`;
                 acts.append(skipBtn);
             } else if (u.skipped && !u.ignored) {
-                const unskipBtn = actionButton("Unskip", () => void withBusy("updates-mut", unskipBtn, async () => {
-                    try {
-                        const msg = await invoke("update_center_action", { action: { kind: "unskip_version", id: u.id } });
-                        show("updates-status", msg);
-                        await loadUpdates();
-                    } catch (e) { show("updates-status", String(e)); }
-                }));
+                const unskipBtn = actionButton("Unskip", (ev) => void runPackageMetaAction(u, { kind: "unskip_version", id: u.id }, "updates-status", ev.currentTarget));
                 acts.append(unskipBtn);
             }
             if (u.launchTarget) {
@@ -1769,13 +1801,7 @@ function createModulesHub(invoke, helpers) {
                 launchBtn.title = `Launch ${u.name} to update inside the app (${u.launchTarget})`;
                 acts.append(launchBtn);
             }
-            const pinBtn = actionButton(u.ignored ? "Unpin" : "Pin", () => void withBusy("updates-mut", pinBtn, async () => {
-                try {
-                    await invoke("update_center_action", { action: { kind: "toggle_ignore", id: u.id, ignored: !u.ignored } });
-                    selectedUpgradeIds.delete(u.id);
-                    await loadUpdates();
-                } catch (e) { show("updates-status", String(e)); }
-            }));
+            const pinBtn = actionButton(u.ignored ? "Unpin" : "Pin", (ev) => void runPackageMetaAction(u, { kind: "toggle_ignore", id: u.id, ignored: !u.ignored }, "updates-status", ev.currentTarget));
             acts.append(pinBtn);
 
             const nameTd = document.createElement("td");
@@ -1808,8 +1834,14 @@ function createModulesHub(invoke, helpers) {
         updateBatchUpgradeBtn();
     }
 
-    async function loadUpdates() {
-        await withBusy("updates-load", byId("updates-scan-btn"), async () => {
+    async function loadUpdates(forceQueue = false) {
+        if (updatesScanPromise) {
+            if (forceQueue) updatesScanQueued = true;
+            return updatesScanPromise;
+        }
+        const scanBtn = byId("updates-scan-btn");
+        if (scanBtn) scanBtn.disabled = true;
+        updatesScanPromise = (async () => {
             show("updates-status", "Scanning WinGet upgrades, metadata, PowerShell 7, and CoreWatch releases…");
             try {
                 const data = await invoke("update_center_scan");
@@ -1818,59 +1850,71 @@ function createModulesHub(invoke, helpers) {
                 for (const id of [...selectedUpgradeIds]) if (!validIds.has(id)) selectedUpgradeIds.delete(id);
 
                 const cards = byId("updates-summary-cards");
-                cards.replaceChildren();
-                const psCard = element("div", "mod-card");
-                psCard.append(
-                    element("strong", "", "❯_ PowerShell 7"),
-                    element("div", "mod-card-sub", data.powershell
-                        ? (data.powershell.available ? `Update available: ${data.powershell.version} (${data.powershell.installer})` : `Up to date (${data.powershell.install?.version || "—"})`)
-                        : "Could not check PowerShell releases.")
-                );
-                const cwCard = element("div", "mod-card");
-                const cw = data.corewatch;
-                const rustTag = cw?.rustRelease ?? cw?.rust_release;
-                const cwText = cw
-                    ? rustTag
-                        ? cw.updateAvailable
-                            ? `Update available: ${rustTag} (installed v${cw.current})`
-                            : `Up to date · v${cw.current} (latest Rust: ${rustTag})`
-                        : `Installed v${cw.current} · latest GitHub tag: ${cw.latest || "—"}`
-                    : "Release status unavailable.";
-                const cwHead = element("div", "mod-card-head");
-                const cwBtns = element("div", "panel-actions");
-                if (cw?.updateAvailable && cw?.installerUrl) {
-                    const instBtn = actionButton("⬇️ Verify SHA-256 & Install", () => void withBusy("cw-update", instBtn, async () => {
-                        show("updates-status", "Downloading RustCoreWatch update & verifying SHA-256…");
-                        try {
-                            const res = await invoke("settings_action", { action: { kind: "install_update" } });
-                            const msg = res?.message || "Verified update installer launched.";
-                            show("updates-status", msg);
-                            toast(msg, "ok", 5000);
-                        } catch (e) {
-                            show("updates-status", String(e));
-                            toast(String(e), "crit", 5000);
-                        }
-                    }));
-                    instBtn.className = "console-clear-btn btn-accent-action";
-                    cwBtns.append(instBtn);
+                if (cards) {
+                    cards.replaceChildren();
+                    const psCard = element("div", "mod-card");
+                    psCard.append(
+                        element("strong", "", "❯_ PowerShell 7"),
+                        element("div", "mod-card-sub", data.powershell
+                            ? (data.powershell.available ? `Update available: ${data.powershell.version} (${data.powershell.installer})` : `Up to date (${data.powershell.install?.version || "—"})`)
+                            : "Could not check PowerShell releases.")
+                    );
+                    const cwCard = element("div", "mod-card");
+                    const cw = data.corewatch;
+                    const rustTag = cw?.rustRelease ?? cw?.rust_release;
+                    const cwText = cw
+                        ? rustTag
+                            ? cw.updateAvailable
+                                ? `Update available: ${rustTag} (installed v${cw.current})`
+                                : `Up to date · v${cw.current} (latest Rust: ${rustTag})`
+                            : `Installed v${cw.current} · latest GitHub tag: ${cw.latest || "—"}`
+                        : "Release status unavailable.";
+                    const cwHead = element("div", "mod-card-head");
+                    const cwBtns = element("div", "panel-actions");
+                    if (cw?.updateAvailable && cw?.installerUrl) {
+                        const instBtn = actionButton("⬇️ Verify SHA-256 & Install", () => void withBusy("cw-update", instBtn, async () => {
+                            show("updates-status", "Downloading RustCoreWatch update & verifying SHA-256…");
+                            try {
+                                const res = await invoke("settings_action", { action: { kind: "install_update" } });
+                                const msg = res?.message || "Verified update installer launched.";
+                                show("updates-status", msg);
+                                toast(msg, "ok", 5000);
+                            } catch (e) {
+                                show("updates-status", String(e));
+                                toast(String(e), "crit", 5000);
+                            }
+                        }));
+                        instBtn.className = "console-clear-btn btn-accent-action";
+                        cwBtns.append(instBtn);
+                    }
+                    const relBtn = actionButton("Open Releases", () => {
+                        invoke("settings_action", { action: { kind: "open_releases" } }).catch((e) => show("updates-status", String(e)));
+                    });
+                    cwBtns.append(relBtn);
+                    cwHead.append(element("strong", "", "🛡️ RustCoreWatch Auto-Updater"), cwBtns);
+                    cwCard.append(cwHead, element("div", "mod-card-sub", cwText));
+                    cards.append(psCard, cwCard);
                 }
-                const relBtn = actionButton("Open Releases", () => {
-                    invoke("settings_action", { action: { kind: "open_releases" } }).catch((e) => show("updates-status", String(e)));
-                });
-                cwBtns.append(relBtn);
-                cwHead.append(element("strong", "", "🛡️ RustCoreWatch Auto-Updater"), cwBtns);
-                cwCard.append(cwHead, element("div", "mod-card-sub", cwText));
-                cards.append(psCard, cwCard);
 
-                renderUpdatesTable();
-                updateAppCenterBadges(data.upgrades);
-                if (installedApps.length) renderInstalledApps();
+                syncUpgradeUiState();
                 show("updates-status", `${data.upgrades.length} WinGet package upgrade(s) found.`);
-            } catch (err) { show("updates-status", String(err)); }
-        });
+            } catch (err) {
+                show("updates-status", String(err));
+            } finally {
+                updatesScanPromise = null;
+                const currentScanBtn = byId("updates-scan-btn");
+                if (currentScanBtn && currentScanBtn.isConnected) currentScanBtn.disabled = false;
+                updateBatchUpgradeBtn();
+                if (updatesScanQueued) {
+                    updatesScanQueued = false;
+                    void loadUpdates(false);
+                }
+            }
+        })();
+        return updatesScanPromise;
     }
 
-    byId("updates-scan-btn")?.addEventListener("click", () => void loadUpdates());
+    byId("updates-scan-btn")?.addEventListener("click", () => void loadUpdates(true));
     byId("updates-search")?.addEventListener("input", renderUpdatesTable);
     byId("updates-hide-pinned")?.addEventListener("change", renderUpdatesTable);
     byId("updates-select-all")?.addEventListener("change", (ev) => {
@@ -1880,20 +1924,28 @@ function createModulesHub(invoke, helpers) {
         const hidePinned = byId("updates-hide-pinned")?.checked ?? false;
         for (const u of lastUpdateScan.upgrades) {
             if (!isActionableUpgrade(u)) continue;
+            if (hidePinned && (u.ignored || u.skipped)) continue;
             if (q && !u.name.toLowerCase().includes(q) && !u.id.toLowerCase().includes(q)) continue;
             if (checked) selectedUpgradeIds.add(u.id);
             else selectedUpgradeIds.delete(u.id);
         }
         renderUpdatesTable();
     });
-    byId("updates-upgrade-selected")?.addEventListener("click", (ev) => void withBusy("updates-mut", ev.currentTarget, async () => {
+    byId("updates-upgrade-selected")?.addEventListener("click", async () => {
+        if (batchUpgrading) {
+            toast("Batch upgrade is already in progress — please wait.", "info");
+            return;
+        }
         const ids = [...selectedUpgradeIds];
         if (!ids.length) return;
+        batchUpgrading = true;
+        for (const id of ids) upgradingIds.add(id);
+        syncUpgradeUiState();
         show("updates-status", `Batch upgrading ${ids.length} package(s) via WinGet…`);
+        let okBatch = false;
         try {
             const msg = await invoke("update_center_action", { action: { kind: "upgrade_batch", ids } });
             selectedUpgradeIds.clear();
-            await loadUpdates();
             show("updates-status", msg);
             const match = String(msg).match(/(\d+)\/(\d+) succeeded/);
             if (match) {
@@ -1903,13 +1955,19 @@ function createModulesHub(invoke, helpers) {
             } else {
                 toast(`Batch upgraded ${ids.length} package(s)`, "ok");
             }
+            okBatch = true;
         } catch (err) {
             show("updates-status", String(err));
             toast(String(err), "crit");
         } finally {
-            setTimeout(updateBatchUpgradeBtn, 0);
+            batchUpgrading = false;
+            for (const id of ids) upgradingIds.delete(id);
+            syncUpgradeUiState();
         }
-    }));
+        if (okBatch) {
+            await Promise.all([loadUpdates(true), loadInstalledApps()]);
+        }
+    });
     byId("updates-winupdate-btn")?.addEventListener("click", () => {
         invoke("update_center_action", { action: { kind: "open_windows_update" } }).catch((e) => show("updates-status", String(e)));
     });
@@ -2136,11 +2194,16 @@ function createModulesHub(invoke, helpers) {
             window.dispatchEvent(new CustomEvent("cw-appmgr-pane", { detail: "managers" }));
             await loadInstalledApps();
             if (!lastUpdateScan) void loadUpdates();
+            else syncUpgradeUiState();
         },
         updates: async () => {
             selectAppMgrPane("updates");
             window.dispatchEvent(new CustomEvent("cw-appmgr-pane", { detail: "managers" }));
             if (!installedApps.length) void loadInstalledApps();
+            if (lastUpdateScan && !updatesScanPromise) {
+                syncUpgradeUiState();
+                return lastUpdateScan;
+            }
             return loadUpdates();
         },
         homelab: loadHomelab,
@@ -2174,19 +2237,16 @@ function createModulesHub(invoke, helpers) {
         },
         leave(viewName) {
             // Release large cached datasets and hidden DOM rows when switching tabs.
-            if (viewName === "apps") {
-                installedApps = [];
-                byId("apps-rows")?.replaceChildren();
+            if (viewName === "apps" || viewName === "updates") {
+                if (upgradingIds.size === 0 && !batchUpgrading) {
+                    installedApps = [];
+                    byId("apps-rows")?.replaceChildren();
+                    byId("updates-rows")?.replaceChildren();
+                }
             } else if (viewName === "sshcerts") {
                 sshData = null;
                 byId("ssh-certs-rows")?.replaceChildren();
                 byId("ssh-keys-list")?.replaceChildren();
-            } else if (viewName === "updates") {
-                lastUpdateScan = null;
-                selectedUpgradeIds.clear();
-                const selAll = byId("updates-select-all");
-                if (selAll) { selAll.checked = false; selAll.indeterminate = false; }
-                byId("updates-rows")?.replaceChildren();
             } else if (viewName === "snapshots") {
                 byId("snap-diff-visual")?.replaceChildren();
                 const out = byId("snap-diff-output");

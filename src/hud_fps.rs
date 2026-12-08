@@ -54,6 +54,9 @@ pub struct FpsSnapshot {
     pub fps: Option<f64>,
     pub frame_ms: Option<f64>,
     pub one_pct_low: Option<f64>,
+    pub point_one_pct_low: Option<f64>,
+    pub stutter_count: u32,
+    pub max_frame_ms: Option<f64>,
     pub source: &'static str,
 }
 
@@ -65,6 +68,8 @@ struct EtwBuffer {
 }
 
 static ACTIVE: AtomicBool = AtomicBool::new(false);
+static HUD_ACTIVE: AtomicBool = AtomicBool::new(false);
+static BLACKBOX_ACTIVE: AtomicBool = AtomicBool::new(false);
 static RUNNING: AtomicBool = AtomicBool::new(false);
 static ETW_ACTIVE: AtomicBool = AtomicBool::new(false);
 static SELF_PID: AtomicU32 = AtomicU32::new(0);
@@ -99,7 +104,9 @@ pub fn latest() -> FpsSnapshot {
     *latest_lock().lock().unwrap_or_else(|e| e.into_inner())
 }
 
-pub fn set_active(enabled: bool) {
+fn sync_active() {
+    let enabled =
+        HUD_ACTIVE.load(Ordering::Acquire) || BLACKBOX_ACTIVE.load(Ordering::Acquire);
     if enabled {
         SELF_PID.store(std::process::id(), Ordering::Release);
         ACTIVE.store(true, Ordering::Release);
@@ -120,8 +127,20 @@ pub fn set_active(enabled: bool) {
     }
 }
 
+pub fn set_active(enabled: bool) {
+    HUD_ACTIVE.store(enabled, Ordering::Release);
+    sync_active();
+}
+
+pub fn set_blackbox_active(enabled: bool) {
+    BLACKBOX_ACTIVE.store(enabled, Ordering::Release);
+    sync_active();
+}
+
 pub fn stop() {
-    set_active(false);
+    HUD_ACTIVE.store(false, Ordering::Release);
+    BLACKBOX_ACTIVE.store(false, Ordering::Release);
+    sync_active();
 }
 
 fn qpc_frequency() -> f64 {
@@ -144,8 +163,19 @@ fn foreground_pid() -> u32 {
     }
 }
 
-/// Computes `(avg_fps, avg_frame_ms, one_pct_low_fps)` from frame delta durations in milliseconds.
-pub fn compute_fps_stats(deltas_ms: &[f64]) -> Option<(f64, f64, Option<f64>)> {
+/// Detailed frame-pacing metrics computed from frame delta durations in milliseconds.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct DetailedFrameMetrics {
+    pub avg_fps: f64,
+    pub avg_frame_ms: f64,
+    pub one_pct_low: Option<f64>,
+    pub point_one_pct_low: Option<f64>,
+    pub stutter_count: u32,
+    pub max_frame_ms: f64,
+}
+
+/// Computes `(avg_fps, avg_frame_ms, one_pct_low_fps)` plus 0.1% low & stutter count (>2x median).
+pub fn compute_detailed_frame_stats(deltas_ms: &[f64]) -> Option<DetailedFrameMetrics> {
     let valid: Vec<f64> = deltas_ms
         .iter()
         .copied()
@@ -160,9 +190,16 @@ pub fn compute_fps_stats(deltas_ms: &[f64]) -> Option<(f64, f64, Option<f64>)> {
         return None;
     }
     let fps = (1000.0 / avg_ms).clamp(0.0, 9999.0);
-    let one_pct_low = if valid.len() >= 12 {
-        let mut sorted = valid;
-        sorted.sort_by(|a, b| a.total_cmp(b));
+    let mut sorted = valid;
+    sorted.sort_by(|a, b| a.total_cmp(b));
+    let median_ms = sorted[sorted.len() / 2];
+    let max_frame_ms = *sorted.last().unwrap_or(&avg_ms);
+    let stutter_threshold = (median_ms * 2.0).max(16.7);
+    let stutter_count = sorted
+        .iter()
+        .filter(|&&d| d > stutter_threshold)
+        .count() as u32;
+    let one_pct_low = if sorted.len() >= 12 {
         let idx = ((sorted.len() as f64) * 0.99).floor() as usize;
         let p99_ms = sorted[idx.min(sorted.len() - 1)];
         if p99_ms > 0.05 {
@@ -173,7 +210,25 @@ pub fn compute_fps_stats(deltas_ms: &[f64]) -> Option<(f64, f64, Option<f64>)> {
     } else {
         None
     };
-    Some((fps, avg_ms, one_pct_low))
+    let point_one_pct_low = if sorted.len() >= 30 {
+        let idx = ((sorted.len() as f64) * 0.999).floor() as usize;
+        let p999_ms = sorted[idx.min(sorted.len() - 1)];
+        if p999_ms > 0.05 {
+            Some((1000.0 / p999_ms).clamp(0.0, one_pct_low.unwrap_or(fps)))
+        } else {
+            None
+        }
+    } else {
+        None
+    };
+    Some(DetailedFrameMetrics {
+        avg_fps: fps,
+        avg_frame_ms: avg_ms,
+        one_pct_low,
+        point_one_pct_low,
+        stutter_count,
+        max_frame_ms,
+    })
 }
 
 fn compute_etw_snapshot(qpc_freq: f64) -> Option<FpsSnapshot> {
@@ -217,11 +272,14 @@ fn compute_etw_snapshot(qpc_freq: f64) -> Option<FpsSnapshot> {
             prev = Some(ts);
         }
     }
-    let (fps, frame_ms, one_pct_low) = compute_fps_stats(&deltas)?;
+    let stats = compute_detailed_frame_stats(&deltas)?;
     Some(FpsSnapshot {
-        fps: Some(fps),
-        frame_ms: Some(frame_ms),
-        one_pct_low,
+        fps: Some(stats.avg_fps),
+        frame_ms: Some(stats.avg_frame_ms),
+        one_pct_low: stats.one_pct_low,
+        point_one_pct_low: stats.point_one_pct_low,
+        stutter_count: stats.stutter_count,
+        max_frame_ms: Some(stats.max_frame_ms),
         source: "DXGI",
     })
 }
@@ -411,6 +469,9 @@ fn sampler_main() {
                         fps: Some(blended),
                         frame_ms,
                         one_pct_low: None,
+                        point_one_pct_low: None,
+                        stutter_count: 0,
+                        max_frame_ms: frame_ms,
                         source: "DWM",
                     };
                     prev_dwm = Some((frames, now));
@@ -440,16 +501,18 @@ mod tests {
     #[test]
     fn computes_fps_and_one_percent_low_from_frame_deltas() {
         let mut steady_144 = vec![1000.0 / 144.0; 100];
-        let (fps, ms, low) = compute_fps_stats(&steady_144).unwrap();
-        assert!((fps - 144.0).abs() < 0.2);
-        assert!((ms - 6.944).abs() < 0.05);
-        assert!((low.unwrap() - 144.0).abs() < 0.2);
+        let stats = compute_detailed_frame_stats(&steady_144).unwrap();
+        assert!((stats.avg_fps - 144.0).abs() < 0.2);
+        assert!((stats.avg_frame_ms - 6.944).abs() < 0.05);
+        assert!((stats.one_pct_low.unwrap() - 144.0).abs() < 0.2);
+        assert_eq!(stats.stutter_count, 0);
 
         // Inject a 25ms hitch (40 FPS 1% low) into 100 frames
         steady_144[99] = 25.0;
-        let (fps2, _, low2) = compute_fps_stats(&steady_144).unwrap();
-        assert!(fps2 > 130.0);
-        assert!(low2.unwrap() < 45.0);
+        let stats2 = compute_detailed_frame_stats(&steady_144).unwrap();
+        assert!(stats2.avg_fps > 130.0);
+        assert!(stats2.one_pct_low.unwrap() < 45.0);
+        assert_eq!(stats2.stutter_count, 1);
     }
 
     #[test]

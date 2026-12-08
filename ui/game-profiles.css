@@ -1,0 +1,93 @@
+/* Per-Game Performance & Telemetry Profiles (v2.4.0) */
+.gp2-top-grid {
+    display: grid;
+    grid-template-columns: minmax(280px, 1.1fr) minmax(300px, 1.3fr);
+    gap: 12px;
+    margin-bottom: 12px;
+}
+
+@media (max-width: 1020px) {
+    .gp2-top-grid {
+        grid-template-columns: 1fr;
+    }
+}
+
+.gp2-list {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(360px, 1fr));
+    gap: 12px;
+}
+
+.gp2-card {
+    border: 1px solid var(--cw-border);
+    border-radius: 10px;
+    padding: 12px;
+    background: var(--cw-surface-alt, rgba(255, 255, 255, 0.025));
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+}
+
+.gp2-card.is-active {
+    border-color: var(--cw-accent);
+    box-shadow: 0 0 0 1px rgba(66, 153, 225, 0.3);
+}
+
+.gp2-card-head {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: 8px;
+}
+
+.gp2-tags {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+}
+
+.gp2-form-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+    gap: 8px;
+    align-items: end;
+}
+
+.gp2-form-grid label {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    font-size: 11px;
+    color: var(--cw-muted);
+}
+
+.gp2-check-row {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 12px;
+    font-size: 12px;
+    margin-top: 6px;
+}
+
+.gp2-check-row label {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    cursor: pointer;
+}
+
+.gp2-proof-box {
+    border-top: 1px dashed var(--cw-border);
+    padding-top: 8px;
+    margin-top: 4px;
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+}
+
+.gp2-proof-row {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+    align-items: center;
+}

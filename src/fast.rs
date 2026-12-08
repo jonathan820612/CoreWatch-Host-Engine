@@ -39,6 +39,10 @@ impl TopProcess {
             self.process.memory,
         )
     }
+
+    pub fn is_cpu_spike(&self) -> bool {
+        self.cpu_spike
+    }
 }
 
 #[derive(Serialize, Clone)]

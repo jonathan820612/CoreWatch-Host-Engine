@@ -685,25 +685,29 @@ function createExtraModules(invoke) {
         selectedPkgIds.clear();
         renderCatalog();
     });
-    byId("appstore-install-btn")?.addEventListener("click", (ev) => void withBusy("appstore-install", ev.currentTarget, async () => {
-        const ids = [...selectedPkgIds];
-        if (!ids.length) return;
-        show("appstore-status", `Installing ${ids.length} package(s) via WinGet…`);
-        try {
-            const logOut = await invoke("app_installer_action", { action: { kind: "install_batch", ids } });
-            byId("appstore-log-pre").textContent = logOut;
-            selectedPkgIds.clear();
-            await loadAppStore(true);
-            window.dispatchEvent(new CustomEvent("cw-apps-changed"));
-            show("appstore-status", "Batch install finished — Installed Apps refreshed.");
-            toast("Batch install finished", "ok");
-        } catch (err) {
-            byId("appstore-log-pre").textContent = String(err);
-            show("appstore-status", String(err));
-        } finally {
-            setTimeout(updateBatchBtn, 0);
+    byId("appstore-install-btn")?.addEventListener("click", (ev) => {
+        if (busyKeys.has("appstore-install")) {
+            toast("Another package install is currently running — please wait.", "info");
+            return;
         }
-    }));
+        void withBusy("appstore-install", ev.currentTarget, async () => {
+            const ids = [...selectedPkgIds];
+            if (!ids.length) return;
+            show("appstore-status", `Installing ${ids.length} package(s) via WinGet…`);
+            try {
+                const logOut = await invoke("app_installer_action", { action: { kind: "install_batch", ids } });
+                byId("appstore-log-pre").textContent = logOut;
+                selectedPkgIds.clear();
+                await loadAppStore(true);
+                window.dispatchEvent(new CustomEvent("cw-apps-changed"));
+                show("appstore-status", "Batch install finished — Installed Apps refreshed.");
+                toast("Batch install finished", "ok");
+            } catch (err) {
+                byId("appstore-log-pre").textContent = String(err);
+                show("appstore-status", String(err));
+            }
+        }).finally(() => updateBatchBtn());
+    });
 
     byId("appstore-search-form")?.addEventListener("submit", async (ev) => {
         ev.preventDefault();
@@ -722,22 +726,26 @@ function createExtraModules(invoke) {
                 for (const r of results) {
                     const tr = document.createElement("tr");
                     const pkgMgr = r.source || manager;
-                    const inst = actionButton("Install", () => void withBusy("appstore-install", inst, async () => {
-                        show("appstore-status", `Installing ${r.id} via ${pkgMgr}…`);
-                        try {
-                            const out = await invoke("app_installer_action", { action: { kind: "install_batch", ids: [r.id], manager: pkgMgr } });
-                            byId("appstore-log-pre").textContent = out;
-                            await loadAppStore(true);
-                            window.dispatchEvent(new CustomEvent("cw-apps-changed"));
-                            show("appstore-status", `Finished ${r.id} via ${pkgMgr} — Installed Apps refreshed.`);
-                            toast(`Installed ${r.name || r.id}`, "ok");
-                        } catch (err) {
-                            byId("appstore-log-pre").textContent = String(err);
-                            show("appstore-status", String(err));
-                        } finally {
-                            setTimeout(updateBatchBtn, 0);
+                    const inst = actionButton("Install", () => {
+                        if (busyKeys.has("appstore-install")) {
+                            toast("Another package install is currently running — please wait.", "info");
+                            return;
                         }
-                    }));
+                        void withBusy("appstore-install", inst, async () => {
+                            show("appstore-status", `Installing ${r.id} via ${pkgMgr}…`);
+                            try {
+                                const out = await invoke("app_installer_action", { action: { kind: "install_batch", ids: [r.id], manager: pkgMgr } });
+                                byId("appstore-log-pre").textContent = out;
+                                await loadAppStore(true);
+                                window.dispatchEvent(new CustomEvent("cw-apps-changed"));
+                                show("appstore-status", `Finished ${r.id} via ${pkgMgr} — Installed Apps refreshed.`);
+                                toast(`Installed ${r.name || r.id}`, "ok");
+                            } catch (err) {
+                                byId("appstore-log-pre").textContent = String(err);
+                                show("appstore-status", String(err));
+                            }
+                        }).finally(() => updateBatchBtn());
+                    });
                     inst.className = "console-clear-btn btn-accent-action";
                     tr.append(
                         element("td", "", r.name),

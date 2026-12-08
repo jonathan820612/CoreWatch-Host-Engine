@@ -6,31 +6,61 @@
 }
 .gp-sticks-row {
     display: grid;
-    grid-template-columns: repeat(auto-fit, minmax(260px, 1fr));
-    gap: 10px;
+    grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+    gap: 8px;
+}
+.gp-hero-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(390px, 1fr));
+    gap: 8px;
+    align-items: stretch;
 }
 .gp-stick-card {
-    background: rgba(var(--cw-bg-inset-rgb), var(--cw-inset-alpha));
-    border: 1px solid var(--cw-border-strong);
+    background: rgba(var(--cw-bg-app-rgb, 11, 15, 25), 0.55);
+    border: 1px solid var(--cw-border);
     border-radius: 5px;
-    padding: 10px 12px;
+    padding: 8px 10px;
     display: flex;
     flex-direction: column;
-    gap: 8px;
+    gap: 6px;
+}
+.gp-stick-card > strong {
+    font-size: calc(10.5px * var(--cw-font-scale, 1));
+    color: var(--cw-text-primary);
 }
 .gp-stick-body {
     display: flex;
     align-items: center;
-    gap: 14px;
+    justify-content: center;
+    gap: 10px;
     flex-wrap: wrap;
 }
 .gp-stick-canvas {
-    width: 156px;
-    height: 156px;
+    width: 132px;
+    height: 132px;
     border-radius: 50%;
     background: var(--cw-bg-app);
     border: 1px solid var(--cw-border-strong);
     flex-shrink: 0;
+}
+.gp-io-divider {
+    border-top: 1px solid var(--cw-border);
+    padding-top: 7px;
+    margin-top: 2px;
+    display: flex;
+    flex-direction: column;
+    gap: 5px;
+}
+.gp-io-subhead {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    flex-wrap: wrap;
+    gap: 6px;
+}
+.gp-io-subhead strong {
+    font-size: calc(11px * var(--cw-font-scale, 1));
+    color: var(--cw-text-primary);
 }
 .gp-stick-stats {
     flex: 1 1 110px;
@@ -210,7 +240,7 @@
 }
 .il-device-svg {
     width: 100%;
-    max-width: 460px;
+    max-width: 380px;
     height: auto;
     user-select: none;
 }
@@ -360,14 +390,48 @@
     overflow-y: auto;
 }
 
+/* Input & HID Lab collapsible cards + overflow/resize fix */
+#viewGamepadLabPanel .mod-card {
+    overflow: hidden;
+    resize: none;
+    flex: 0 0 auto;
+    gap: 6px;
+}
+#viewGamepadLabPanel .mod-card.il-card-collapsed {
+    min-height: 0;
+    padding-top: 7px;
+    padding-bottom: 7px;
+    gap: 0;
+}
+#viewGamepadLabPanel .mod-card.il-card-collapsed > :not(.mod-card-head) {
+    display: none !important;
+}
+.il-head-actions {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    margin-left: auto;
+    flex-wrap: wrap;
+}
+
 /* Mouse Canvases, Chatter List, DPI Ruler, Generic HID & Reaction Bench */
 .il-trail-canvas,
 .il-poll-canvas {
+    box-sizing: border-box;
     width: 100%;
+    max-width: 100%;
+    height: auto;
     border-radius: 5px;
     background: var(--cw-bg-app);
     border: 1px solid var(--cw-border-strong);
     display: block;
+    margin: 4px auto 0;
+}
+.il-trail-canvas {
+    max-width: 440px;
+}
+.il-poll-canvas {
+    max-width: 960px;
 }
 .il-chatter-list {
     display: flex;

@@ -1,0 +1,407 @@
+function createGameBlackbox(invoke, helpers = {}) {
+    const byId = (id) => document.getElementById(id);
+    const el = (tag, cls, text) => {
+        const node = document.createElement(tag);
+        if (cls) node.className = cls;
+        if (text != null) node.textContent = text;
+        return node;
+    };
+    const svgEl = (tag, attrs = {}) => {
+        const node = document.createElementNS("http://www.w3.org/2000/svg", tag);
+        for (const [k, v] of Object.entries(attrs)) node.setAttribute(k, String(v));
+        return node;
+    };
+
+    let visible = false;
+    let pollTimer = null;
+    let statusCache = null;
+    let selectedIncidentId = null;
+
+    const armBtn = byId("gbb-arm-btn");
+    const autoStampBtn = byId("gbb-autostamp-btn");
+    const stampBtn = byId("gbb-stamp-btn");
+    const refreshBtn = byId("gbb-refresh-btn");
+    const labelInput = byId("gbb-label-input");
+    const tagInput = byId("gbb-fix-tag-input");
+    const statusText = byId("gbb-status");
+    const kpiStrip = byId("gbb-kpi");
+    const chartWrap = byId("gbb-chart-wrap");
+    const chartTitle = byId("gbb-chart-title");
+    const suspectsHost = byId("gbb-suspects");
+    const incidentsHost = byId("gbb-incidents");
+    const verifyHost = byId("gbb-verify-host");
+
+    function setMsg(text) {
+        if (statusText) statusText.textContent = text;
+    }
+
+    function fmtNum(v, digits = 1, suffix = "") {
+        return typeof v === "number" && Number.isFinite(v) ? `${v.toFixed(digits)}${suffix}` : "—";
+    }
+
+    function activeIncident() {
+        if (!statusCache?.incidents?.length) return null;
+        return statusCache.incidents.find((i) => i.id === selectedIncidentId) || statusCache.incidents[0];
+    }
+
+    function renderKpis(st) {
+        if (!kpiStrip) return;
+        const inc = activeIncident();
+        const m = (inc && !st.armed) ? inc.metrics : (st.bufferedSamples > 0 ? st.liveMetrics : inc?.metrics);
+        const cards = [
+            ["Recorder", st.armed ? `ARMED · ${st.bufferedSamples}/${st.bufferCapacity}s` : "DISARMED (0 Idle)", st.armed ? "diag-ok" : "diag-neutral"],
+            ["Global Hotkey", st.hotkeyActive ? `${st.hotkeyLabel} ACTIVE` : `${st.hotkeyLabel} (Arm to Enable)`, st.hotkeyActive ? "diag-ok" : "diag-neutral"],
+            ["Active / App", inc && !st.armed ? inc.metrics.dominantApp : (st.liveFgApp || "Idle"), "diag-neutral"],
+            ["Avg FPS / 1% Low", m ? `${fmtNum(m.avgFps, 1)} / ${fmtNum(m.onePctLowFps, 1)}` : "—", m?.onePctLowFps && m.onePctLowFps < 45 ? "diag-warn" : "diag-ok"],
+            ["Stutters (>2× Med)", m ? `${m.stutterCount} (${fmtNum(m.maxFrameMs, 1, " ms")})` : "—", m?.stutterCount >= 5 ? "diag-crit" : "diag-neutral"],
+        ];
+        kpiStrip.replaceChildren(...cards.map(([label, value, cls]) => {
+            const box = el("div", "mod-kpi");
+            box.append(el("span", "mod-kpi-label", label), el("strong", `diag-pill ${cls}`, value));
+            return box;
+        }));
+    }
+
+    function renderChart(samples, titleText) {
+        if (!chartWrap) return;
+        if (chartTitle) chartTitle.textContent = titleText;
+        if (!samples || samples.length === 0) {
+            chartWrap.replaceChildren(el("div", "mod-empty-msg", "Arm Game Blackbox to start buffering 1 Hz frame pacing, CPU, RAM & thermal telemetry (zero disk writes until stamped)."));
+            return;
+        }
+        const W = 680;
+        const H = 148;
+        const padL = 8;
+        const padR = 8;
+        const padT = 12;
+        const padB = 14;
+        const innerW = W - padL - padR;
+        const innerH = H - padT - padB;
+        const svg = svgEl("svg", { viewBox: `0 0 ${W} ${H}`, class: "gbb-chart-svg", preserveAspectRatio: "none" });
+
+        // Reference horizontal guide lines (25%, 50%, 75%)
+        for (const frac of [0.25, 0.5, 0.75]) {
+            const y = padT + innerH * frac;
+            svg.append(svgEl("line", { x1: padL, y1: y, x2: W - padR, y2: y, stroke: "rgba(255,255,255,0.08)", "stroke-dasharray": "3 3" }));
+        }
+
+        const n = samples.length;
+        const stepX = n > 1 ? innerW / (n - 1) : innerW;
+        const maxFrame = Math.max(40, ...samples.map((s) => s.maxFrameMs || s.frameMs || 16.7));
+
+        // Stutter bars (red markers when stutter_count > 0)
+        samples.forEach((s, idx) => {
+            if (s.stutterCount > 0 || s.thermalThrottling) {
+                const x = padL + idx * stepX;
+                svg.append(svgEl("rect", {
+                    x: Math.max(padL, x - 2),
+                    y: padT,
+                    width: 4,
+                    height: innerH,
+                    fill: s.thermalThrottling ? "rgba(245, 101, 101, 0.25)" : "rgba(236, 201, 75, 0.22)"
+                }));
+            }
+        });
+
+        const buildPath = (extractor, maxScale) => {
+            const pts = [];
+            samples.forEach((s, idx) => {
+                const val = extractor(s);
+                if (typeof val !== "number" || !Number.isFinite(val)) return;
+                const clamped = Math.max(0, Math.min(maxScale, val));
+                const x = (n === 1 ? padL + innerW * 0.5 : padL + idx * stepX).toFixed(1);
+                const y = (padT + innerH - (clamped / maxScale) * innerH).toFixed(1);
+                pts.push(`${pts.length === 0 ? "M" : "L"}${x},${y}`);
+            });
+            return pts.join(" ");
+        };
+
+        const cpuPath = buildPath((s) => s.cpuPct, 100);
+        if (cpuPath) {
+            svg.append(svgEl("path", { d: cpuPath, fill: "none", stroke: "#63b3ed", "stroke-width": 1.6 }));
+        }
+        const framePath = buildPath((s) => s.frameMs ?? s.maxFrameMs, maxFrame);
+        if (framePath) {
+            svg.append(svgEl("path", { d: framePath, fill: "none", stroke: "#f6ad55", "stroke-width": 2.0 }));
+        }
+        chartWrap.replaceChildren(svg);
+    }
+
+    function renderSuspects(inc) {
+        if (!suspectsHost) return;
+        if (!inc) {
+            suspectsHost.replaceChildren(el("p", "mod-card-sub", "Stamp an incident (Ctrl+Shift+F9 or button above) to freeze T−90s and rank root-cause suspects."));
+            return;
+        }
+        suspectsHost.replaceChildren(...inc.suspects.map((s) => {
+            const card = el("div", `gbb-suspect sev-${s.severity}`);
+            const head = el("div", "gbb-suspect-head");
+            const meta = el("div", "gbb-suspect-meta");
+            meta.append(
+                el("span", `diag-pill diag-${s.severity}`, `${s.confidence}%`),
+                el("strong", "", s.title)
+            );
+            head.append(meta);
+            if (s.drillView && s.drillView !== "dashboard" && helpers.openView) {
+                const jump = el("button", "console-clear-btn", `Open ${s.drillView}`);
+                jump.type = "button";
+                jump.addEventListener("click", () => helpers.openView(s.drillView));
+                head.append(jump);
+            }
+            card.append(
+                head,
+                el("div", "gbb-suspect-ev", s.evidence),
+                el("div", "gbb-suspect-step", `Next: ${s.nextStep}`)
+            );
+            return card;
+        }));
+    }
+
+    function renderIncidents(st) {
+        if (!incidentsHost) return;
+        const list = st.incidents || [];
+        if (list.length === 0) {
+            incidentsHost.replaceChildren(el("p", "mod-card-sub", "No stamped incidents saved yet."));
+            return;
+        }
+        const selected = activeIncident()?.id;
+        incidentsHost.replaceChildren(...list.map((inc) => {
+            const row = el("div", `gbb-incident-row${inc.id === selected ? " active" : ""}`);
+            row.addEventListener("click", () => {
+                selectedIncidentId = inc.id;
+                renderAll(statusCache);
+            });
+            const top = el("div", "gbb-incident-top");
+            const left = el("strong", "", `${inc.isBaseline ? "📌 " : ""}${inc.label}`);
+            const right = el("span", "mod-card-sub", `${fmtNum(inc.metrics.avgFps, 0, " FPS")} · ${inc.metrics.stutterCount} stutters`);
+            top.append(left, right);
+
+            const meta = el("div", "mod-card-sub", `${new Date(inc.stampedAtMs).toLocaleTimeString()} · ${inc.trigger}${inc.fixTag ? ` · Tag: ${inc.fixTag}` : ""}`);
+
+            const acts = el("div", "gbb-incident-actions");
+            const baseBtn = el("button", "console-clear-btn", inc.isBaseline ? "📌 Baseline" : "Set Baseline");
+            baseBtn.type = "button";
+            baseBtn.disabled = inc.isBaseline;
+            baseBtn.addEventListener("click", (ev) => {
+                ev.stopPropagation();
+                void setBaseline(inc.id);
+            });
+
+            const cmpBtn = el("button", "console-clear-btn btn-accent-action", "⚖️ Compare vs Baseline");
+            cmpBtn.type = "button";
+            cmpBtn.disabled = !st.baselineId || inc.id === st.baselineId;
+            cmpBtn.addEventListener("click", (ev) => {
+                ev.stopPropagation();
+                void compareAgainstBaseline(inc.id);
+            });
+
+            const copyBtn = el("button", "console-clear-btn", "📋 Markdown");
+            copyBtn.type = "button";
+            copyBtn.addEventListener("click", (ev) => {
+                ev.stopPropagation();
+                void exportMarkdown(inc.id);
+            });
+
+            const delBtn = el("button", "console-clear-btn", "🗑️");
+            delBtn.type = "button";
+            delBtn.title = "Delete Incident";
+            delBtn.addEventListener("click", (ev) => {
+                ev.stopPropagation();
+                void deleteIncident(inc.id);
+            });
+
+            acts.append(baseBtn, cmpBtn, copyBtn, delBtn);
+            row.append(top, meta, acts);
+            return row;
+        }));
+    }
+
+    function renderComparison(st) {
+        if (!verifyHost) return;
+        const cmp = st.lastComparison;
+        if (!cmp) {
+            verifyHost.replaceChildren(el("p", "mod-card-sub", "Pin one stamped run as Baseline, apply a fix (FPS cap, HAGS, background cleanup, fan curve), stamp a second run, and click Compare vs Baseline to verify whether it helped."));
+            return;
+        }
+        const banner = el("div", `gbb-verdict-banner ${cmp.verdict}`);
+        banner.append(
+            el("strong", "", `Verdict: ${cmp.verdict} (${cmp.fixTag})`),
+            el("div", "mod-card-sub", `${cmp.baselineLabel} -> ${cmp.candidateLabel} · ${cmp.summary}`)
+        );
+        const table = el("table", "gbb-delta-table");
+        const thead = el("thead");
+        const hr = el("tr");
+        for (const h of ["Metric", "Baseline", "After", "Delta"]) hr.append(el("th", "", h));
+        thead.append(hr);
+        const tbody = el("tbody");
+        for (const d of cmp.deltas) {
+            const tr = el("tr");
+            const cls = d.improved ? "gbb-delta-good" : (d.regressed ? "gbb-delta-bad" : "gbb-delta-flat");
+            tr.append(
+                el("td", "", d.label),
+                el("td", "", d.baseline),
+                el("td", "", d.candidate),
+                el("td", cls, d.delta)
+            );
+            tbody.append(tr);
+        }
+        table.append(thead, tbody);
+        verifyHost.replaceChildren(banner, table);
+    }
+
+    function renderAll(st) {
+        statusCache = st;
+        if (!st) return;
+        if (armBtn) {
+            armBtn.textContent = st.armed ? "⏹ Disarm Recorder" : "🛡️ Arm Flight Recorder";
+            armBtn.classList.toggle("btn-accent-action", !st.armed);
+        }
+        if (autoStampBtn) {
+            autoStampBtn.textContent = st.autoStampHitch ? "⚡ Auto-Stamp Hitches: ON" : "⚡ Auto-Stamp Hitches: OFF";
+            autoStampBtn.classList.toggle("btn-accent-action", st.autoStampHitch);
+        }
+        const inc = activeIncident();
+        renderKpis(st);
+        if (st.armed && st.recentSamples?.length > 0 && (!selectedIncidentId || !inc)) {
+            renderChart(st.recentSamples, `Live Rolling Buffer (${st.liveFgApp || "Desktop"})`);
+        } else if (inc) {
+            renderChart(inc.samples, `Stamped Incident: ${inc.label}`);
+        } else {
+            renderChart(st.recentSamples, "Flight Recorder Timeline");
+        }
+        renderSuspects(inc);
+        renderIncidents(st);
+        renderComparison(st);
+    }
+
+    async function refreshStatus() {
+        try {
+            const st = await invoke("blackbox_status");
+            renderAll(st);
+        } catch (err) {
+            setMsg(`Game Blackbox error: ${err}`);
+        }
+    }
+
+    async function toggleArmed() {
+        const nextArmed = !(statusCache?.armed);
+        try {
+            const st = await invoke("blackbox_set_armed", { armed: nextArmed });
+            renderAll(st);
+            setMsg(nextArmed
+                ? "Flight Recorder ARMED (1 Hz ring buffer + DXGI/DWM frame telemetry active). Zero disk writes until stamped."
+                : "Flight Recorder DISARMED (zero idle CPU wakeups).");
+        } catch (err) {
+            setMsg(`Could not toggle Flight Recorder: ${err}`);
+        }
+    }
+
+    async function stampNow(trigger = "Manual Stamp") {
+        try {
+            const label = labelInput?.value?.trim() || null;
+            const fixTag = tagInput?.value?.trim() || null;
+            const cap = await invoke("blackbox_stamp_incident", { label, fixTag, trigger });
+            selectedIncidentId = cap.id;
+            if (labelInput) labelInput.value = "";
+            if (tagInput) tagInput.value = "";
+            await refreshStatus();
+            setMsg(`Stamped "${cap.label}" (${cap.metrics.sampleCount} samples, ${cap.suspects.length} finding(s)).`);
+            window.showToast?.(`Blackbox Stamped: ${cap.label}`, "ok", 2200);
+        } catch (err) {
+            setMsg(String(err));
+            window.showToast?.(String(err), "warn", 2500);
+        }
+    }
+
+    async function setBaseline(incidentId) {
+        try {
+            const st = await invoke("blackbox_set_baseline", { incidentId, fixTag: tagInput?.value?.trim() || null });
+            renderAll(st);
+            setMsg("Pinned selected capture as A/B Baseline.");
+        } catch (err) {
+            setMsg(String(err));
+        }
+    }
+
+    async function compareAgainstBaseline(candidateId) {
+        try {
+            const cmp = await invoke("blackbox_compare_sessions", {
+                baselineId: statusCache?.baselineId || null,
+                candidateId,
+                fixTag: tagInput?.value?.trim() || null,
+            });
+            if (statusCache) statusCache.lastComparison = cmp;
+            await refreshStatus();
+            setMsg(`A/B Verdict: ${cmp.verdict} (${cmp.fixTag}).`);
+        } catch (err) {
+            setMsg(String(err));
+        }
+    }
+
+    async function deleteIncident(incidentId) {
+        try {
+            if (selectedIncidentId === incidentId) selectedIncidentId = null;
+            const st = await invoke("blackbox_delete_incident", { incidentId });
+            renderAll(st);
+            setMsg("Deleted incident capture.");
+        } catch (err) {
+            setMsg(String(err));
+        }
+    }
+
+    async function exportMarkdown(incidentId) {
+        try {
+            const md = await invoke("blackbox_export_markdown", { incidentId });
+            await navigator.clipboard?.writeText(md);
+            window.showToast?.("Copied redacted Blackbox Markdown report", "ok", 1800);
+            setMsg("Copied redacted Markdown incident report to clipboard.");
+        } catch (err) {
+            setMsg(`Export failed: ${err}`);
+        }
+    }
+
+    armBtn?.addEventListener("click", () => void toggleArmed());
+    autoStampBtn?.addEventListener("click", async () => {
+        try {
+            const next = await invoke("blackbox_set_auto_stamp", { enabled: !(statusCache?.autoStampHitch) });
+            renderAll(next);
+        } catch (err) {
+            setMsg(String(err));
+        }
+    });
+    stampBtn?.addEventListener("click", () => void stampNow("Manual Stamp"));
+    refreshBtn?.addEventListener("click", () => void refreshStatus());
+
+    window.__TAURI__?.event?.listen("blackbox-updated", () => {
+        if (visible) void refreshStatus();
+    }).catch(() => {});
+
+    function startPolling() {
+        stopPolling();
+        pollTimer = setInterval(() => {
+            if (visible && !document.hidden) void refreshStatus();
+        }, 1200);
+    }
+
+    function stopPolling() {
+        if (pollTimer) {
+            clearInterval(pollTimer);
+            pollTimer = null;
+        }
+    }
+
+    return {
+        async show() {
+            visible = true;
+            await refreshStatus();
+            startPolling();
+        },
+        leave() {
+            visible = false;
+            stopPolling();
+        },
+        async stampHotkey() {
+            await stampNow("Ctrl+Shift+F9 Hotkey");
+        },
+    };
+}

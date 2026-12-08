@@ -19,6 +19,8 @@ mod docker_services;
 mod event_log;
 mod fast;
 mod file_organizer;
+mod game_blackbox;
+mod game_profiles;
 mod gamepad;
 mod github;
 mod historian;
@@ -96,26 +98,118 @@ impl Drop for AtomicResetGuard<'_> {
     }
 }
 
-fn bounds_visible_on_monitors(
+fn clamp_bounds_to_work_area(
     bounds: preferences::WindowBounds,
-    monitors: &[tauri::Monitor],
-) -> bool {
-    if monitors.is_empty() {
-        return true;
+    work_left: i32,
+    work_top: i32,
+    work_right: i32,
+    work_bottom: i32,
+) -> preferences::WindowBounds {
+    let work_w = (work_right - work_left).max(480);
+    let work_h = (work_bottom - work_top).max(520);
+    let width = (bounds.width as i32).clamp(480, work_w);
+    let height = (bounds.height as i32).clamp(520, work_h);
+    let max_x = work_right.saturating_sub(width).max(work_left);
+    let max_y = work_bottom.saturating_sub(height).max(work_top);
+    let right = bounds.x.saturating_add(width);
+    let bottom = bounds.y.saturating_add(height);
+    let overlap_w = right.min(work_right) - bounds.x.max(work_left);
+    let overlap_h = bottom.min(work_bottom) - bounds.y.max(work_top);
+    let (x, y) = if overlap_w >= 80 && overlap_h >= 60 {
+        // Keep title bar reachable at the top edge and at least 120px horizontally on-screen.
+        let min_x = work_left.saturating_sub(width).saturating_add(120);
+        let max_vis_x = work_right.saturating_sub(120).max(min_x);
+        let max_vis_y = work_bottom.saturating_sub(60).max(work_top);
+        (
+            bounds.x.clamp(min_x, max_vis_x),
+            bounds.y.clamp(work_top, max_vis_y),
+        )
+    } else {
+        (bounds.x.clamp(work_left, max_x), bounds.y.clamp(work_top, max_y))
+    };
+    preferences::WindowBounds {
+        x,
+        y,
+        width: width as u32,
+        height: height as u32,
+        maximized: bounds.maximized,
     }
-    let left = bounds.x;
-    let top = bounds.y;
-    let right = bounds.x.saturating_add(bounds.width as i32);
-    let bottom = bounds.y.saturating_add(bounds.height as i32);
-    monitors.iter().any(|m| {
-        let pos = m.position();
-        let size = m.size();
-        let m_right = pos.x.saturating_add(size.width as i32);
-        let m_bottom = pos.y.saturating_add(size.height as i32);
-        let overlap_w = right.min(m_right) - left.max(pos.x);
-        let overlap_h = bottom.min(m_bottom) - top.max(pos.y);
-        overlap_w >= 80 && overlap_h >= 60
-    })
+}
+
+fn clamp_window_bounds_to_monitors(bounds: preferences::WindowBounds) -> preferences::WindowBounds {
+    use windows_sys::Win32::{
+        Foundation::RECT,
+        Graphics::Gdi::{GetMonitorInfoW, MONITOR_DEFAULTTONEAREST, MONITORINFO, MonitorFromRect},
+    };
+    let req = RECT {
+        left: bounds.x,
+        top: bounds.y,
+        right: bounds.x.saturating_add(bounds.width.max(480) as i32),
+        bottom: bounds.y.saturating_add(bounds.height.max(520) as i32),
+    };
+    unsafe {
+        let monitor = MonitorFromRect(&req, MONITOR_DEFAULTTONEAREST);
+        if !monitor.is_null() {
+            let mut info = MONITORINFO {
+                cbSize: std::mem::size_of::<MONITORINFO>() as u32,
+                ..std::mem::zeroed()
+            };
+            if GetMonitorInfoW(monitor, &mut info) != 0 {
+                return clamp_bounds_to_work_area(
+                    bounds,
+                    info.rcWork.left,
+                    info.rcWork.top,
+                    info.rcWork.right,
+                    info.rcWork.bottom,
+                );
+            }
+        }
+    }
+    bounds
+}
+
+fn apply_main_window_bounds(
+    window: &tauri::WebviewWindow,
+    state: &Dashboard,
+    bounds: preferences::WindowBounds,
+) -> preferences::WindowBounds {
+    use windows_sys::Win32::UI::WindowsAndMessaging::{
+        SWP_NOACTIVATE, SWP_NOSIZE, SWP_NOZORDER, SetWindowPos,
+    };
+    let clamped = clamp_window_bounds_to_monitors(bounds);
+    *lock_or_recover(&state.last_normal_bounds) = Some(preferences::WindowBounds {
+        maximized: false,
+        ..clamped
+    });
+    if let Ok(hwnd) = window.hwnd() {
+        let hwnd_raw = hwnd.0 as windows_sys::Win32::Foundation::HWND;
+        unsafe {
+            // Move to the target monitor first so Windows updates per-monitor DPI context
+            // before applying the saved physical dimensions (prevents WM_DPICHANGED size drift).
+            let _ = SetWindowPos(
+                hwnd_raw,
+                std::ptr::null_mut(),
+                clamped.x,
+                clamped.y,
+                0,
+                0,
+                SWP_NOZORDER | SWP_NOACTIVATE | SWP_NOSIZE,
+            );
+            let _ = SetWindowPos(
+                hwnd_raw,
+                std::ptr::null_mut(),
+                clamped.x,
+                clamped.y,
+                clamped.width as i32,
+                clamped.height as i32,
+                SWP_NOZORDER | SWP_NOACTIVATE,
+            );
+        }
+    } else {
+        let _ = window.set_position(tauri::PhysicalPosition::new(clamped.x, clamped.y));
+        let _ = window.set_size(tauri::PhysicalSize::new(clamped.width, clamped.height));
+    }
+    clamped
 }
 
 #[derive(Default)]
@@ -129,6 +223,10 @@ struct Dashboard {
     rendered: AtomicBool,
     testing_network: AtomicBool,
     window_shown: AtomicBool,
+    window_shown_once: AtomicBool,
+    bounds_save_gen: std::sync::atomic::AtomicU64,
+    bounds_debouncer_active: AtomicBool,
+    last_normal_bounds: Mutex<Option<preferences::WindowBounds>>,
     shutting_down: AtomicBool,
     hardware_modules: module_access::HardwareModules,
     sensors: sensors::SensorBridge,
@@ -1430,6 +1528,7 @@ async fn set_advanced_color(
 
 #[tauri::command]
 async fn elevate(app: tauri::AppHandle) -> Result<(), String> {
+    save_main_window_bounds_sync(&app);
     tauri::async_runtime::spawn_blocking(dashboard_actions::relaunch_elevated)
         .await
         .map_err(|e| e.to_string())??;
@@ -1445,6 +1544,7 @@ async fn relaunch_app(
     if state.smoke_test {
         return Err("App restart is disabled during smoke tests.".into());
     }
+    save_main_window_bounds_sync(&app);
     tauri::async_runtime::spawn_blocking(dashboard_actions::relaunch)
         .await
         .map_err(|e| e.to_string())??;
@@ -1460,6 +1560,7 @@ async fn relaunch_unelevated(
     if state.smoke_test {
         return Err("App restart is disabled during smoke tests.".into());
     }
+    save_main_window_bounds_sync(&app);
     tauri::async_runtime::spawn_blocking(dashboard_actions::relaunch_unelevated)
         .await
         .map_err(|e| e.to_string())??;
@@ -1467,30 +1568,89 @@ async fn relaunch_unelevated(
     Ok(())
 }
 
+fn capture_normal_window_rect_hwnd(
+    hwnd_raw: windows_sys::Win32::Foundation::HWND,
+) -> Option<preferences::WindowBounds> {
+    use windows_sys::Win32::{
+        Foundation::RECT,
+        UI::WindowsAndMessaging::{GetWindowRect, IsIconic, IsWindowVisible, IsZoomed},
+    };
+    unsafe {
+        if IsWindowVisible(hwnd_raw) == 0 || IsIconic(hwnd_raw) != 0 || IsZoomed(hwnd_raw) != 0 {
+            return None;
+        }
+        let mut rect = RECT::default();
+        if GetWindowRect(hwnd_raw, &mut rect) == 0 {
+            return None;
+        }
+        let width = rect.right.saturating_sub(rect.left);
+        let height = rect.bottom.saturating_sub(rect.top);
+        if width < 480 || height < 480 {
+            return None;
+        }
+        Some(preferences::WindowBounds {
+            x: rect.left,
+            y: rect.top,
+            width: width as u32,
+            height: height as u32,
+            maximized: false,
+        })
+    }
+}
+
+fn capture_normal_window_rect(window: &tauri::WebviewWindow) -> Option<preferences::WindowBounds> {
+    let hwnd = window.hwnd().ok()?;
+    capture_normal_window_rect_hwnd(hwnd.0 as windows_sys::Win32::Foundation::HWND)
+}
+
 fn capture_main_window_bounds(app: &tauri::AppHandle) -> Option<preferences::WindowBounds> {
+    use windows_sys::Win32::UI::WindowsAndMessaging::{IsIconic, IsWindowVisible, IsZoomed};
     let state = app.try_state::<Arc<Dashboard>>()?;
-    if state.smoke_test {
+    if state.smoke_test || state.benchmark_idle {
         return None;
     }
     let window = app.get_webview_window("main")?;
-    if !window.is_visible().unwrap_or(false)
-        || window.is_minimized().unwrap_or(true)
-        || window.is_maximized().unwrap_or(true)
-    {
+    let hwnd = window.hwnd().ok()?;
+    let hwnd_raw = hwnd.0 as windows_sys::Win32::Foundation::HWND;
+    let visible = unsafe { IsWindowVisible(hwnd_raw) != 0 };
+    if !visible {
         return None;
     }
-    let (Ok(pos), Ok(size)) = (window.outer_position(), window.inner_size()) else {
+    if unsafe { IsIconic(hwnd_raw) != 0 } {
         return None;
+    }
+    let maximized = unsafe { IsZoomed(hwnd_raw) != 0 };
+    if maximized {
+        if let Some(mut normal) = *lock_or_recover(&state.last_normal_bounds) {
+            normal.maximized = true;
+            return Some(normal);
+        }
+        let store = app.try_state::<Arc<preferences::Store>>()?;
+        let mut fallback = store.state().settings.window_bounds.unwrap_or(preferences::WindowBounds {
+            x: 120,
+            y: 80,
+            width: 1080,
+            height: 970,
+            maximized: true,
+        });
+        fallback.maximized = true;
+        return Some(fallback);
+    }
+    let normal = capture_normal_window_rect(&window)?;
+    *lock_or_recover(&state.last_normal_bounds) = Some(normal);
+    Some(normal)
+}
+
+fn save_main_window_bounds_sync(app: &tauri::AppHandle) {
+    let Some(bounds) = capture_main_window_bounds(app) else {
+        return;
     };
-    if size.width < 480 || size.height < 480 {
-        return None;
-    }
-    Some(preferences::WindowBounds {
-        x: pos.x,
-        y: pos.y,
-        width: size.width,
-        height: size.height,
-    })
+    let Some(store) = app.try_state::<Arc<preferences::Store>>() else {
+        return;
+    };
+    let mut changes = preferences::Changes::default();
+    changes.window_bounds = Some(bounds);
+    let _ = store.update(changes, |_| ());
 }
 
 fn persist_window_bounds_async(app: &tauri::AppHandle, bounds: Option<preferences::WindowBounds>) {
@@ -1504,6 +1664,44 @@ fn persist_window_bounds_async(app: &tauri::AppHandle, bounds: Option<preference
         changes.window_bounds = Some(bounds);
         let _ = store.update(changes, |_| ());
     });
+}
+
+fn schedule_debounced_window_bounds_save(app: &tauri::AppHandle, state: &Arc<Dashboard>) {
+    if state.smoke_test || state.benchmark_idle || state.is_shutting_down() {
+        return;
+    }
+    let _ = state.bounds_save_gen.fetch_add(1, Ordering::AcqRel);
+    if state
+        .bounds_debouncer_active
+        .compare_exchange(false, true, Ordering::AcqRel, Ordering::Acquire)
+        .is_err()
+    {
+        return;
+    }
+    let app = app.clone();
+    let state = state.clone();
+    let _ = thread::Builder::new()
+        .name("corewatch-bounds-debounce".into())
+        .spawn(move || {
+            let _reset = AtomicResetGuard(&state.bounds_debouncer_active);
+            loop {
+                let epoch = state.bounds_save_gen.load(Ordering::Acquire);
+                thread::sleep(Duration::from_millis(550));
+                if state.is_shutting_down() {
+                    return;
+                }
+                if state.bounds_save_gen.load(Ordering::Acquire) == epoch {
+                    break;
+                }
+            }
+            if let Some(bounds) = capture_main_window_bounds(&app)
+                && let Some(store) = app.try_state::<Arc<preferences::Store>>()
+            {
+                let mut changes = preferences::Changes::default();
+                changes.window_bounds = Some(bounds);
+                let _ = store.update(changes, |_| ());
+            }
+        });
 }
 
 /// Idempotent, bounded safe shutdown for all background engines, hardware handles, ETW FPS
@@ -1532,6 +1730,12 @@ pub(crate) fn perform_safe_shutdown(app: &tauri::AppHandle) {
         .try_state::<Arc<rgb_studio::RgbEngine>>()
         .map(|s| s.inner().clone());
     let dash = app.try_state::<Arc<Dashboard>>().map(|s| s.inner().clone());
+    let blackbox = app
+        .try_state::<Arc<game_blackbox::BlackboxEngine>>()
+        .map(|s| s.inner().clone());
+    let game_profs = app
+        .try_state::<Arc<game_profiles::GameProfilesEngine>>()
+        .map(|s| s.inner().clone());
 
     let (done_tx, done_rx) = std::sync::mpsc::channel::<()>();
     let _ = thread::Builder::new()
@@ -1554,6 +1758,14 @@ pub(crate) fn perform_safe_shutdown(app: &tauri::AppHandle) {
             crate::gamepad::stop_all_rumble();
             crate::input_lab::stop_if_running();
             vigem::stop_if_running();
+            if let Some(bb) = blackbox {
+                bb.stop();
+            }
+            if let Some(gp) = game_profs
+                && let Some(rev) = gp.deactivate_and_revert()
+            {
+                game_profiles::GameProfilesEngine::restore_os_defaults(&rev);
+            }
             let _ = done_tx.send(());
         });
     // Allow hardware/helper teardown up to 2.5s; Kill-On-Close Job Objects still terminate
@@ -1615,7 +1827,10 @@ async fn request_app_exit(
                 .has_enabled_rules()
                 || app
                     .state::<Arc<rgb_studio::RgbEngine>>()
-                    .needs_thermal_telemetry();
+                    .needs_thermal_telemetry()
+                || app
+                    .state::<Arc<game_blackbox::BlackboxEngine>>()
+                    .is_armed();
             state.observe_windows(&app, bg_active, None);
             return Ok("minimized_to_tray".into());
         }
@@ -2362,6 +2577,298 @@ async fn console_pick_log_file(
     .map_err(|e| e.to_string())?
 }
 
+fn stamp_blackbox_with_diagx(app: &tauri::AppHandle, trigger: &str, label: Option<String>, fix_tag: Option<String>) {
+    let Some(dash) = app.try_state::<Arc<Dashboard>>() else {
+        return;
+    };
+    let Some(bb) = app.try_state::<Arc<game_blackbox::BlackboxEngine>>() else {
+        return;
+    };
+    let diag_note = lock_or_recover(&dash.diagnostics_report)
+        .as_ref()
+        .and_then(|rep| rep.events.iter().find(|ev| ev.record.level <= 2))
+        .map(|ev| {
+            let msg = ev.record.message.as_deref().unwrap_or("Critical system event");
+            let short_msg: String = msg.chars().take(120).collect();
+            format!("{} (Event {}) — {short_msg}", ev.record.provider, ev.record.event_id)
+        });
+    let fallback = build_blackbox_sample_from_state(&dash);
+    if bb
+        .stamp_incident(label, fix_tag, trigger, diag_note, Some(fallback))
+        .is_ok()
+    {
+        let _ = tauri::Emitter::emit_to(app, "main", "blackbox-updated", ());
+    }
+}
+
+fn arm_game_blackbox(app: &tauri::AppHandle, armed: bool) -> game_blackbox::BlackboxStatus {
+    let bb = app.state::<Arc<game_blackbox::BlackboxEngine>>().inner().clone();
+    let dash = app.state::<Arc<Dashboard>>().inner().clone();
+    let st = bb.set_armed(armed);
+    if armed && !dash.smoke_test {
+        let app_hk = app.clone();
+        game_blackbox::BlackboxEngine::start_global_hotkey(&bb, move || {
+            let handle = app_hk.clone();
+            std::thread::spawn(move || {
+                stamp_blackbox_with_diagx(&handle, "Global Hotkey (Ctrl+Shift+F9)", None, None);
+            });
+        });
+    }
+    dash.wake();
+    st
+}
+
+#[tauri::command]
+fn blackbox_status(state: State<'_, Arc<game_blackbox::BlackboxEngine>>) -> game_blackbox::BlackboxStatus {
+    state.status()
+}
+
+#[tauri::command]
+fn blackbox_set_armed(
+    app: tauri::AppHandle,
+    armed: bool,
+) -> game_blackbox::BlackboxStatus {
+    arm_game_blackbox(&app, armed)
+}
+
+#[tauri::command]
+fn blackbox_set_auto_stamp(
+    state: State<'_, Arc<game_blackbox::BlackboxEngine>>,
+    enabled: bool,
+) -> Result<game_blackbox::BlackboxStatus, String> {
+    state.set_auto_stamp(enabled)
+}
+
+#[tauri::command]
+async fn blackbox_stamp_incident(
+    dash: State<'_, Arc<Dashboard>>,
+    state: State<'_, Arc<game_blackbox::BlackboxEngine>>,
+    label: Option<String>,
+    fix_tag: Option<String>,
+    trigger: Option<String>,
+) -> Result<game_blackbox::IncidentCapture, String> {
+    let diag_note = lock_or_recover(&dash.diagnostics_report)
+        .as_ref()
+        .and_then(|rep| rep.events.iter().find(|ev| ev.record.level <= 2))
+        .map(|ev| {
+            let msg = ev.record.message.as_deref().unwrap_or("Critical system event");
+            let short_msg: String = msg.chars().take(120).collect();
+            format!(
+                "{} (Event {}) — {short_msg}",
+                ev.record.provider, ev.record.event_id
+            )
+        });
+    let fallback = build_blackbox_sample_from_state(&dash);
+    let bb = state.inner().clone();
+    let trig = trigger.unwrap_or_else(|| "Manual Stamp".to_owned());
+    tauri::async_runtime::spawn_blocking(move || {
+        bb.stamp_incident(label, fix_tag, &trig, diag_note, Some(fallback))
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+async fn blackbox_set_baseline(
+    state: State<'_, Arc<game_blackbox::BlackboxEngine>>,
+    incident_id: String,
+    fix_tag: Option<String>,
+) -> Result<game_blackbox::BlackboxStatus, String> {
+    let bb = state.inner().clone();
+    tauri::async_runtime::spawn_blocking(move || bb.set_baseline(&incident_id, fix_tag))
+        .await
+        .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+async fn blackbox_compare_sessions(
+    state: State<'_, Arc<game_blackbox::BlackboxEngine>>,
+    baseline_id: Option<String>,
+    candidate_id: String,
+    fix_tag: Option<String>,
+) -> Result<game_blackbox::SessionComparison, String> {
+    let bb = state.inner().clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        bb.compare_sessions(baseline_id.as_deref(), &candidate_id, fix_tag)
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+async fn blackbox_delete_incident(
+    state: State<'_, Arc<game_blackbox::BlackboxEngine>>,
+    incident_id: String,
+) -> Result<game_blackbox::BlackboxStatus, String> {
+    let bb = state.inner().clone();
+    tauri::async_runtime::spawn_blocking(move || bb.delete_incident(&incident_id))
+        .await
+        .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+fn blackbox_export_markdown(
+    state: State<'_, Arc<game_blackbox::BlackboxEngine>>,
+    incident_id: String,
+) -> Result<String, String> {
+    state.export_markdown(&incident_id)
+}
+
+fn apply_game_profile_orchestration(
+    app: &tauri::AppHandle,
+    prof_id: &str,
+    explicit_pid: Option<u32>,
+) -> Result<game_profiles::GameProfilesSnapshot, String> {
+    let engine = app.state::<Arc<game_profiles::GameProfilesEngine>>();
+    let prev_power_plan = dashboard_actions::power_plans()
+        .ok()
+        .and_then(|plans| plans.into_iter().find(|p| p.active).map(|p| p.id));
+    let prev_nl = night_light::status();
+    let prev_hud_layout = Some(hud_win32::status().config.layout);
+    let bb_was_armed = app.state::<Arc<game_blackbox::BlackboxEngine>>().is_armed();
+
+    let (prof, _info, prev_revert) = engine.activate_profile(
+        prof_id,
+        explicit_pid,
+        prev_power_plan,
+        prev_nl,
+        prev_hud_layout,
+        bb_was_armed,
+    )?;
+    if let Some(old_rev) = prev_revert {
+        revert_game_profile_effects(app, &old_rev);
+    }
+    if let Some(ref preset) = prof.thermal_preset
+        && let Some(th) = app.try_state::<Arc<thermal::ThermalEngine>>()
+    {
+        let _ = th.execute(thermal::ThermalAction::ApplyPreset {
+            preset: preset.clone(),
+        });
+    }
+    if let Some(ref rgb_id) = prof.rgb_preset
+        && let Some(rgb) = app.try_state::<Arc<rgb_studio::RgbEngine>>()
+    {
+        let _ = rgb.execute(rgb_studio::RgbAction::ApplyPreset { id: rgb_id.clone() });
+    }
+    if let Some(ref hud_lay) = prof.hud_layout {
+        let mut cfg = hud_win32::status().config;
+        cfg.layout = hud_lay.clone();
+        let _ = hud_win32::apply_config(cfg);
+    }
+    if prof.auto_arm_blackbox {
+        let _ = arm_game_blackbox(app, true);
+    }
+    let _ = tauri::Emitter::emit_to(app, "main", "game-profiles-changed", ());
+    Ok(engine.snapshot())
+}
+
+fn revert_game_profile_effects(app: &tauri::AppHandle, target: &game_profiles::RevertTarget) {
+    game_profiles::GameProfilesEngine::restore_os_defaults(target);
+    if let Some(ref hud_lay) = target.prev_hud_layout {
+        let mut cfg = hud_win32::status().config;
+        cfg.layout = hud_lay.clone();
+        let _ = hud_win32::apply_config(cfg);
+    }
+    if target.restore_blackbox {
+        let _ = arm_game_blackbox(app, target.blackbox_was_armed);
+    }
+    let _ = tauri::Emitter::emit_to(app, "main", "game-profiles-changed", ());
+}
+
+#[tauri::command]
+fn game_profiles_state(
+    engine: State<'_, Arc<game_profiles::GameProfilesEngine>>,
+) -> game_profiles::GameProfilesSnapshot {
+    engine.snapshot()
+}
+
+#[tauri::command]
+fn game_profiles_set_auto_watch(
+    engine: State<'_, Arc<game_profiles::GameProfilesEngine>>,
+    enabled: bool,
+) -> Result<game_profiles::GameProfilesSnapshot, String> {
+    engine.set_auto_watch(enabled)
+}
+
+#[tauri::command]
+async fn game_profiles_save(
+    engine: State<'_, Arc<game_profiles::GameProfilesEngine>>,
+    profile: game_profiles::GameProfile,
+) -> Result<game_profiles::GameProfilesSnapshot, String> {
+    let eng = engine.inner().clone();
+    tauri::async_runtime::spawn_blocking(move || eng.save_profile(profile))
+        .await
+        .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+async fn game_profiles_delete(
+    engine: State<'_, Arc<game_profiles::GameProfilesEngine>>,
+    id: String,
+) -> Result<game_profiles::GameProfilesSnapshot, String> {
+    let eng = engine.inner().clone();
+    tauri::async_runtime::spawn_blocking(move || eng.delete_profile(&id))
+        .await
+        .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+async fn game_profiles_toggle(
+    engine: State<'_, Arc<game_profiles::GameProfilesEngine>>,
+    id: String,
+    enabled: bool,
+) -> Result<game_profiles::GameProfilesSnapshot, String> {
+    let eng = engine.inner().clone();
+    tauri::async_runtime::spawn_blocking(move || eng.toggle_enabled(&id, enabled))
+        .await
+        .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+async fn game_profiles_activate(
+    app: tauri::AppHandle,
+    id: String,
+) -> Result<game_profiles::GameProfilesSnapshot, String> {
+    tauri::async_runtime::spawn_blocking(move || apply_game_profile_orchestration(&app, &id, None))
+        .await
+        .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+async fn game_profiles_revert(
+    app: tauri::AppHandle,
+    engine: State<'_, Arc<game_profiles::GameProfilesEngine>>,
+) -> Result<game_profiles::GameProfilesSnapshot, String> {
+    let eng = engine.inner().clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        if let Some(target) = eng.deactivate_and_revert() {
+            revert_game_profile_effects(&app, &target);
+        }
+        eng.snapshot()
+    })
+    .await
+    .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+async fn game_profiles_verify_proof(
+    engine: State<'_, Arc<game_profiles::GameProfilesEngine>>,
+    blackbox: State<'_, Arc<game_blackbox::BlackboxEngine>>,
+    profile_id: String,
+    baseline_id: String,
+    candidate_id: String,
+) -> Result<(game_blackbox::SessionComparison, game_profiles::GameProfilesSnapshot), String> {
+    let eng = engine.inner().clone();
+    let bb = blackbox.inner().clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        let cmp = bb.compare_sessions(Some(&baseline_id), &candidate_id, None)?;
+        let snap = eng.record_proof_result(&profile_id, &baseline_id, &cmp.verdict, &cmp.summary)?;
+        Ok((cmp, snap))
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
 #[tauri::command]
 fn alerts_state(engine: State<'_, Arc<smart_alerts::AlertsEngine>>) -> smart_alerts::AlertsStore {
     engine.snapshot()
@@ -2955,7 +3462,63 @@ fn finish_dashboard_smoke(
     }
 }
 
-fn start_fast_worker(state: Arc<Dashboard>) {
+fn build_blackbox_sample_from_frame(
+    state: &Dashboard,
+    frame: &fast::FastSample,
+) -> game_blackbox::TimelineSample {
+    let sensor = state.sensors.latest();
+    let cpu_temp = sensor.as_ref().and_then(|s| s.cpu_temp).map(|v| v as f32);
+    let gpu_temp = sensor.as_ref().and_then(|s| s.gpu_temp).map(|v| v as f32);
+    let (thermal_throttle, power_throttle) = {
+        let det = lock_or_recover(&state.details);
+        match det.as_ref().and_then(|(_, d)| d.field("throttle")) {
+            Some("Thermal/Power") => (true, true),
+            Some("Thermal") => (true, false),
+            Some("Power") => (false, true),
+            _ => (false, false),
+        }
+    };
+    let net_kbps = frame
+        .traffic
+        .as_ref()
+        .map(|t| {
+            let (rx, tx) = t.rx_tx();
+            ((rx / 1024.0) as f32, (tx / 1024.0) as f32)
+        })
+        .unwrap_or((0.0, 0.0));
+    let top_proc = frame.top_process.as_ref().map(|tp| {
+        let (name, cpu, mem) = tp.hud_summary();
+        (name, cpu, mem, tp.is_cpu_spike())
+    });
+    let ram = frame.ram.as_ref().map(|r| (r.used, r.total));
+    let commit = frame.commit.as_ref().map(|c| (c.used, c.total));
+    game_blackbox::build_live_sample(game_blackbox::LiveSampleInput {
+        fps: Some(hud_fps::latest()),
+        cpu_pct: frame.cpu_percent,
+        cpu_mhz: frame.cpu_mhz,
+        ram,
+        commit,
+        net_kbps,
+        top_proc,
+        temps_c: (cpu_temp, gpu_temp),
+        throttling: (thermal_throttle, power_throttle),
+        fg: None,
+    })
+}
+
+fn build_blackbox_sample_from_state(state: &Dashboard) -> game_blackbox::TimelineSample {
+    let frame = lock_or_recover(&state.fast)
+        .as_deref()
+        .cloned()
+        .unwrap_or_default();
+    build_blackbox_sample_from_frame(state, &frame)
+}
+
+fn start_fast_worker(
+    app: tauri::AppHandle,
+    state: Arc<Dashboard>,
+    blackbox: Arc<game_blackbox::BlackboxEngine>,
+) {
     thread::spawn(move || {
         let mut collector = fast::Collector::default();
         let mut next = Instant::now();
@@ -2981,6 +3544,13 @@ fn start_fast_worker(state: Arc<Dashboard>) {
             collector.sample(refresh_process, &mut frame);
             if refresh_process {
                 next_process = start + PROCESS_INTERVAL;
+            }
+            if blackbox.is_armed() {
+                let sample = build_blackbox_sample_from_frame(&state, &frame);
+                if let Some(reason) = blackbox.record_tick(sample) {
+                    let handle = app.clone();
+                    thread::spawn(move || stamp_blackbox_with_diagx(&handle, reason, None, None));
+                }
             }
             *lock_or_recover(&state.fast) = Some(Arc::new(frame));
             handled = schedule;
@@ -3112,25 +3682,39 @@ fn start_details_worker(
                     top_fan_rpm,
                     cooling_health,
                 });
-                // Evaluate process-triggered Automation Scenes every 6s (only when auto-trigger is enabled)
-                if store.module_available("profiles")
+                // Evaluate process-triggered Automation Scenes & Per-Game Profiles every 6s
+                let gp_engine = app.try_state::<Arc<game_profiles::GameProfilesEngine>>();
+                let check_gp = store.module_available("gameprofiles")
+                    && gp_engine.as_ref().is_some_and(|e| e.has_enabled_profiles());
+                let check_scenes = store.module_available("profiles") && scenes.has_active_triggers();
+                if (check_scenes || check_gp)
                     && last_scene_check.elapsed() >= Duration::from_secs(6)
                 {
                     last_scene_check = Instant::now();
-                    if scenes.has_active_triggers() {
-                        proc_sys.refresh_processes_specifics(
-                            sysinfo::ProcessesToUpdate::All,
-                            true,
-                            sysinfo::ProcessRefreshKind::nothing(),
-                        );
-                        let names: Vec<String> = proc_sys
-                            .processes()
-                            .values()
-                            .map(|p| p.name().to_string_lossy().to_ascii_lowercase())
-                            .collect();
+                    proc_sys.refresh_processes_specifics(
+                        sysinfo::ProcessesToUpdate::All,
+                        true,
+                        sysinfo::ProcessRefreshKind::nothing(),
+                    );
+                    let procs: Vec<(u32, String)> = proc_sys
+                        .processes()
+                        .values()
+                        .map(|p| (p.pid().as_u32(), p.name().to_string_lossy().to_ascii_lowercase()))
+                        .collect();
+                    if check_scenes {
+                        let names: Vec<String> = procs.iter().map(|(_, n)| n.clone()).collect();
                         if let Some((scene, trig)) = scenes.evaluate_process_triggers(&names) {
                             let _ = apply_scene_orchestration(&app, &scene, false);
                             let _ = scenes.mark_active(&scene.id, trig);
+                        }
+                    }
+                    if check_gp && let Some(gp) = gp_engine {
+                        let (to_activate, to_revert) = gp.evaluate_processes(&procs);
+                        if let Some(rev) = to_revert {
+                            revert_game_profile_effects(&app, &rev);
+                        }
+                        if let Some((prof, pid)) = to_activate {
+                            let _ = apply_game_profile_orchestration(&app, &prof.id, pid);
                         }
                     }
                 }
@@ -3196,6 +3780,7 @@ unsafe extern "system" {
     fn GetClassNameW(hwnd: *mut core::ffi::c_void, class_name: *mut u16, max_count: i32) -> i32;
     fn GetWindowThreadProcessId(hwnd: *mut core::ffi::c_void, process_id: *mut u32) -> u32;
     fn ShowWindow(hwnd: *mut core::ffi::c_void, cmd_show: i32) -> i32;
+    fn IsIconic(hwnd: *mut core::ffi::c_void) -> i32;
     fn SetForegroundWindow(hwnd: *mut core::ffi::c_void) -> i32;
 }
 
@@ -3261,7 +3846,9 @@ unsafe extern "system" fn focus_existing_enum(
     }
     unsafe {
         ShowWindow(hwnd, SW_SHOW);
-        ShowWindow(hwnd, SW_RESTORE);
+        if IsIconic(hwnd) != 0 {
+            ShowWindow(hwnd, SW_RESTORE);
+        }
         SetForegroundWindow(hwnd);
         if lparam != 0 {
             *(lparam as *mut bool) = true;
@@ -3721,6 +4308,22 @@ fn main() {
             profiles_action,
             rgb_state,
             rgb_action,
+            blackbox_status,
+            blackbox_set_armed,
+            blackbox_set_auto_stamp,
+            blackbox_stamp_incident,
+            blackbox_set_baseline,
+            blackbox_compare_sessions,
+            blackbox_delete_incident,
+            blackbox_export_markdown,
+            game_profiles_state,
+            game_profiles_set_auto_watch,
+            game_profiles_save,
+            game_profiles_delete,
+            game_profiles_toggle,
+            game_profiles_activate,
+            game_profiles_revert,
+            game_profiles_verify_proof,
             thermal_state,
             thermal_action,
             historian_query,
@@ -3878,8 +4481,30 @@ fn main() {
                         && (pos.x != locked.x || pos.y != locked.y)
                     {
                         let _ = window.set_position(locked);
+                    } else {
+                        if let Ok(hwnd) = window.hwnd()
+                            && let Some(rect) = capture_normal_window_rect_hwnd(
+                                hwnd.0 as windows_sys::Win32::Foundation::HWND,
+                            )
+                        {
+                            *lock_or_recover(&state.last_normal_bounds) = Some(rect);
+                        }
+                        schedule_debounced_window_bounds_save(window.app_handle(), state.inner());
                     }
                 }
+            }
+            if let WindowEvent::Resized(_) = event
+                && window.is_visible().unwrap_or(false)
+                && !window.is_minimized().unwrap_or(false)
+            {
+                if let Ok(hwnd) = window.hwnd()
+                    && let Some(rect) = capture_normal_window_rect_hwnd(
+                        hwnd.0 as windows_sys::Win32::Foundation::HWND,
+                    )
+                {
+                    *lock_or_recover(&state.last_normal_bounds) = Some(rect);
+                }
+                schedule_debounced_window_bounds_save(window.app_handle(), state.inner());
             }
             if let WindowEvent::CloseRequested { api, .. } = event {
                 let app_handle = window.app_handle();
@@ -3902,7 +4527,10 @@ fn main() {
                             .has_enabled_rules()
                             || window
                                 .state::<Arc<rgb_studio::RgbEngine>>()
-                                .needs_thermal_telemetry();
+                                .needs_thermal_telemetry()
+                            || window
+                                .state::<Arc<game_blackbox::BlackboxEngine>>()
+                                .is_armed();
                         state.observe_windows(app_handle, bg_active, None);
                     }
                 } else {
@@ -3917,7 +4545,10 @@ fn main() {
                         .has_enabled_rules()
                         || window
                             .state::<Arc<rgb_studio::RgbEngine>>()
-                            .needs_thermal_telemetry());
+                            .needs_thermal_telemetry()
+                        || window
+                            .state::<Arc<game_blackbox::BlackboxEngine>>()
+                            .is_armed());
                 state.observe_windows(window.app_handle(), bg_active, None);
             }
         })
@@ -3987,6 +4618,8 @@ fn main() {
             let thermal_engine = thermal::ThermalEngine::open(data_dir.as_deref(), state.smoke_test || !state.hardware_modules.usable("thermal"));
             let historian_engine = Arc::new(historian::HistorianEngine::open(data_dir.as_deref()));
             historian_engine.configure(store.privacy());
+            let blackbox_engine = Arc::new(game_blackbox::BlackboxEngine::open(data_dir.as_deref()));
+            let game_profiles_engine = Arc::new(game_profiles::GameProfilesEngine::open(data_dir.as_deref()));
             let plugins_engine = Arc::new(plugins::PluginsEngine::open(data_dir.as_deref()));
             let scenes_engine = Arc::new(scenes::ScenesEngine::open(data_dir.as_deref()));
             let log_tailer = Arc::new(system_log::SystemLogTailer::default());
@@ -4003,6 +4636,8 @@ fn main() {
             app.manage(rgb_engine.clone());
             app.manage(thermal_engine);
             app.manage(historian_engine.clone());
+            app.manage(blackbox_engine.clone());
+            app.manage(game_profiles_engine);
             app.manage(plugins_engine);
             app.manage(scenes_engine.clone());
             app.manage(log_tailer);
@@ -4034,13 +4669,11 @@ fn main() {
                 state.sensors.start();
             }
             if let Some(window) = app.get_webview_window("main") {
+                let mut restored_maximized = false;
                 if !isolated && !narrow_smoke {
                     if let Some(bounds) = initial.window_bounds {
-                        let _ = window.set_size(tauri::PhysicalSize::new(bounds.width, bounds.height));
-                        let monitors = window.available_monitors().unwrap_or_default();
-                        if bounds_visible_on_monitors(bounds, &monitors) {
-                            let _ = window.set_position(tauri::PhysicalPosition::new(bounds.x, bounds.y));
-                        }
+                        let applied = apply_main_window_bounds(&window, &state, bounds);
+                        restored_maximized = applied.maximized;
                     }
                     if matches!(
                         initial.window_lock_mode,
@@ -4056,8 +4689,9 @@ fn main() {
                 app_settings::set_opacity(&window, initial.opacity)
                     .map_err(std::io::Error::other)?;
                 if !start_in_tray {
+                    state.window_shown_once.store(true, Ordering::Release);
                     window.show()?;
-                    if maximized_smoke {
+                    if maximized_smoke || restored_maximized {
                         window.maximize()?;
                     }
                 } else {
@@ -4071,7 +4705,7 @@ fn main() {
                 initial.theme.accent_light.clone(),
                 initial.telemetry.temperature_unit,
             );
-            start_fast_worker(state.clone());
+            start_fast_worker(app.handle().clone(), state.clone(), blackbox_engine);
             start_details_worker(
                 app.handle().clone(),
                 state.clone(),
@@ -4107,7 +4741,34 @@ fn main() {
 
 #[cfg(test)]
 mod tests {
-    use super::build_webview2_memory_args;
+    use super::{build_webview2_memory_args, clamp_bounds_to_work_area};
+    use crate::preferences::WindowBounds;
+
+    #[test]
+    fn clamp_bounds_recovers_offscreen_and_keeps_valid_multi_monitor_rect() {
+        let on_screen = WindowBounds {
+            x: 1920 + 100,
+            y: 80,
+            width: 1200,
+            height: 860,
+            maximized: true,
+        };
+        let kept = clamp_bounds_to_work_area(on_screen, 1920, 0, 3840, 1040);
+        assert_eq!(kept, on_screen);
+
+        let offscreen = WindowBounds {
+            x: 5000,
+            y: -400,
+            width: 2400,
+            height: 1600,
+            maximized: false,
+        };
+        let clamped = clamp_bounds_to_work_area(offscreen, 0, 0, 1920, 1040);
+        assert_eq!(clamped.width, 1920);
+        assert_eq!(clamped.height, 1040);
+        assert_eq!(clamped.x, 0);
+        assert_eq!(clamped.y, 0);
+    }
 
     #[test]
     fn webview2_memory_args_include_tier1_and_conditional_low_memory_flags() {

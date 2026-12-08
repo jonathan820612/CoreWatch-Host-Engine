@@ -671,21 +671,61 @@ function createInputLab(invoke, opts = {}) {
     byId("il-dpi-start")?.addEventListener("click", () => {
         dpiBaselineCounts = lastSnap?.mouse?.totalDistCounts || 0;
         dpiActive = true;
+        const stopBtn = byId("il-dpi-stop");
+        if (stopBtn) stopBtn.disabled = false;
         show("il-dpi-counts", "0 raw counts — slide mouse smoothly in a straight line by your ruler distance.");
         show("il-dpi-measured", "0 DPI");
         show("il-dpi-dev", "Measuring…");
         toast("DPI ruler counter zeroed. Move mouse the exact target distance.", "info");
+    });
+    byId("il-dpi-stop")?.addEventListener("click", () => {
+        if (!dpiActive) return;
+        dpiActive = false;
+        const stopBtn = byId("il-dpi-stop");
+        if (stopBtn) stopBtn.disabled = true;
+        const measured = byId("il-dpi-measured")?.textContent || "—";
+        const dev = byId("il-dpi-dev")?.textContent || "—";
+        const deltaCounts = Math.max(0, (lastSnap?.mouse?.totalDistCounts || 0) - dpiBaselineCounts);
+        show("il-dpi-counts", `Stopped — ${Math.round(deltaCounts)} raw counts (${measured} · ${dev})`);
+        toast(`Stopped DPI measurement (${measured}).`, "ok");
     });
     byId("il-mouse-reset")?.addEventListener("click", async () => {
         trailPoints.length = 0;
         trailPoints.push({ x: 0, y: 0 });
         dpiActive = false;
         dpiBaselineCounts = 0;
+        const stopBtn = byId("il-dpi-stop");
+        if (stopBtn) stopBtn.disabled = true;
+        show("il-dpi-measured", "—");
+        show("il-dpi-dev", "—");
+        show("il-dpi-counts", "Ready to measure.");
         try { await invoke("input_lab_reset", { scope: "mouse" }); } catch { /* ignore */ }
         drawMouseTrail();
         drawPollingChart("il-mouse-poll-canvas", {});
         toast("Reset mouse polling, click chatter & sensor counters.", "info");
     });
+
+    // Suppress app/native right-click menu, middle-click autoscroll, and side-button Back/Forward inside Mouse test cards
+    // while preserving the CoreWatch context menu on the upper Input Lab header and tab bar.
+    const mouseCardsBody = document.querySelector("#input-pane-mouse > .mod-scroll");
+    if (mouseCardsBody) {
+        mouseCardsBody.addEventListener("contextmenu", (ev) => {
+            if (ev.target.closest("input, textarea, select")) return;
+            ev.preventDefault();
+            ev.stopPropagation();
+        });
+        mouseCardsBody.addEventListener("mousedown", (ev) => {
+            if (ev.button === 1 || ev.button === 3 || ev.button === 4) {
+                ev.preventDefault();
+            }
+        });
+        mouseCardsBody.addEventListener("auxclick", (ev) => {
+            if (ev.button !== 0) {
+                ev.preventDefault();
+                ev.stopPropagation();
+            }
+        });
+    }
 
     // =========================================================================
     // 5. SHARED POLLING & JITTER HISTOGRAM CHART
@@ -1169,6 +1209,51 @@ function createInputLab(invoke, opts = {}) {
         }
     }
 
+    function initCollapsibleCards() {
+        const storageKey = "cw.inputLab.collapsed";
+        let saved = [];
+        try {
+            const raw = localStorage.getItem(storageKey);
+            if (raw) saved = JSON.parse(raw);
+            if (!Array.isArray(saved)) saved = [];
+        } catch { saved = []; }
+        const collapsed = new Set(saved);
+        const persist = () => {
+            try { localStorage.setItem(storageKey, JSON.stringify([...collapsed])); } catch { /* ignore */ }
+        };
+
+        for (const card of document.querySelectorAll("#viewGamepadLabPanel .mod-card[data-il-collapse]")) {
+            const key = card.dataset.ilCollapse;
+            const head = card.querySelector(":scope > .mod-card-head");
+            if (!head) continue;
+            let actions = head.querySelector(":scope > .il-head-actions");
+            if (!actions) {
+                actions = el("div", "il-head-actions");
+                head.append(actions);
+            }
+            const btn = el("button", "card-ctrl-btn ctrl-collapse", "-");
+            btn.type = "button";
+            const applyState = (isCol) => {
+                card.classList.toggle("il-card-collapsed", isCol);
+                btn.textContent = isCol ? "+" : "-";
+                btn.classList.toggle("is-collapse", !isCol);
+                btn.classList.toggle("is-expand", isCol);
+                btn.setAttribute("aria-expanded", isCol ? "false" : "true");
+                btn.title = isCol ? "Expand section" : "Collapse section";
+            };
+            applyState(collapsed.has(key));
+            btn.addEventListener("click", () => {
+                const next = !card.classList.contains("il-card-collapsed");
+                if (next) collapsed.add(key);
+                else collapsed.delete(key);
+                applyState(next);
+                persist();
+            });
+            actions.append(btn);
+        }
+    }
+
+    initCollapsibleCards();
     buildGamepadSvg();
     renderKeyboardLayout();
     buildMouseSvg();

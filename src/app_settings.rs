@@ -322,11 +322,24 @@ pub fn tray(app: &AppHandle) -> tauri::Result<()> {
 fn restore(app: &AppHandle) {
     if let Some(window) = app.get_webview_window("main") {
         crate::webview_mem::resume(&window);
+        let dash = app.state::<std::sync::Arc<crate::Dashboard>>();
+        let first_show = !dash.window_shown_once.swap(true, std::sync::atomic::Ordering::AcqRel);
+        let initial_bounds = first_show
+            .then(|| app.state::<std::sync::Arc<crate::preferences::Store>>().state().settings.window_bounds)
+            .flatten();
+        if let Some(bounds) = initial_bounds {
+            crate::apply_main_window_bounds(&window, &dash, bounds);
+        }
+        let was_minimized = window.is_minimized().unwrap_or(false);
         let _ = window.show();
-        let _ = window.unminimize();
+        if was_minimized {
+            let _ = window.unminimize();
+        }
+        if initial_bounds.is_some_and(|b| b.maximized) {
+            let _ = window.maximize();
+        }
         let _ = window.set_focus();
-        app.state::<std::sync::Arc<crate::Dashboard>>()
-            .minimize(false, false);
+        dash.minimize(false, false);
     }
 }
 

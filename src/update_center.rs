@@ -3,11 +3,12 @@ use serde::{Deserialize, Serialize};
 use std::{
     collections::{BTreeMap, HashSet},
     fs,
+    io::Read,
     os::windows::process::CommandExt,
     path::{Path, PathBuf},
-    process::Command,
+    process::{Command, Stdio},
     thread,
-    time::UNIX_EPOCH,
+    time::{Duration, Instant, UNIX_EPOCH},
 };
 
 const IGNORED_FILE: &str = "ignored-updates.json";
@@ -351,8 +352,8 @@ fn fetch_winget_show_meta(id: &str) -> WingetShowMeta {
     if !valid_winget_id(id) {
         return WingetShowMeta::default();
     }
-    let Ok(out) = Command::new("winget.exe")
-        .args([
+    let Ok(out) = run_winget_with_timeout(
+        &[
             "show",
             "--id",
             id,
@@ -361,13 +362,15 @@ fn fetch_winget_show_meta(id: &str) -> WingetShowMeta {
             "winget",
             "--accept-source-agreements",
             "--disable-interactivity",
-        ])
-        .creation_flags(CREATE_NO_WINDOW)
-        .output()
-    else {
+        ],
+        Duration::from_secs(12),
+    ) else {
         return WingetShowMeta::default();
     };
-    parse_winget_show_metadata(&String::from_utf8_lossy(&out.stdout))
+    if out.timed_out {
+        return WingetShowMeta::default();
+    }
+    parse_winget_show_metadata(&out.stdout)
 }
 
 fn leading_major(ver: &str) -> Option<u32> {
@@ -426,6 +429,74 @@ fn evaluate_false_positive(ctx: &FalsePositiveContext<'_>) -> Option<String> {
     (!reasons.is_empty()).then(|| reasons.join(" · "))
 }
 
+struct TimedOutput {
+    code: Option<i32>,
+    success: bool,
+    stdout: String,
+    stderr: String,
+    timed_out: bool,
+}
+
+fn run_winget_with_timeout(args: &[&str], timeout: Duration) -> Result<TimedOutput, String> {
+    let mut cmd = Command::new("winget.exe");
+    cmd.args(args)
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .creation_flags(CREATE_NO_WINDOW);
+    let mut child = cmd.spawn().map_err(|e| format!("Failed launching WinGet CLI: {e}"))?;
+    let stdout_pipe = child.stdout.take();
+    let stderr_pipe = child.stderr.take();
+    let h_out = thread::spawn(move || {
+        let mut buf = Vec::new();
+        if let Some(mut r) = stdout_pipe {
+            let _ = r.read_to_end(&mut buf);
+        }
+        buf
+    });
+    let h_err = thread::spawn(move || {
+        let mut buf = Vec::new();
+        if let Some(mut r) = stderr_pipe {
+            let _ = r.read_to_end(&mut buf);
+        }
+        buf
+    });
+
+    let start = Instant::now();
+    let mut status = None;
+    let mut timed_out = false;
+    loop {
+        match child.try_wait() {
+            Ok(Some(st)) => {
+                status = Some(st);
+                break;
+            }
+            Ok(None) => {
+                if start.elapsed() >= timeout {
+                    let _ = child.kill();
+                    let _ = child.wait();
+                    timed_out = true;
+                    break;
+                }
+                thread::sleep(Duration::from_millis(120));
+            }
+            Err(e) => {
+                let _ = child.kill();
+                return Err(format!("WinGet wait error: {e}"));
+            }
+        }
+    }
+
+    let stdout_bytes = h_out.join().unwrap_or_default();
+    let stderr_bytes = h_err.join().unwrap_or_default();
+    Ok(TimedOutput {
+        code: status.and_then(|s| s.code()),
+        success: status.is_some_and(|s| s.success()),
+        stdout: String::from_utf8_lossy(&stdout_bytes).into_owned(),
+        stderr: String::from_utf8_lossy(&stderr_bytes).into_owned(),
+        timed_out,
+    })
+}
+
 pub fn scan(dir: Option<&Path>) -> UpdateScan {
     let ignored = load_ignored(dir);
     let skipped_versions = load_skipped_versions(dir);
@@ -435,24 +506,27 @@ pub fn scan(dir: Option<&Path>) -> UpdateScan {
             let h_wg = s.spawn(|| {
                 // Query --source winget explicitly to avoid activating the msstore COM/WinRT broker
                 // (which triggers DistributedCOM 10016 warnings and store errors, especially when elevated).
-                match Command::new("winget.exe")
-                    .args([
+                match run_winget_with_timeout(
+                    &[
                         "upgrade",
                         "--source",
                         "winget",
                         "--accept-source-agreements",
                         "--disable-interactivity",
-                    ])
-                    .creation_flags(CREATE_NO_WINDOW)
-                    .output()
-                {
+                    ],
+                    Duration::from_secs(45),
+                ) {
+                    Ok(out) if out.timed_out => (
+                        true,
+                        Some("WinGet upgrade scan timed out after 45s. Retry Scan Updates.".into()),
+                        Vec::new(),
+                    ),
                     Ok(out) => {
-                        let text = String::from_utf8_lossy(&out.stdout);
-                        let list = parse_winget_table(&text, &ignored);
-                        let err = if list.is_empty() && !out.status.success() {
-                            let stderr = String::from_utf8_lossy(&out.stderr).trim().to_owned();
+                        let list = parse_winget_table(&out.stdout, &ignored);
+                        let err = if list.is_empty() && !out.success {
+                            let stderr = out.stderr.trim().to_owned();
                             let fallback = if stderr.is_empty() {
-                                String::from_utf8_lossy(&out.stdout).trim().to_owned()
+                                out.stdout.trim().to_owned()
                             } else {
                                 stderr
                             };
@@ -462,7 +536,7 @@ pub fn scan(dir: Option<&Path>) -> UpdateScan {
                         };
                         (true, err, list)
                     }
-                    Err(e) => (false, Some(format!("WinGet CLI unavailable: {e}")), Vec::new()),
+                    Err(e) => (false, Some(e), Vec::new()),
                 }
             });
             let h_apps = s.spawn(installed_apps::list);
@@ -599,24 +673,27 @@ fn upgrade_one(clean: &str) -> Result<String, String> {
     if !valid_winget_id(clean) {
         return Err(format!("Invalid WinGet package identifier: {clean}"));
     }
-    let out = Command::new("winget.exe")
-        .args([
+    let out = run_winget_with_timeout(
+        &[
             "upgrade",
             "--id",
             clean,
             "--exact",
             "--source",
             "winget",
+            "--silent",
             "--accept-package-agreements",
             "--accept-source-agreements",
             "--disable-interactivity",
-        ])
-        .creation_flags(CREATE_NO_WINDOW)
-        .output()
-        .map_err(|e| format!("Failed launching winget: {e}"))?;
-    let stdout = String::from_utf8_lossy(&out.stdout);
-    let stderr = String::from_utf8_lossy(&out.stderr);
-    classify_winget_upgrade_result(clean, out.status.code(), &stdout, &stderr)
+        ],
+        Duration::from_secs(180),
+    )?;
+    if out.timed_out {
+        return Err(format!(
+            "Silent WinGet upgrade for {clean} timed out after 180s (installer may be waiting on a prompt or open app — close the app or use >_ Terminal)."
+        ));
+    }
+    classify_winget_upgrade_result(clean, out.code, &out.stdout, &out.stderr)
 }
 
 fn find_windows_terminal() -> Option<PathBuf> {

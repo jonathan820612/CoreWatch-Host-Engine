@@ -1558,6 +1558,8 @@ async function start() {
     let modulesHub = null;
     let extraModules = null;
     let gamepadLab = null;
+    let gameBlackbox = null;
+    let gameProfiles = null;
     const inflightLoaders = new Map();
     function loadOnce(key, factory) {
         if (!inflightLoaders.has(key)) {
@@ -1624,6 +1626,24 @@ async function start() {
             gamepadLab = typeof createGamepadLab === "function" ? createGamepadLab(invoke) : null;
         });
         return gamepadLab;
+    });
+    const ensureGameBlackbox = () => gameBlackbox ? Promise.resolve(gameBlackbox) : loadOnce("gameblackbox", async () => {
+        await Promise.all([ensureStyle("style-modules.css"), ensureStyle("game-blackbox.css"), ensureScript("game-blackbox.js")]);
+        withPanelsMounted(["viewGameBlackboxPanel"], () => {
+            gameBlackbox = typeof createGameBlackbox === "function"
+                ? createGameBlackbox(invoke, { openView: (v) => void selectView(v) })
+                : null;
+        });
+        return gameBlackbox;
+    });
+    const ensureGameProfiles = () => gameProfiles ? Promise.resolve(gameProfiles) : loadOnce("gameprofiles", async () => {
+        await Promise.all([ensureStyle("style-modules.css"), ensureStyle("game-profiles.css"), ensureScript("game-profiles.js")]);
+        withPanelsMounted(["viewGameProfilesPanel"], () => {
+            gameProfiles = typeof createGameProfiles === "function"
+                ? createGameProfiles(invoke, { openView: (v) => void selectView(v) })
+                : null;
+        });
+        return gameProfiles;
     });
     const ensureModulesHub = () => modulesHub ? Promise.resolve(modulesHub) : loadOnce("moduleshub", async () => {
         await Promise.all([ensureStyle("style-modules.css"), ensureStyle("modules-hub.css"), ensureScript("modules-hub.js")]);
@@ -1749,6 +1769,8 @@ async function start() {
         ["gamepad", "tabGamepadLab", "viewGamepadLabPanel", "gamepad", "tabGamingMenu"],
         ["gamingdevices", "tabGamingDevices", "viewGamingDevicesPanel", "gamingdevices", "tabGamingMenu"],
         ["rgbstudio", "tabRgbStudio", "viewRgbStudioPanel", "rgbstudio", "tabGamingMenu"],
+        ["gameblackbox", "tabGameBlackbox", "viewGameBlackboxPanel", "gameblackbox", "tabGamingMenu"],
+        ["gameprofiles", "tabGameProfiles", "viewGameProfilesPanel", "gameprofiles", "tabGamingMenu"],
         ["thermal", "tabThermalLab", "viewThermalLabPanel", "thermal", "tabSystemMenu"],
         ["plugins", "tabPlugins", "viewPluginsPanel", "plugins", "tabSystemMenu"]
     ];
@@ -2153,7 +2175,7 @@ async function start() {
     const shortMenuNames = {
         github: "🐙 GitHub", jira: "📋 Jira", wsl: "🐧 WSL", docker: "🐳 Docker", sshcerts: "🔐 SSH", homelab: "🌐 Homelab",
         alerts: "🔔 Alerts", updates: "📦 App Center", snapshots: "📸 Snapshots", backupsync: "💾 Backup", battery: "🔋 Battery", security: "🛡️ Security",
-        gamepad: "🕹️ Input Lab", gamingdevices: "🎧 Gaming Devices", rgbstudio: "🌈 RGB Studio",
+        gamepad: "🕹️ Input Lab", gamingdevices: "🎧 Gaming Devices", rgbstudio: "🌈 RGB Studio", gameblackbox: "📦 Game Blackbox", gameprofiles: "🎮 Game Profiles",
         profiles: "⚡ Profiles", startup: "🚀 Startup", sharing: "📂 Sharing", apps: "📦 App Center", appstore: "⬇️ Installer",
         diskmap: "🗺️ Disk Map", writewatch: "✍️ WriteWatch", devices: "🧩 Devices", organizer: "🗂️ Organizer", thermal: "🌡️ Thermal Lab", plugins: "🧩 Plugins"
     };
@@ -2245,6 +2267,8 @@ async function start() {
             if (prevView === "thermal") thermalLab?.leave?.();
             if (prevView === "gamepad") gamepadLab?.showGamepad(false);
             if (prevView === "gamingdevices") gamepadLab?.leaveGamingDevices?.();
+            if (prevView === "gameblackbox") gameBlackbox?.leave?.();
+            if (prevView === "gameprofiles") gameProfiles?.leave?.();
             modulesHub?.leave?.(prevView);
             extraModules?.leave?.(prevView);
             if (prevView === "tasks") tasks?.show(false);
@@ -2337,6 +2361,14 @@ async function start() {
                 const gp = await ensureGamepadLab();
                 if (seq !== viewSeq) return;
                 await gp?.loadGamingDevices();
+            } else if (name === "gameblackbox") {
+                const bb = await ensureGameBlackbox();
+                if (seq !== viewSeq) return;
+                await bb?.show();
+            } else if (name === "gameprofiles") {
+                const gp2 = await ensureGameProfiles();
+                if (seq !== viewSeq) return;
+                await gp2?.show();
             } else if (name === "appstore") {
                 const [, em] = await Promise.all([ensureModulesHub(), ensureExtraModules()]);
                 if (seq !== viewSeq) return;
@@ -2837,6 +2869,9 @@ async function start() {
         { cat: "Mode", label: "🌙 Mode: Night / Quiet", hint: "Power saver + Night Light", hidden: () => hiddenModules.includes("profiles"), run: () => void switchProfile("night", "Night") },
         { cat: "Mode", label: "↩ Revert System Mode Baseline", hint: "Restore previous power & display state", hidden: () => hiddenModules.includes("profiles"), run: () => void invoke("profiles_action", { action: { kind: "revert_baseline" } }).then(() => { showToast("Reverted to baseline", "ok"); void refreshHeaderModePill(); }).catch((e) => showToast(String(e), "crit")) },
         // RGB Actions
+        { cat: "Gaming", label: "🎮 Per-Game Performance Profiles (Game Profiles)", hint: "Hybrid P/E-Core & CCD0 routing, EcoQoS, cooling & Proof Mode", hidden: () => hiddenModules.includes("gameprofiles"), run: () => void selectView("gameprofiles") },
+        { cat: "Gaming", label: "📦 Game Blackbox (Flight Recorder & A/B Verifier)", hint: "Capture T-90s frametimes/thermals/spikes & verify fixes", hidden: () => hiddenModules.includes("gameblackbox"), run: () => void selectView("gameblackbox") },
+        { cat: "Gaming", label: "⚡ Game Blackbox: Stamp Incident Now (Ctrl+Shift+F9)", hint: "Freeze rolling telemetry & rank suspects immediately", hidden: () => hiddenModules.includes("gameblackbox"), run: () => void ensureGameBlackbox().then((bb) => bb?.stampHotkey?.()) },
         { cat: "Gaming", label: "🕹️ Input & HID Diagnostics Lab", hint: "Test gamepads, ANSI keyboards, mice, generic HID, DPI, polling Hz & reaction time", hidden: () => hiddenModules.includes("gamepad"), run: () => void selectView("gamepad") },
         { cat: "Gaming", label: "🎧 Gaming & Wireless Device Manager", hint: "Controllers, earbuds, headsets, phones & quick audio switch", hidden: () => hiddenModules.includes("gamingdevices"), run: () => void selectView("gamingdevices") },
         { cat: "RGB", label: "⬛ RGB Stealth Blackout", hint: "Turn off all connected RGB LEDs", hidden: () => hiddenModules.includes("rgbstudio"), run: () => void ensureRgbStudio().then((rs) => rs.blackout()).then((ok) => showToast(ok ? "RGB Stealth Blackout active" : "RGB blackout failed", ok ? "info" : "crit")) },
@@ -2941,6 +2976,11 @@ async function start() {
         else if (ev.key === "Enter" && cmdVisible[cmdIndex]) { ev.preventDefault(); const chosen = cmdVisible[cmdIndex]; cmdModal.close(); chosen.run(); }
     });
     document.addEventListener("keydown", (ev) => {
+        if (ev.ctrlKey && ev.shiftKey && ev.key === "F9" && !hiddenModules.includes("gameblackbox")) {
+            ev.preventDefault();
+            void ensureGameBlackbox().then((bb) => bb?.stampHotkey?.());
+            return;
+        }
         if (ev.ctrlKey && ev.key.toLowerCase() === "k" && !byId("diskPartitionerModal")?.matches(":popover-open")) {
             const otherDialog = document.querySelector("dialog[open]");
             if (otherDialog && otherDialog !== cmdModal) return;

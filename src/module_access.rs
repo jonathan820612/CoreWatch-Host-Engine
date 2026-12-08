@@ -49,6 +49,16 @@ impl HardwareModules {
         if !modules.available("netmanager") {
             app.state::<Arc<Dashboard>>().dropout_recorder.stop();
         }
+        if !modules.available("gameblackbox") {
+            app.state::<Arc<crate::game_blackbox::BlackboxEngine>>().stop();
+        }
+        if !modules.available("gameprofiles")
+            && let Some(target) = app
+                .state::<Arc<crate::game_profiles::GameProfilesEngine>>()
+                .deactivate_and_revert()
+        {
+            crate::game_profiles::GameProfilesEngine::restore_os_defaults(&target);
+        }
     }
 }
 
@@ -76,6 +86,8 @@ fn command_module(command: &str) -> Option<&'static str> {
         ("input_lab_", "gamepad"),
         ("gaming_devices_", "gamingdevices"),
         ("rgb_", "rgbstudio"),
+        ("blackbox_", "gameblackbox"),
+        ("game_profiles_", "gameprofiles"),
         ("thermal_", "thermal"),
         ("alerts_", "alerts"),
         ("battery_", "battery"),
