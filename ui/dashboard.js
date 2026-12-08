@@ -1619,7 +1619,7 @@ async function start() {
         return thermalLab;
     });
     const ensureGamepadLab = () => gamepadLab ? Promise.resolve(gamepadLab) : loadOnce("gamepad", async () => {
-        await Promise.all([ensureStyle("style-modules.css"), ensureStyle("modules-hub.css"), ensureStyle("gamepad-lab.css"), ensureScript("gamepad-lab.js")]);
+        await Promise.all([ensureStyle("style-modules.css"), ensureStyle("modules-hub.css"), ensureStyle("gamepad-lab.css"), ensureScript("input-lab.js"), ensureScript("gamepad-lab.js")]);
         withPanelsMounted(["viewGamepadLabPanel", "viewGamingDevicesPanel"], () => {
             gamepadLab = typeof createGamepadLab === "function" ? createGamepadLab(invoke) : null;
         });
@@ -2153,7 +2153,7 @@ async function start() {
     const shortMenuNames = {
         github: "🐙 GitHub", jira: "📋 Jira", wsl: "🐧 WSL", docker: "🐳 Docker", sshcerts: "🔐 SSH", homelab: "🌐 Homelab",
         alerts: "🔔 Alerts", updates: "📦 App Center", snapshots: "📸 Snapshots", backupsync: "💾 Backup", battery: "🔋 Battery", security: "🛡️ Security",
-        gamepad: "🎮 Gamepad Lab", gamingdevices: "🎧 Gaming Devices", rgbstudio: "🌈 RGB Studio",
+        gamepad: "🕹️ Input Lab", gamingdevices: "🎧 Gaming Devices", rgbstudio: "🌈 RGB Studio",
         profiles: "⚡ Profiles", startup: "🚀 Startup", sharing: "📂 Sharing", apps: "📦 App Center", appstore: "⬇️ Installer",
         diskmap: "🗺️ Disk Map", writewatch: "✍️ WriteWatch", devices: "🧩 Devices", organizer: "🗂️ Organizer", thermal: "🌡️ Thermal Lab", plugins: "🧩 Plugins"
     };
@@ -2837,7 +2837,7 @@ async function start() {
         { cat: "Mode", label: "🌙 Mode: Night / Quiet", hint: "Power saver + Night Light", hidden: () => hiddenModules.includes("profiles"), run: () => void switchProfile("night", "Night") },
         { cat: "Mode", label: "↩ Revert System Mode Baseline", hint: "Restore previous power & display state", hidden: () => hiddenModules.includes("profiles"), run: () => void invoke("profiles_action", { action: { kind: "revert_baseline" } }).then(() => { showToast("Reverted to baseline", "ok"); void refreshHeaderModePill(); }).catch((e) => showToast(String(e), "crit")) },
         // RGB Actions
-        { cat: "Gaming", label: "🎮 Gamepad & Controller Diagnostics Lab", hint: "Test stick drift, circularity, triggers, chatter & rumble", hidden: () => hiddenModules.includes("gamepad"), run: () => void selectView("gamepad") },
+        { cat: "Gaming", label: "🕹️ Input & HID Diagnostics Lab", hint: "Test gamepads, ANSI keyboards, mice, generic HID, DPI, polling Hz & reaction time", hidden: () => hiddenModules.includes("gamepad"), run: () => void selectView("gamepad") },
         { cat: "Gaming", label: "🎧 Gaming & Wireless Device Manager", hint: "Controllers, earbuds, headsets, phones & quick audio switch", hidden: () => hiddenModules.includes("gamingdevices"), run: () => void selectView("gamingdevices") },
         { cat: "RGB", label: "⬛ RGB Stealth Blackout", hint: "Turn off all connected RGB LEDs", hidden: () => hiddenModules.includes("rgbstudio"), run: () => void ensureRgbStudio().then((rs) => rs.blackout()).then((ok) => showToast(ok ? "RGB Stealth Blackout active" : "RGB blackout failed", ok ? "info" : "crit")) },
         { cat: "RGB", label: "🎨 Sync RGB to Theme Accent", hint: "Match all RGB hardware to current UI accent", hidden: () => hiddenModules.includes("rgbstudio"), run: () => void window.cwApp.syncRgbAccent(getComputedStyle(document.documentElement).getPropertyValue("--cw-accent").trim() || "#3182ce") },

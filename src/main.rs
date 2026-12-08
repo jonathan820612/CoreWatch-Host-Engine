@@ -26,6 +26,7 @@ mod homelab;
 mod hud_fps;
 mod hud_win32;
 mod hw_sensors;
+mod input_lab;
 mod installed_apps;
 mod jira;
 mod module_access;
@@ -1551,6 +1552,7 @@ pub(crate) fn perform_safe_shutdown(app: &tauri::AppHandle) {
                 d.dropout_recorder.stop();
             }
             crate::gamepad::stop_all_rumble();
+            crate::input_lab::stop_if_running();
             vigem::stop_if_running();
             let _ = done_tx.send(());
         });
@@ -1995,6 +1997,67 @@ async fn gamepad_vigem_stop(
     tauri::async_runtime::spawn_blocking(vigem::stop_bridge)
         .await
         .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+async fn input_lab_start(
+    window: tauri::WebviewWindow,
+    dashboard: State<'_, Arc<Dashboard>>,
+    capture_keyboard: bool,
+    capture_mouse: bool,
+    capture_hid: bool,
+) -> Result<input_lab::InputLabStatus, String> {
+    if dashboard.smoke_test {
+        return Ok(input_lab::InputLabStatus {
+            active: false,
+            capture_keyboard,
+            capture_mouse,
+            capture_hid,
+            device_count: 0,
+            message: "Input Lab Raw Input capture disabled during smoke test.".into(),
+        });
+    }
+    let main_hwnd = window.hwnd().map_err(|e| e.to_string())?.0 as isize;
+    tauri::async_runtime::spawn_blocking(move || {
+        input_lab::start(main_hwnd, capture_keyboard, capture_mouse, capture_hid)
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+async fn input_lab_stop(dashboard: State<'_, Arc<Dashboard>>) -> Result<(), String> {
+    if dashboard.smoke_test {
+        return Ok(());
+    }
+    tauri::async_runtime::spawn_blocking(input_lab::stop_if_running)
+        .await
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+async fn input_lab_poll(
+    dashboard: State<'_, Arc<Dashboard>>,
+) -> Result<input_lab::InputLabSnapshot, String> {
+    if dashboard.smoke_test {
+        return Ok(input_lab::InputLabSnapshot::default());
+    }
+    tauri::async_runtime::spawn_blocking(input_lab::poll_snapshot)
+        .await
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+async fn input_lab_reset(
+    dashboard: State<'_, Arc<Dashboard>>,
+    scope: String,
+) -> Result<(), String> {
+    if dashboard.smoke_test {
+        return Ok(());
+    }
+    tauri::async_runtime::spawn_blocking(move || input_lab::reset(&scope))
+        .await
+        .map_err(|e| e.to_string())?
 }
 
 #[tauri::command]
@@ -3672,6 +3735,10 @@ fn main() {
             gamepad_vigem_start,
             gamepad_vigem_update,
             gamepad_vigem_stop,
+            input_lab_start,
+            input_lab_stop,
+            input_lab_poll,
+            input_lab_reset,
             hud_action,
             scenes_state,
             scenes_action,

@@ -42,7 +42,7 @@ This wiki mirrors the **exact navigation bar and module layout inside RustCoreWa
 ---
 
 ### 🎮 Gaming *(Dropdown)*
-1. **[🎮 Gamepad & Controller Lab](Gamepad-and-Controller-Lab.md)**
+1. **[🕹️ Input & HID Lab](Gamepad-and-Controller-Lab.md)** *(Gamepad, ANSI Keyboard, Mouse, Generic HID & Latency Bench)*
 2. **[🎧 Gaming & Wireless Devices](Gaming-and-Wireless-Devices.md)**
 3. **[🌈 RGB Lighting Studio](RGB-Lighting-Studio.md)**
 

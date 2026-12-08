@@ -40,6 +40,7 @@ impl HardwareModules {
             app.state::<Arc<thermal::ThermalEngine>>().stop();
         }
         if !modules.available("gamepad") {
+            crate::input_lab::stop_if_running();
             crate::vigem::stop_if_running();
         }
         if !modules.available("writewatch") {
@@ -72,6 +73,7 @@ fn command_module(command: &str) -> Option<&'static str> {
         ("scenes_", "profiles"),
         ("plugins_", "plugins"),
         ("gamepad_", "gamepad"),
+        ("input_lab_", "gamepad"),
         ("gaming_devices_", "gamingdevices"),
         ("rgb_", "rgbstudio"),
         ("thermal_", "thermal"),

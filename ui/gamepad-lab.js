@@ -41,6 +41,7 @@ function createGamepadLab(invoke) {
     let xinputTimer = null;
     let lastXInput = null;
     let selectedSlot = 0;
+    const inputLab = typeof createInputLab === "function" ? createInputLab(invoke) : null;
 
     // Circularity trails & diagnostics state
     const trails = { L: [], R: [] };
@@ -386,6 +387,8 @@ function createGamepadLab(invoke) {
         const avgDt = pollDeltas.length ? pollDeltas.reduce((a, b) => a + b, 0) / pollDeltas.length : 0;
         const hz = avgDt > 0 ? Math.round(1000 / avgDt) : 0;
 
+        inputLab?.updateGamepadVisual?.(inp);
+
         const lRes = drawStick("gp-canvas-l", inp.lx, inp.ly, trails.L, maxSectors.L, deadzonePct);
         const rRes = drawStick("gp-canvas-r", inp.rx, inp.ry, trails.R, maxSectors.R, deadzonePct);
 
@@ -541,6 +544,7 @@ function createGamepadLab(invoke) {
         lastRenderKey = "";
         if (rafId) { cancelAnimationFrame(rafId); rafId = null; }
         if (xinputTimer) { clearInterval(xinputTimer); xinputTimer = null; }
+        inputLab?.setVisible?.(activeGamepadView && !document.hidden);
         if (activeGamepadView && !document.hidden) {
             void pollXInputBackend(true);
             void refreshVigemStatus();
@@ -553,6 +557,7 @@ function createGamepadLab(invoke) {
         if (document.hidden) {
             if (rafId) { cancelAnimationFrame(rafId); rafId = null; }
             if (xinputTimer) { clearInterval(xinputTimer); xinputTimer = null; }
+            inputLab?.setVisible?.(false);
         } else {
             setGamepadVisible(true);
         }
@@ -886,8 +891,9 @@ function createGamepadLab(invoke) {
                 card.append(el("div", "mod-card-sub", `⚠ ${dev.issueDetail}`));
             }
             const acts = el("div", "panel-actions");
-            if (dev.category === "controller") {
-                const testBtn = el("button", "console-clear-btn btn-accent-action", "🎮 Test in Gamepad Lab");
+            if (dev.category === "controller" || dev.category === "peripheral") {
+                const isController = dev.category === "controller";
+                const testBtn = el("button", "console-clear-btn btn-accent-action", isController ? "🎮 Test in Input Lab" : "🕹️ Open Input Lab");
                 testBtn.type = "button";
                 testBtn.addEventListener("click", () => {
                     if (dev.xinputSlot != null) {
@@ -895,7 +901,11 @@ function createGamepadLab(invoke) {
                         const sel = byId("gp-slot-select");
                         if (sel) sel.value = String(dev.xinputSlot);
                     }
-                    void window.cwApp?.selectView?.("gamepad");
+                    const lower = `${dev.name} ${dev.connection}`.toLowerCase();
+                    const targetPane = isController ? "gamepad"
+                        : lower.includes("mouse") ? "mouse"
+                        : lower.includes("key") ? "keyboard" : "hid";
+                    void window.cwApp?.selectView?.("gamepad")?.then?.(() => inputLab?.setPane?.(targetPane));
                 });
                 acts.append(testBtn);
             }

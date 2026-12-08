@@ -24,7 +24,7 @@
 * [🛡️ Security & Repair](Security-and-Repair.md)
 
 ### 🎮 Gaming
-* [🎮 Gamepad & Controller Lab](Gamepad-and-Controller-Lab.md)
+* [🕹️ Input & HID Lab](Gamepad-and-Controller-Lab.md)
 * [🎧 Gaming & Wireless Devices](Gaming-and-Wireless-Devices.md)
 * [🌈 RGB Lighting Studio](RGB-Lighting-Studio.md)
 

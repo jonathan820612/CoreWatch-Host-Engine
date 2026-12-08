@@ -386,16 +386,17 @@
     },
     {
       "id": "gamepad",
-      "name": "Gamepad & Controller Diagnostics Lab",
-      "shortName": "Gamepad Lab",
-      "icon": "🎮",
+      "name": "Input & HID Diagnostics Lab (Gamepad, ANSI Keyboard, Mouse & Generic HID)",
+      "shortName": "Input Lab",
+      "icon": "🕹️",
       "group": "Gaming",
       "navSlot": "gaming",
       "tabButtonId": "tabGamepadLab",
       "panelId": "viewGamepadLabPanel",
-      "description": "Live HID, XInput & W3C Gamepad input tester with stick drift & 360° circularity analyzer, analog trigger travel check, button switch chatter detector, polling rate (Hz), dual-motor rumble test, and Windows calibration shortcuts.",
+      "description": "Foreground-only Raw Input & HID diagnostics for Gamepads (virtual SVG Xbox/PS/Switch, drift, circularity, ViGEmBus), ANSI Keyboards (104/TKL/65%, NKRO, sweep, chatter), Mice (SVG, 125–8000 Hz polling/jitter, double-click, DPI ruler), Generic HID/HOTAS (HidP axes, POV hat, hex inspector), and Reaction/Pipeline Latency.",
       "files": [
-        "src\\gamepad.rs"
+        "src\\gamepad.rs",
+        "src\\input_lab.rs"
       ],
       "installerTypes": ["full", "essentials", "gamer", "developer"],
       "defaultEnabled": true
