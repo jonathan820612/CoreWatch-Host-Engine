@@ -157,7 +157,9 @@ pub fn extract_icon_ico(path: &Path) -> Option<Vec<u8>> {
             .is_some_and(|e| e.eq_ignore_ascii_case("exe") || e.eq_ignore_ascii_case("dll"));
         if is_exe_or_dll {
             let mut small: *mut c_void = ptr::null_mut();
-            if ExtractIconExW(wide.as_ptr(), 0, ptr::null_mut(), &mut small, 1) > 0 && !small.is_null() {
+            if ExtractIconExW(wide.as_ptr(), 0, ptr::null_mut(), &mut small, 1) > 0
+                && !small.is_null()
+            {
                 hicon = small;
             }
         }

@@ -224,15 +224,7 @@ unsafe extern "system" {
     ) -> i32;
     fn CreateSolidBrush(color: u32) -> isize;
     fn CreatePen(style: i32, width: i32, color: u32) -> isize;
-    fn RoundRect(
-        hdc: isize,
-        left: i32,
-        top: i32,
-        right: i32,
-        bottom: i32,
-        w: i32,
-        h: i32,
-    ) -> i32;
+    fn RoundRect(hdc: isize, left: i32, top: i32, right: i32, bottom: i32, w: i32, h: i32) -> i32;
     fn SetBkMode(hdc: isize, mode: i32) -> i32;
     fn SetTextColor(hdc: isize, color: u32) -> u32;
     fn CreateFontW(
@@ -313,7 +305,12 @@ pub fn init(dashboard: Arc<Dashboard>) {
     });
 }
 
-pub fn attach_app(app: tauri::AppHandle, config: HudConfig, theme_accent: String, unit: TemperatureUnit) {
+pub fn attach_app(
+    app: tauri::AppHandle,
+    config: HudConfig,
+    theme_accent: String,
+    unit: TemperatureUnit,
+) {
     if let Some(rt) = HUD_RT.get() {
         *rt.app.lock().unwrap_or_else(|e| e.into_inner()) = Some(app);
         *rt.config.lock().unwrap_or_else(|e| e.into_inner()) = config;
@@ -416,7 +413,11 @@ fn grid_dimensions(cfg: &HudConfig) -> (i32, i32, i32, i32) {
         let row_h = scaled(28, f);
         let cols = count.min(6);
         let rows = (count + cols - 1) / cols;
-        let min_w = if cfg.show_header { scaled(248, f) } else { scaled(120, f) };
+        let min_w = if cfg.show_header {
+            scaled(248, f)
+        } else {
+            scaled(120, f)
+        };
         let w = (pad * 2 + cols * chip_w + (cols - 1) * gap).max(min_w);
         let h = header_h + pad * 2 + rows * row_h + (rows - 1) * gap;
         return (w, h, cols, rows);
@@ -433,7 +434,11 @@ fn grid_dimensions(cfg: &HudConfig) -> (i32, i32, i32, i32) {
     };
     let tile_w = scaled(102, f);
     let tile_h = scaled(66, f);
-    let min_w = if cfg.show_header { scaled(248, f) } else { scaled(120, f) };
+    let min_w = if cfg.show_header {
+        scaled(248, f)
+    } else {
+        scaled(120, f)
+    };
     let w = (pad * 2 + cols * tile_w + (cols - 1) * gap).max(min_w);
     let h = header_h + pad * 2 + rows * tile_h + (rows - 1) * gap;
     (w, h, cols, rows)
@@ -952,7 +957,9 @@ fn read_hud_tiles(rt: &HudRuntime, metrics: &[String]) -> Vec<TileData> {
                     (None, None) => "GPU".to_owned(),
                 };
                 let compact = match (gpu_load, gpu_temp) {
-                    (Some(l), Some(t)) => format!("GPU {}% {}", l.round() as u32, format_temp(t, unit)),
+                    (Some(l), Some(t)) => {
+                        format!("GPU {}% {}", l.round() as u32, format_temp(t, unit))
+                    }
                     _ => format!("GPU {gpu_val}"),
                 };
                 let gpu_col = match gpu_temp {
@@ -1079,17 +1086,16 @@ fn read_hud_tiles(rt: &HudRuntime, metrics: &[String]) -> Vec<TileData> {
                 });
             }
             "top_proc" => {
-                let (val, sub, compact) = if let Some(tp) =
-                    fast.as_ref().and_then(|f| f.top_process.as_ref())
-                {
-                    let (name, cpu, mem) = tp.hud_summary();
-                    let short = name.trim_end_matches(".exe");
-                    let mem_mb = mem / (1024 * 1024);
-                    let sub = format!("{:.0}% · {}M", cpu, mem_mb);
-                    (short.to_owned(), sub, format!("{short} {:.0}%", cpu))
-                } else {
-                    ("—".into(), "Idle".into(), "TOP —".into())
-                };
+                let (val, sub, compact) =
+                    if let Some(tp) = fast.as_ref().and_then(|f| f.top_process.as_ref()) {
+                        let (name, cpu, mem) = tp.hud_summary();
+                        let short = name.trim_end_matches(".exe");
+                        let mem_mb = mem / (1024 * 1024);
+                        let sub = format!("{:.0}% · {}M", cpu, mem_mb);
+                        (short.to_owned(), sub, format!("{short} {:.0}%", cpu))
+                    } else {
+                        ("—".into(), "Idle".into(), "TOP —".into())
+                    };
                 out.push(TileData {
                     label: "TOP APP",
                     value: val,
@@ -1109,7 +1115,13 @@ unsafe fn draw_text(hdc: isize, text: &str, mut rect: Rect, color: u32, font: is
     unsafe {
         let old_font = SelectObject(hdc, font);
         SetTextColor(hdc, color);
-        DrawTextW(hdc, wide.as_ptr(), (wide.len() as i32) - 1, &mut rect, flags);
+        DrawTextW(
+            hdc,
+            wide.as_ptr(),
+            (wide.len() as i32) - 1,
+            &mut rect,
+            flags,
+        );
         SelectObject(hdc, old_font);
     }
 }
@@ -1145,31 +1157,91 @@ impl HudGdiCache {
             card_pen: unsafe { CreatePen(PS_SOLID, 1, rgb(45, 58, 82)) },
             f_brand: unsafe {
                 CreateFontW(
-                    -scaled(11, f), 0, 0, 0, FW_BOLD, 0, 0, 0, 1, 0, 0, CLEARTYPE_QUALITY, 0,
+                    -scaled(11, f),
+                    0,
+                    0,
+                    0,
+                    FW_BOLD,
+                    0,
+                    0,
+                    0,
+                    1,
+                    0,
+                    0,
+                    CLEARTYPE_QUALITY,
+                    0,
                     face_ui.as_ptr(),
                 )
             },
             f_label: unsafe {
                 CreateFontW(
-                    -scaled(10, f), 0, 0, 0, FW_BOLD, 0, 0, 0, 1, 0, 0, CLEARTYPE_QUALITY, 0,
+                    -scaled(10, f),
+                    0,
+                    0,
+                    0,
+                    FW_BOLD,
+                    0,
+                    0,
+                    0,
+                    1,
+                    0,
+                    0,
+                    CLEARTYPE_QUALITY,
+                    0,
                     face_ui.as_ptr(),
                 )
             },
             f_val: unsafe {
                 CreateFontW(
-                    -scaled(15, f), 0, 0, 0, FW_BOLD, 0, 0, 0, 1, 0, 0, CLEARTYPE_QUALITY, 0,
+                    -scaled(15, f),
+                    0,
+                    0,
+                    0,
+                    FW_BOLD,
+                    0,
+                    0,
+                    0,
+                    1,
+                    0,
+                    0,
+                    CLEARTYPE_QUALITY,
+                    0,
                     face_mono.as_ptr(),
                 )
             },
             f_sub: unsafe {
                 CreateFontW(
-                    -scaled(11, f), 0, 0, 0, FW_NORMAL, 0, 0, 0, 1, 0, 0, CLEARTYPE_QUALITY, 0,
+                    -scaled(11, f),
+                    0,
+                    0,
+                    0,
+                    FW_NORMAL,
+                    0,
+                    0,
+                    0,
+                    1,
+                    0,
+                    0,
+                    CLEARTYPE_QUALITY,
+                    0,
                     face_mono.as_ptr(),
                 )
             },
             f_btn: unsafe {
                 CreateFontW(
-                    -scaled(11, f), 0, 0, 0, FW_SEMIBOLD, 0, 0, 0, 1, 0, 0, CLEARTYPE_QUALITY, 0,
+                    -scaled(11, f),
+                    0,
+                    0,
+                    0,
+                    FW_SEMIBOLD,
+                    0,
+                    0,
+                    0,
+                    1,
+                    0,
+                    0,
+                    CLEARTYPE_QUALITY,
+                    0,
                     face_ui.as_ptr(),
                 )
             },

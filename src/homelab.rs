@@ -110,7 +110,10 @@ impl HomelabManager {
                     guard.push(saved_node.clone());
                 }
                 self.persist(&guard);
-                Ok((guard.clone(), format!("Saved homelab node '{}'.", saved_node.name)))
+                Ok((
+                    guard.clone(),
+                    format!("Saved homelab node '{}'.", saved_node.name),
+                ))
             }
             HomelabAction::DeleteNode { id } => {
                 let mut guard = self.lock();
@@ -130,7 +133,10 @@ impl HomelabManager {
                     if h.host_name.is_empty() {
                         continue;
                     }
-                    if guard.iter().any(|n| n.host.eq_ignore_ascii_case(&h.host_name) && n.port == h.port) {
+                    if guard
+                        .iter()
+                        .any(|n| n.host.eq_ignore_ascii_case(&h.host_name) && n.port == h.port)
+                    {
                         continue;
                     }
                     guard.push(HomelabNode {
@@ -178,22 +184,18 @@ impl HomelabManager {
             HomelabAction::ProbeAll => {
                 let snapshot = self.list();
                 // Parallel concurrent probing across all homelab & fleet agent nodes!
-                let results: Vec<ProbeOutcome> =
-                    thread::scope(|s| {
-                        let handles: Vec<_> = snapshot
-                            .into_iter()
-                            .map(|n| {
-                                s.spawn(move || {
-                                    let (ok, ms, msg, tel) = probe_node(&n);
-                                    (n.id, ok, ms, msg, tel)
-                                })
+                let results: Vec<ProbeOutcome> = thread::scope(|s| {
+                    let handles: Vec<_> = snapshot
+                        .into_iter()
+                        .map(|n| {
+                            s.spawn(move || {
+                                let (ok, ms, msg, tel) = probe_node(&n);
+                                (n.id, ok, ms, msg, tel)
                             })
-                            .collect();
-                        handles
-                            .into_iter()
-                            .filter_map(|h| h.join().ok())
-                            .collect()
-                    });
+                        })
+                        .collect();
+                    handles.into_iter().filter_map(|h| h.join().ok()).collect()
+                });
                 let ts = now_ms();
                 let online_count = results.iter().filter(|r| r.1).count();
                 let total = results.len();
@@ -228,7 +230,10 @@ impl HomelabManager {
                     .spawn()
                     .is_ok()
                 {
-                    return Ok((self.list(), format!("Launched SSH to {host}:{port} in Windows Terminal.")));
+                    return Ok((
+                        self.list(),
+                        format!("Launched SSH to {host}:{port} in Windows Terminal."),
+                    ));
                 }
                 Command::new("cmd.exe")
                     .args(["/C", "start", "ssh", "-p", &port_str, host])
@@ -263,7 +268,11 @@ impl HomelabManager {
                     .cloned()
                     .ok_or("Node not found.")?;
                 let host = validate_host(&node.host)?;
-                let scheme = if node.protocol == "https" || node.port == 443 || node.port == 8443 || node.port == 8006 {
+                let scheme = if node.protocol == "https"
+                    || node.port == 443
+                    || node.port == 8443
+                    || node.port == 8006
+                {
                     "https"
                 } else {
                     "http"
@@ -291,7 +300,20 @@ fn validate_host(host: &str) -> Result<&str, String> {
                 || c.is_control()
                 || matches!(
                     c,
-                    '&' | '|' | ';' | '"' | '\'' | '`' | '$' | '^' | '<' | '>' | '(' | ')' | '!' | '\\' | '/'
+                    '&' | '|'
+                        | ';'
+                        | '"'
+                        | '\''
+                        | '`'
+                        | '$'
+                        | '^'
+                        | '<'
+                        | '>'
+                        | '('
+                        | ')'
+                        | '!'
+                        | '\\'
+                        | '/'
                 )
         })
     {
@@ -311,10 +333,8 @@ fn probe_node(node: &HomelabNode) -> (bool, Option<u64>, String, Option<serde_js
             {
                 hdrs.push(("Authorization".into(), format!("Bearer {}", tok.trim())));
             }
-            let hdr_refs: Vec<(&str, &str)> = hdrs
-                .iter()
-                .map(|(k, v)| (k.as_str(), v.as_str()))
-                .collect();
+            let hdr_refs: Vec<(&str, &str)> =
+                hdrs.iter().map(|(k, v)| (k.as_str(), v.as_str())).collect();
             match secrets::http_request("GET", &url, &hdr_refs, None, 3500, true, 64 * 1024) {
                 Ok(resp) if resp.status == 200 => {
                     let ms = resp.elapsed_ms;
@@ -322,7 +342,8 @@ fn probe_node(node: &HomelabNode) -> (bool, Option<u64>, String, Option<serde_js
                         let cpu = json.get("cpuPct").and_then(|v| v.as_f64()).unwrap_or(0.0);
                         let ram = json.get("ramPct").and_then(|v| v.as_f64()).unwrap_or(0.0);
                         let os = json.get("os").and_then(|v| v.as_str()).unwrap_or("Host");
-                        let up_h = json.get("uptimeSec").and_then(|v| v.as_u64()).unwrap_or(0) / 3600;
+                        let up_h =
+                            json.get("uptimeSec").and_then(|v| v.as_u64()).unwrap_or(0) / 3600;
                         let summary = format!(
                             "Agent OK ({ms} ms) · CPU {cpu:.0}% · RAM {ram:.0}% · {os} · Up {up_h}h"
                         );
@@ -331,7 +352,12 @@ fn probe_node(node: &HomelabNode) -> (bool, Option<u64>, String, Option<serde_js
                         (true, Some(ms), format!("Agent HTTP 200 ({ms} ms)"), None)
                     }
                 }
-                Ok(resp) => (false, Some(resp.elapsed_ms), format!("Agent HTTP {}", resp.status), None),
+                Ok(resp) => (
+                    false,
+                    Some(resp.elapsed_ms),
+                    format!("Agent HTTP {}", resp.status),
+                    None,
+                ),
                 Err(e) => (false, None, format!("Agent unreachable ({e})"), None),
             }
         }
@@ -348,7 +374,12 @@ fn probe_node(node: &HomelabNode) -> (bool, Option<u64>, String, Option<serde_js
                 Ok(resp) => {
                     let ms = resp.elapsed_ms;
                     let ok = resp.status < 500;
-                    (ok, Some(ms), format!("HTTP {} ({ms} ms)", resp.status), None)
+                    (
+                        ok,
+                        Some(ms),
+                        format!("HTTP {} ({ms} ms)", resp.status),
+                        None,
+                    )
                 }
                 Err(e) => (false, None, format!("HTTP error ({e})"), None),
             }
@@ -365,8 +396,16 @@ fn probe_node(node: &HomelabNode) -> (bool, Option<u64>, String, Option<serde_js
             };
             match network::ping(ipv4, 2) {
                 Ok(replies) => {
-                    if let Some(ms) = replies.iter().find_map(|r| (r.status == 0).then_some(r.ms).flatten()) {
-                        (true, Some(u64::from(ms)), format!("ICMP Reply ({ms} ms)"), None)
+                    if let Some(ms) = replies
+                        .iter()
+                        .find_map(|r| (r.status == 0).then_some(r.ms).flatten())
+                    {
+                        (
+                            true,
+                            Some(u64::from(ms)),
+                            format!("ICMP Reply ({ms} ms)"),
+                            None,
+                        )
                     } else {
                         (false, None, "ICMP Timeout".into(), None)
                     }

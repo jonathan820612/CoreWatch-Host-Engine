@@ -2,8 +2,7 @@ use crate::rgb_studio::{RgbBackend, RgbColor, RgbDeviceInfo, RgbEffect, RgbModeI
 use std::{
     ffi::OsString,
     os::windows::ffi::{OsStrExt, OsStringExt},
-    ptr,
-    thread,
+    ptr, thread,
     time::Duration,
 };
 use windows_sys::Win32::{
@@ -294,13 +293,8 @@ pub fn enumerate_hid_devices() -> Vec<HidDeviceEntry> {
         loop {
             let mut iface_data: SP_DEVICE_INTERFACE_DATA = std::mem::zeroed();
             iface_data.cbSize = std::mem::size_of::<SP_DEVICE_INTERFACE_DATA>() as u32;
-            if SetupDiEnumDeviceInterfaces(
-                dev_info,
-                ptr::null(),
-                &hid_guid,
-                idx,
-                &mut iface_data,
-            ) == 0
+            if SetupDiEnumDeviceInterfaces(dev_info, ptr::null(), &hid_guid, idx, &mut iface_data)
+                == 0
             {
                 break;
             }
@@ -553,8 +547,13 @@ impl GigabyteFusion2Device {
         );
         let support_cmd_flag = resp[11];
         let prod_bytes = &resp[12..40];
-        let nul = prod_bytes.iter().position(|&b| b == 0).unwrap_or(prod_bytes.len());
-        let chip_product = String::from_utf8_lossy(&prod_bytes[..nul]).trim().to_owned();
+        let nul = prod_bytes
+            .iter()
+            .position(|&b| b == 0)
+            .unwrap_or(prod_bytes.len());
+        let chip_product = String::from_utf8_lossy(&prod_bytes[..nul])
+            .trim()
+            .to_owned();
 
         let cal_strip0 = u32::from_le_bytes([resp[44], resp[45], resp[46], resp[47]]);
         let cal_strip1 = u32::from_le_bytes([resp[48], resp[49], resp[50], resp[51]]);
@@ -680,7 +679,11 @@ impl GigabyteFusion2Device {
         // reliably lights EVERY LED on any ARGB fan hub or strip regardless of LED count!
         self.set_strip_builtin(true)?;
         let hw_bright = ((brightness_pct.min(100) as u16 * 255) / 100) as u8;
-        let scaled = if hw_bright == 0 { RgbColor::BLACK } else { color };
+        let scaled = if hw_bright == 0 {
+            RgbColor::BLACK
+        } else {
+            color
+        };
         for led_idx in 0u8..8u8 {
             let pkt = gigabyte_build_effect_packet(
                 led_idx,
@@ -702,7 +705,8 @@ impl GigabyteFusion2Device {
         // Onboard single-LED zones follow master hue (skip redundant 7-packet burst when color unchanged)
         if self.last_onboard_color != Some(master) {
             for led_idx in [0u8, 1, 2, 3, 4, 7] {
-                let pkt = gigabyte_build_effect_packet(led_idx, FUSION2_EFFECT_STATIC, master, 255, 50);
+                let pkt =
+                    gigabyte_build_effect_packet(led_idx, FUSION2_EFFECT_STATIC, master, 255, 50);
                 let _ = self.handle.set_feature(&pkt);
             }
             let _ = self.apply_all();
@@ -715,11 +719,13 @@ impl GigabyteFusion2Device {
                 RgbColor::from_hsv(hue, 1.0, val)
             })
             .collect();
-        for pkt in gigabyte_build_strip_packets(FUSION2_HDR_D_LED1_ARGB, &strip_colors, self.cal_strip0)
+        for pkt in
+            gigabyte_build_strip_packets(FUSION2_HDR_D_LED1_ARGB, &strip_colors, self.cal_strip0)
         {
             self.handle.set_feature(&pkt)?;
         }
-        for pkt in gigabyte_build_strip_packets(FUSION2_HDR_D_LED2_ARGB, &strip_colors, self.cal_strip1)
+        for pkt in
+            gigabyte_build_strip_packets(FUSION2_HDR_D_LED2_ARGB, &strip_colors, self.cal_strip1)
         {
             self.handle.set_feature(&pkt)?;
         }
@@ -740,13 +746,8 @@ impl GigabyteFusion2Device {
         };
         self.set_strip_builtin(true)?;
         let hw_bright = ((brightness_pct.min(100) as u16 * 255) / 100) as u8;
-        let pkt = gigabyte_build_effect_packet(
-            zone.led_idx,
-            FUSION2_EFFECT_STATIC,
-            color,
-            hw_bright,
-            50,
-        );
+        let pkt =
+            gigabyte_build_effect_packet(zone.led_idx, FUSION2_EFFECT_STATIC, color, hw_bright, 50);
         self.handle.set_feature(&pkt)?;
         let mut apply = [0u8; FUSION2_BUF_LEN];
         apply[0] = FUSION2_REPORT_ID;
@@ -777,7 +778,11 @@ impl GigabyteFusion2Device {
         } else {
             ((brightness_pct.min(100) as u16 * 255) / 100) as u8
         };
-        let col = if mode_idx == 5 { RgbColor::BLACK } else { color };
+        let col = if mode_idx == 5 {
+            RgbColor::BLACK
+        } else {
+            color
+        };
         for led_idx in 0u8..8u8 {
             let pkt = gigabyte_build_effect_packet(led_idx, eff, col, hw_bright, speed);
             self.handle.set_feature(&pkt)?;
@@ -787,12 +792,36 @@ impl GigabyteFusion2Device {
 
     pub fn to_device_info(&self, preview_hex: &str, active_mode: usize) -> RgbDeviceInfo {
         let modes = vec![
-            RgbModeInfo { index: 0, name: "Static".into(), raw_bytes: Vec::new() },
-            RgbModeInfo { index: 1, name: "Pulse / Breathe".into(), raw_bytes: Vec::new() },
-            RgbModeInfo { index: 2, name: "Color Cycle".into(), raw_bytes: Vec::new() },
-            RgbModeInfo { index: 3, name: "Digital Wave".into(), raw_bytes: Vec::new() },
-            RgbModeInfo { index: 4, name: "Blinking".into(), raw_bytes: Vec::new() },
-            RgbModeInfo { index: 5, name: "Off".into(), raw_bytes: Vec::new() },
+            RgbModeInfo {
+                index: 0,
+                name: "Static".into(),
+                raw_bytes: Vec::new(),
+            },
+            RgbModeInfo {
+                index: 1,
+                name: "Pulse / Breathe".into(),
+                raw_bytes: Vec::new(),
+            },
+            RgbModeInfo {
+                index: 2,
+                name: "Color Cycle".into(),
+                raw_bytes: Vec::new(),
+            },
+            RgbModeInfo {
+                index: 3,
+                name: "Digital Wave".into(),
+                raw_bytes: Vec::new(),
+            },
+            RgbModeInfo {
+                index: 4,
+                name: "Blinking".into(),
+                raw_bytes: Vec::new(),
+            },
+            RgbModeInfo {
+                index: 5,
+                name: "Off".into(),
+                raw_bytes: Vec::new(),
+            },
         ];
         let active_mode_name = modes
             .get(active_mode)
@@ -825,6 +854,8 @@ impl GigabyteFusion2Device {
             zones,
             preview_hex: preview_hex.to_owned(),
             lamp_array_id: None,
+            state_badge: "Ready".into(),
+            state_detail: String::new(),
         }
     }
 
@@ -872,9 +903,7 @@ pub fn check_win11_lighting_conflict_for_razer_pid(pid: u16) -> bool {
 fn read_motherboard_name() -> Option<String> {
     use winreg::{RegKey, enums::HKEY_LOCAL_MACHINE};
     let hklm = RegKey::predef(HKEY_LOCAL_MACHINE);
-    let key = hklm
-        .open_subkey(r"HARDWARE\DESCRIPTION\System\BIOS")
-        .ok()?;
+    let key = hklm.open_subkey(r"HARDWARE\DESCRIPTION\System\BIOS").ok()?;
     let mfr: String = key.get_value("BaseBoardManufacturer").unwrap_or_default();
     let prod: String = key.get_value("BaseBoardProduct").unwrap_or_default();
     let combined = format!("{} {}", mfr.trim(), prod.trim()).trim().to_owned();
@@ -912,7 +941,10 @@ pub struct AsusAuraMotherboardDevice {
     direct_channels_initialized: Vec<u8>,
 }
 
-pub fn asus_build_direct_packets(direct_channel: u8, colors: &[RgbColor]) -> Vec<[u8; AURA_REPORT_LEN]> {
+pub fn asus_build_direct_packets(
+    direct_channel: u8,
+    colors: &[RgbColor],
+) -> Vec<[u8; AURA_REPORT_LEN]> {
     if colors.is_empty() {
         return Vec::new();
     }
@@ -1199,11 +1231,7 @@ impl AsusAuraMotherboardDevice {
         Ok(())
     }
 
-    pub fn set_hardware_mode(
-        &mut self,
-        mode_idx: usize,
-        color: RgbColor,
-    ) -> Result<(), String> {
+    pub fn set_hardware_mode(&mut self, mode_idx: usize, color: RgbColor) -> Result<(), String> {
         self.direct_channels_initialized.clear();
         let aura_mode = match mode_idx {
             0 => 0x01, // Static
@@ -1232,12 +1260,36 @@ impl AsusAuraMotherboardDevice {
 
     pub fn to_device_info(&self, preview_hex: &str, active_mode: usize) -> RgbDeviceInfo {
         let modes = vec![
-            RgbModeInfo { index: 0, name: "Static".into(), raw_bytes: Vec::new() },
-            RgbModeInfo { index: 1, name: "Breathing".into(), raw_bytes: Vec::new() },
-            RgbModeInfo { index: 2, name: "Flashing".into(), raw_bytes: Vec::new() },
-            RgbModeInfo { index: 3, name: "Spectrum Cycle".into(), raw_bytes: Vec::new() },
-            RgbModeInfo { index: 4, name: "Rainbow".into(), raw_bytes: Vec::new() },
-            RgbModeInfo { index: 5, name: "Off".into(), raw_bytes: Vec::new() },
+            RgbModeInfo {
+                index: 0,
+                name: "Static".into(),
+                raw_bytes: Vec::new(),
+            },
+            RgbModeInfo {
+                index: 1,
+                name: "Breathing".into(),
+                raw_bytes: Vec::new(),
+            },
+            RgbModeInfo {
+                index: 2,
+                name: "Flashing".into(),
+                raw_bytes: Vec::new(),
+            },
+            RgbModeInfo {
+                index: 3,
+                name: "Spectrum Cycle".into(),
+                raw_bytes: Vec::new(),
+            },
+            RgbModeInfo {
+                index: 4,
+                name: "Rainbow".into(),
+                raw_bytes: Vec::new(),
+            },
+            RgbModeInfo {
+                index: 5,
+                name: "Off".into(),
+                raw_bytes: Vec::new(),
+            },
         ];
         let active_mode_name = modes
             .get(active_mode)
@@ -1265,7 +1317,11 @@ impl AsusAuraMotherboardDevice {
             description: format!(
                 "ASUS Aura USB HID (PID 0x{:04X} · FW {} · {} zone(s))",
                 self.pid,
-                if self.firmware.is_empty() { "Unknown" } else { &self.firmware },
+                if self.firmware.is_empty() {
+                    "Unknown"
+                } else {
+                    &self.firmware
+                },
                 self.zones.len()
             ),
             led_count,
@@ -1275,6 +1331,8 @@ impl AsusAuraMotherboardDevice {
             zones,
             preview_hex: preview_hex.to_owned(),
             lamp_array_id: None,
+            state_badge: "Ready".into(),
+            state_detail: String::new(),
         }
     }
 
@@ -1307,33 +1365,88 @@ pub struct MsiZoneDef {
 fn msi_zones_for_len(len: usize) -> Option<Vec<MsiZoneDef>> {
     match len {
         185 => Some(vec![
-            MsiZoneDef { name: "JRGB1 (12V RGB Header 1)", offset: 1, mirror_offsets: &[], led_count: 1 },
-            MsiZoneDef { name: "JPIPE1", offset: 11, mirror_offsets: &[], led_count: 1 },
-            MsiZoneDef { name: "JPIPE2", offset: 21, mirror_offsets: &[], led_count: 1 },
-            MsiZoneDef { name: "JRAINBOW1 (ARGB Header 1)", offset: 31, mirror_offsets: &[], led_count: 1 },
-            MsiZoneDef { name: "JRAINBOW2 (ARGB Header 2)", offset: 42, mirror_offsets: &[], led_count: 1 },
+            MsiZoneDef {
+                name: "JRGB1 (12V RGB Header 1)",
+                offset: 1,
+                mirror_offsets: &[],
+                led_count: 1,
+            },
+            MsiZoneDef {
+                name: "JPIPE1",
+                offset: 11,
+                mirror_offsets: &[],
+                led_count: 1,
+            },
+            MsiZoneDef {
+                name: "JPIPE2",
+                offset: 21,
+                mirror_offsets: &[],
+                led_count: 1,
+            },
+            MsiZoneDef {
+                name: "JRAINBOW1 (ARGB Header 1)",
+                offset: 31,
+                mirror_offsets: &[],
+                led_count: 1,
+            },
+            MsiZoneDef {
+                name: "JRAINBOW2 (ARGB Header 2)",
+                offset: 42,
+                mirror_offsets: &[],
+                led_count: 1,
+            },
             MsiZoneDef {
                 name: "Onboard LEDs",
                 offset: 74,
                 mirror_offsets: &[84, 94, 104, 114, 124, 134, 144, 154, 164],
                 led_count: 10,
             },
-            MsiZoneDef { name: "JRGB2 (12V RGB Header 2)", offset: 174, mirror_offsets: &[], led_count: 1 },
+            MsiZoneDef {
+                name: "JRGB2 (12V RGB Header 2)",
+                offset: 174,
+                mirror_offsets: &[],
+                led_count: 1,
+            },
         ]),
         162 => Some(vec![
-            MsiZoneDef { name: "JRGB1 (12V RGB Header 1)", offset: 1, mirror_offsets: &[], led_count: 1 },
-            MsiZoneDef { name: "JRAINBOW1 (ARGB Header 1)", offset: 11, mirror_offsets: &[], led_count: 1 },
+            MsiZoneDef {
+                name: "JRGB1 (12V RGB Header 1)",
+                offset: 1,
+                mirror_offsets: &[],
+                led_count: 1,
+            },
+            MsiZoneDef {
+                name: "JRAINBOW1 (ARGB Header 1)",
+                offset: 11,
+                mirror_offsets: &[],
+                led_count: 1,
+            },
             MsiZoneDef {
                 name: "Onboard LEDs",
                 offset: 41,
                 mirror_offsets: &[51, 61, 71, 81, 91, 101, 111, 121, 131, 141],
                 led_count: 11,
             },
-            MsiZoneDef { name: "JRGB2 (12V RGB Header 2)", offset: 151, mirror_offsets: &[], led_count: 1 },
+            MsiZoneDef {
+                name: "JRGB2 (12V RGB Header 2)",
+                offset: 151,
+                mirror_offsets: &[],
+                led_count: 1,
+            },
         ]),
         112 => Some(vec![
-            MsiZoneDef { name: "JRGB1 (12V RGB Header 1)", offset: 1, mirror_offsets: &[], led_count: 1 },
-            MsiZoneDef { name: "JRAINBOW1 (ARGB Header 1)", offset: 11, mirror_offsets: &[], led_count: 1 },
+            MsiZoneDef {
+                name: "JRGB1 (12V RGB Header 1)",
+                offset: 1,
+                mirror_offsets: &[],
+                led_count: 1,
+            },
+            MsiZoneDef {
+                name: "JRAINBOW1 (ARGB Header 1)",
+                offset: 11,
+                mirror_offsets: &[],
+                led_count: 1,
+            },
             MsiZoneDef {
                 name: "Onboard LEDs",
                 offset: 41,
@@ -1369,8 +1482,7 @@ pub fn msi_patch_zone(buf: &mut [u8], offset: usize, patch: MsiZonePatch) {
     buf[offset + 1] = patch.c1.r;
     buf[offset + 2] = patch.c1.g;
     buf[offset + 3] = patch.c1.b;
-    buf[offset + 4] =
-        (buf[offset + 4] & 0x80) | ((msi_bright & 0x1F) << 2) | (msi_speed & 0x03);
+    buf[offset + 4] = (buf[offset + 4] & 0x80) | ((msi_bright & 0x1F) << 2) | (msi_speed & 0x03);
     buf[offset + 5] = patch.c2.r;
     buf[offset + 6] = patch.c2.g;
     buf[offset + 7] = patch.c2.b;
@@ -1538,12 +1650,12 @@ impl MsiMysticLightDevice {
     ) -> Result<(), String> {
         self.last_applied = None;
         let (mode, custom) = match mode_idx {
-            0 => (1u8, true),  // Static
-            1 => (2u8, true),  // Breathing
-            2 => (3u8, true),  // Flashing
-            3 => (9u8, false), // MSI Rainbow
+            0 => (1u8, true),   // Static
+            1 => (2u8, true),   // Breathing
+            2 => (3u8, true),   // Flashing
+            3 => (9u8, false),  // MSI Rainbow
             4 => (26u8, false), // Rainbow Wave
-            5 => (0u8, true),  // Off
+            5 => (0u8, true),   // Off
             _ => (1u8, true),
         };
         let patch = MsiZonePatch {
@@ -1566,12 +1678,36 @@ impl MsiMysticLightDevice {
 
     pub fn to_device_info(&self, preview_hex: &str, active_mode: usize) -> RgbDeviceInfo {
         let modes = vec![
-            RgbModeInfo { index: 0, name: "Static".into(), raw_bytes: Vec::new() },
-            RgbModeInfo { index: 1, name: "Breathing".into(), raw_bytes: Vec::new() },
-            RgbModeInfo { index: 2, name: "Flashing".into(), raw_bytes: Vec::new() },
-            RgbModeInfo { index: 3, name: "MSI Rainbow".into(), raw_bytes: Vec::new() },
-            RgbModeInfo { index: 4, name: "Rainbow Wave".into(), raw_bytes: Vec::new() },
-            RgbModeInfo { index: 5, name: "Off".into(), raw_bytes: Vec::new() },
+            RgbModeInfo {
+                index: 0,
+                name: "Static".into(),
+                raw_bytes: Vec::new(),
+            },
+            RgbModeInfo {
+                index: 1,
+                name: "Breathing".into(),
+                raw_bytes: Vec::new(),
+            },
+            RgbModeInfo {
+                index: 2,
+                name: "Flashing".into(),
+                raw_bytes: Vec::new(),
+            },
+            RgbModeInfo {
+                index: 3,
+                name: "MSI Rainbow".into(),
+                raw_bytes: Vec::new(),
+            },
+            RgbModeInfo {
+                index: 4,
+                name: "Rainbow Wave".into(),
+                raw_bytes: Vec::new(),
+            },
+            RgbModeInfo {
+                index: 5,
+                name: "Off".into(),
+                raw_bytes: Vec::new(),
+            },
         ];
         let active_mode_name = modes
             .get(active_mode)
@@ -1609,6 +1745,8 @@ impl MsiMysticLightDevice {
             zones,
             preview_hex: preview_hex.to_owned(),
             lamp_array_id: None,
+            state_badge: "Ready".into(),
+            state_detail: String::new(),
         }
     }
 
@@ -1838,12 +1976,36 @@ impl AsrockPolychromeUsbDevice {
 
     pub fn to_device_info(&self, preview_hex: &str, active_mode: usize) -> RgbDeviceInfo {
         let modes = vec![
-            RgbModeInfo { index: 0, name: "Static".into(), raw_bytes: Vec::new() },
-            RgbModeInfo { index: 1, name: "Breathing".into(), raw_bytes: Vec::new() },
-            RgbModeInfo { index: 2, name: "Strobe".into(), raw_bytes: Vec::new() },
-            RgbModeInfo { index: 3, name: "Spectrum Cycle".into(), raw_bytes: Vec::new() },
-            RgbModeInfo { index: 4, name: "Wave".into(), raw_bytes: Vec::new() },
-            RgbModeInfo { index: 5, name: "Off".into(), raw_bytes: Vec::new() },
+            RgbModeInfo {
+                index: 0,
+                name: "Static".into(),
+                raw_bytes: Vec::new(),
+            },
+            RgbModeInfo {
+                index: 1,
+                name: "Breathing".into(),
+                raw_bytes: Vec::new(),
+            },
+            RgbModeInfo {
+                index: 2,
+                name: "Strobe".into(),
+                raw_bytes: Vec::new(),
+            },
+            RgbModeInfo {
+                index: 3,
+                name: "Spectrum Cycle".into(),
+                raw_bytes: Vec::new(),
+            },
+            RgbModeInfo {
+                index: 4,
+                name: "Wave".into(),
+                raw_bytes: Vec::new(),
+            },
+            RgbModeInfo {
+                index: 5,
+                name: "Off".into(),
+                raw_bytes: Vec::new(),
+            },
         ];
         let active_mode_name = modes
             .get(active_mode)
@@ -1880,6 +2042,8 @@ impl AsrockPolychromeUsbDevice {
             zones,
             preview_hex: preview_hex.to_owned(),
             lamp_array_id: None,
+            state_badge: "Ready".into(),
+            state_detail: String::new(),
         }
     }
 
@@ -2090,13 +2254,8 @@ pub fn razer_build_report(
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum RazerAppliedState {
     Off,
-    Static {
-        color: RgbColor,
-        brightness_pct: u8,
-    },
-    HardwareBreathing {
-        brightness_pct: u8,
-    },
+    Static { color: RgbColor, brightness_pct: u8 },
+    HardwareBreathing { brightness_pct: u8 },
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -2203,7 +2362,8 @@ impl RazerHidDevice {
             };
             seen_pids.push(entry.pid);
 
-            let (name, dtype, icon, led_id, rows, cols, max_b, single_color) = if let Some(s) = spec {
+            let (name, dtype, icon, led_id, rows, cols, max_b, single_color) = if let Some(s) = spec
+            {
                 (
                     s.name.to_owned(),
                     s.device_type.to_owned(),
@@ -2310,8 +2470,8 @@ impl RazerHidDevice {
         self.send(0x0F, 0x04, &[storage, self.led_id, val])
     }
 
-    fn varstore_cache(
-    ) -> &'static std::sync::Mutex<std::collections::HashMap<(u16, u8), RazerAppliedState>> {
+    fn varstore_cache()
+    -> &'static std::sync::Mutex<std::collections::HashMap<(u16, u8), RazerAppliedState>> {
         static CACHE: std::sync::OnceLock<
             std::sync::Mutex<std::collections::HashMap<(u16, u8), RazerAppliedState>>,
         > = std::sync::OnceLock::new();
@@ -2333,7 +2493,11 @@ impl RazerHidDevice {
             return true;
         }
         // Cold-start flash wear check: query existing brightness in VARSTORE before rewriting EEPROM.
-        let primary_led = self.target_led_ids().first().copied().unwrap_or(self.led_id);
+        let primary_led = self
+            .target_led_ids()
+            .first()
+            .copied()
+            .unwrap_or(self.led_id);
         let expected_pct = match desired {
             RazerAppliedState::Static { brightness_pct, .. }
             | RazerAppliedState::HardwareBreathing { brightness_pct } => Some(brightness_pct),
@@ -2373,7 +2537,11 @@ impl RazerHidDevice {
             return self.set_off();
         }
         let target_color = if self.single_color {
-            RgbColor { r: 0xFF, g: 0xFF, b: 0xFF }
+            RgbColor {
+                r: 0xFF,
+                g: 0xFF,
+                b: 0xFF,
+            }
         } else {
             color
         };
@@ -2466,9 +2634,14 @@ impl RazerHidDevice {
             return match razer_single_color_plan(effect, base_brightness_pct) {
                 RazerSingleColorAction::Off => self.set_off(),
                 RazerSingleColorAction::HardwareBreathing(b) => self.set_single_color_breathing(b),
-                RazerSingleColorAction::Static(b) => {
-                    self.set_static(RgbColor { r: 255, g: 255, b: 255 }, b)
-                }
+                RazerSingleColorAction::Static(b) => self.set_static(
+                    RgbColor {
+                        r: 255,
+                        g: 255,
+                        b: 255,
+                    },
+                    b,
+                ),
             };
         }
         match effect {
@@ -2481,7 +2654,11 @@ impl RazerHidDevice {
     pub fn diagnostic_readback(&self) -> serde_json::Value {
         let mode_resp = self.query(0x00, 0x84, &[0x00, 0x00]);
         let storage = self.storage_byte();
-        let primary_led = self.target_led_ids().first().copied().unwrap_or(self.led_id);
+        let primary_led = self
+            .target_led_ids()
+            .first()
+            .copied()
+            .unwrap_or(self.led_id);
         let bright_resp = self.query(0x0F, 0x84, &[storage, primary_led, 0x00]);
         let (mode_status, dev_mode) = match mode_resp {
             Ok(r) => (format!("0x{:02X}", r[1]), Some(r[9])),
@@ -2567,7 +2744,9 @@ impl RazerHidDevice {
         self.send(
             0x0F,
             0x02,
-            &[0x00, 0x00, 0x08, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00],
+            &[
+                0x00, 0x00, 0x08, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+            ],
         )
     }
 
@@ -2596,14 +2775,34 @@ impl RazerHidDevice {
             1 => self.send(
                 0x0F,
                 0x02,
-                &[storage, self.led_id, 0x02, 0x01, 0x00, 0x01, color.r, color.g, color.b],
+                &[
+                    storage,
+                    self.led_id,
+                    0x02,
+                    0x01,
+                    0x00,
+                    0x01,
+                    color.r,
+                    color.g,
+                    color.b,
+                ],
             ),
             2 => self.send(
                 0x0F,
                 0x02,
                 &[
-                    storage, self.led_id, 0x02, 0x02, 0x00, 0x02, color.r, color.g, color.b,
-                    secondary.r, secondary.g, secondary.b,
+                    storage,
+                    self.led_id,
+                    0x02,
+                    0x02,
+                    0x00,
+                    0x02,
+                    color.r,
+                    color.g,
+                    color.b,
+                    secondary.r,
+                    secondary.g,
+                    secondary.b,
                 ],
             ),
             3 => self.send(0x0F, 0x02, &[storage, self.led_id, 0x03, 0x00, 0x00, 0x00]),
@@ -2615,18 +2814,54 @@ impl RazerHidDevice {
     pub fn to_device_info(&self, preview_hex: &str, active_mode: usize) -> RgbDeviceInfo {
         let modes = if self.single_color {
             vec![
-                RgbModeInfo { index: 0, name: "Static (Single-Color LED)".into(), raw_bytes: Vec::new() },
-                RgbModeInfo { index: 1, name: "Breathing".into(), raw_bytes: Vec::new() },
-                RgbModeInfo { index: 4, name: "Off".into(), raw_bytes: Vec::new() },
+                RgbModeInfo {
+                    index: 0,
+                    name: "Static (Single-Color LED)".into(),
+                    raw_bytes: Vec::new(),
+                },
+                RgbModeInfo {
+                    index: 1,
+                    name: "Breathing".into(),
+                    raw_bytes: Vec::new(),
+                },
+                RgbModeInfo {
+                    index: 4,
+                    name: "Off".into(),
+                    raw_bytes: Vec::new(),
+                },
             ]
         } else {
             vec![
-                RgbModeInfo { index: 0, name: "Static".into(), raw_bytes: Vec::new() },
-                RgbModeInfo { index: 1, name: "Breathing (1-Color)".into(), raw_bytes: Vec::new() },
-                RgbModeInfo { index: 2, name: "Breathing (2-Color)".into(), raw_bytes: Vec::new() },
-                RgbModeInfo { index: 3, name: "Spectrum Cycle".into(), raw_bytes: Vec::new() },
-                RgbModeInfo { index: 5, name: "Rainbow Wave".into(), raw_bytes: Vec::new() },
-                RgbModeInfo { index: 4, name: "Off".into(), raw_bytes: Vec::new() },
+                RgbModeInfo {
+                    index: 0,
+                    name: "Static".into(),
+                    raw_bytes: Vec::new(),
+                },
+                RgbModeInfo {
+                    index: 1,
+                    name: "Breathing (1-Color)".into(),
+                    raw_bytes: Vec::new(),
+                },
+                RgbModeInfo {
+                    index: 2,
+                    name: "Breathing (2-Color)".into(),
+                    raw_bytes: Vec::new(),
+                },
+                RgbModeInfo {
+                    index: 3,
+                    name: "Spectrum Cycle".into(),
+                    raw_bytes: Vec::new(),
+                },
+                RgbModeInfo {
+                    index: 5,
+                    name: "Rainbow Wave".into(),
+                    raw_bytes: Vec::new(),
+                },
+                RgbModeInfo {
+                    index: 4,
+                    name: "Off".into(),
+                    raw_bytes: Vec::new(),
+                },
             ]
         };
         let active_mode_name = modes
@@ -2675,6 +2910,8 @@ impl RazerHidDevice {
             }],
             preview_hex: preview_hex.to_owned(),
             lamp_array_id: None,
+            state_badge: "Ready".into(),
+            state_detail: String::new(),
         }
     }
 }
@@ -2743,9 +2980,13 @@ impl DirectHidController {
             }
             Self::Msi(d) => d.apply_effect(effect, color, frame_brightness_pct, phase),
             Self::Asrock(d) => d.apply_effect(effect, color, frame_brightness_pct, phase),
-            Self::Razer(d) => {
-                d.apply_effect(effect, color, base_brightness_pct, frame_brightness_pct, phase)
-            }
+            Self::Razer(d) => d.apply_effect(
+                effect,
+                color,
+                base_brightness_pct,
+                frame_brightness_pct,
+                phase,
+            ),
         }
     }
 
@@ -2817,7 +3058,10 @@ pub fn scan_direct_hid_controllers() -> (Vec<DirectHidController>, String) {
     let mut seen_asus: Vec<(u16, String)> = Vec::new();
     let mut asus_idx = 0u32;
     for entry in &entries {
-        if seen_asus.iter().any(|(p, path)| *p == entry.pid && path == &entry.path) {
+        if seen_asus
+            .iter()
+            .any(|(p, path)| *p == entry.pid && path == &entry.path)
+        {
             continue;
         }
         if let Some(asus) = AsusAuraMotherboardDevice::probe(entry, asus_idx) {
@@ -2884,7 +3128,11 @@ mod tests {
         let pkt = gigabyte_build_effect_packet(
             5, // D_LED1
             FUSION2_EFFECT_STATIC,
-            RgbColor { r: 0xAA, g: 0xBB, b: 0xCC },
+            RgbColor {
+                r: 0xAA,
+                g: 0xBB,
+                b: 0xCC,
+            },
             200,
             50,
         );
@@ -2901,7 +3149,14 @@ mod tests {
     fn gigabyte_strip_packets_chunk_19_leds_with_calibration() {
         // GRB calibration: R=1, G=0, B=2 -> (1<<16)|(0<<8)|2 = 0x00010002
         let cal = (1u32 << 16) | 2u32;
-        let colors = vec![RgbColor { r: 0x11, g: 0x22, b: 0x33 }; 25];
+        let colors = vec![
+            RgbColor {
+                r: 0x11,
+                g: 0x22,
+                b: 0x33
+            };
+            25
+        ];
         let pkts = gigabyte_build_strip_packets(FUSION2_HDR_D_LED1_ARGB, &colors, cal);
         assert_eq!(pkts.len(), 2);
         assert_eq!(pkts[0][0], 0xCC);
@@ -2939,7 +3194,14 @@ mod tests {
 
     #[test]
     fn asus_direct_packets_chunk_and_set_apply_and_overflow() {
-        let colors = vec![RgbColor { r: 0x10, g: 0x20, b: 0x30 }; 25];
+        let colors = vec![
+            RgbColor {
+                r: 0x10,
+                g: 0x20,
+                b: 0x30
+            };
+            25
+        ];
         let pkts = asus_build_direct_packets(0x01, &colors);
         assert_eq!(pkts.len(), 2);
         assert_eq!(pkts[0][0], 0xEC);
@@ -2955,7 +3217,14 @@ mod tests {
         let eff = asus_build_effect_packet(0x02, 0xFF);
         assert_eq!(&eff[..6], &[0xEC, 0x35, 0x02, 0x00, 0x00, 0xFF]);
 
-        let col = asus_build_effect_color_packet(1, &[RgbColor { r: 0xAA, g: 0xBB, b: 0xCC }]);
+        let col = asus_build_effect_color_packet(
+            1,
+            &[RgbColor {
+                r: 0xAA,
+                g: 0xBB,
+                b: 0xCC,
+            }],
+        );
         assert_eq!(&col[..5], &[0xEC, 0x36, 0x00, 0x02, 0x00]); // mask = 1 << 1 = 0x0002
         assert_eq!(&col[8..11], &[0xAA, 0xBB, 0xCC]);
     }
@@ -2974,8 +3243,16 @@ mod tests {
                 off,
                 MsiZonePatch {
                     mode: 1,
-                    c1: RgbColor { r: 0x12, g: 0x34, b: 0x56 },
-                    c2: RgbColor { r: 0x01, g: 0x02, b: 0x03 },
+                    c1: RgbColor {
+                        r: 0x12,
+                        g: 0x34,
+                        b: 0x56,
+                    },
+                    c2: RgbColor {
+                        r: 0x01,
+                        g: 0x02,
+                        b: 0x03,
+                    },
                     brightness_pct: 100,
                     speed: 90,
                     use_custom_color: true,
@@ -2995,7 +3272,11 @@ mod tests {
         let swapped = asrock_build_zone_packet(
             2,
             0x01,
-            RgbColor { r: 0xAA, g: 0xBB, b: 0xCC },
+            RgbColor {
+                r: 0xAA,
+                g: 0xBB,
+                b: 0xCC,
+            },
             100,
             false,
             false,
@@ -3009,7 +3290,11 @@ mod tests {
         let normal = asrock_build_zone_packet(
             0,
             0x01,
-            RgbColor { r: 0xAA, g: 0xBB, b: 0xCC },
+            RgbColor {
+                r: 0xAA,
+                g: 0xBB,
+                b: 0xCC,
+            },
             0,
             true,
             false,
@@ -3020,7 +3305,13 @@ mod tests {
 
     #[test]
     fn strip_leading_zero_report_id_matches_hidapi_behavior() {
-        assert_eq!(strip_leading_zero_report_id(&[0x00, 0x14, 0xAA]), vec![0x14, 0xAA]);
-        assert_eq!(strip_leading_zero_report_id(&[0xEC, 0x30, 0x01]), vec![0xEC, 0x30, 0x01]);
+        assert_eq!(
+            strip_leading_zero_report_id(&[0x00, 0x14, 0xAA]),
+            vec![0x14, 0xAA]
+        );
+        assert_eq!(
+            strip_leading_zero_report_id(&[0xEC, 0x30, 0x01]),
+            vec![0xEC, 0x30, 0x01]
+        );
     }
 }

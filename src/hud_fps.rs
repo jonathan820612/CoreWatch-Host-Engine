@@ -24,10 +24,9 @@ use windows_sys::{
             Diagnostics::Etw::{
                 CONTROLTRACE_HANDLE, CloseTrace, ControlTraceW, EVENT_CONTROL_CODE_ENABLE_PROVIDER,
                 EVENT_RECORD, EVENT_TRACE_CONTROL_STOP, EVENT_TRACE_LOGFILEW,
-                EVENT_TRACE_PROPERTIES, EVENT_TRACE_REAL_TIME_MODE, EnableTraceEx2,
-                OpenTraceW, PROCESS_TRACE_MODE_EVENT_RECORD,
-                PROCESS_TRACE_MODE_REAL_TIME, ProcessTrace, StartTraceW, TRACE_LEVEL_INFORMATION,
-                WNODE_FLAG_TRACED_GUID,
+                EVENT_TRACE_PROPERTIES, EVENT_TRACE_REAL_TIME_MODE, EnableTraceEx2, OpenTraceW,
+                PROCESS_TRACE_MODE_EVENT_RECORD, PROCESS_TRACE_MODE_REAL_TIME, ProcessTrace,
+                StartTraceW, TRACE_LEVEL_INFORMATION, WNODE_FLAG_TRACED_GUID,
             },
             Performance::QueryPerformanceFrequency,
         },
@@ -64,6 +63,8 @@ pub struct FpsSnapshot {
 struct EtwBuffer {
     /// Recent QPC timestamps per PID (rolling ~1.2s window, capped per PID).
     by_pid: HashMap<u32, VecDeque<i64>>,
+    /// Monotonic cursor per PID so Game Performance Capture consumes each QPC present timestamp once.
+    blackbox_last_ts: HashMap<u32, i64>,
     last_event: Option<Instant>,
 }
 
@@ -105,8 +106,7 @@ pub fn latest() -> FpsSnapshot {
 }
 
 fn sync_active() {
-    let enabled =
-        HUD_ACTIVE.load(Ordering::Acquire) || BLACKBOX_ACTIVE.load(Ordering::Acquire);
+    let enabled = HUD_ACTIVE.load(Ordering::Acquire) || BLACKBOX_ACTIVE.load(Ordering::Acquire);
     if enabled {
         SELF_PID.store(std::process::id(), Ordering::Release);
         ACTIVE.store(true, Ordering::Release);
@@ -122,6 +122,7 @@ fn sync_active() {
         *latest_lock().lock().unwrap_or_else(|e| e.into_inner()) = FpsSnapshot::default();
         if let Ok(mut b) = etw_buf_lock().lock() {
             b.by_pid.clear();
+            b.blackbox_last_ts.clear();
             b.last_event = None;
         }
     }
@@ -134,7 +135,75 @@ pub fn set_active(enabled: bool) {
 
 pub fn set_blackbox_active(enabled: bool) {
     BLACKBOX_ACTIVE.store(enabled, Ordering::Release);
+    if !enabled && let Ok(mut b) = etw_buf_lock().lock() {
+        b.blackbox_last_ts.clear();
+    }
     sync_active();
+}
+
+/// Drains unseen monotonic DXGI QPC frame deltas (ms) once per tick for Game Performance Capture.
+pub fn drain_blackbox_frame_deltas(preferred_pid: u32) -> (u32, Vec<f32>, &'static str) {
+    if !ACTIVE.load(Ordering::Acquire) {
+        return (0, Vec::new(), "None");
+    }
+    if !ETW_ACTIVE.load(Ordering::Acquire) {
+        let src = latest().source;
+        return (0, Vec::new(), if src.is_empty() { "None" } else { src });
+    }
+    let qpc_freq = qpc_frequency();
+    let mut buf = etw_buf_lock().lock().unwrap_or_else(|e| e.into_inner());
+    let Some(last_ev) = buf.last_event else {
+        let src = latest().source;
+        return (0, Vec::new(), if src.is_empty() { "None" } else { src });
+    };
+    if last_ev.elapsed() > Duration::from_millis(1600) {
+        buf.by_pid.clear();
+        buf.blackbox_last_ts.clear();
+        return (0, Vec::new(), "DWM");
+    }
+    let fg = if preferred_pid != 0 {
+        preferred_pid
+    } else {
+        foreground_pid()
+    };
+    let target_pid = if fg != 0 && buf.by_pid.get(&fg).is_some_and(|q| !q.is_empty()) {
+        fg
+    } else {
+        match buf
+            .by_pid
+            .iter()
+            .filter(|&(_, q)| !q.is_empty())
+            .max_by_key(|(_, q)| q.len())
+        {
+            Some((&pid, _)) => pid,
+            None => return (0, Vec::new(), "DWM"),
+        }
+    };
+
+    let Some(timestamps) = buf.by_pid.get(&target_pid).cloned() else {
+        return (0, Vec::new(), "DWM");
+    };
+    let mut prev_ts = buf.blackbox_last_ts.get(&target_pid).copied().unwrap_or(0);
+    let mut deltas = Vec::new();
+    for ts in timestamps {
+        if ts <= prev_ts {
+            continue;
+        }
+        if prev_ts > 0 {
+            let dt_ms = ((ts - prev_ts) as f64 / qpc_freq) * 1000.0;
+            if dt_ms.is_finite() && dt_ms > 0.05 && dt_ms < 2000.0 {
+                deltas.push(dt_ms as f32);
+            }
+        }
+        prev_ts = ts;
+        if deltas.len() >= 500 {
+            break;
+        }
+    }
+    if prev_ts > 0 {
+        buf.blackbox_last_ts.insert(target_pid, prev_ts);
+    }
+    (target_pid, deltas, "DXGI")
 }
 
 pub fn stop() {
@@ -195,10 +264,7 @@ pub fn compute_detailed_frame_stats(deltas_ms: &[f64]) -> Option<DetailedFrameMe
     let median_ms = sorted[sorted.len() / 2];
     let max_frame_ms = *sorted.last().unwrap_or(&avg_ms);
     let stutter_threshold = (median_ms * 2.0).max(16.7);
-    let stutter_count = sorted
-        .iter()
-        .filter(|&&d| d > stutter_threshold)
-        .count() as u32;
+    let stutter_count = sorted.iter().filter(|&&d| d > stutter_threshold).count() as u32;
     let one_pct_low = if sorted.len() >= 12 {
         let idx = ((sorted.len() as f64) * 0.99).floor() as usize;
         let p99_ms = sorted[idx.min(sorted.len() - 1)];
@@ -241,9 +307,7 @@ fn compute_etw_snapshot(qpc_freq: f64) -> Option<FpsSnapshot> {
     let fg = foreground_pid();
     // Prefer foreground window's DXGI stream; if empty (e.g. borderless helper/launcher),
     // fall back to the PID with the most recent DXGI presents in the active window.
-    let target_pid = if fg != 0
-        && buf.by_pid.get(&fg).is_some_and(|q| q.len() >= 2)
-    {
+    let target_pid = if fg != 0 && buf.by_pid.get(&fg).is_some_and(|q| q.len() >= 2) {
         fg
     } else {
         buf.by_pid
@@ -338,14 +402,18 @@ unsafe extern "system" fn etw_event_callback(record: *mut EVENT_RECORD) {
     }
     let ts = hdr.TimeStamp;
     if let Ok(mut buf) = etw_buf_lock().try_lock() {
-        let q = buf.by_pid.entry(pid).or_insert_with(|| VecDeque::with_capacity(256));
+        let q = buf
+            .by_pid
+            .entry(pid)
+            .or_insert_with(|| VecDeque::with_capacity(256));
         if q.len() >= 600 {
             q.pop_front();
         }
         q.push_back(ts);
         if buf.by_pid.len() > 24 {
             let fg = CACHED_FG_PID.load(Ordering::Relaxed);
-            buf.by_pid.retain(|&k, v| k == fg || k == pid || v.len() > 4);
+            buf.by_pid
+                .retain(|&k, v| k == fg || k == pid || v.len() > 4);
         }
         buf.last_event = Some(Instant::now());
     }

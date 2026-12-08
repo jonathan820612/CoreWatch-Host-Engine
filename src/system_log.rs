@@ -243,8 +243,11 @@ fn infer_log_level(line: &str) -> &'static str {
 }
 
 fn default_sources_path() -> Option<PathBuf> {
-    std::env::var_os("LOCALAPPDATA")
-        .map(|d| PathBuf::from(d).join("com.corewatch.rust.dashboard").join("console-log-sources.json"))
+    std::env::var_os("LOCALAPPDATA").map(|d| {
+        PathBuf::from(d)
+            .join("com.corewatch.rust.dashboard")
+            .join("console-log-sources.json")
+    })
 }
 
 fn ensure_sources_loaded(st: &mut TailState) {
@@ -557,8 +560,15 @@ impl SystemLogTailer {
                     }
                     st.url_next_poll
                         .insert(src.id.clone(), now_inst + Duration::from_secs(10));
-                    match secrets::http_request("GET", &src.target, &[], None, 4000, false, 128 * 1024)
-                    {
+                    match secrets::http_request(
+                        "GET",
+                        &src.target,
+                        &[],
+                        None,
+                        4000,
+                        false,
+                        128 * 1024,
+                    ) {
                         Ok(resp) if (200..300).contains(&resp.status) => {
                             let text = String::from_utf8_lossy(&resp.body);
                             let mut lines: Vec<String> = text
@@ -664,7 +674,8 @@ impl SystemLogTailer {
 
         if doing_seed {
             st.high_water.clear();
-            let mut seeded_events: Vec<(u64, &'static str, &'static str, String, String)> = Vec::new();
+            let mut seeded_events: Vec<(u64, &'static str, &'static str, String, String)> =
+                Vec::new();
             if let Some(ref mut rdr) = reader {
                 for &(channel, source, seed_limit) in CHANNELS {
                     if let Ok(mut query) = event_log::Query::open(channel, "*") {
@@ -925,7 +936,11 @@ mod tests {
         fs::write(&log_path, "INFO Server ready\nWARN Cache warming\n").unwrap();
         let tailer = SystemLogTailer::with_sources_path(dir.path().join("sources.json"));
         tailer
-            .add_source("AppLog".into(), "file".into(), log_path.to_string_lossy().into_owned())
+            .add_source(
+                "AppLog".into(),
+                "file".into(),
+                log_path.to_string_lossy().into_owned(),
+            )
             .unwrap();
         let seeded = tailer.poll_external();
         assert_eq!(seeded.len(), 2);

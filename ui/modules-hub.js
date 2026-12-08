@@ -713,7 +713,79 @@ function createModulesHub(invoke, helpers) {
             if ([...selA.options].some((o) => o.value === prevA)) selA.value = prevA;
             if ([...selB.options].some((o) => o.value === prevB)) selB.value = prevB;
             show("snapshots-status", `${list.length} saved snapshot(s).`);
+            if (!timelineData) void loadSnapshotTimeline();
         } catch (err) { show("snapshots-status", String(err)); }
+    }
+
+    let timelineData = null;
+    let timelineCat = "all";
+    function renderSnapshotTimeline() {
+        const listEl = byId("snap-timeline-list");
+        const sumEl = byId("snap-timeline-summary");
+        if (!listEl || !timelineData) return;
+        if (sumEl) sumEl.textContent = timelineData.correlationSummary || "";
+        const items = (timelineData.events || []).filter((e) => timelineCat === "all" || e.category === timelineCat);
+        listEl.replaceChildren();
+        if (!items.length) {
+            listEl.append(element("div", "mod-card", "No events match this filter in the selected window."));
+            return;
+        }
+        const catMeta = {
+            update: ["🔄 UPDATE", "neutral"],
+            driver: ["🧩 DRIVER", "neutral"],
+            app: ["📦 APP", "ok"],
+            snapshot: ["📸 DIFF", "ok"],
+            crash: ["💥 CRASH", "crit"],
+            capture: ["📊 CAPTURE", "warn"]
+        };
+        for (const ev of items) {
+            const card = element("div", "mod-card");
+            const head = element("div", "mod-card-head");
+            const [lbl, tone] = catMeta[ev.category] || [ev.category.toUpperCase(), "neutral"];
+            head.append(element("strong", "", ev.title), pill(lbl, ev.severity === "crit" ? "crit" : ev.severity === "warn" ? "warn" : tone));
+            card.append(
+                head,
+                element("div", "mod-card-sub", `${ev.dateLabel} · ${ev.detail}`)
+            );
+            if (ev.correlatedWith) {
+                const corr = pill(`🔗 ${ev.correlatedWith}`, "warn");
+                corr.style.marginTop = "4px";
+                card.append(corr);
+            }
+            listEl.append(card);
+        }
+    }
+    async function loadSnapshotTimeline() {
+        const btn = byId("snap-timeline-refresh");
+        const days = Number(byId("snap-timeline-days")?.value || 30);
+        await withBusy("snap-timeline", btn, async () => {
+            show("snap-timeline-summary", "Scanning updates, drivers, apps, snapshot diffs, crashes & captures…");
+            try {
+                timelineData = await invoke("snapshots_timeline", { days });
+                renderSnapshotTimeline();
+            } catch (err) {
+                show("snap-timeline-summary", `Timeline scan failed: ${err}`);
+            }
+        });
+    }
+    byId("snap-timeline-refresh")?.addEventListener("click", () => void loadSnapshotTimeline());
+    byId("snap-timeline-days")?.addEventListener("change", () => void loadSnapshotTimeline());
+    byId("snap-timeline-copy")?.addEventListener("click", () => void withBusy("snap-tl-copy", byId("snap-timeline-copy"), async () => {
+        try {
+            const days = Number(byId("snap-timeline-days")?.value || 30);
+            const md = await invoke("snapshots_timeline_markdown", { days });
+            await navigator.clipboard.writeText(md);
+            toast("Copied redacted Change Timeline (Markdown)", "ok");
+        } catch (err) { toast(String(err), "crit"); }
+    }));
+    for (const pillBtn of document.querySelectorAll("[data-tl-cat]")) {
+        pillBtn.addEventListener("click", () => {
+            timelineCat = pillBtn.dataset.tlCat || "all";
+            for (const b of document.querySelectorAll("[data-tl-cat]")) {
+                b.classList.toggle("active", b === pillBtn);
+            }
+            renderSnapshotTimeline();
+        });
     }
 
     byId("snap-capture-btn")?.addEventListener("click", (ev) => void withBusy("snapshots", ev.currentTarget, async () => {
@@ -977,14 +1049,22 @@ function createModulesHub(invoke, helpers) {
             for (const j of data.jobs) {
                 const card = element("div", "mod-card");
                 const head = element("div", "mod-card-head");
-                head.append(element("strong", "", `💾 ${j.name}`), pill(j.mode.toUpperCase(), j.mode === "mirror" ? "warn" : "ok"));
+                const badges = element("div", "panel-actions");
+                badges.append(pill(j.mode.toUpperCase(), j.mode === "mirror" ? "warn" : "ok"));
+                if (j.mode === "mirror" && j.versioning) {
+                    badges.append(pill("🛡️ VERSIONED", "ok"));
+                }
+                head.append(element("strong", "", `💾 ${j.name}`), badges);
                 const acts = element("div", "panel-actions");
                 const dry = actionButton("Dry-Run", () => void runBackupAction({ kind: "run_job", id: j.id, dry_run: true }, dry));
                 const run = actionButton("Run Sync", async () => {
                     if (j.mode === "mirror") {
+                        const vaultNote = j.versioning
+                            ? "\n\n🛡️ Versioning is ON: deleted or overwritten destination files will be saved to _CoreWatch_Previous first."
+                            : "";
                         const ok = await confirmDashboardAction(
                             `Run Mirror Sync '${j.name}'?`,
-                            `Robocopy /MIR will DELETE files in '${j.destination}' that do not exist in '${j.source}'.`,
+                            `Direction: ${j.source}  →  ${j.destination}\n\nRobocopy /MIR will DELETE files in '${j.destination}' that do not exist in '${j.source}'.${vaultNote}`,
                             "Run Mirror"
                         );
                         if (!ok) return;
@@ -1059,6 +1139,7 @@ function createModulesHub(invoke, helpers) {
                 source: f.source.value,
                 destination: f.destination.value,
                 mode: f.mode.value,
+                versioning: Boolean(f.versioning?.checked),
                 excludes: f.excludes.value.split(",").map((s) => s.trim()).filter(Boolean),
                 lastRunMs: null,
                 lastStatus: null
@@ -1097,6 +1178,28 @@ function createModulesHub(invoke, helpers) {
                         kpiChip("Session", data.isAdmin ? "Administrator" : "Standard User", data.isAdmin ? "ok" : "warn"),
                         kpiChip("%TEMP% Bloat", `${fmtBytes(data.tempBloatBytes)} (${data.tempFileCount} files)`, data.tempBloatBytes > 1024 ** 3 ? "warn" : "ok"),
                         kpiChip("PATH Audit", missingPath || dupPath ? `${missingPath} missing · ${dupPath} dup` : `${data.pathEntries.length} clean`, missingPath || dupPath ? "warn" : "ok")
+                    );
+                }
+                const acCard = byId("security-anticheat-card");
+                if (acCard) {
+                    acCard.replaceChildren();
+                    const acHead = element("div", "mod-card-head");
+                    acHead.append(
+                        element("strong", "", "🎮 Anti-Cheat Readiness Check (Vanguard · FACEIT · EA · BattlEye · EAC)"),
+                        pill(data.antiCheatReady ? "READY" : "BLOCKED", data.antiCheatReady ? "ok" : "crit")
+                    );
+                    const pillsRow = element("div", "panel-actions");
+                    pillsRow.style.flexWrap = "wrap";
+                    pillsRow.style.marginTop = "6px";
+                    for (const c of (data.antiCheatChecks || [])) {
+                        const tag = pill(`${c.label}: ${c.value}`, c.status);
+                        tag.title = c.detail || "";
+                        pillsRow.append(tag);
+                    }
+                    acCard.append(
+                        acHead,
+                        element("div", "mod-card-sub", data.antiCheatSummary || ""),
+                        pillsRow
                     );
                 }
                 const grid = byId("security-checks-grid");
@@ -1606,6 +1709,7 @@ function createModulesHub(invoke, helpers) {
     let lastUpdateScan = null;
     const selectedUpgradeIds = new Set();
     const upgradingIds = new Set();
+    const lastUpgradeOutcomes = new Map();
     let batchUpgrading = false;
     let updatesScanPromise = null;
     let updatesScanQueued = false;
@@ -1642,14 +1746,28 @@ function createModulesHub(invoke, helpers) {
         show(statusTarget, `Upgrading ${displayName || up.name} (${up.id}) via WinGet…`);
         let ok = false;
         try {
-            const msg = await invoke("update_center_action", { action: { kind: "upgrade_package", id: up.id } });
+            const msg = await invoke("update_center_action", {
+                action: {
+                    kind: "upgrade_package",
+                    id: up.id,
+                    name: up.name,
+                    installed_version: up.version,
+                    target_version: up.available,
+                },
+            });
             selectedUpgradeIds.delete(up.id);
+            const tagMatch = String(msg).match(/^\[(Verified|Restart required|Version unchanged|Version unavailable)\]/);
+            const outcome = tagMatch ? tagMatch[1] : "Verified";
+            const tone = outcome === "Verified" ? "ok" : "warn";
+            if (outcome === "Verified") lastUpgradeOutcomes.delete(up.id);
+            else lastUpgradeOutcomes.set(up.id, { outcome, tone, msg: String(msg) });
             show(statusTarget, msg);
             if (statusTarget !== "updates-status") show("updates-status", msg);
-            toast(msg, "ok");
+            toast(msg, tone, tone === "ok" ? 2800 : 5200);
             ok = true;
         } catch (e) {
             const err = String(e);
+            lastUpgradeOutcomes.set(up.id, { outcome: "Failed", tone: "crit", msg: err });
             show(statusTarget, err);
             if (statusTarget !== "updates-status") show("updates-status", err);
             toast(err, "warn", 5000);
@@ -1809,6 +1927,14 @@ function createModulesHub(invoke, helpers) {
             if (u.falsePositiveReason) {
                 nameTd.append(element("div", "mod-card-sub", `⚠ ${u.falsePositiveReason}`));
             }
+            const outInfo = lastUpgradeOutcomes.get(u.id);
+            if (outInfo) {
+                const sub = element("div", "mod-card-sub");
+                const op = pill(`${outInfo.outcome} (${u.source || "winget"})`, outInfo.tone);
+                op.title = outInfo.msg;
+                sub.append(op, document.createTextNode(` — ${outInfo.msg}`));
+                nameTd.append(sub);
+            }
             const availTd = document.createElement("td");
             if (u.ignored) {
                 availTd.append(pill("PINNED", "neutral"));
@@ -1947,11 +2073,11 @@ function createModulesHub(invoke, helpers) {
             const msg = await invoke("update_center_action", { action: { kind: "upgrade_batch", ids } });
             selectedUpgradeIds.clear();
             show("updates-status", msg);
-            const match = String(msg).match(/(\d+)\/(\d+) succeeded/);
+            const match = String(msg).match(/(\d+)\/(\d+) (?:succeeded|verified)/);
             if (match) {
                 const ok = Number(match[1]);
                 const total = Number(match[2]);
-                toast(`Batch upgrade: ${ok}/${total} succeeded`, ok === total ? "ok" : ok > 0 ? "warn" : "crit");
+                toast(`Batch upgrade: ${ok}/${total} verified`, ok === total ? "ok" : ok > 0 ? "warn" : "crit");
             } else {
                 toast(`Batch upgraded ${ids.length} package(s)`, "ok");
             }

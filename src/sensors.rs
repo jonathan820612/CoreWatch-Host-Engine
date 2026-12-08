@@ -146,6 +146,14 @@ mod nvml {
         used: u64,
     }
 
+    #[repr(C)]
+    #[derive(Default)]
+    struct NvmlBar1Memory {
+        bar1_total: u64,
+        bar1_free: u64,
+        bar1_used: u64,
+    }
+
     type FnInitV2 = unsafe extern "C" fn() -> c_uint;
     type FnGetHandleByIndexV2 = unsafe extern "C" fn(c_uint, *mut *mut c_void) -> c_uint;
     type FnGetTemperature = unsafe extern "C" fn(*mut c_void, c_uint, *mut c_uint) -> c_uint;
@@ -159,6 +167,8 @@ mod nvml {
     type FnGetNumFans = unsafe extern "C" fn(*mut c_void, *mut c_uint) -> c_uint;
     type FnGetThrottleReasons = unsafe extern "C" fn(*mut c_void, *mut u64) -> c_uint;
     type FnGetName = unsafe extern "C" fn(*mut c_void, *mut i8, c_uint) -> c_uint;
+    type FnGetUint = unsafe extern "C" fn(*mut c_void, *mut c_uint) -> c_uint;
+    type FnGetBar1Memory = unsafe extern "C" fn(*mut c_void, *mut NvmlBar1Memory) -> c_uint;
 
     struct NvmlApi {
         get_handle: FnGetHandleByIndexV2,
@@ -173,6 +183,11 @@ mod nvml {
         get_num_fans: Option<FnGetNumFans>,
         get_throttle: Option<FnGetThrottleReasons>,
         get_name: Option<FnGetName>,
+        get_curr_pcie_gen: Option<FnGetUint>,
+        get_max_pcie_gen: Option<FnGetUint>,
+        get_curr_pcie_width: Option<FnGetUint>,
+        get_max_pcie_width: Option<FnGetUint>,
+        get_bar1_memory: Option<FnGetBar1Memory>,
     }
 
     unsafe impl Send for NvmlApi {}
@@ -225,7 +240,8 @@ mod nvml {
                 return None;
             };
             let get_power: Option<FnGetPowerUsage> = sym(module, b"nvmlDeviceGetPowerUsage\0");
-            let get_util: Option<FnGetUtilization> = sym(module, b"nvmlDeviceGetUtilizationRates\0");
+            let get_util: Option<FnGetUtilization> =
+                sym(module, b"nvmlDeviceGetUtilizationRates\0");
             let get_memory: Option<FnGetMemoryInfo> = sym(module, b"nvmlDeviceGetMemoryInfo\0");
             let get_fan: Option<FnGetFanSpeed> = sym(module, b"nvmlDeviceGetFanSpeed\0");
             let get_fan_v2: Option<FnGetFanSpeedV2> = sym(module, b"nvmlDeviceGetFanSpeed_v2\0");
@@ -236,6 +252,16 @@ mod nvml {
             let get_throttle: Option<FnGetThrottleReasons> =
                 sym(module, b"nvmlDeviceGetCurrentClocksThrottleReasons\0");
             let get_name: Option<FnGetName> = sym(module, b"nvmlDeviceGetName\0");
+            let get_curr_pcie_gen: Option<FnGetUint> =
+                sym(module, b"nvmlDeviceGetCurrPcieLinkGeneration\0");
+            let get_max_pcie_gen: Option<FnGetUint> =
+                sym(module, b"nvmlDeviceGetMaxPcieLinkGeneration\0");
+            let get_curr_pcie_width: Option<FnGetUint> =
+                sym(module, b"nvmlDeviceGetCurrPcieLinkWidth\0");
+            let get_max_pcie_width: Option<FnGetUint> =
+                sym(module, b"nvmlDeviceGetMaxPcieLinkWidth\0");
+            let get_bar1_memory: Option<FnGetBar1Memory> =
+                sym(module, b"nvmlDeviceGetBAR1MemoryInfo\0");
             Some(NvmlApi {
                 get_handle,
                 get_temp,
@@ -249,6 +275,11 @@ mod nvml {
                 get_num_fans,
                 get_throttle,
                 get_name,
+                get_curr_pcie_gen,
+                get_max_pcie_gen,
+                get_curr_pcie_width,
+                get_max_pcie_width,
+                get_bar1_memory,
             })
         })
         .as_ref()
@@ -275,8 +306,9 @@ mod nvml {
                 return None;
             }
             let mut temp_raw: c_uint = 0;
-            let temp_c = ((api.get_temp)(dev, 0, &mut temp_raw) == 0 && (10..=125).contains(&temp_raw))
-                .then_some(f64::from(temp_raw));
+            let temp_c = ((api.get_temp)(dev, 0, &mut temp_raw) == 0
+                && (10..=125).contains(&temp_raw))
+            .then_some(f64::from(temp_raw));
             let power_w = api.get_power.and_then(|f| {
                 let mut mw: c_uint = 0;
                 (f(dev, &mut mw) == 0 && mw <= 1_000_000).then_some(f64::from(mw) / 1000.0)
@@ -293,17 +325,14 @@ mod nvml {
                         .then_some((Some(mem.used), Some(mem.total)))
                 })
                 .unwrap_or((None, None));
-            (temp_c.is_some()
-                || power_w.is_some()
-                || load_pct.is_some()
-                || vram_used.is_some())
-            .then_some(GpuSample {
-                temp_c,
-                power_w,
-                load_pct,
-                vram_used,
-                vram_total,
-            })
+            (temp_c.is_some() || power_w.is_some() || load_pct.is_some() || vram_used.is_some())
+                .then_some(GpuSample {
+                    temp_c,
+                    power_w,
+                    load_pct,
+                    vram_used,
+                    vram_total,
+                })
         }
     }
     #[derive(Clone, Default)]
@@ -429,7 +458,9 @@ mod nvml {
             if rc == 0 {
                 Ok(())
             } else {
-                Err(format!("NVML could not restore Auto fan policy (code {rc})"))
+                Err(format!(
+                    "NVML could not restore Auto fan policy (code {rc})"
+                ))
             }
         }
     }
@@ -437,9 +468,76 @@ mod nvml {
     pub fn can_control_fans() -> bool {
         api().is_some_and(|a| a.set_fan_v2.is_some())
     }
+
+    #[derive(Debug, Clone, Default, serde::Serialize)]
+    #[serde(rename_all = "camelCase")]
+    pub struct GpuPcieInfo {
+        pub gpu_name: Option<String>,
+        pub curr_gen: Option<u32>,
+        pub max_gen: Option<u32>,
+        pub curr_width: Option<u32>,
+        pub max_width: Option<u32>,
+        pub vram_total_bytes: Option<u64>,
+        pub bar1_total_bytes: Option<u64>,
+    }
+
+    pub fn sample_gpu0_pcie_info() -> Option<GpuPcieInfo> {
+        let api = api()?;
+        unsafe {
+            let mut dev: *mut c_void = std::ptr::null_mut();
+            if (api.get_handle)(0, &mut dev) != 0 || dev.is_null() {
+                return None;
+            }
+            let gpu_name = api.get_name.and_then(|get_name| {
+                let mut name_buf = [0i8; 96];
+                if get_name(dev, name_buf.as_mut_ptr(), name_buf.len() as c_uint) == 0 {
+                    let bytes: Vec<u8> = name_buf
+                        .iter()
+                        .take_while(|&&b| b != 0)
+                        .map(|&b| b as u8)
+                        .collect();
+                    let s = String::from_utf8_lossy(&bytes).trim().to_owned();
+                    (!s.is_empty()).then_some(s)
+                } else {
+                    None
+                }
+            });
+            let read_u32 = |func: Option<FnGetUint>| -> Option<u32> {
+                func.and_then(|f| {
+                    let mut val: c_uint = 0;
+                    (f(dev, &mut val) == 0 && val > 0).then_some(val)
+                })
+            };
+            let curr_gen = read_u32(api.get_curr_pcie_gen);
+            let max_gen = read_u32(api.get_max_pcie_gen);
+            let curr_width = read_u32(api.get_curr_pcie_width);
+            let max_width = read_u32(api.get_max_pcie_width);
+            let vram_total_bytes = api.get_memory.and_then(|f| {
+                let mut mem = NvmlMemory::default();
+                (f(dev, &mut mem) == 0 && mem.total > 0).then_some(mem.total)
+            });
+            let bar1_total_bytes = api.get_bar1_memory.and_then(|f| {
+                let mut bar1 = NvmlBar1Memory::default();
+                (f(dev, &mut bar1) == 0 && bar1.bar1_total > 0).then_some(bar1.bar1_total)
+            });
+            Some(GpuPcieInfo {
+                gpu_name,
+                curr_gen,
+                max_gen,
+                curr_width,
+                max_width,
+                vram_total_bytes,
+                bar1_total_bytes,
+            })
+        }
+    }
 }
 
-pub use nvml::GpuThermalDetails;
+pub use nvml::{GpuPcieInfo, GpuThermalDetails};
+
+pub fn nvml_gpu_pcie_info() -> Option<GpuPcieInfo> {
+    nvml::sample_gpu0_pcie_info()
+}
 
 pub fn nvml_gpu_thermal() -> Option<GpuThermalDetails> {
     nvml::sample_gpu0_thermal()
@@ -501,12 +599,15 @@ fn merge_native_sensors(mut readings: Option<Readings>) -> Option<Readings> {
 /// Fast one-shot sensor reading for CLI `--snapshot` (Pure-Rust PawnIO CPU + NVML first, optional helper fallback).
 pub fn instant_readings() -> Option<Readings> {
     let native = merge_native_sensors(None);
-    if native.as_ref().is_some_and(|r| r.cpu_temp.is_some() || !crate::native::elevated())
+    if native
+        .as_ref()
+        .is_some_and(|r| r.cpu_temp.is_some() || !crate::native::elevated())
         && (native.as_ref().is_some_and(|r| r.gpu_temp.is_some()) || !nvml_available())
     {
         return native;
     }
-    let helper = helper_path().and_then(|path| Session::open(&path).and_then(|s| s.read(None)).ok());
+    let helper =
+        helper_path().and_then(|path| Session::open(&path).and_then(|s| s.read(None)).ok());
     merge_native_sensors(helper)
 }
 
@@ -534,7 +635,10 @@ impl SensorBridge {
         *slot = Some(thread::spawn(move || {
             // Probing a native driver can block, so keep it off the window thread.
             let pure_rust_cpu_ok = !crate::native::elevated()
-                || crate::hw_sensors::read_native_cpu().ok().flatten().is_some();
+                || crate::hw_sensors::read_native_cpu()
+                    .ok()
+                    .flatten()
+                    .is_some();
             if pure_rust_cpu_ok && nvml_available() {
                 return;
             }
@@ -662,7 +766,8 @@ impl Session {
             .map_err(|error| error.to_string())?;
         let job = KillOnCloseJob::attach(&child);
         let input = child.stdin.take().ok_or("Missing sensor helper stdin.")?;
-        let mut output = BufReader::new(child.stdout.take().ok_or("Missing sensor helper stdout.")?);
+        let mut output =
+            BufReader::new(child.stdout.take().ok_or("Missing sensor helper stdout.")?);
         let (send, receive) = mpsc::sync_channel(1);
         thread::spawn(move || {
             let mut buf = Vec::with_capacity(512);
@@ -855,7 +960,10 @@ fn helper_path() -> Option<PathBuf> {
         let manifest = Path::new(env!("CARGO_MANIFEST_DIR"));
         for candidate in [
             manifest.join("bin").join("sensors").join(filename),
-            manifest.join("legacy-powershell").join("bin").join(filename),
+            manifest
+                .join("legacy-powershell")
+                .join("bin")
+                .join(filename),
         ] {
             if helper_present(&candidate) {
                 return Some(candidate);

@@ -150,7 +150,8 @@ impl Layout {
         for &id in CARDS {
             if !self.order.iter().any(|existing| existing == id) {
                 if id == "security" {
-                    if let Some(pos) = self.order.iter().position(|existing| existing == "network") {
+                    if let Some(pos) = self.order.iter().position(|existing| existing == "network")
+                    {
                         self.order.insert(pos + 1, id.into());
                     } else if let Some(pos) =
                         self.order.iter().position(|existing| existing == "console")

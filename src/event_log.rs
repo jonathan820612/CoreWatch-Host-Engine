@@ -24,7 +24,9 @@ pub struct Key {
 
 impl PartialEq for Key {
     fn eq(&self, other: &Self) -> bool {
-        self.channel == other.channel && self.record == other.record && self.time_ms == other.time_ms
+        self.channel == other.channel
+            && self.record == other.record
+            && self.time_ms == other.time_ms
     }
 }
 

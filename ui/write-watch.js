@@ -85,11 +85,13 @@ function createWriteWatch(invoke) {
 
     function renderDrives(drives) {
         if (!drivesEl) return;
+        const hdr = element("div", "ww-drive-chip", "💽 Drive-Level SMART Wear:");
+        hdr.title = "Physical storage drive S.M.A.R.T. health, wear % & temperature (per physical drive)";
         if (!drives?.length) {
-            drivesEl.replaceChildren(element("div", "driver-text-node", "No mounted storage volumes detected."));
+            drivesEl.replaceChildren(hdr, element("div", "driver-text-node", "No mounted storage volumes detected."));
             return;
         }
-        drivesEl.replaceChildren(...drives.map((d) => {
+        drivesEl.replaceChildren(hdr, ...drives.map((d) => {
             const wear = d.wear_percent;
             const warn = d.health === "Warning" || (wear != null && wear >= 75) || (d.temperature_c != null && d.temperature_c >= 65);
             const crit = d.health === "Unhealthy" || (wear != null && wear >= 90) || (d.write_errors || 0) > 0;
@@ -281,7 +283,7 @@ function createWriteWatch(invoke) {
         renderProcesses();
         renderHotFiles();
         if (statusEl) {
-            statusEl.textContent = `Session ${snap.sessionSecs}s · ${snap.processes.length} active writer process(es) · Live IO counters (${snap.elevated ? "Admin" : "Standard User"})`;
+            statusEl.textContent = `Session ${snap.sessionSecs}s · ${snap.processes.length} active process(es) (all Windows I/O combined — use Hot-File Watcher for per-drive file paths) · ${snap.elevated ? "Admin" : "Standard User"}`;
         }
     }
 

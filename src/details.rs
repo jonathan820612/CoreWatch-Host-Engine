@@ -314,7 +314,8 @@ impl Collector {
         put(
             f,
             "update",
-            registry::<String>(&hklm, version, "DisplayVersion").map(|v| format!("{v} · Up to Date")),
+            registry::<String>(&hklm, version, "DisplayVersion")
+                .map(|v| format!("{v} · Up to Date")),
         );
 
         if let Some(computer) =
@@ -448,12 +449,8 @@ impl Collector {
             f,
             "lsaProtection",
             Some(on_off(
-                registry::<u32>(
-                    &hklm,
-                    r"SYSTEM\CurrentControlSet\Control\Lsa",
-                    "RunAsPPL",
-                )
-                .is_some_and(|value| value != 0),
+                registry::<u32>(&hklm, r"SYSTEM\CurrentControlSet\Control\Lsa", "RunAsPPL")
+                    .is_some_and(|value| value != 0),
             )),
         );
         put(
@@ -512,8 +509,8 @@ impl Collector {
                 );
                 let mut totals = HashMap::<String, u64>::new();
                 for row in &engines {
-                    if let Some(engine) =
-                        text(row, "Name").and_then(|name| gpu_instance_suffix(name, &adapter_prefix))
+                    if let Some(engine) = text(row, "Name")
+                        .and_then(|name| gpu_instance_suffix(name, &adapter_prefix))
                         && let Some(usage) = number(row, "UtilizationPercentage")
                     {
                         *totals.entry(engine.to_owned()).or_default() += usage;
@@ -606,15 +603,14 @@ impl Collector {
                 }
                 // Vendor identifiers cannot disambiguate two GPUs from the same vendor.
                 // The platform adapter name must identify a single matching sensor group.
-                if need_hw_gpu
-                    && let Some(gpu) = &gpu
-                {
+                if need_hw_gpu && let Some(gpu) = &gpu {
                     let matching_hardware =
                         rows(Some(connection), "SELECT Name, Identifier FROM Hardware");
                     let mut ids = matching_hardware
                         .iter()
                         .filter(|row| {
-                            text(row, "Name").is_some_and(|name| name.eq_ignore_ascii_case(&gpu.name))
+                            text(row, "Name")
+                                .is_some_and(|name| name.eq_ignore_ascii_case(&gpu.name))
                         })
                         .filter_map(|row| text(row, "Identifier"));
                     if let Some(identifier) = ids.next().filter(|_| ids.next().is_none()) {

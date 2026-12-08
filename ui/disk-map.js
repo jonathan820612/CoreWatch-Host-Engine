@@ -32,6 +32,11 @@ function createDiskMap(invoke) {
     let root = null;
     let result = null;
     let mode = "entries";
+    let findResults = [];
+    let findQuery = "";
+    let findSeq = 0;
+    let findTimer = 0;
+    let knownFoldersLoaded = false;
     let sortKey = "bytes";
     let sortDir = -1;
     let activeExt = null;
@@ -90,11 +95,42 @@ function createDiskMap(invoke) {
             ));
             if (volumes.some((volume) => volume.mount === selected)) drive.value = selected;
             if (!path.value) path.value = drive.value;
-            renderDriveStrip(volumes);
-            renderDriveHealthBanner(root || path.value);
-            drivesLoaded = true;
-        } catch (error) { status.textContent = String(error); }
+        renderDriveStrip(volumes);
+        renderDriveHealthBanner(root || path.value);
+        drivesLoaded = true;
+    } catch (error) { status.textContent = String(error); }
         finally { button.disabled = false; }
+    }
+
+    async function refreshKnownFolders() {
+        const host = byId("disk-map-known-folders");
+        if (!host) return;
+        try {
+            const list = await invoke("disk_map_known_folders");
+            knownFoldersLoaded = true;
+            host.replaceChildren(...list.map((kf) => {
+                const card = document.createElement("button");
+                card.type = "button";
+                card.className = "disk-map-drive-card";
+                card.title = `${kf.path || "Unavailable"}\nClick to scan ${kf.name} in Disk Map`;
+                const top = element("div", "disk-map-drive-top");
+                const icon = kf.onedriveRedirected ? "☁️" : kf.redirectedCustom ? "↪️" : "📁";
+                const badge = kf.onedriveRedirected ? "OneDrive" : kf.redirectedCustom ? "Moved" : "Local";
+                top.append(element("span", "", `${icon} ${kf.name}`), element("span", "", badge));
+                const usageTxt = !kf.exists
+                    ? "Folder missing"
+                    : `${size(kf.localBytes)} local${kf.cloudFiles ? ` · ☁️ ${size(kf.cloudBytes)}` : ""}${kf.partial ? "+" : ""}`;
+                card.append(top, element("div", "disk-map-drive-sub", usageTxt));
+                if (kf.exists) {
+                    card.addEventListener("click", () => void scan(kf.path, true));
+                } else {
+                    card.disabled = true;
+                }
+                return card;
+            }));
+        } catch {
+            /* ignore if unavailable */
+        }
     }
 
     function renderDriveStrip(volumes) {
@@ -538,6 +574,15 @@ function createDiskMap(invoke) {
 
     function currentItems() {
         if (!result) return [];
+        if (mode === "find") {
+            let list = [...findResults];
+            list.sort((a, b) => {
+                if (sortKey === "name") return sortDir * a.name.localeCompare(b.name);
+                if (sortKey === "modified") return sortDir * ((a.modified_ms || 0) - (b.modified_ms || 0));
+                return sortDir * (a.bytes - b.bytes);
+            });
+            return list;
+        }
         const query = filter.value.trim().toLowerCase();
         let list = result[mode].filter((item) => {
             if (activeExt && mode !== "extensions" && !item.directory && item.ext !== activeExt) return false;
@@ -795,8 +840,49 @@ function createDiskMap(invoke) {
         render();
     }
 
-    for (const button of modes) button.addEventListener("click", () => { mode = button.dataset.diskMode; if (!scanning) render(); });
-    filter.addEventListener("input", () => { if (!scanning) render(); });
+    async function runFastFind() {
+        const q = filter.value.trim();
+        findQuery = q;
+        if (!result) {
+            findResults = [];
+            return;
+        }
+        if (!q) {
+            findResults = [];
+            render();
+            return;
+        }
+        const seq = ++findSeq;
+        try {
+            const hits = await invoke("disk_map_find", { query: q, limit: 150 });
+            if (seq !== findSeq) return;
+            findResults = hits || [];
+            if (mode === "find") render();
+        } catch (err) {
+            if (seq === findSeq) status.textContent = String(err);
+        }
+    }
+
+    for (const button of modes) button.addEventListener("click", () => {
+        mode = button.dataset.diskMode;
+        if (mode === "find") {
+            filter.placeholder = "Type filename or extension (e.g. .dmp, crash log)…";
+            filter.focus();
+            if (!scanning) void runFastFind();
+        } else {
+            filter.placeholder = "Name, path, or extension";
+            if (!scanning) render();
+        }
+    });
+    filter.addEventListener("input", () => {
+        if (scanning) return;
+        if (mode === "find") {
+            clearTimeout(findTimer);
+            findTimer = setTimeout(() => void runFastFind(), 160);
+        } else {
+            render();
+        }
+    });
     drive.addEventListener("change", () => { path.value = drive.value; });
     byId("disk-map-refresh").addEventListener("click", refreshDrives);
     scanButton.addEventListener("click", () => scan(path.value, true));
@@ -846,6 +932,7 @@ function createDiskMap(invoke) {
         async show(target) {
             cancelEvict();
             if (!drivesLoaded) await refreshDrives();
+            if (!knownFoldersLoaded) void refreshKnownFolders();
             if (target) await scan(target, true);
             else if (result && !scanning) render();
         },

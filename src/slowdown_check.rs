@@ -5,7 +5,9 @@
 //! live process CPU/RAM pressure (`sysinfo`), `startup.rs` enabled startup load, and
 //! thermal/power throttle state with structured Before/After verification deltas.
 
-use crate::{details::Details, fast::FastSample, historian::HistorianEngine, startup, thermal::ThermalEngine};
+use crate::{
+    details::Details, fast::FastSample, historian::HistorianEngine, startup, thermal::ThermalEngine,
+};
 use serde::{Deserialize, Serialize};
 use std::{
     thread,
@@ -96,7 +98,15 @@ fn now_ms() -> u64 {
         .map_or(0, |d| d.as_millis() as u64)
 }
 
-fn sample_live_processes(smoke_test: bool) -> (usize, Vec<ProcessHog>, Vec<ProcessHog>, Option<f32>, Option<f32>) {
+fn sample_live_processes(
+    smoke_test: bool,
+) -> (
+    usize,
+    Vec<ProcessHog>,
+    Vec<ProcessHog>,
+    Option<f32>,
+    Option<f32>,
+) {
     let mut sys = System::new();
     let kind = ProcessRefreshKind::nothing().with_cpu().with_memory();
     sys.refresh_cpu_all();
@@ -112,7 +122,9 @@ fn sample_live_processes(smoke_test: bool) -> (usize, Vec<ProcessHog>, Vec<Proce
     let total_mem = sys.total_memory();
     let ram_pct = (total_mem > 0).then(|| (sys.used_memory() as f32 / total_mem as f32) * 100.0);
     let global_cpu = sys.global_cpu_usage();
-    let cpu_pct = global_cpu.is_finite().then_some(global_cpu.clamp(0.0, 100.0));
+    let cpu_pct = global_cpu
+        .is_finite()
+        .then_some(global_cpu.clamp(0.0, 100.0));
 
     let mut hogs: Vec<ProcessHog> = sys
         .processes()
@@ -140,10 +152,18 @@ fn sample_live_processes(smoke_test: bool) -> (usize, Vec<ProcessHog>, Vec<Proce
         .collect();
 
     let count = hogs.len();
-    hogs.sort_by(|a, b| b.cpu_pct.total_cmp(&a.cpu_pct).then_with(|| b.ram_mb.cmp(&a.ram_mb)));
+    hogs.sort_by(|a, b| {
+        b.cpu_pct
+            .total_cmp(&a.cpu_pct)
+            .then_with(|| b.ram_mb.cmp(&a.ram_mb))
+    });
     let top_cpu: Vec<ProcessHog> = hogs.iter().take(5).cloned().collect();
 
-    hogs.sort_by(|a, b| b.ram_mb.cmp(&a.ram_mb).then_with(|| b.cpu_pct.total_cmp(&a.cpu_pct)));
+    hogs.sort_by(|a, b| {
+        b.ram_mb
+            .cmp(&a.ram_mb)
+            .then_with(|| b.cpu_pct.total_cmp(&a.cpu_pct))
+    });
     let top_ram: Vec<ProcessHog> = hogs.into_iter().take(5).collect();
 
     (count, top_cpu, top_ram, cpu_pct, ram_pct)
@@ -212,21 +232,28 @@ pub fn build_report(input: PureInputs) -> SlowdownReport {
             severity: "warn",
             category: "Thermal / Power",
             title: format!("GPU Clock Slowdown ({gpu_cap})"),
-            detail: "NVML reports active GPU clock limitation due to thermal or board power caps.".into(),
+            detail: "NVML reports active GPU clock limitation due to thermal or board power caps."
+                .into(),
             action_label: "Open Thermal Lab →",
             drill_view: "thermal",
             drill_arg: None,
         });
     }
 
-    if input.power_plan.to_ascii_lowercase().contains("power saver") {
+    if input
+        .power_plan
+        .to_ascii_lowercase()
+        .contains("power saver")
+    {
         score -= 12;
         findings.push(SlowdownFinding {
             id: "power-saver".into(),
             severity: "warn",
             category: "Thermal / Power",
             title: "Windows Power Saver Plan Active".into(),
-            detail: "Power Saver aggressively throttles CPU boost clocks and background responsiveness.".into(),
+            detail:
+                "Power Saver aggressively throttles CPU boost clocks and background responsiveness."
+                    .into(),
             action_label: "Switch Mode →",
             drill_view: "profiles",
             drill_arg: None,
@@ -239,7 +266,11 @@ pub fn build_report(input: PureInputs) -> SlowdownReport {
         score -= 14;
         findings.push(SlowdownFinding {
             id: "cooling-degraded".into(),
-            severity: if input.thermal_score.is_some_and(|s| s < 65) { "crit" } else { "warn" },
+            severity: if input.thermal_score.is_some_and(|s| s < 65) {
+                "crit"
+            } else {
+                "warn"
+            },
             category: "Thermal / Power",
             title: t_title,
             detail: t_detail,
@@ -256,7 +287,9 @@ pub fn build_report(input: PureInputs) -> SlowdownReport {
             severity: if temp >= 95.0 { "crit" } else { "warn" },
             category: "Thermal / Power",
             title: format!("High CPU Package Temperature ({temp:.0} °C)"),
-            detail: "Sustained high CPU heat reduces boost headroom and triggers fan/thermal limits.".into(),
+            detail:
+                "Sustained high CPU heat reduces boost headroom and triggers fan/thermal limits."
+                    .into(),
             action_label: "Open Thermal Lab →",
             drill_view: "thermal",
             drill_arg: None,
@@ -267,7 +300,13 @@ pub fn build_report(input: PureInputs) -> SlowdownReport {
     let heavy_cpu: Vec<&ProcessHog> = input.top_cpu.iter().filter(|p| p.cpu_pct >= 12.0).collect();
     if input.cpu_pct >= 80.0 || !heavy_cpu.is_empty() {
         let crit = input.cpu_pct >= 90.0;
-        score -= if crit { 24 } else if input.cpu_pct >= 70.0 { 14 } else { 8 };
+        score -= if crit {
+            24
+        } else if input.cpu_pct >= 70.0 {
+            14
+        } else {
+            8
+        };
         let lead = input.top_cpu.first().map_or_else(
             || "Background workloads".into(),
             |p| format!("{} (PID {}, {:.1}% CPU)", p.name, p.pid, p.cpu_pct),
@@ -277,7 +316,9 @@ pub fn build_report(input: PureInputs) -> SlowdownReport {
             severity: if crit { "crit" } else { "warn" },
             category: "CPU / Processes",
             title: format!("High CPU Utilization ({:.0}%)", input.cpu_pct),
-            detail: format!("Top active consumer: {lead}. Consider inspecting or lowering background priority."),
+            detail: format!(
+                "Top active consumer: {lead}. Consider inspecting or lowering background priority."
+            ),
             action_label: "Inspect Processes →",
             drill_view: "tasks",
             drill_arg: None,
@@ -307,7 +348,13 @@ pub fn build_report(input: PureInputs) -> SlowdownReport {
 
     // 4. Startup Clutter
     if input.startup_enabled >= 12 || input.startup_missing > 0 {
-        let penalty = if input.startup_enabled >= 20 { 14 } else if input.startup_enabled >= 12 { 8 } else { 4 };
+        let penalty = if input.startup_enabled >= 20 {
+            14
+        } else if input.startup_enabled >= 12 {
+            8
+        } else {
+            4
+        };
         score -= penalty;
         findings.push(SlowdownFinding {
             id: "startup-load".into(),
@@ -322,7 +369,9 @@ pub fn build_report(input: PureInputs) -> SlowdownReport {
                     String::new()
                 }
             ),
-            detail: "Excess login items slow boot times and leave background updaters resident in RAM.".into(),
+            detail:
+                "Excess login items slow boot times and leave background updaters resident in RAM."
+                    .into(),
             action_label: "Review Startup →",
             drill_view: "startup",
             drill_arg: None,
@@ -366,7 +415,9 @@ pub fn build_report(input: PureInputs) -> SlowdownReport {
             severity: "warn",
             category: "Network",
             title: "No Active Default Network Route".into(),
-            detail: "Apps attempting online checks or auth handshakes can hang waiting on timeouts.".into(),
+            detail:
+                "Apps attempting online checks or auth handshakes can hang waiting on timeouts."
+                    .into(),
             action_label: "Run 4-Stage Check →",
             drill_view: "network",
             drill_arg: Some("diagnostics".into()),
@@ -550,8 +601,16 @@ pub fn run(input: AnalysisInput<'_>) -> SlowdownReport {
     let startup_list = startup::list();
     let enabled_entries: Vec<_> = startup_list.entries.iter().filter(|e| e.enabled).collect();
     let startup_enabled = enabled_entries.len();
-    let startup_missing = startup_list.entries.iter().filter(|e| !e.file_exists).count();
-    let startup_enabled_names: Vec<String> = enabled_entries.iter().take(10).map(|e| e.name.clone()).collect();
+    let startup_missing = startup_list
+        .entries
+        .iter()
+        .filter(|e| !e.file_exists)
+        .count();
+    let startup_enabled_names: Vec<String> = enabled_entries
+        .iter()
+        .take(10)
+        .map(|e| e.name.clone())
+        .collect();
 
     let cpu_pct = live_cpu_pct
         .or_else(|| input.fast.and_then(|f| f.cpu_percent))
@@ -625,7 +684,11 @@ pub fn run(input: AnalysisInput<'_>) -> SlowdownReport {
                 .findings
                 .first()
                 .map(|f| (f.title.clone(), f.detail.clone()));
-            (Some(snap.overall_health_score), snap.gpu_throttle_reason, issue)
+            (
+                Some(snap.overall_health_score),
+                snap.gpu_throttle_reason,
+                issue,
+            )
         })
         .unwrap_or((None, None, None));
 
@@ -719,8 +782,18 @@ mod tests {
         });
         assert_eq!(base_report.severity, "crit");
         assert!(base_report.score < 50);
-        assert!(base_report.findings.iter().any(|f| f.id == "throttle-active"));
-        assert!(base_report.findings.iter().any(|f| f.id == "memory-pressure"));
+        assert!(
+            base_report
+                .findings
+                .iter()
+                .any(|f| f.id == "throttle-active")
+        );
+        assert!(
+            base_report
+                .findings
+                .iter()
+                .any(|f| f.id == "memory-pressure")
+        );
         assert!(base_report.findings.iter().any(|f| f.id == "startup-load"));
         assert!(base_report.findings.iter().any(|f| f.id == "disk-full-C:"));
 
@@ -754,10 +827,18 @@ mod tests {
         });
         assert_eq!(after_report.severity, "ok");
         assert_eq!(after_report.score, 100);
-        let cpu_diff = after_report.diffs.iter().find(|d| d.label == "CPU Load").unwrap();
+        let cpu_diff = after_report
+            .diffs
+            .iter()
+            .find(|d| d.label == "CPU Load")
+            .unwrap();
         assert!(cpu_diff.improved);
         assert_eq!(cpu_diff.delta, "-70%");
-        let thr_diff = after_report.diffs.iter().find(|d| d.label == "Throttle State").unwrap();
+        let thr_diff = after_report
+            .diffs
+            .iter()
+            .find(|d| d.label == "Throttle State")
+            .unwrap();
         assert!(thr_diff.improved);
         assert_eq!(thr_diff.delta, "Cleared");
     }

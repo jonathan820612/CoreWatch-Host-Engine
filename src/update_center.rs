@@ -47,13 +47,35 @@ pub struct UpdateScan {
 #[derive(Debug, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum UpdateAction {
-    UpgradePackage { id: String },
-    UpgradeInteractive { id: String },
-    UpgradeBatch { ids: Vec<String> },
-    ToggleIgnore { id: String, ignored: bool },
-    SkipVersion { id: String, version: String },
-    UnskipVersion { id: String },
-    Launch { target: String },
+    UpgradePackage {
+        id: String,
+        #[serde(default)]
+        name: Option<String>,
+        #[serde(default)]
+        installed_version: Option<String>,
+        #[serde(default)]
+        target_version: Option<String>,
+    },
+    UpgradeInteractive {
+        id: String,
+    },
+    UpgradeBatch {
+        ids: Vec<String>,
+    },
+    ToggleIgnore {
+        id: String,
+        ignored: bool,
+    },
+    SkipVersion {
+        id: String,
+        version: String,
+    },
+    UnskipVersion {
+        id: String,
+    },
+    Launch {
+        target: String,
+    },
     OpenWindowsUpdate,
 }
 
@@ -231,7 +253,11 @@ fn split_columns(line: &str, offsets: Option<&[usize]>) -> Vec<String> {
         if chars.len() > cols[3] {
             let mut sliced = Vec::with_capacity(cols.len());
             for (idx, &begin) in cols.iter().enumerate() {
-                let end = cols.get(idx + 1).copied().unwrap_or(chars.len()).min(chars.len());
+                let end = cols
+                    .get(idx + 1)
+                    .copied()
+                    .unwrap_or(chars.len())
+                    .min(chars.len());
                 if begin < end {
                     let s: String = chars[begin..end].iter().collect();
                     let t = s.trim();
@@ -263,12 +289,19 @@ fn find_installed_match<'a>(
     apps.iter()
         .find(|a| {
             let low = a.name.to_ascii_lowercase();
-            !clean_name.is_empty() && (low == clean_name || low.starts_with(&clean_name) || clean_name.starts_with(&low))
+            !clean_name.is_empty()
+                && (low == clean_name
+                    || low.starts_with(&clean_name)
+                    || clean_name.starts_with(&low))
         })
         .or_else(|| {
             (id_tail.len() >= 4).then(|| {
-                apps.iter()
-                    .find(|a| a.name.to_ascii_lowercase().replace(' ', "").contains(&id_tail))
+                apps.iter().find(|a| {
+                    a.name
+                        .to_ascii_lowercase()
+                        .replace(' ', "")
+                        .contains(&id_tail)
+                })
             })?
         })
 }
@@ -284,7 +317,11 @@ fn parse_ymd_to_days(ymd: &str) -> Option<i64> {
     let y: i64 = parts.next()?.parse().ok()?;
     let m: i64 = parts.next()?.parse().ok()?;
     let d: i64 = parts.next()?.parse().ok()?;
-    if parts.next().is_some() || !(1970..=2200).contains(&y) || !(1..=12).contains(&m) || !(1..=31).contains(&d) {
+    if parts.next().is_some()
+        || !(1970..=2200).contains(&y)
+        || !(1..=12).contains(&m)
+        || !(1..=31).contains(&d)
+    {
         return None;
     }
     let y = y - i64::from(m <= 2);
@@ -407,7 +444,9 @@ fn evaluate_false_positive(ctx: &FalsePositiveContext<'_>) -> Option<String> {
     if let Some(itype) = ctx.installer_type
         && (itype.eq_ignore_ascii_case("wix") || itype.eq_ignore_ascii_case("msi"))
     {
-        let per_user = ctx.app_scope.is_some_and(|s| s.eq_ignore_ascii_case("Current User"))
+        let per_user = ctx
+            .app_scope
+            .is_some_and(|s| s.eq_ignore_ascii_case("Current User"))
             || ctx
                 .install_location
                 .is_some_and(|p| p.to_ascii_lowercase().contains(r"\appdata\local\"));
@@ -415,7 +454,9 @@ fn evaluate_false_positive(ctx: &FalsePositiveContext<'_>) -> Option<String> {
             .uninstall_string
             .is_some_and(|u| u.to_ascii_lowercase().contains("msiexec"));
         if per_user && !is_msi {
-            reasons.push(format!("Per-user non-MSI install vs WinGet {itype} package"));
+            reasons.push(format!(
+                "Per-user non-MSI install vs WinGet {itype} package"
+            ));
         }
     }
     if leading_major(ctx.installed_version) == Some(0)
@@ -443,7 +484,9 @@ fn run_winget_with_timeout(args: &[&str], timeout: Duration) -> Result<TimedOutp
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .creation_flags(CREATE_NO_WINDOW);
-    let mut child = cmd.spawn().map_err(|e| format!("Failed launching WinGet CLI: {e}"))?;
+    let mut child = cmd
+        .spawn()
+        .map_err(|e| format!("Failed launching WinGet CLI: {e}"))?;
     let stdout_pipe = child.stdout.take();
     let stderr_pipe = child.stderr.take();
     let h_out = thread::spawn(move || {
@@ -543,7 +586,8 @@ pub fn scan(dir: Option<&Path>) -> UpdateScan {
             let h_ps = s.spawn(|| dashboard_runtimes::powershell_update().ok());
             let h_cw = s.spawn(|| app_settings::release_status().ok());
             (
-                h_wg.join().unwrap_or((false, Some("WinGet worker failed".into()), Vec::new())),
+                h_wg.join()
+                    .unwrap_or((false, Some("WinGet worker failed".into()), Vec::new())),
                 h_apps.join().unwrap_or_default(),
                 h_ps.join().ok().flatten(),
                 h_cw.join().ok().flatten(),
@@ -572,8 +616,9 @@ pub fn scan(dir: Option<&Path>) -> UpdateScan {
             .is_some_and(|v| v == &up.available);
         let matched = find_installed_match(&installed, &up.name, &up.id);
         let install_loc = matched.map(|m| m.install_location.as_str()).unwrap_or("");
-        up.launch_target = app_installer::resolve_launch_target(Some(&up.id), &up.name, install_loc)
-            .or_else(|| matched.and_then(|m| m.launch_target.clone()));
+        up.launch_target =
+            app_installer::resolve_launch_target(Some(&up.id), &up.name, install_loc)
+                .or_else(|| matched.and_then(|m| m.launch_target.clone()));
 
         let meta = metas.get(idx).cloned().unwrap_or_default();
         let exe_days = up.launch_target.as_deref().and_then(exe_modified_days);
@@ -653,15 +698,24 @@ fn classify_winget_upgrade_result(
             let detail = clean_winget_tail(stdout);
             Err(format!(
                 "{clean_id} could not upgrade silently (app may be running or needs interactive setup) — try >_ Terminal or ▶ Launch.{}",
-                if detail.is_empty() { String::new() } else { format!(" [{detail}]") }
+                if detail.is_empty() {
+                    String::new()
+                } else {
+                    format!(" [{detail}]")
+                }
             ))
         }
         Some(WINGET_NEEDS_ADMIN | WINGET_ELEVATION_REQUIRED) => Err(format!(
             "{clean_id} requires Administrator elevation — try >_ Terminal or run RustCoreWatch as Admin."
         )),
         _ => {
-            let detail = clean_winget_tail(if stdout.trim().is_empty() { stderr } else { stdout });
-            let code_label = code.map_or_else(|| "unknown".into(), |c| format!("0x{:08X}", c as u32));
+            let detail = clean_winget_tail(if stdout.trim().is_empty() {
+                stderr
+            } else {
+                stdout
+            });
+            let code_label =
+                code.map_or_else(|| "unknown".into(), |c| format!("0x{:08X}", c as u32));
             Err(format!(
                 "WinGet upgrade for {clean_id} failed ({code_label}): {detail}"
             ))
@@ -669,10 +723,148 @@ fn classify_winget_upgrade_result(
     }
 }
 
-fn upgrade_one(clean: &str) -> Result<String, String> {
+fn normalize_ver_segments(v: &str) -> Vec<&str> {
+    let trimmed = v.trim().trim_start_matches(['v', 'V']);
+    let mut parts: Vec<&str> = trimmed.split(['.', '-', '+']).collect();
+    while parts.len() > 1 && matches!(parts.last(), Some(&"0")) {
+        parts.pop();
+    }
+    parts
+}
+
+fn versions_match(a: &str, b: &str) -> bool {
+    let sa = normalize_ver_segments(a);
+    let sb = normalize_ver_segments(b);
+    !sa.is_empty()
+        && sa
+            .iter()
+            .zip(sb.iter())
+            .all(|(x, y)| x.eq_ignore_ascii_case(y))
+        && sa.len() == sb.len()
+}
+
+pub fn parse_winget_list_version(stdout: &str, clean_id: &str) -> Option<String> {
+    let stripped = strip_ansi_and_progress(stdout);
+    let clean_low = clean_id.trim().to_ascii_lowercase();
+    let mut offsets: Option<Vec<usize>> = None;
+    let mut in_table = false;
+    for raw in stripped.lines() {
+        let trimmed = raw.trim();
+        if trimmed.is_empty() {
+            continue;
+        }
+        if !in_table && trimmed.contains("Id") && trimmed.contains("Version") {
+            offsets = detect_header_offsets(raw);
+            continue;
+        }
+        if !in_table && trimmed.len() >= 10 && trimmed.chars().all(|c| c == '-') {
+            in_table = true;
+            continue;
+        }
+        if !in_table {
+            continue;
+        }
+        let cols = split_columns(raw, offsets.as_deref());
+        if cols.len() >= 3 && cols[1].eq_ignore_ascii_case(&clean_low) {
+            let ver = cols[2].trim();
+            if !ver.is_empty() && ver != "Unknown" {
+                return Some(ver.to_owned());
+            }
+        }
+    }
+    None
+}
+
+fn read_installed_version_for_package(clean_id: &str, name_hint: Option<&str>) -> Option<String> {
+    if let Ok(out) = run_winget_with_timeout(
+        &[
+            "list",
+            "--id",
+            clean_id,
+            "--exact",
+            "--source",
+            "winget",
+            "--accept-source-agreements",
+            "--disable-interactivity",
+        ],
+        Duration::from_secs(15),
+    ) && !out.timed_out
+        && let Some(ver) = parse_winget_list_version(&out.stdout, clean_id)
+    {
+        return Some(ver);
+    }
+    let apps = installed_apps::list();
+    let matched = find_installed_match(&apps, name_hint.unwrap_or(""), clean_id)?;
+    let v = matched.version.trim();
+    (!v.is_empty()).then(|| v.to_owned())
+}
+
+pub fn classify_post_upgrade_outcome(
+    clean_id: &str,
+    prev_ver: Option<&str>,
+    after_ver: Option<&str>,
+    target_ver: Option<&str>,
+    reboot_required: bool,
+) -> (&'static str, String) {
+    if reboot_required {
+        let ver_note = after_ver
+            .map(|a| format!(" (installed: {a})"))
+            .unwrap_or_default();
+        return (
+            "Restart required",
+            format!(
+                "[Restart required] Upgraded {clean_id} via WinGet — reboot Windows to finish applying{ver_note}."
+            ),
+        );
+    }
+    let Some(after) = after_ver.map(str::trim).filter(|s| !s.is_empty()) else {
+        return (
+            "Version unavailable",
+            format!(
+                "[Version unavailable] {clean_id} installer exited 0, but installed version could not be re-read — click Scan Updates to confirm."
+            ),
+        );
+    };
+    if let Some(target) = target_ver.map(str::trim).filter(|s| !s.is_empty())
+        && versions_match(after, target)
+    {
+        return (
+            "Verified",
+            format!("[Verified] Upgraded {clean_id} → v{after} (confirmed installed)."),
+        );
+    }
+    if let Some(prev) = prev_ver.map(str::trim).filter(|s| !s.is_empty()) {
+        if versions_match(after, prev) {
+            return (
+                "Version unchanged",
+                format!(
+                    "[Version unchanged] {clean_id} installer finished, but installed version is still {after} — try >_ Terminal or ▶ Launch."
+                ),
+            );
+        }
+        return (
+            "Verified",
+            format!("[Verified] Upgraded {clean_id} ({prev} → {after})."),
+        );
+    }
+    (
+        "Verified",
+        format!("[Verified] Upgraded {clean_id} (installed version: v{after})."),
+    )
+}
+
+fn upgrade_one(
+    clean: &str,
+    name_hint: Option<&str>,
+    prev_ver: Option<&str>,
+    target_ver: Option<&str>,
+) -> Result<String, String> {
     if !valid_winget_id(clean) {
         return Err(format!("Invalid WinGet package identifier: {clean}"));
     }
+    let baseline_ver = prev_ver
+        .map(str::to_owned)
+        .or_else(|| read_installed_version_for_package(clean, name_hint));
     let out = run_winget_with_timeout(
         &[
             "upgrade",
@@ -693,7 +885,17 @@ fn upgrade_one(clean: &str) -> Result<String, String> {
             "Silent WinGet upgrade for {clean} timed out after 180s (installer may be waiting on a prompt or open app — close the app or use >_ Terminal)."
         ));
     }
-    classify_winget_upgrade_result(clean, out.code, &out.stdout, &out.stderr)
+    let _msg = classify_winget_upgrade_result(clean, out.code, &out.stdout, &out.stderr)?;
+    let reboot_required = matches!(out.code, Some(3010 | -1978334962));
+    let after_ver = read_installed_version_for_package(clean, name_hint);
+    let (_code, verified_msg) = classify_post_upgrade_outcome(
+        clean,
+        baseline_ver.as_deref(),
+        after_ver.as_deref(),
+        target_ver,
+        reboot_required,
+    );
+    Ok(verified_msg)
 }
 
 fn find_windows_terminal() -> Option<PathBuf> {
@@ -729,12 +931,24 @@ fn upgrade_interactive(clean: &str) -> Result<String, String> {
             .spawn()
             .map_err(|e| format!("Failed launching interactive terminal: {e}"))?;
     }
-    Ok(format!("Opened interactive WinGet terminal upgrade for {clean}."))
+    Ok(format!(
+        "Opened interactive WinGet terminal upgrade for {clean}."
+    ))
 }
 
 pub fn execute(dir: Option<&Path>, action: UpdateAction) -> Result<String, String> {
     match action {
-        UpdateAction::UpgradePackage { id } => upgrade_one(id.trim()),
+        UpdateAction::UpgradePackage {
+            id,
+            name,
+            installed_version,
+            target_version,
+        } => upgrade_one(
+            id.trim(),
+            name.as_deref(),
+            installed_version.as_deref(),
+            target_version.as_deref(),
+        ),
         UpdateAction::UpgradeInteractive { id } => upgrade_interactive(id.trim()),
         UpdateAction::UpgradeBatch { ids } => {
             if ids.is_empty() {
@@ -744,16 +958,18 @@ pub fn execute(dir: Option<&Path>, action: UpdateAction) -> Result<String, Strin
             let mut lines = Vec::new();
             for id in ids.iter().take(25) {
                 let clean = id.trim();
-                match upgrade_one(clean) {
-                    Ok(_) => {
-                        ok += 1;
-                        lines.push(format!("[OK] Upgraded {clean}"));
+                match upgrade_one(clean, None, None, None) {
+                    Ok(msg) => {
+                        if !msg.starts_with("[Version unchanged]") {
+                            ok += 1;
+                        }
+                        lines.push(msg);
                     }
                     Err(e) => lines.push(format!("[FAIL] {clean}: {e}")),
                 }
             }
             Ok(format!(
-                "Batch upgrade complete: {ok}/{} succeeded.\n{}",
+                "Batch upgrade complete: {ok}/{} verified.\n{}",
                 ids.len().min(25),
                 lines.join("\n")
             ))
@@ -829,22 +1045,14 @@ Long Truncated Name… Foo.Bar.Pkg         1.0.0    1.1.0      winget
         let reboot = classify_winget_upgrade_result("Pkg.A", Some(3010), "", "").unwrap();
         assert!(reboot.contains("reboot required"));
 
-        let not_app = classify_winget_upgrade_result(
-            "Docker.DockerDesktop",
-            Some(-1978335189),
-            "",
-            "",
-        )
-        .unwrap_err();
+        let not_app =
+            classify_winget_upgrade_result("Docker.DockerDesktop", Some(-1978335189), "", "")
+                .unwrap_err();
         assert!(not_app.contains("Launch"));
 
-        let admin = classify_winget_upgrade_result(
-            "Microsoft.PowerShell",
-            Some(-1978334967),
-            "",
-            "",
-        )
-        .unwrap_err();
+        let admin =
+            classify_winget_upgrade_result("Microsoft.PowerShell", Some(-1978334967), "", "")
+                .unwrap_err();
         assert!(admin.contains("Administrator"));
     }
 
@@ -878,7 +1086,9 @@ Publisher: Epic Games, Inc.
             installer_type: Some("wix"),
             app_scope: Some("Current User"),
             install_location: Some(r"C:\Users\Test\AppData\Local\Epic Games\Launcher"),
-            uninstall_string: Some(r"C:\Users\Test\AppData\Local\Epic Games\Launcher\Uninstall.exe"),
+            uninstall_string: Some(
+                r"C:\Users\Test\AppData\Local\Epic Games\Launcher\Uninstall.exe",
+            ),
         })
         .expect("Epic preview rewrite must be flagged");
         assert!(epic.contains("newer than WinGet release"));
@@ -908,5 +1118,49 @@ Publisher: Epic Games, Inc.
             uninstall_string: Some(r"C:\Program Files\Docker\Docker\Docker Desktop Installer.exe"),
         });
         assert!(docker.is_none());
+    }
+
+    #[test]
+    fn post_upgrade_verifier_classifies_verified_reboot_unchanged_and_unavailable() {
+        let (k1, m1) = classify_post_upgrade_outcome(
+            "Git.Git",
+            Some("2.45.0"),
+            Some("2.47.1"),
+            Some("2.47.1"),
+            false,
+        );
+        assert_eq!(k1, "Verified");
+        assert!(m1.contains("[Verified]"));
+
+        let (k2, m2) = classify_post_upgrade_outcome(
+            "Pkg.Reboot",
+            Some("1.0"),
+            Some("1.0"),
+            Some("2.0"),
+            true,
+        );
+        assert_eq!(k2, "Restart required");
+        assert!(m2.contains("[Restart required]"));
+
+        let (k3, m3) = classify_post_upgrade_outcome(
+            "Epic.Launcher",
+            Some("0.130.0"),
+            Some("0.130.0.0"),
+            Some("1.3.210"),
+            false,
+        );
+        assert_eq!(k3, "Version unchanged");
+        assert!(m3.contains("[Version unchanged]"));
+
+        let (k4, m4) =
+            classify_post_upgrade_outcome("Unknown.App", Some("1.0"), None, Some("1.2"), false);
+        assert_eq!(k4, "Version unavailable");
+        assert!(m4.contains("[Version unavailable]"));
+
+        let parsed = parse_winget_list_version(
+            "Name   Id               Version   Source\n--------------------------------------\nGit    Git.Git          2.47.1    winget\n",
+            "Git.Git",
+        );
+        assert_eq!(parsed.as_deref(), Some("2.47.1"));
     }
 }

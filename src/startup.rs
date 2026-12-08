@@ -13,7 +13,8 @@ use winreg::{
 const RUN_PATH: &str = r"Software\Microsoft\Windows\CurrentVersion\Run";
 const RUN_ONCE_PATH: &str = r"Software\Microsoft\Windows\CurrentVersion\RunOnce";
 const RUN_WOW_PATH: &str = r"Software\WOW6432Node\Microsoft\Windows\CurrentVersion\Run";
-const APPROVED_RUN: &str = r"Software\Microsoft\Windows\CurrentVersion\Explorer\StartupApproved\Run";
+const APPROVED_RUN: &str =
+    r"Software\Microsoft\Windows\CurrentVersion\Explorer\StartupApproved\Run";
 const APPROVED_RUN32: &str =
     r"Software\Microsoft\Windows\CurrentVersion\Explorer\StartupApproved\Run32";
 const APPROVED_FOLDER: &str =

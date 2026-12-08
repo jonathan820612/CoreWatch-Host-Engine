@@ -50,12 +50,16 @@ function createGameBlackbox(invoke, helpers = {}) {
         if (!kpiStrip) return;
         const inc = activeIncident();
         const m = (inc && !st.armed) ? inc.metrics : (st.bufferedSamples > 0 ? st.liveMetrics : inc?.metrics);
+        const provText = m
+            ? `${m.fpsSource === "DXGI" ? "DXGI ETW" : (m.fpsSource || "Pending")}${m.exactFrameCount ? ` · ${m.exactFrameCount}f` : ""} (${m.coveragePct ?? 100}%)`
+            : "—";
+        const provTone = m?.fpsSource === "DXGI" ? "is-ok" : (m?.fpsSource === "DWM" ? "is-warn" : "");
         const cards = [
             ["Recorder", st.armed ? `ARMED · ${st.bufferedSamples}/${st.bufferCapacity}s` : "DISARMED · 0 Idle", st.armed ? "is-ok" : ""],
-            ["Global Hotkey", st.hotkeyActive ? `${st.hotkeyLabel} · Active` : `${st.hotkeyLabel} · Standby`, st.hotkeyActive ? "is-ok" : ""],
-            ["Active App", inc && !st.armed ? inc.metrics.dominantApp : (st.liveFgApp || "Idle"), ""],
+            ["Source / App", m ? `${m.dominantApp || "Idle"} · ${provText}` : `${st.hotkeyLabel}`, provTone],
             ["Avg FPS / 1% Low", m && (m.avgFps != null || m.onePctLowFps != null) ? `${fmtNum(m.avgFps, 1)} / ${fmtNum(m.onePctLowFps, 1)}` : "—", m?.onePctLowFps != null && m.onePctLowFps < 45 ? "is-warn" : (m?.avgFps != null ? "is-ok" : "")],
             ["Stutters (>2× Med)", m ? `${m.stutterCount} · ${fmtNum(m.maxFrameMs, 1, " ms")}` : "0 · —", m?.stutterCount >= 5 ? "is-crit" : (m?.stutterCount >= 1 ? "is-warn" : "")],
+            ["Global Hotkey", st.hotkeyActive ? `${st.hotkeyLabel} · Active` : `${st.hotkeyLabel} · Standby`, st.hotkeyActive ? "is-ok" : ""],
         ];
         kpiStrip.replaceChildren(...cards.map(([label, value, tone]) => {
             const box = el("div", `gbb-kpi-card${tone ? ` ${tone}` : ""}`);
@@ -71,7 +75,7 @@ function createGameBlackbox(invoke, helpers = {}) {
             const empty = el(
                 "div",
                 "gbb-empty-state",
-                "Flight Recorder is standing by. Click Arm Flight Recorder before gaming to buffer 90 seconds of frame pacing, CPU load, and thermals in RAM (zero disk writes until stamped)."
+                "Performance capture is standing by. Click Start 90s Capture before playing to keep a rolling 90-second buffer of frame pacing, CPU load, and thermals in RAM (zero disk writes until saved)."
             );
             chartWrap.replaceChildren(empty);
             return;
@@ -179,10 +183,13 @@ function createGameBlackbox(invoke, helpers = {}) {
             });
             const top = el("div", "gbb-incident-top");
             const left = el("strong", "", `${inc.isBaseline ? "📌 " : ""}${inc.label}`);
-            const right = el("span", "diag-pill diag-neutral", `${fmtNum(inc.metrics.avgFps, 0, " FPS")} · ${inc.metrics.stutterCount} stutters`);
+            const srcTag = inc.metrics.fpsSource || "Pending";
+            const right = el("span", `diag-pill ${srcTag === "DXGI" ? "diag-ok" : srcTag === "DWM" ? "diag-warn" : "diag-neutral"}`, `${srcTag} · ${fmtNum(inc.metrics.avgFps, 0, " FPS")} · ${inc.metrics.stutterCount} stutters`);
             top.append(left, right);
 
-            const meta = el("div", "mod-card-sub", `${new Date(inc.stampedAtMs).toLocaleTimeString()} · ${inc.trigger}${inc.fixTag ? ` · Tag: ${inc.fixTag}` : ""}`);
+            const cluesSuffix = inc.diagxClues?.length ? ` · ${inc.diagxClues.length} UltimaDiagX clue(s)` : "";
+            const covSuffix = inc.metrics.dominantApp ? ` · ${inc.metrics.dominantApp} (${inc.metrics.coveragePct ?? 100}%)` : "";
+            const meta = el("div", "mod-card-sub", `${new Date(inc.stampedAtMs).toLocaleTimeString()} · ${inc.trigger}${covSuffix}${inc.fixTag ? ` · Tag: ${inc.fixTag}` : ""}${cluesSuffix}`);
 
             const acts = el("div", "gbb-incident-actions");
             const baseBtn = el("button", "console-clear-btn", inc.isBaseline ? "📌 Baseline" : "Set Baseline");
@@ -235,6 +242,12 @@ function createGameBlackbox(invoke, helpers = {}) {
             el("strong", "", `Verdict: ${cmp.verdict} (${cmp.fixTag})`),
             el("div", "mod-card-sub", `${cmp.baselineLabel} → ${cmp.candidateLabel} · ${cmp.summary}`)
         );
+        if (cmp.baselineProvenance || cmp.candidateProvenance) {
+            banner.append(el("div", "mod-card-sub", `Provenance: ${cmp.baselineProvenance || "—"}  →  ${cmp.candidateProvenance || "—"}`));
+        }
+        if (cmp.confidenceNote) {
+            banner.append(el("div", "mod-card-sub", cmp.confidenceNote));
+        }
         const table = el("table", "gbb-delta-table");
         const thead = el("thead");
         const hr = el("tr");
@@ -260,7 +273,7 @@ function createGameBlackbox(invoke, helpers = {}) {
         statusCache = st;
         if (!st) return;
         if (armBtn) {
-            armBtn.textContent = st.armed ? "⏹ Disarm Recorder" : "🛡️ Arm Flight Recorder";
+            armBtn.textContent = st.armed ? "⏹ Stop Capture" : "⏺ Start 90s Capture";
             armBtn.classList.toggle("btn-accent-action", !st.armed);
             armBtn.classList.toggle("btn-danger", st.armed);
         }
@@ -277,7 +290,7 @@ function createGameBlackbox(invoke, helpers = {}) {
         } else if (inc) {
             renderChart(inc.samples, `📈 Stamped Timeline · ${inc.label}`);
         } else {
-            renderChart(st.recentSamples, "📈 Flight Recorder Timeline (T−90s)");
+            renderChart(st.recentSamples, "📈 Frame-Time & Telemetry Buffer (Last 90s)");
         }
         renderSuspects(inc);
         renderIncidents(st);
@@ -289,7 +302,7 @@ function createGameBlackbox(invoke, helpers = {}) {
             const st = await invoke("blackbox_status");
             renderAll(st);
         } catch (err) {
-            setMsg(`Game Blackbox error: ${err}`);
+            setMsg(`Performance Capture error: ${err}`);
         }
     }
 
@@ -299,10 +312,10 @@ function createGameBlackbox(invoke, helpers = {}) {
             const st = await invoke("blackbox_set_armed", { armed: nextArmed });
             renderAll(st);
             setMsg(nextArmed
-                ? "Flight Recorder ARMED (1 Hz ring buffer + DXGI/DWM frame telemetry + Ctrl+Shift+F9 active). Zero disk writes until stamped."
-                : "Flight Recorder DISARMED (zero idle CPU wakeups).");
+                ? "90s capture ACTIVE (1 Hz in-RAM buffer + DXGI/DWM frame telemetry + Ctrl+Shift+F9 active). Zero disk writes until saved."
+                : "90s capture STOPPED (zero idle CPU wakeups).");
         } catch (err) {
-            setMsg(`Could not toggle Flight Recorder: ${err}`);
+            setMsg(`Could not toggle 90s capture: ${err}`);
         }
     }
 
@@ -316,7 +329,7 @@ function createGameBlackbox(invoke, helpers = {}) {
             if (tagInput) tagInput.value = "";
             await refreshStatus();
             setMsg(`Stamped "${cap.label}" (${cap.metrics.sampleCount} samples, ${cap.suspects.length} finding(s)).`);
-            window.showToast?.(`Blackbox Stamped: ${cap.label}`, "ok", 2200);
+            window.showToast?.(`Snapshot Saved: ${cap.label}`, "ok", 2200);
         } catch (err) {
             setMsg(String(err));
             window.showToast?.(String(err), "warn", 2500);
@@ -363,7 +376,7 @@ function createGameBlackbox(invoke, helpers = {}) {
         try {
             const md = await invoke("blackbox_export_markdown", { incidentId });
             await navigator.clipboard?.writeText(md);
-            window.showToast?.("Copied redacted Blackbox Markdown report", "ok", 1800);
+            window.showToast?.("Copied redacted performance snapshot (Markdown)", "ok", 2200);
             setMsg("Copied redacted Markdown incident report to clipboard.");
         } catch (err) {
             setMsg(`Export failed: ${err}`);

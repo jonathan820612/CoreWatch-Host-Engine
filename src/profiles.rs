@@ -90,8 +90,8 @@ pub fn default_profiles() -> Vec<ProfileSpec> {
             id: "gaming".into(),
             name: "Gaming".into(),
             icon: "🎮".into(),
-            description: "High/Ultimate Performance power plan, Do Not Disturb on, Night Light off."
-                .into(),
+            description:
+                "High/Ultimate Performance power plan, Do Not Disturb on, Night Light off.".into(),
             builtin: true,
             power_plan: "high".into(),
             dnd: Some(true),
@@ -115,8 +115,8 @@ pub fn default_profiles() -> Vec<ProfileSpec> {
             id: "night".into(),
             name: "Night".into(),
             icon: "🌙".into(),
-            description: "Power Saver / Balanced plan, Night Light at 65% warmth, Do Not Disturb on."
-                .into(),
+            description:
+                "Power Saver / Balanced plan, Night Light at 65% warmth, Do Not Disturb on.".into(),
             builtin: true,
             power_plan: "saver".into(),
             dnd: Some(true),
@@ -276,7 +276,14 @@ impl ProfileManager {
                 self.keep_awake.set(spec.keep_awake);
                 if let Some(nl) = spec.night_light {
                     let _ = night_light::set_enabled(nl);
-                    notes.push(if nl { "Night Light On" } else { "Night Light Off" }.into());
+                    notes.push(
+                        if nl {
+                            "Night Light On"
+                        } else {
+                            "Night Light Off"
+                        }
+                        .into(),
+                    );
                 }
                 if let Some(warmth) = spec.night_warmth {
                     let _ = night_light::set_warmth(u32::from(warmth));
@@ -356,7 +363,10 @@ impl ProfileManager {
                 } else {
                     guard.profiles.push(profile.clone());
                 }
-                (guard.clone(), format!("Saved custom profile '{}'.", profile.name))
+                (
+                    guard.clone(),
+                    format!("Saved custom profile '{}'.", profile.name),
+                )
             }
             ProfileAction::DeleteCustom { id } => {
                 let mut guard = self.lock_state();
@@ -372,7 +382,10 @@ impl ProfileManager {
                 if guard.active_id == id {
                     guard.active_id = "normal".into();
                 }
-                (guard.clone(), format!("Deleted custom profile '{}'.", removed.name))
+                (
+                    guard.clone(),
+                    format!("Deleted custom profile '{}'.", removed.name),
+                )
             }
             ProfileAction::ToggleKeepAwake { enabled } => {
                 self.keep_awake.set(enabled);
@@ -440,7 +453,9 @@ fn apply_power_plan(kind: &str) -> Option<String> {
             .iter()
             .find(|p| {
                 let n = p.name.to_ascii_lowercase();
-                n.contains("ultimate") || n.contains("high performance") || n.contains("amd ryzen high")
+                n.contains("ultimate")
+                    || n.contains("high performance")
+                    || n.contains("amd ryzen high")
             })
             .or_else(|| has_guid("e9a42b02-d5df-448d-aa00-03f14749eb61"))
             .or_else(|| has_guid("8c5e7fda-e8bf-4a96-9a85-a6e23a8c635c"))
@@ -449,7 +464,11 @@ fn apply_power_plan(kind: &str) -> Option<String> {
             .iter()
             .find(|p| p.name.to_ascii_lowercase().contains("power saver"))
             .or_else(|| has_guid("a1841308-3541-4fab-bc81-f71556f20b4a"))
-            .or_else(|| plans.iter().find(|p| p.name.to_ascii_lowercase().contains("balanced")))
+            .or_else(|| {
+                plans
+                    .iter()
+                    .find(|p| p.name.to_ascii_lowercase().contains("balanced"))
+            })
             .or_else(|| has_guid("381b4222-f694-41f0-9685-ff5bb260df2e"))
             .or_else(|| plans.first()),
         "keep" => return None,

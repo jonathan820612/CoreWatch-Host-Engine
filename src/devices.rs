@@ -145,8 +145,12 @@ pub fn audio_devices() -> Result<AudioDeviceList, String> {
         CoCreateInstance(&MMDeviceEnumerator, None, CLSCTX_INPROC_SERVER)
             .map_err(|e| format!("Audio enumerator unavailable: {e}"))?
     };
-    let default_id = unsafe { enumerator.GetDefaultAudioEndpoint(eRender, eMultimedia).ok() }
-        .and_then(|d| device_id_string(&d));
+    let default_id = unsafe {
+        enumerator
+            .GetDefaultAudioEndpoint(eRender, eMultimedia)
+            .ok()
+    }
+    .and_then(|d| device_id_string(&d));
     let collection = unsafe {
         enumerator
             .EnumAudioEndpoints(eRender, DEVICE_STATE_ACTIVE)

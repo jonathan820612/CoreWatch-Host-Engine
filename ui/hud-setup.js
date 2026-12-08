@@ -23,7 +23,7 @@ function createHudSetup(invoke, onStatusChanged) {
             apply: { metrics: ["fps", "cpu", "gpu", "vram", "ram"], layout: "compact", showHeader: false, refreshMs: 500, position: "top-left" }
         },
         {
-            name: "🖥️ Standard Cockpit",
+            name: "🖥️ Standard HUD",
             apply: { metrics: ["fps", "cpu", "gpu", "ram", "net"], layout: "horizontal", showHeader: true, refreshMs: 500, position: "top-left" }
         },
         {

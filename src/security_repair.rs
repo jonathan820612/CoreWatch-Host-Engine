@@ -37,6 +37,9 @@ pub struct PathEntryAudit {
 pub struct SecurityPosture {
     pub is_admin: bool,
     pub checks: Vec<PostureCheck>,
+    pub anti_cheat_checks: Vec<PostureCheck>,
+    pub anti_cheat_ready: bool,
+    pub anti_cheat_summary: String,
     pub hosts_entries: Vec<String>,
     pub proxy_enabled: bool,
     pub proxy_server: String,
@@ -45,6 +48,80 @@ pub struct SecurityPosture {
     pub temp_bloat_bytes: u64,
     pub temp_file_count: usize,
     pub score: u8,
+}
+
+#[repr(C)]
+struct SystemCodeIntegrityInformation {
+    length: u32,
+    code_integrity_options: u32,
+}
+
+#[link(name = "ntdll")]
+unsafe extern "system" {
+    fn NtQuerySystemInformation(
+        system_information_class: u32,
+        system_information: *mut core::ffi::c_void,
+        system_information_length: u32,
+        return_length: *mut u32,
+    ) -> i32;
+}
+
+const SYSTEM_CODE_INTEGRITY_INFORMATION: u32 = 103;
+const CODEINTEGRITY_OPTION_TESTSIGN: u32 = 0x0000_0002;
+const CODEINTEGRITY_OPTION_DEBUGMODE_ENABLED: u32 = 0x0000_0080;
+
+fn query_code_integrity_options() -> Option<u32> {
+    let mut info = SystemCodeIntegrityInformation {
+        length: std::mem::size_of::<SystemCodeIntegrityInformation>() as u32,
+        code_integrity_options: 0,
+    };
+    let mut ret_len = 0u32;
+    let status = unsafe {
+        NtQuerySystemInformation(
+            SYSTEM_CODE_INTEGRITY_INFORMATION,
+            (&raw mut info).cast(),
+            info.length,
+            &mut ret_len,
+        )
+    };
+    (status >= 0).then_some(info.code_integrity_options)
+}
+
+pub fn evaluate_anti_cheat_readiness(checks: &[PostureCheck]) -> (bool, String) {
+    let blocking: Vec<&str> = checks
+        .iter()
+        .filter(|c| c.status == "crit")
+        .map(|c| c.label.as_str())
+        .collect();
+    let warnings: Vec<&str> = checks
+        .iter()
+        .filter(|c| c.status == "warn")
+        .map(|c| c.label.as_str())
+        .collect();
+
+    if !blocking.is_empty() {
+        (
+            false,
+            format!(
+                "Blocked for strict kernel anti-cheat ({}) — fix before launching Vanguard, FACEIT, EA AntiCheat, or BattlEye.",
+                blocking.join(", ")
+            ),
+        )
+    } else if !warnings.is_empty() {
+        (
+            true,
+            format!(
+                "Core requirements met; optional hardening note on: {}.",
+                warnings.join(", ")
+            ),
+        )
+    } else {
+        (
+            true,
+            "All checked boot & kernel integrity requirements (Secure Boot, TPM, HVCI, Blocklist, Signed Drivers) are ready."
+                .into(),
+        )
+    }
 }
 
 #[derive(Debug, Deserialize)]
@@ -74,7 +151,10 @@ pub fn audit() -> SecurityPosture {
 
     // Secure Boot
     let sb = hklm
-        .open_subkey_with_flags(r"SYSTEM\CurrentControlSet\Control\SecureBoot\State", KEY_READ)
+        .open_subkey_with_flags(
+            r"SYSTEM\CurrentControlSet\Control\SecureBoot\State",
+            KEY_READ,
+        )
         .and_then(|k| k.get_value::<u32, _>("UEFISecureBootEnabled"))
         .ok();
     checks.push(PostureCheck {
@@ -110,7 +190,13 @@ pub fn audit() -> SecurityPosture {
         value: tpm_spec
             .as_deref()
             .map(|s| format!("Ready ({})", s.split(',').next().unwrap_or(s).trim()))
-            .unwrap_or_else(|| if tpm_present { "Present".into() } else { "Not Detected".into() }),
+            .unwrap_or_else(|| {
+                if tpm_present {
+                    "Present".into()
+                } else {
+                    "Not Detected".into()
+                }
+            }),
         detail: "Hardware root of trust for BitLocker, Windows Hello, and Windows 11.".into(),
     });
 
@@ -174,7 +260,10 @@ pub fn audit() -> SecurityPosture {
         .into(),
         value: match rdp_denied {
             Some(1) => "Disabled".into(),
-            Some(0) => format!("Port {rdp_port} · {}", if rdp_nla { "NLA On" } else { "NLA Off!" }),
+            Some(0) => format!(
+                "Port {rdp_port} · {}",
+                if rdp_nla { "NLA On" } else { "NLA Off!" }
+            ),
             _ => "Unknown".into(),
         },
         detail: "Remote Desktop exposure and Network Level Authentication.".into(),
@@ -250,12 +339,7 @@ pub fn audit() -> SecurityPosture {
     checks.push(PostureCheck {
         id: "temp-bloat".into(),
         label: "Temp Folder Footprint".into(),
-        status: if temp_mb >= 2048.0 {
-            "warn"
-        } else {
-            "ok"
-        }
-        .into(),
+        status: if temp_mb >= 2048.0 { "warn" } else { "ok" }.into(),
         value: format!("{temp_mb:.0} MiB ({temp_file_count} files)"),
         detail: "User %TEMP% temporary file cache size.".into(),
     });
@@ -317,9 +401,106 @@ pub fn audit() -> SecurityPosture {
         }
     }
 
+    // Anti-Cheat Readiness checks (Vanguard, FACEIT, EA AntiCheat, BattlEye, EAC)
+    let driver_blocklist = hklm
+        .open_subkey_with_flags(r"SYSTEM\CurrentControlSet\Control\CI\Config", KEY_READ)
+        .and_then(|k| k.get_value::<u32, _>("VulnerableDriverBlocklistEnable"))
+        .ok();
+    let ci_opts = query_code_integrity_options();
+    let test_signing = ci_opts.is_some_and(|o| o & CODEINTEGRITY_OPTION_TESTSIGN != 0);
+    let kernel_debug = ci_opts.is_some_and(|o| o & CODEINTEGRITY_OPTION_DEBUGMODE_ENABLED != 0);
+
+    let anti_cheat_checks = vec![
+        PostureCheck {
+            id: "ac-secure-boot".into(),
+            label: "Secure Boot".into(),
+            status: match sb {
+                Some(1) => "ok",
+                Some(0) => "crit",
+                _ => "warn",
+            }
+            .into(),
+            value: match sb {
+                Some(1) => "Enabled".into(),
+                Some(0) => "Disabled".into(),
+                _ => "Unknown".into(),
+            },
+            detail: "Required by Riot Vanguard, FACEIT Anti-Cheat, and EA AntiCheat.".into(),
+        },
+        PostureCheck {
+            id: "ac-tpm".into(),
+            label: "TPM 2.0".into(),
+            status: if tpm_present { "ok" } else { "crit" }.into(),
+            value: tpm_spec
+                .as_deref()
+                .map(|s| s.split(',').next().unwrap_or(s).trim().to_owned())
+                .unwrap_or_else(|| if tpm_present { "Present".into() } else { "Missing".into() }),
+            detail: "Required hardware attestation for Windows 11 Vanguard & FACEIT.".into(),
+        },
+        PostureCheck {
+            id: "ac-hvci".into(),
+            label: "Memory Integrity (HVCI)".into(),
+            status: match hvci {
+                Some(1) => "ok",
+                Some(0) => "warn",
+                _ => "warn",
+            }
+            .into(),
+            value: match hvci {
+                Some(1) => "Enabled".into(),
+                Some(0) => "Off".into(),
+                _ => "Not Configured".into(),
+            },
+            detail: "Enforced by FACEIT on Windows 11 and checked by several competitive leagues."
+                .into(),
+        },
+        PostureCheck {
+            id: "ac-blocklist".into(),
+            label: "Vulnerable Driver Blocklist".into(),
+            status: match driver_blocklist {
+                Some(0) => "warn",
+                Some(_) => "ok",
+                None => "ok",
+            }
+            .into(),
+            value: match driver_blocklist {
+                Some(0) => "Disabled".into(),
+                Some(_) => "Enabled".into(),
+                None => "OS Default (Managed)".into(),
+            },
+            detail: "Microsoft Vulnerable Driver Blocklist (HKLM\\...\\CI\\Config\\VulnerableDriverBlocklistEnable)."
+                .into(),
+        },
+        PostureCheck {
+            id: "ac-testsign".into(),
+            label: "Test Signing / Kernel Debug".into(),
+            status: if test_signing || kernel_debug {
+                "crit"
+            } else if ci_opts.is_none() {
+                "neutral"
+            } else {
+                "ok"
+            }
+            .into(),
+            value: match (test_signing, kernel_debug, ci_opts.is_some()) {
+                (true, true, _) => "Test Signing + Kernel Debug ON".into(),
+                (true, false, _) => "Test Signing ON".into(),
+                (false, true, _) => "Kernel Debug ON".into(),
+                (false, false, true) => "Off (Production Signed)".into(),
+                (_, _, false) => "Unavailable".into(),
+            },
+            detail: "Test Signing or Kernel Debug triggers immediate anti-cheat launch blocks."
+                .into(),
+        },
+    ];
+    let (anti_cheat_ready, anti_cheat_summary) = evaluate_anti_cheat_readiness(&anti_cheat_checks);
+
     SecurityPosture {
         is_admin: native::elevated(),
         checks,
+        anti_cheat_checks,
+        anti_cheat_ready,
+        anti_cheat_summary,
         hosts_entries,
         proxy_enabled,
         proxy_server,
@@ -496,21 +677,37 @@ pub fn run_repair(action: RepairAction) -> Result<String, String> {
         RepairAction::OpenDefenderExclusions => {
             crate::dashboard_actions::shell_open("windowsdefender://exclusions/", None, false)
                 .or_else(|_| {
-                    crate::dashboard_actions::shell_open("windowsdefender://threatsettings", None, false)
+                    crate::dashboard_actions::shell_open(
+                        "windowsdefender://threatsettings",
+                        None,
+                        false,
+                    )
                 })
-                .or_else(|_| crate::dashboard_actions::shell_open("windowsdefender:", None, false))?;
+                .or_else(|_| {
+                    crate::dashboard_actions::shell_open("windowsdefender:", None, false)
+                })?;
             Ok("Opened Windows Security Exclusions.".into())
         }
         RepairAction::OpenRansomwareProtection => {
-            crate::dashboard_actions::shell_open("windowsdefender://ransomwareprotection/", None, false)
-                .or_else(|_| crate::dashboard_actions::shell_open("windowsdefender://threat/", None, false))
-                .or_else(|_| crate::dashboard_actions::shell_open("windowsdefender:", None, false))?;
+            crate::dashboard_actions::shell_open(
+                "windowsdefender://ransomwareprotection/",
+                None,
+                false,
+            )
+            .or_else(|_| {
+                crate::dashboard_actions::shell_open("windowsdefender://threat/", None, false)
+            })
+            .or_else(|_| crate::dashboard_actions::shell_open("windowsdefender:", None, false))?;
             Ok("Opened Windows Security Controlled Folder Access.".into())
         }
         RepairAction::OpenProtectionHistory => {
             crate::dashboard_actions::shell_open("windowsdefender://history/", None, false)
-                .or_else(|_| crate::dashboard_actions::shell_open("windowsdefender://threat/", None, false))
-                .or_else(|_| crate::dashboard_actions::shell_open("windowsdefender:", None, false))?;
+                .or_else(|_| {
+                    crate::dashboard_actions::shell_open("windowsdefender://threat/", None, false)
+                })
+                .or_else(|_| {
+                    crate::dashboard_actions::shell_open("windowsdefender:", None, false)
+                })?;
             Ok("Opened Windows Security Protection History.".into())
         }
         RepairAction::AppInstallDir => {
@@ -547,4 +744,45 @@ fn decode_sfc_output(bytes: &[u8]) -> String {
         return String::from_utf16_lossy(&u16s).trim().to_owned();
     }
     String::from_utf8_lossy(bytes).trim().to_owned()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn mk_check(label: &str, status: &str) -> PostureCheck {
+        PostureCheck {
+            id: label.to_lowercase(),
+            label: label.into(),
+            status: status.into(),
+            value: status.into(),
+            detail: String::new(),
+        }
+    }
+
+    #[test]
+    fn anti_cheat_ready_when_all_ok() {
+        let checks = vec![
+            mk_check("Secure Boot", "ok"),
+            mk_check("TPM 2.0", "ok"),
+            mk_check("HVCI", "ok"),
+            mk_check("Test Signing", "ok"),
+        ];
+        let (ready, summary) = evaluate_anti_cheat_readiness(&checks);
+        assert!(ready);
+        assert!(summary.contains("ready"));
+    }
+
+    #[test]
+    fn anti_cheat_blocks_on_secure_boot_or_test_sign_crit() {
+        let checks = vec![
+            mk_check("Secure Boot", "crit"),
+            mk_check("TPM 2.0", "ok"),
+            mk_check("Test Signing / Kernel Debug", "crit"),
+        ];
+        let (ready, summary) = evaluate_anti_cheat_readiness(&checks);
+        assert!(!ready);
+        assert!(summary.contains("Secure Boot"));
+        assert!(summary.contains("Test Signing"));
+    }
 }

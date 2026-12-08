@@ -318,9 +318,15 @@ function createRgbStudio(invoke) {
                 const card = element("div", "rgb-device-card");
                 const head = element("div", "mod-card-head");
                 const [bLabel, bTone] = backendMeta[dev.backend] || ["Native", "diag-ok"];
+                const headRight = element("div", "panel-actions");
+                const statePill = element("span", "diag-pill diag-ok", dev.stateBadge || "Ready");
+                headRight.append(
+                    statePill,
+                    element("span", `diag-pill ${bTone}`, bLabel)
+                );
                 head.append(
                     element("strong", "", `${dev.icon} ${dev.name}`),
-                    element("span", `diag-pill ${bTone}`, bLabel)
+                    headRight
                 );
                 const sub = element("div", "mod-card-sub");
                 const glow = element("div", "rgb-device-glow");
@@ -371,10 +377,15 @@ function createRgbStudio(invoke) {
                     void run({ kind: "set_device_pinned", device_id: dev.id, pinned: !isPinned });
                 });
                 pinBtn.className = "console-clear-btn";
-                controls.append(zoneSel, colorInput, setBtn, pinBtn);
+                const retryBtn = actionButton("↻ Retry", () => {
+                    void run({ kind: "retry_device", device_id: dev.id });
+                });
+                retryBtn.className = "console-clear-btn";
+                retryBtn.title = "Re-scan and re-apply effect on this RGB controller";
+                controls.append(zoneSel, colorInput, setBtn, pinBtn, retryBtn);
                 card.append(head, sub, glow, controls);
                 grid.append(card);
-                deviceCards.set(dev.id, { card, sub, glow, modeSel, colorInput, pinBtn });
+                deviceCards.set(dev.id, { card, sub, glow, statePill, retryBtn, modeSel, colorInput, pinBtn });
             }
             devContainer.append(grid);
         }
@@ -387,6 +398,21 @@ function createRgbStudio(invoke) {
             const pinned = pinnedSet.has(dev.id);
             refs.sub.textContent = [dev.deviceType, dev.description || dev.vendor, `${dev.ledCount} LEDs`].filter(Boolean).join(" · ");
             refs.glow.style.backgroundColor = dev.previewHex || "#3182ce";
+            if (refs.statePill) {
+                const badge = dev.stateBadge || "Ready";
+                const stCls = badge === "In use by another app" || badge === "Retry needed" || badge === "Unsupported revision"
+                    ? "diag-crit"
+                    : badge === "Waiting after wake"
+                        ? "diag-warn"
+                        : "diag-ok";
+                refs.statePill.textContent = badge;
+                refs.statePill.className = `diag-pill ${stCls}`;
+                refs.statePill.title = dev.stateDetail || "";
+            }
+            if (refs.retryBtn) {
+                const needsAttention = dev.stateBadge && dev.stateBadge !== "Ready";
+                refs.retryBtn.classList.toggle("btn-accent-action", Boolean(needsAttention));
+            }
             if (refs.pinBtn) {
                 refs.pinBtn.textContent = pinned ? "📌 Pinned" : "🔗 Synced";
                 refs.pinBtn.classList.toggle("btn-accent-action", pinned);
@@ -406,7 +432,7 @@ function createRgbStudio(invoke) {
     function render() {
         if (!state) return;
         const cfg = state.config;
-        show("rgb-status", state.message);
+        show("rgb-status", state.wakeStatus || state.message);
 
         const hidPill = byId("rgb-hid-pill");
         if (hidPill) {

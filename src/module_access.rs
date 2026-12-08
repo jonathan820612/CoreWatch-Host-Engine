@@ -50,14 +50,16 @@ impl HardwareModules {
             app.state::<Arc<Dashboard>>().dropout_recorder.stop();
         }
         if !modules.available("gameblackbox") {
-            app.state::<Arc<crate::game_blackbox::BlackboxEngine>>().stop();
+            app.state::<Arc<crate::game_blackbox::BlackboxEngine>>()
+                .stop();
         }
         if !modules.available("gameprofiles")
-            && let Some(target) = app
+            && let Some((target, proc_receipts)) = app
                 .state::<Arc<crate::game_profiles::GameProfilesEngine>>()
                 .deactivate_and_revert()
         {
-            crate::game_profiles::GameProfilesEngine::restore_os_defaults(&target);
+            let _ = proc_receipts;
+            let _ = crate::game_profiles::GameProfilesEngine::restore_os_defaults(&target);
         }
     }
 }

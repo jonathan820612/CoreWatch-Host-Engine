@@ -177,11 +177,15 @@ pub fn tray(app: &AppHandle) -> tauri::Result<()> {
     let mode_normal = MenuItem::with_id(app, "mode:normal", "Normal", true, None::<&str>)?;
     let mode_work = MenuItem::with_id(app, "mode:work", "Work / Focus", true, None::<&str>)?;
     let mode_gaming = MenuItem::with_id(app, "mode:gaming", "Gaming", true, None::<&str>)?;
-    let mode_stream =
-        MenuItem::with_id(app, "mode:streaming", "Streaming / Present", true, None::<&str>)?;
+    let mode_stream = MenuItem::with_id(
+        app,
+        "mode:streaming",
+        "Streaming / Present",
+        true,
+        None::<&str>,
+    )?;
     let mode_night = MenuItem::with_id(app, "mode:night", "Night", true, None::<&str>)?;
-    let mode_revert =
-        MenuItem::with_id(app, "mode:revert", "Revert Baseline", true, None::<&str>)?;
+    let mode_revert = MenuItem::with_id(app, "mode:revert", "Revert Baseline", true, None::<&str>)?;
     let sep = PredefinedMenuItem::separator(app)?;
     let modes_sub = Submenu::with_items(
         app,
@@ -198,22 +202,49 @@ pub fn tray(app: &AppHandle) -> tauri::Result<()> {
         ],
     )?;
     let hud_toggle = MenuItem::with_id(app, "hud:toggle", "Toggle Micro-HUD", true, None::<&str>)?;
-    let hud_setup = MenuItem::with_id(app, "hud:setup", "Configure Micro-HUD...", true, None::<&str>)?;
-    let hud_unlock = MenuItem::with_id(app, "hud:unlock", "Unlock Click-Through", true, None::<&str>)?;
+    let hud_setup = MenuItem::with_id(
+        app,
+        "hud:setup",
+        "Configure Micro-HUD...",
+        true,
+        None::<&str>,
+    )?;
+    let hud_unlock = MenuItem::with_id(
+        app,
+        "hud:unlock",
+        "Unlock Click-Through",
+        true,
+        None::<&str>,
+    )?;
     let hud_sub = Submenu::with_items(
         app,
         "Micro-HUD",
         true,
         &[&hud_toggle, &hud_setup, &hud_unlock],
     )?;
-    let rgb_blackout = MenuItem::with_id(app, "rgb:blackout", "RGB Stealth Blackout", true, None::<&str>)?;
+    let rgb_blackout = MenuItem::with_id(
+        app,
+        "rgb:blackout",
+        "RGB Stealth Blackout",
+        true,
+        None::<&str>,
+    )?;
     let settings = MenuItem::with_id(app, "settings", "Settings...", true, None::<&str>)?;
     let sep_exit = PredefinedMenuItem::separator(app)?;
     let restart = MenuItem::with_id(app, "restart", "Restart RustCoreWatch", true, None::<&str>)?;
     let exit = MenuItem::with_id(app, "quit", "Exit", true, None::<&str>)?;
     let menu = Menu::with_items(
         app,
-        &[&open, &modes_sub, &hud_sub, &rgb_blackout, &settings, &sep_exit, &restart, &exit],
+        &[
+            &open,
+            &modes_sub,
+            &hud_sub,
+            &rgb_blackout,
+            &settings,
+            &sep_exit,
+            &restart,
+            &exit,
+        ],
     )?;
     let mut tray = TrayIconBuilder::with_id("corewatch")
         .menu(&menu)
@@ -269,7 +300,10 @@ pub fn tray(app: &AppHandle) -> tauri::Result<()> {
             match id {
                 "restore" => restore(app),
                 "hud:toggle" => {
-                    let dash = app.state::<std::sync::Arc<crate::Dashboard>>().inner().clone();
+                    let dash = app
+                        .state::<std::sync::Arc<crate::Dashboard>>()
+                        .inner()
+                        .clone();
                     crate::hud_win32::init(dash);
                     let _ = crate::hud_win32::toggle();
                     let _ = app.emit_to("main", "hud-state-changed", crate::hud_win32::status());
@@ -279,7 +313,10 @@ pub fn tray(app: &AppHandle) -> tauri::Result<()> {
                     let _ = app.emit_to("main", "open-hud-setup", ());
                 }
                 "hud:unlock" => {
-                    let dash = app.state::<std::sync::Arc<crate::Dashboard>>().inner().clone();
+                    let dash = app
+                        .state::<std::sync::Arc<crate::Dashboard>>()
+                        .inner()
+                        .clone();
                     crate::hud_win32::init(dash);
                     let _ = crate::hud_win32::set_click_through(false);
                     let _ = app.emit_to("main", "hud-state-changed", crate::hud_win32::status());
@@ -323,9 +360,16 @@ fn restore(app: &AppHandle) {
     if let Some(window) = app.get_webview_window("main") {
         crate::webview_mem::resume(&window);
         let dash = app.state::<std::sync::Arc<crate::Dashboard>>();
-        let first_show = !dash.window_shown_once.swap(true, std::sync::atomic::Ordering::AcqRel);
+        let first_show = !dash
+            .window_shown_once
+            .swap(true, std::sync::atomic::Ordering::AcqRel);
         let initial_bounds = first_show
-            .then(|| app.state::<std::sync::Arc<crate::preferences::Store>>().state().settings.window_bounds)
+            .then(|| {
+                app.state::<std::sync::Arc<crate::preferences::Store>>()
+                    .state()
+                    .settings
+                    .window_bounds
+            })
             .flatten();
         if let Some(bounds) = initial_bounds {
             crate::apply_main_window_bounds(&window, &dash, bounds);
@@ -638,9 +682,10 @@ pub fn release_status() -> Result<ReleaseStatus, String> {
             let n = a.name.to_ascii_lowercase();
             n.contains("rustcorewatch") && n.ends_with("-setup.exe")
         });
-        let sums = rel.assets.iter().find(|a| {
-            a.name.to_ascii_lowercase().contains("sha256sums")
-        });
+        let sums = rel
+            .assets
+            .iter()
+            .find(|a| a.name.to_ascii_lowercase().contains("sha256sums"));
         (
             Some(rel.tag_name),
             setup.map(|a| a.name.clone()),
@@ -690,7 +735,10 @@ pub fn download_and_install_update() -> Result<String, String> {
     use sha2::{Digest, Sha256};
     let rel = release_status()?;
     if !rel.update_available {
-        return Ok(format!("RustCoreWatch v{} is already up to date.", rel.current));
+        return Ok(format!(
+            "RustCoreWatch v{} is already up to date.",
+            rel.current
+        ));
     }
     let installer_url = rel
         .installer_url
@@ -698,7 +746,9 @@ pub fn download_and_install_update() -> Result<String, String> {
     let installer_name = rel
         .installer_name
         .ok_or("Installer filename missing from release metadata.")?;
-    if !installer_url.starts_with("https://github.com/jonathan820612/CoreWatch-Host-Engine/releases/download/") {
+    if !installer_url
+        .starts_with("https://github.com/jonathan820612/CoreWatch-Host-Engine/releases/download/")
+    {
         return Err("Refused update URL outside official GitHub repository.".into());
     }
     let update_root = std::env::temp_dir().join("RustCoreWatch-Update");
@@ -708,13 +758,23 @@ pub fn download_and_install_update() -> Result<String, String> {
         }
     }
     std::fs::create_dir_all(&update_root).map_err(|e| e.to_string())?;
-    if Path::new(&installer_name).file_name().and_then(|name| name.to_str()) != Some(installer_name.as_str())
-        || !installer_name.starts_with("RustCoreWatch-") || !installer_name.ends_with("-Setup.exe")
+    if Path::new(&installer_name)
+        .file_name()
+        .and_then(|name| name.to_str())
+        != Some(installer_name.as_str())
+        || !installer_name.starts_with("RustCoreWatch-")
+        || !installer_name.ends_with("-Setup.exe")
     {
         return Err("Unexpected update installer filename.".into());
     }
-    let update_dir = update_root.join(format!("{}-{}", std::process::id(),
-        std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default().as_nanos()));
+    let update_dir = update_root.join(format!(
+        "{}-{}",
+        std::process::id(),
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap_or_default()
+            .as_nanos()
+    ));
     std::fs::create_dir(&update_dir).map_err(|e| e.to_string())?;
     let dest = update_dir.join(&installer_name);
 
@@ -736,7 +796,9 @@ pub fn download_and_install_update() -> Result<String, String> {
 
     // Cryptographic SHA-256 verification when SHA256SUMS.txt is published
     if let Some(sums_url) = rel.checksums_url
-        && sums_url.starts_with("https://github.com/jonathan820612/CoreWatch-Host-Engine/releases/download/")
+        && sums_url.starts_with(
+            "https://github.com/jonathan820612/CoreWatch-Host-Engine/releases/download/",
+        )
     {
         let sums_out = dashboard_runtimes::curl(&sums_url, "65536")?
             .args(["--max-time", "20"])
@@ -763,8 +825,11 @@ pub fn download_and_install_update() -> Result<String, String> {
     }
 
     use std::os::windows::fs::OpenOptionsExt;
-    let installer = std::fs::OpenOptions::new().read(true).share_mode(1)
-        .open(&dest).map_err(|error| error.to_string())?;
+    let installer = std::fs::OpenOptions::new()
+        .read(true)
+        .share_mode(1)
+        .open(&dest)
+        .map_err(|error| error.to_string())?;
     if let Err(err) = crate::publisher::verify_installer(&dest, &installer) {
         drop(installer);
         let _ = std::fs::remove_dir_all(&update_dir);
@@ -837,11 +902,20 @@ mod tests {
 
     #[test]
     fn semver_orders_betas_and_stable_releases_accurately() {
-        assert_eq!(compare_semver("v1.0.0-beta.2", "1.0.0-beta.1"), Ordering::Greater);
+        assert_eq!(
+            compare_semver("v1.0.0-beta.2", "1.0.0-beta.1"),
+            Ordering::Greater
+        );
         assert_eq!(compare_semver("1.0.0", "1.0.0-beta.9"), Ordering::Greater);
         assert_eq!(compare_semver("v1.0.0-beta.1", "v0.9.3"), Ordering::Greater);
-        assert_eq!(compare_semver("v1.0.0-beta.10", "v1.0.0-beta.2"), Ordering::Greater);
-        assert_eq!(compare_semver("v1.0.0-beta.1", "1.0.0-beta.1"), Ordering::Equal);
+        assert_eq!(
+            compare_semver("v1.0.0-beta.10", "v1.0.0-beta.2"),
+            Ordering::Greater
+        );
+        assert_eq!(
+            compare_semver("v1.0.0-beta.1", "1.0.0-beta.1"),
+            Ordering::Equal
+        );
     }
 
     #[test]

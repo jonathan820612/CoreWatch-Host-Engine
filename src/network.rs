@@ -220,17 +220,29 @@ pub fn mac_vendor_hint(mac: &str) -> &'static str {
         .collect::<String>()
         .to_ascii_uppercase();
     match prefix.as_str() {
-        "000393" | "001CB3" | "3C0754" | "A45E60" | "ACBC32" | "D0034B" | "F0DBE2" | "F45C89" => "Apple",
-        "001B21" | "001E67" | "3C970E" | "4851B7" | "6805CA" | "8C8D28" | "A0369F" | "D89EF3" => "Intel",
-        "00E04C" | "107B44" | "4CEDFB" | "525400" | "7085C2" | "80FA5B" | "D43D7E" | "E0D55E" => "Realtek / PC",
-        "049226" | "08606E" | "10BF48" | "2CFDA1" | "38D547" | "50465D" | "704D7B" | "AC9E17" => "ASUSTek",
+        "000393" | "001CB3" | "3C0754" | "A45E60" | "ACBC32" | "D0034B" | "F0DBE2" | "F45C89" => {
+            "Apple"
+        }
+        "001B21" | "001E67" | "3C970E" | "4851B7" | "6805CA" | "8C8D28" | "A0369F" | "D89EF3" => {
+            "Intel"
+        }
+        "00E04C" | "107B44" | "4CEDFB" | "525400" | "7085C2" | "80FA5B" | "D43D7E" | "E0D55E" => {
+            "Realtek / PC"
+        }
+        "049226" | "08606E" | "10BF48" | "2CFDA1" | "38D547" | "50465D" | "704D7B" | "AC9E17" => {
+            "ASUSTek"
+        }
         "1C1B0D" | "408D5C" | "74D435" | "902B34" | "B42E99" | "D85ED3" | "E0D55F" => "Gigabyte",
         "002421" | "448A5B" | "4CCC6A" | "D8CB8A" => "MSI",
         "000C29" | "005056" => "VMware",
         "00155D" => "Microsoft Hyper-V",
         "00187D" | "001BD5" | "1C6A7A" | "58971E" => "Cisco",
-        "0418D6" | "18E829" | "24A43C" | "44D9E7" | "7483C2" | "788A20" | "802AA8" | "F09FC2" => "Ubiquiti",
-        "14CC20" | "50C7BF" | "60E327" | "98DED0" | "B0BE76" | "C025E9" | "D80D17" | "E894F6" => "TP-Link",
+        "0418D6" | "18E829" | "24A43C" | "44D9E7" | "7483C2" | "788A20" | "802AA8" | "F09FC2" => {
+            "Ubiquiti"
+        }
+        "14CC20" | "50C7BF" | "60E327" | "98DED0" | "B0BE76" | "C025E9" | "D80D17" | "E894F6" => {
+            "TP-Link"
+        }
         "00146C" | "28C68E" | "4494FC" | "6CB0CE" | "A021B7" | "C40415" => "Netgear",
         "001132" => "Synology",
         "B827EB" | "DC4A3E" | "DCA632" | "E45F01" | "28CDC1" => "Raspberry Pi",
@@ -263,7 +275,9 @@ pub fn parse_wifi_output(raw: &str) -> WifiTelemetry {
     };
     let lower = raw.to_ascii_lowercase();
     if lower.contains("location permission") || lower.contains("error 5") {
-        info.note = "Windows Location Privacy restricted WLAN details (enable Location or run elevated).".into();
+        info.note =
+            "Windows Location Privacy restricted WLAN details (enable Location or run elevated)."
+                .into();
         return info;
     }
     for line in raw.lines() {
@@ -363,7 +377,9 @@ pub fn parse_arp_table(raw: &str) -> Vec<ArpEntry> {
     entries
 }
 
-fn native_ipv4_routes(if_names: &std::collections::HashMap<u32, String>) -> Option<(Vec<RouteEntry>, String)> {
+fn native_ipv4_routes(
+    if_names: &std::collections::HashMap<u32, String>,
+) -> Option<(Vec<RouteEntry>, String)> {
     use windows_sys::Win32::{
         NetworkManagement::IpHelper::{
             FreeMibTable, GetIpForwardTable2, MIB_IPFORWARD_ROW2, MIB_IPFORWARD_TABLE2,
@@ -379,9 +395,13 @@ fn native_ipv4_routes(if_names: &std::collections::HashMap<u32, String>) -> Opti
         std::slice::from_raw_parts(first, (*table).NumEntries as usize)
     };
     let mut routes = Vec::with_capacity(rows.len());
-    let mut raw = String::from("Destination        Netmask          Gateway          Interface            Metric\n");
+    let mut raw = String::from(
+        "Destination        Netmask          Gateway          Interface            Metric\n",
+    );
     for row in rows {
-        let dest = Ipv4Addr::from(unsafe { row.DestinationPrefix.Prefix.Ipv4.sin_addr.S_un.S_addr }.to_ne_bytes());
+        let dest = Ipv4Addr::from(
+            unsafe { row.DestinationPrefix.Prefix.Ipv4.sin_addr.S_un.S_addr }.to_ne_bytes(),
+        );
         let prefix = row.DestinationPrefix.PrefixLength.min(32);
         let mask_u32 = if prefix == 0 {
             0
@@ -415,13 +435,20 @@ fn native_ipv4_routes(if_names: &std::collections::HashMap<u32, String>) -> Opti
     routes.sort_unstable_by(|a, b| {
         (a.destination != "0.0.0.0")
             .cmp(&(b.destination != "0.0.0.0"))
-            .then_with(|| a.metric.parse::<u32>().unwrap_or(9999).cmp(&b.metric.parse::<u32>().unwrap_or(9999)))
+            .then_with(|| {
+                a.metric
+                    .parse::<u32>()
+                    .unwrap_or(9999)
+                    .cmp(&b.metric.parse::<u32>().unwrap_or(9999))
+            })
             .then_with(|| a.destination.cmp(&b.destination))
     });
     Some((routes, raw))
 }
 
-fn native_ipv4_arp(if_names: &std::collections::HashMap<u32, String>) -> Option<(Vec<ArpEntry>, String)> {
+fn native_ipv4_arp(
+    if_names: &std::collections::HashMap<u32, String>,
+) -> Option<(Vec<ArpEntry>, String)> {
     use windows_sys::Win32::{
         NetworkManagement::IpHelper::{
             FreeMibTable, GetIpNetTable2, MIB_IPNET_ROW2, MIB_IPNET_TABLE2,
@@ -492,8 +519,7 @@ pub fn tables() -> NetworkTables {
         .collect();
     let (wifi, routes_opt, arp_opt) = thread::scope(|s| {
         let w = s.spawn(|| {
-            system_tool(Tool::Netsh, ["wlan", "show", "interfaces"])
-                .unwrap_or_else(|error| error)
+            system_tool(Tool::Netsh, ["wlan", "show", "interfaces"]).unwrap_or_else(|error| error)
         });
         let r = s.spawn(|| native_ipv4_routes(&if_names));
         let a = s.spawn(|| native_ipv4_arp(&if_names));
@@ -892,7 +918,10 @@ fn parse_nslookup_records(raw: &str, default_name: &str, rtype: &str) -> Vec<Dns
             collecting_addrs = false;
             continue;
         }
-        if let Some(rest) = t.strip_prefix("Addresses:").or_else(|| t.strip_prefix("Address:")) {
+        if let Some(rest) = t
+            .strip_prefix("Addresses:")
+            .or_else(|| t.strip_prefix("Address:"))
+        {
             collecting_addrs = true;
             let val = rest.trim();
             if !val.is_empty() {
@@ -1366,9 +1395,13 @@ mod tests {
         assert!(validate_alias("Office LAN").is_ok());
         assert!(validate_alias("wired\" admin=disabled").is_err());
         assert!(validate_alias("Wi-*").is_err());
-        assert!(super::valid_unicast(std::net::Ipv4Addr::new(192, 168, 1, 50)));
+        assert!(super::valid_unicast(std::net::Ipv4Addr::new(
+            192, 168, 1, 50
+        )));
         assert!(!super::valid_unicast(std::net::Ipv4Addr::new(127, 0, 0, 1)));
-        assert!(!super::valid_unicast(std::net::Ipv4Addr::new(169, 254, 1, 2)));
+        assert!(!super::valid_unicast(std::net::Ipv4Addr::new(
+            169, 254, 1, 2
+        )));
         assert!(!super::valid_unicast(std::net::Ipv4Addr::new(224, 0, 0, 1)));
     }
 }

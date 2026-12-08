@@ -263,7 +263,9 @@ fn scan_aio_hid_devices() -> Vec<DiscoveredAioDevice> {
                 continue;
             }
             let mut detail_buf = vec![0u8; req_len as usize];
-            let detail_ptr = detail_buf.as_mut_ptr().cast::<SP_DEVICE_INTERFACE_DETAIL_DATA_W>();
+            let detail_ptr = detail_buf
+                .as_mut_ptr()
+                .cast::<SP_DEVICE_INTERFACE_DETAIL_DATA_W>();
             (*detail_ptr).cbSize = std::mem::size_of::<SP_DEVICE_INTERFACE_DETAIL_DATA_W>() as u32;
             if SetupDiGetDeviceInterfaceDetailW(
                 dev_info,
@@ -317,16 +319,22 @@ fn scan_aio_hid_devices() -> Vec<DiscoveredAioDevice> {
                     prod_buf.as_mut_ptr().cast::<c_void>(),
                     (prod_buf.len() * 2) as u32,
                 ) {
-                    let end = prod_buf.iter().position(|&c| c == 0).unwrap_or(prod_buf.len());
+                    let end = prod_buf
+                        .iter()
+                        .position(|&c| c == 0)
+                        .unwrap_or(prod_buf.len());
                     let s = String::from_utf16_lossy(&prod_buf[..end]).trim().to_owned();
-                    if s.is_empty() { fallback_name.to_owned() } else { s }
+                    if s.is_empty() {
+                        fallback_name.to_owned()
+                    } else {
+                        s
+                    }
                 } else {
                     fallback_name.to_owned()
                 };
-                if !found
-                    .iter()
-                    .any(|d: &DiscoveredAioDevice| d.vid == attrs.VendorID && d.pid == attrs.ProductID)
-                {
+                if !found.iter().any(|d: &DiscoveredAioDevice| {
+                    d.vid == attrs.VendorID && d.pid == attrs.ProductID
+                }) {
                     found.push(DiscoveredAioDevice {
                         path_wide,
                         vid: attrs.VendorID,
@@ -516,7 +524,9 @@ pub fn set_nzxt_kraken_duty(channel: u8, percent: u8) -> Result<(), String> {
         )
     };
     if handle == INVALID_HANDLE_VALUE || handle.is_null() {
-        return Err("Could not open NZXT Kraken HID handle (is NZXT CAM holding it exclusively?).".into());
+        return Err(
+            "Could not open NZXT Kraken HID handle (is NZXT CAM holding it exclusively?).".into(),
+        );
     }
     let mut pkt = [0u8; 64];
     pkt[0] = 0x72;

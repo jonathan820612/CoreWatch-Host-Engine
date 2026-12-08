@@ -119,7 +119,10 @@ fn infer_launch_exe(display_icon: &str, install_location: &str, name: &str) -> O
             .and_then(|s| s.to_str())
             .unwrap_or("")
             .to_ascii_lowercase();
-        let score = app_tokens.iter().filter(|t| stem.contains(t.as_str())).count();
+        let score = app_tokens
+            .iter()
+            .filter(|t| stem.contains(t.as_str()))
+            .count();
         if score > 0 && best.as_ref().is_none_or(|(b, _)| score > *b) {
             best = Some((score, cand));
         }
@@ -152,7 +155,10 @@ fn infer_folder_from_cmd(raw: &str) -> Option<String> {
         p.parent().map(Path::to_path_buf)?
     };
     let dir_lower = dir.to_string_lossy().to_ascii_lowercase();
-    if dir_lower.ends_with(r"\system32") || dir_lower.ends_with(r"\syswow64") || dir_lower.ends_with(r"\windows") {
+    if dir_lower.ends_with(r"\system32")
+        || dir_lower.ends_with(r"\syswow64")
+        || dir_lower.ends_with(r"\windows")
+    {
         return None;
     }
     dir.is_dir().then(|| dir.to_string_lossy().into_owned())
@@ -169,7 +175,8 @@ fn classify_system(name: &str, publisher: &str) -> bool {
         || n.contains("update for ")
         || n.contains("driver")
         || n.contains("kb5")
-        || (p.contains("microsoft") && (n.contains("visual c++") || n.contains(".net") || n.contains("webview2")))
+        || (p.contains("microsoft")
+            && (n.contains("visual c++") || n.contains(".net") || n.contains("webview2")))
 }
 
 pub fn list() -> Vec<InstalledApp> {
@@ -445,7 +452,11 @@ pub fn execute(action: AppAction) -> Result<String, String> {
                 return Ok(format!("Uninstalled '{}' via Chocolatey.", app.name));
             }
             // Convert MSI `/I{GUID}` repair/modify strings cleanly to `/X{GUID}` uninstall!
-            let cmd = if app.uninstall_string.to_ascii_lowercase().contains("msiexec") {
+            let cmd = if app
+                .uninstall_string
+                .to_ascii_lowercase()
+                .contains("msiexec")
+            {
                 app.uninstall_string
                     .replace("/I{", "/X{")
                     .replace("/i{", "/X{")

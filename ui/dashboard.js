@@ -2175,7 +2175,7 @@ async function start() {
     const shortMenuNames = {
         github: "🐙 GitHub", jira: "📋 Jira", wsl: "🐧 WSL", docker: "🐳 Docker", sshcerts: "🔐 SSH", homelab: "🌐 Homelab",
         alerts: "🔔 Alerts", updates: "📦 App Center", snapshots: "📸 Snapshots", backupsync: "💾 Backup", battery: "🔋 Battery", security: "🛡️ Security",
-        gamepad: "🕹️ Input Lab", gamingdevices: "🎧 Gaming Devices", rgbstudio: "🌈 RGB Studio", gameblackbox: "📦 Game Blackbox", gameprofiles: "🎮 Game Profiles",
+        gamepad: "🕹️ Input Lab", gamingdevices: "🎧 Gaming Devices", rgbstudio: "🌈 RGB Studio", gameblackbox: "📊 Capture & Compare", gameprofiles: "🎮 Game Profiles",
         profiles: "⚡ Profiles", startup: "🚀 Startup", sharing: "📂 Sharing", apps: "📦 App Center", appstore: "⬇️ Installer",
         diskmap: "🗺️ Disk Map", writewatch: "✍️ WriteWatch", devices: "🧩 Devices", organizer: "🗂️ Organizer", thermal: "🌡️ Thermal Lab", plugins: "🧩 Plugins"
     };
@@ -2808,6 +2808,71 @@ async function start() {
     byId("btnAttDiskCheck")?.addEventListener("click", () => {
         if (!hiddenModules.includes("diskmap")) void selectView("diskmap");
     });
+    const configDoctorModal = byId("cwConfigDoctorModal");
+    let configDoctorBusy = false;
+    function renderConfigDoctor(rep) {
+        const badge = byId("cd-badge");
+        const box = byId("cd-findings");
+        if (badge) {
+            badge.textContent = rep.issueCount > 0 ? `${rep.issueCount} Issue${rep.issueCount === 1 ? "" : "s"}` : "Clean";
+            badge.className = "diag-pill " + (rep.issueCount > 0 ? "diag-warn" : "diag-ok");
+        }
+        show("cd-summary", rep.summary);
+        if (box) {
+            const list = rep.findings || [];
+            box.replaceChildren(...(list.length ? list.map((f) => {
+                const row = element("div", `slowdown-finding sev-${f.status}`);
+                const body = element("div", "");
+                const meta = `Current: ${f.current} · Expected: ${f.expected}`;
+                body.append(
+                    element("strong", "", `[${f.category.toUpperCase()}] ${f.title}`),
+                    element("p", "dashboard-hint", meta),
+                    element("p", "dashboard-hint", `${f.detail}${f.status === "ok" ? "" : " " + f.recommendation}`)
+                );
+                const pill = element("span", `diag-pill ${f.status === "ok" ? "diag-ok" : f.status === "warn" ? "diag-warn" : "diag-neutral"}`,
+                    f.status === "ok" ? "OK" : f.status === "warn" ? "Check" : "Info");
+                row.append(body, pill);
+                return row;
+            }) : [element("div", "dashboard-hint", "No checks returned.")]));
+        }
+    }
+    async function openConfigDoctor() {
+        if (!configDoctorModal || configDoctorBusy) return;
+        configDoctorBusy = true;
+        if (!configDoctorModal.open) configDoctorModal.showModal();
+        const badge = byId("cd-badge");
+        const rescanBtn = byId("cd-rescan-btn");
+        if (badge) { badge.textContent = "Scanning…"; badge.className = "diag-pill diag-neutral"; }
+        show("cd-summary", "Inspecting SMBIOS memory, display modes, NVML PCIe/BAR1 & power policy…");
+        if (rescanBtn) rescanBtn.disabled = true;
+        try {
+            const rep = await invoke("config_doctor_scan");
+            renderConfigDoctor(rep);
+        } catch (err) {
+            show("cd-summary", `Config Doctor failed: ${err}`);
+        } finally {
+            configDoctorBusy = false;
+            if (rescanBtn) rescanBtn.disabled = false;
+        }
+    }
+    byId("btnAttConfigDoctor")?.addEventListener("click", () => void openConfigDoctor());
+    async function copyRedactedDiagnosticSummary() {
+        closeDropdowns();
+        try {
+            const text = await invoke("build_diagnostic_summary");
+            await navigator.clipboard.writeText(text);
+            showToast("Copied redacted diagnostic summary to clipboard", "ok", 2600);
+        } catch (err) {
+            showToast(`Could not copy diagnostic summary: ${err}`, "crit", 3200);
+        }
+    }
+    byId("btnCopyDiagSummary")?.addEventListener("click", () => void copyRedactedDiagnosticSummary());
+    byId("cd-rescan-btn")?.addEventListener("click", () => void openConfigDoctor());
+    byId("cd-close-x")?.addEventListener("click", () => configDoctorModal?.close());
+    byId("cd-close-btn")?.addEventListener("click", () => configDoctorModal?.close());
+    configDoctorModal?.addEventListener("click", (ev) => {
+        if (ev.target === configDoctorModal) configDoctorModal.close();
+    });
     byId("tabViewHost")?.addEventListener("click", (ev) => {
         const btn = ev.target instanceof Element ? ev.target.closest("#tasks-slowdown-btn, #disk-map-slowdown-btn, #startup-slowdown-btn, #thermal-slowdown-btn") : null;
         if (btn) void openSlowdownCheck(false);
@@ -2854,6 +2919,8 @@ async function start() {
         { cat: "View", label: "🔌 Network: Adapters & IP", hint: "IPv4, DNS presets & link status", hidden: () => hiddenModules.includes("netmanager"), run: () => void selectView("network", "adapters") },
         { cat: "View", label: "🧪 Network: Active Diagnostics", hint: "Ordered 4-stage check, Dropout Recorder, Ping & DNS", hidden: () => hiddenModules.includes("netmanager"), run: () => void selectView("network", "diagnostics") },
         { cat: "Check", label: "🐢 Why is my PC slow? (Slowdown Check)", hint: "Live telemetry, 24h Historian spikes, tasks, startup & throttling + Before/After diff", run: () => void openSlowdownCheck(false) },
+        { cat: "Check", label: "⚙️ Run Config Doctor (XMP / 60 Hz / ReBAR / PCIe)", hint: "On-demand silent misconfiguration check", run: () => void openConfigDoctor() },
+        { cat: "Action", label: "📋 Copy Redacted Diagnostic Summary", hint: "Copy anonymized version, privilege, backend & alert brief", run: () => void copyRedactedDiagnosticSummary() },
         { cat: "Check", label: "🌐 Connection Health Check (4-Stage Pipeline)", hint: "Adapter → Gateway → DNS → Internet", hidden: () => hiddenModules.includes("netmanager"), run: () => void selectView("network", "diagnostics").then(() => byId("btnNetOrderedCheck")?.click()) },
         { cat: "Check", label: "💾 Storage Health & Recoverable Space (Disk Map)", hint: "Largest local offenders, OneDrive cloud stubs & SMART status", hidden: () => hiddenModules.includes("diskmap"), run: () => void selectView("diskmap") },
         { cat: "Action", label: "✍️ WriteWatch: Monitor Live SSD Writes", hint: "Find apps wearing SSDs, GB/day projections & hot files", hidden: () => hiddenModules.includes("writewatch"), run: () => void selectView("writewatch") },
@@ -2870,8 +2937,8 @@ async function start() {
         { cat: "Mode", label: "↩ Revert System Mode Baseline", hint: "Restore previous power & display state", hidden: () => hiddenModules.includes("profiles"), run: () => void invoke("profiles_action", { action: { kind: "revert_baseline" } }).then(() => { showToast("Reverted to baseline", "ok"); void refreshHeaderModePill(); }).catch((e) => showToast(String(e), "crit")) },
         // RGB Actions
         { cat: "Gaming", label: "🎮 Per-Game Performance Profiles (Game Profiles)", hint: "Hybrid P/E-Core & CCD0 routing, EcoQoS, cooling & Proof Mode", hidden: () => hiddenModules.includes("gameprofiles"), run: () => void selectView("gameprofiles") },
-        { cat: "Gaming", label: "📦 Game Blackbox (Flight Recorder & A/B Verifier)", hint: "Capture T-90s frametimes/thermals/spikes & verify fixes", hidden: () => hiddenModules.includes("gameblackbox"), run: () => void selectView("gameblackbox") },
-        { cat: "Gaming", label: "⚡ Game Blackbox: Stamp Incident Now (Ctrl+Shift+F9)", hint: "Freeze rolling telemetry & rank suspects immediately", hidden: () => hiddenModules.includes("gameblackbox"), run: () => void ensureGameBlackbox().then((bb) => bb?.stampHotkey?.()) },
+        { cat: "Gaming", label: "📊 Gaming Capture & Compare", hint: "90s frame-time capture, stutter causes & A/B compare", hidden: () => hiddenModules.includes("gameblackbox"), run: () => void selectView("gameblackbox") },
+        { cat: "Gaming", label: "📌 Gaming Capture & Compare: Save Last 90s Snapshot (Ctrl+Shift+F9)", hint: "Freeze rolling telemetry & rank stutter causes immediately", hidden: () => hiddenModules.includes("gameblackbox"), run: () => void ensureGameBlackbox().then((bb) => bb?.stampHotkey?.()) },
         { cat: "Gaming", label: "🕹️ Input & HID Diagnostics Lab", hint: "Test gamepads, ANSI keyboards, mice, generic HID, DPI, polling Hz & reaction time", hidden: () => hiddenModules.includes("gamepad"), run: () => void selectView("gamepad") },
         { cat: "Gaming", label: "🎧 Gaming & Wireless Device Manager", hint: "Controllers, earbuds, headsets, phones & quick audio switch", hidden: () => hiddenModules.includes("gamingdevices"), run: () => void selectView("gamingdevices") },
         { cat: "RGB", label: "⬛ RGB Stealth Blackout", hint: "Turn off all connected RGB LEDs", hidden: () => hiddenModules.includes("rgbstudio"), run: () => void ensureRgbStudio().then((rs) => rs.blackout()).then((ok) => showToast(ok ? "RGB Stealth Blackout active" : "RGB blackout failed", ok ? "info" : "crit")) },

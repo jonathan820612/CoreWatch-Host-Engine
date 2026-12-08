@@ -212,22 +212,30 @@ impl AlertsEngine {
                     continue;
                 }
                 let breach = match rule.metric.as_str() {
-                    "cpu_temp" => input
-                        .cpu_temp
-                        .filter(|&v| v >= rule.threshold)
-                        .map(|v| ("critical", format!("CPU reached {v:.0} °C (limit {:.0} °C)", rule.threshold))),
-                    "gpu_temp" => input
-                        .gpu_temp
-                        .filter(|&v| v >= rule.threshold)
-                        .map(|v| ("critical", format!("GPU reached {v:.0} °C (limit {:.0} °C)", rule.threshold))),
-                    "cpu_load" => input
-                        .cpu_load
-                        .filter(|&v| v >= rule.threshold)
-                        .map(|v| ("warning", format!("CPU load at {v:.0}% (limit {:.0}%)", rule.threshold))),
-                    "ram_pct" => input
-                        .ram_pct
-                        .filter(|&v| v >= rule.threshold)
-                        .map(|v| ("warning", format!("RAM usage at {v:.1}% (limit {:.0}%)", rule.threshold))),
+                    "cpu_temp" => input.cpu_temp.filter(|&v| v >= rule.threshold).map(|v| {
+                        (
+                            "critical",
+                            format!("CPU reached {v:.0} °C (limit {:.0} °C)", rule.threshold),
+                        )
+                    }),
+                    "gpu_temp" => input.gpu_temp.filter(|&v| v >= rule.threshold).map(|v| {
+                        (
+                            "critical",
+                            format!("GPU reached {v:.0} °C (limit {:.0} °C)", rule.threshold),
+                        )
+                    }),
+                    "cpu_load" => input.cpu_load.filter(|&v| v >= rule.threshold).map(|v| {
+                        (
+                            "warning",
+                            format!("CPU load at {v:.0}% (limit {:.0}%)", rule.threshold),
+                        )
+                    }),
+                    "ram_pct" => input.ram_pct.filter(|&v| v >= rule.threshold).map(|v| {
+                        (
+                            "warning",
+                            format!("RAM usage at {v:.1}% (limit {:.0}%)", rule.threshold),
+                        )
+                    }),
                     "drive_free_pct" => input
                         .min_drive_free_pct
                         .as_ref()
@@ -235,7 +243,10 @@ impl AlertsEngine {
                         .map(|(drive, free)| {
                             (
                                 "warning",
-                                format!("Drive {drive} has only {free:.1}% free (limit {:.0}%)", rule.threshold),
+                                format!(
+                                    "Drive {drive} has only {free:.1}% free (limit {:.0}%)",
+                                    rule.threshold
+                                ),
                             )
                         }),
                     "internet_down" => (!input.has_default_route).then(|| {
@@ -433,7 +444,8 @@ fn escape_xml(input: &str) -> String {
 }
 
 fn send_windows_toast(title: &str, body: &str) {
-    static LAST_TOAST: std::sync::OnceLock<Mutex<Option<std::time::Instant>>> = std::sync::OnceLock::new();
+    static LAST_TOAST: std::sync::OnceLock<Mutex<Option<std::time::Instant>>> =
+        std::sync::OnceLock::new();
     let gate = LAST_TOAST.get_or_init(|| Mutex::new(None));
     {
         let mut last = gate.lock().unwrap_or_else(|e| e.into_inner());

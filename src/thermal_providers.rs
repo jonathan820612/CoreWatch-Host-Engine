@@ -54,27 +54,48 @@ pub struct ProviderStatus {
 fn categorize_hardware(hw_name: &str, sensor_name: &str) -> String {
     let h = hw_name.to_ascii_lowercase();
     let s = sensor_name.to_ascii_lowercase();
-    if s.contains("liquid") || s.contains("coolant") || s.contains("water")
-        || h.contains("kraken") || h.contains("icue") || h.contains("commander")
-        || h.contains("aquacomputer") || h.contains("arctic") || h.contains("aio")
+    if s.contains("liquid")
+        || s.contains("coolant")
+        || s.contains("water")
+        || h.contains("kraken")
+        || h.contains("icue")
+        || h.contains("commander")
+        || h.contains("aquacomputer")
+        || h.contains("arctic")
+        || h.contains("aio")
     {
         return "cooler".into();
     }
-    if h.contains("ryzen") || h.contains("intel core") || h.contains("xeon")
-        || h.contains("threadripper") || h.contains("cpu")
-        || s.contains("tctl") || s.contains("tdie") || s.contains("cpu package")
+    if h.contains("ryzen")
+        || h.contains("intel core")
+        || h.contains("xeon")
+        || h.contains("threadripper")
+        || h.contains("cpu")
+        || s.contains("tctl")
+        || s.contains("tdie")
+        || s.contains("cpu package")
     {
         return "cpu".into();
     }
-    if h.contains("geforce") || h.contains("rtx") || h.contains("gtx")
-        || h.contains("radeon") || h.contains("arc ") || h.contains("gpu")
+    if h.contains("geforce")
+        || h.contains("rtx")
+        || h.contains("gtx")
+        || h.contains("radeon")
+        || h.contains("arc ")
+        || h.contains("gpu")
         || s.contains("gpu ")
     {
         return "gpu".into();
     }
-    if h.contains("nvme") || h.contains("ssd") || h.contains("samsung")
-        || h.contains("western digital") || h.contains("wd_") || h.contains("crucial")
-        || h.contains("kingston") || h.contains("sabrent") || h.contains("drive")
+    if h.contains("nvme")
+        || h.contains("ssd")
+        || h.contains("samsung")
+        || h.contains("western digital")
+        || h.contains("wd_")
+        || h.contains("crucial")
+        || h.contains("kingston")
+        || h.contains("sabrent")
+        || h.contains("drive")
         || s.contains("drive ")
     {
         return "storage".into();
@@ -163,7 +184,11 @@ pub fn parse_hwinfo_sm2_bytes(bytes: &[u8]) -> Option<ProviderFrame> {
         let s_idx = read_u32_le(bytes, base + 4)? as usize;
         let label_orig = read_cstr(bytes, base + 12, 128);
         let label_user = read_cstr(bytes, base + 140, 128);
-        let label = if !label_user.is_empty() { label_user } else { label_orig };
+        let label = if !label_user.is_empty() {
+            label_user
+        } else {
+            label_orig
+        };
         let unit = read_cstr(bytes, base + 268, 16);
         let val = read_f64_le(bytes, base + 284)?;
         if r_type == 7 && unit == "%" && (0.0..=100.0).contains(&val) {
@@ -181,7 +206,11 @@ pub fn parse_hwinfo_sm2_bytes(bytes: &[u8]) -> Option<ProviderFrame> {
         let r_id = read_u32_le(bytes, base + 8)?;
         let label_orig = read_cstr(bytes, base + 12, 128);
         let label_user = read_cstr(bytes, base + 140, 128);
-        let label = if !label_user.is_empty() { label_user } else { label_orig };
+        let label = if !label_user.is_empty() {
+            label_user
+        } else {
+            label_orig
+        };
         let unit = read_cstr(bytes, base + 268, 16);
         let val = read_f64_le(bytes, base + 284)?;
         let vmin = read_f64_le(bytes, base + 292).ok_or(()).ok();
@@ -221,7 +250,9 @@ pub fn parse_hwinfo_sm2_bytes(bytes: &[u8]) -> Option<ProviderFrame> {
                     let low = label.to_ascii_lowercase();
                     let pwm = pwm_by_sensor
                         .iter()
-                        .find(|((si, pl), _)| *si == s_idx && (pl.contains(&low) || low.contains(pl.as_str())))
+                        .find(|((si, pl), _)| {
+                            *si == s_idx && (pl.contains(&low) || low.contains(pl.as_str()))
+                        })
                         .map(|(_, &p)| p);
                     frame.fans.push(ProviderFan {
                         id: format!("hwinfo/fan/{s_idx}/{r_id}"),
@@ -237,7 +268,11 @@ pub fn parse_hwinfo_sm2_bytes(bytes: &[u8]) -> Option<ProviderFrame> {
                 // Power (W)
                 if val > 0.2 && val < 1500.0 {
                     let low = label.to_ascii_lowercase();
-                    if low.contains("package") || low.contains("total") || low.contains("gpu power") || low.contains("cpu") {
+                    if low.contains("package")
+                        || low.contains("total")
+                        || low.contains("gpu power")
+                        || low.contains("cpu")
+                    {
                         frame.powers.push(ProviderPower {
                             id: format!("hwinfo/power/{s_idx}/{r_id}"),
                             name: label,
@@ -277,10 +312,12 @@ pub fn read_hwinfo_shared_memory() -> Option<ProviderFrame> {
             if read_u32_le(hdr, 0)? != HWINFO_MAGIC {
                 return None;
             }
-            let s_end = (read_u32_le(hdr, 20)? as usize)
-                .checked_add((read_u32_le(hdr, 24)? as usize).checked_mul(read_u32_le(hdr, 28)? as usize)?)?;
-            let r_end = (read_u32_le(hdr, 32)? as usize)
-                .checked_add((read_u32_le(hdr, 36)? as usize).checked_mul(read_u32_le(hdr, 40)? as usize)?)?;
+            let s_end = (read_u32_le(hdr, 20)? as usize).checked_add(
+                (read_u32_le(hdr, 24)? as usize).checked_mul(read_u32_le(hdr, 28)? as usize)?,
+            )?;
+            let r_end = (read_u32_le(hdr, 32)? as usize).checked_add(
+                (read_u32_le(hdr, 36)? as usize).checked_mul(read_u32_le(hdr, 40)? as usize)?,
+            )?;
             let sz = s_end.max(r_end);
             (44..=16 * 1024 * 1024).contains(&sz).then_some(sz)
         })();
@@ -316,7 +353,10 @@ pub fn read_lhm_ohm_wmi() -> Option<(&'static str, ProviderFrame)> {
         let Ok(conn) = WMIConnection::with_namespace_path(namespace) else {
             continue;
         };
-        let hw_rows = rows(Some(&conn), "SELECT Identifier, Name, HardwareType FROM Hardware");
+        let hw_rows = rows(
+            Some(&conn),
+            "SELECT Identifier, Name, HardwareType FROM Hardware",
+        );
         let sensor_rows = rows(
             Some(&conn),
             "SELECT Identifier, Name, Parent, SensorType, Value, Min, Max FROM Sensor",
@@ -370,7 +410,11 @@ pub fn read_lhm_ohm_wmi() -> Option<(&'static str, ProviderFrame)> {
                 _ => categorize_hardware(&hw_name, name),
             };
             match stype {
-                "Temperature" if val > 1.0 && val < 145.0 && !crate::thermal::is_non_live_temp_sensor(name) => {
+                "Temperature"
+                    if val > 1.0
+                        && val < 145.0
+                        && !crate::thermal::is_non_live_temp_sensor(name) =>
+                {
                     frame.temperatures.push(ProviderTemp {
                         id: format!("wmi:{id}"),
                         name: name.to_owned(),

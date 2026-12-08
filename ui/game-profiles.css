@@ -1,4 +1,4 @@
-/* Per-Game Performance & Telemetry Profiles (CoreWatch Cockpit Theme) */
+/* Per-Game Performance & Telemetry Profiles (CoreWatch Theme) */
 .gp2-kpi-row {
     display: grid;
     grid-template-columns: minmax(190px, 1.35fr) minmax(150px, 1fr) minmax(180px, 1.25fr) minmax(130px, 0.85fr);
@@ -182,3 +182,49 @@
     flex: 1 1 115px;
     min-width: 100px;
 }
+
+.gp2-receipts-card {
+    border: 1px solid var(--cw-border);
+    border-radius: 3px;
+    padding: 8px 10px;
+    background: rgba(var(--cw-bg-inset-rgb), var(--cw-inset-alpha));
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+}
+
+.gp2-receipts-head {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: space-between;
+    align-items: center;
+    gap: 6px;
+}
+
+.gp2-receipts-head strong {
+    font-size: calc(11px * var(--cw-font-scale, 1));
+    color: var(--cw-text-primary);
+}
+
+.gp2-receipts-list {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+}
+
+.gp2-receipt-pill {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    padding: 3px 7px;
+    border-radius: 3px;
+    border: 1px solid var(--cw-border);
+    background: rgba(var(--cw-bg-surface-rgb), 0.55);
+    font-size: calc(10px * var(--cw-font-scale, 1));
+    color: var(--cw-text-secondary);
+}
+
+.gp2-receipt-pill.is-Applied  { border-color: rgba(72, 187, 120, 0.55); color: #68d391; }
+.gp2-receipt-pill.is-Restored { border-color: rgba(99, 179, 237, 0.55); color: #90cdf4; }
+.gp2-receipt-pill.is-Failed   { border-color: rgba(245, 101, 101, 0.65); color: #fc8181; }
+.gp2-receipt-pill.is-Skipped  { color: var(--cw-text-muted); }

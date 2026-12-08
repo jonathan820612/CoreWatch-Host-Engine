@@ -177,7 +177,7 @@ function createThermalLab(invoke) {
         const bannerText = byId("thermal-banner-text");
         const elevateBtn = byId("thermal-banner-elevate");
         const alwaysAdminBtn = byId("thermal-banner-always-admin");
-        const bannerMsg = snap.lastCheckSummary || snap.note || "";
+        const bannerMsg = snap.wakeStatus || snap.lastCheckSummary || snap.note || "";
         if (banner && bannerText) {
             banner.hidden = !bannerMsg;
             bannerText.textContent = bannerMsg;
@@ -425,12 +425,26 @@ function createThermalLab(invoke) {
         hideBtn.className = "card-ctrl-btn";
         hideBtn.title = fan.hidden ? `Unhide ${fan.name}` : `Hide ${fan.name} header from Thermal Lab`;
         hideBtn.setAttribute("aria-label", fan.hidden ? `Unhide ${fan.name}` : `Hide ${fan.name}`);
+        const stateTone = fan.stateBadge === "Cooling Fallback: Auto" ? "diag-crit"
+            : fan.stateBadge === "Waiting after wake" ? "diag-warn"
+            : fan.stateBadge === "Read-only" ? "diag-neutral"
+            : "diag-ok";
+        const statePill = element("span", `diag-pill ${stateTone}`, fan.stateBadge || "Controllable");
+        statePill.title = fan.stateDetail || "";
         badges.append(
             element("span", `diag-pill ${rCls}`, rLabel),
             element("span", `diag-pill ${healthPillClass(fan.healthStatus)}`, fan.healthStatus),
-            tagBtn,
-            hideBtn
+            statePill
         );
+        if (fan.stateBadge === "Cooling Fallback: Auto" || fan.stateBadge === "Waiting after wake") {
+            const retryBtn = actionButton("↻ Retry", () => {
+                void runAction({ kind: "retry_device", channel_id: fan.id }, `Retrying ${fan.name}…`);
+            });
+            retryBtn.className = "card-ctrl-btn btn-accent-action";
+            retryBtn.title = "Re-probe & re-apply configured control for this channel";
+            badges.append(retryBtn);
+        }
+        badges.append(tagBtn, hideBtn);
         head.append(title, badges);
 
         const readout = element("div", "thermal-fan-readout");

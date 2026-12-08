@@ -202,7 +202,9 @@ impl JiraManager {
                     config: self.public_config(),
                     issues: Vec::new(),
                     detail: None,
-                    message: "Saved Jira connection settings (API token encrypted with Windows DPAPI).".into(),
+                    message:
+                        "Saved Jira connection settings (API token encrypted with Windows DPAPI)."
+                            .into(),
                 })
             }
             JiraAction::ClearConfig => {
@@ -357,7 +359,10 @@ fn jira_get_json(cfg: &JiraConfig, url: &str) -> Result<Vec<u8>, String> {
     let resp = secrets::http_request(
         "GET",
         url,
-        &[("Authorization", auth.as_str()), ("Accept", "application/json")],
+        &[
+            ("Authorization", auth.as_str()),
+            ("Accept", "application/json"),
+        ],
         None,
         12_000,
         false,

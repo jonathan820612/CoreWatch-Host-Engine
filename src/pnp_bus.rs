@@ -122,11 +122,7 @@ pub fn pnp_entities_by_classes(classes: &[&str], force_refresh: bool) -> Vec<Pnp
 fn filter_entities_by_classes(entities: &[PnpEntity], classes: &[&str]) -> Vec<PnpEntity> {
     entities
         .iter()
-        .filter(|e| {
-            classes
-                .iter()
-                .any(|c| e.pnp_class.eq_ignore_ascii_case(c))
-        })
+        .filter(|e| classes.iter().any(|c| e.pnp_class.eq_ignore_ascii_case(c)))
         .cloned()
         .collect()
 }

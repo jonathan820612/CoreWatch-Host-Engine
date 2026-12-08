@@ -64,7 +64,7 @@
                     <span id="lblGamingMenuText"><span class="nav-label-full">🎮 Gaming</span><span class="nav-label-short" aria-hidden="true">🎮 Game</span></span> <span class="nav-caret">▾</span>
                 </button>
                 <div class="nav-dropdown-menu" id="navGamingMenu" role="menu">
-                    <button id="tabGameBlackbox" class="nav-menu-item" type="button" role="menuitem"><span class="nav-mi-icon">📦</span><span class="nav-mi-body"><strong>Game Blackbox</strong><small>90s flight recorder, ranked stutter/throttle suspects &amp; A/B fix verifier</small></span></button>
+                    <button id="tabGameBlackbox" class="nav-menu-item" type="button" role="menuitem"><span class="nav-mi-icon">📊</span><span class="nav-mi-body"><strong>Gaming Capture &amp; Compare</strong><small>90s frame-time capture, stutter causes &amp; A/B compare</small></span></button>
                     <button id="tabGameProfiles" class="nav-menu-item" type="button" role="menuitem"><span class="nav-mi-icon">🎮</span><span class="nav-mi-body"><strong>Game Profiles</strong><small>Auto P-Core/CCD0 routing, EcoQoS background control &amp; Proof Mode</small></span></button>
                     <button id="tabGamepadLab" class="nav-menu-item" type="button" role="menuitem"><span class="nav-mi-icon">🕹️</span><span class="nav-mi-body"><strong>Input &amp; HID Lab</strong><small>Gamepad, ANSI keyboard, mouse, generic HID, virtual devices &amp; latency benches</small></span></button>
                     <button id="tabGamingDevices" class="nav-menu-item" type="button" role="menuitem"><span class="nav-mi-icon">🎧</span><span class="nav-mi-body"><strong>Gaming &amp; Wireless Devices</strong><small>Wired/wireless controllers, earbuds, headsets, paired phones &amp; audio switch</small></span></button>
@@ -121,6 +121,7 @@
                     </div>
                     <button id="layout-toggle" class="nav-menu-item" type="button" role="menuitem" aria-label="Dashboard layout" aria-controls="layout-panel" aria-expanded="false" title="Edit Dashboard cards, order &amp; sizing"><span class="nav-mi-icon">✏️</span><span class="nav-mi-body"><strong>Dashboard Layout</strong><small>Reorder cards, Half / Quarter / Wide &amp; metrics</small></span></button>
                     <button id="appearance-toggle" class="nav-menu-item" type="button" role="menuitem" aria-label="Appearance" aria-controls="appearance-panel" aria-expanded="false" title="Theme &amp; Appearance Studio"><span class="nav-mi-icon">🎨</span><span class="nav-mi-body"><strong>Theme &amp; Appearance Studio</strong><small>Color presets, wallpaper &amp; card translucency</small></span></button>
+                    <button id="btnCopyDiagSummary" class="nav-menu-item" type="button" role="menuitem" title="Copy redacted hardware, backend &amp; alert summary for bug reports"><span class="nav-mi-icon">📋</span><span class="nav-mi-body"><strong>Copy Diagnostic Summary</strong><small>Redacted bug-report brief (masks user, host &amp; IPs)</small></span></button>
                     <div class="nav-menu-sep" role="separator"></div>
                     <button id="header-kofi-btn" class="nav-menu-item nav-kofi-menu-item" type="button" role="menuitem" aria-label="Support RustCoreWatch on Ko-fi" title="Support RustCoreWatch on Ko-fi (ko-fi.com/rustcorewatch)"><span class="nav-mi-icon"><svg class="kofi-icon-svg" viewBox="0 0 24 24" width="15" height="15" aria-hidden="true"><path fill="currentColor" d="M3.5 6.5h12.2c.6 0 1 .4 1 1v1.1h1.1c2 0 3.7 1.5 3.7 3.5s-1.7 3.5-3.7 3.5h-1.2c-.4 2.1-2.2 3.7-4.5 3.7H7.9C5.5 19.3 3.5 17.3 3.5 14.9V6.5zm13.2 4v3.2h1.1c.9 0 1.7-.7 1.7-1.6s-.8-1.6-1.7-1.6h-1.1z"/><path fill="#ff5e5b" d="M10.1 15.8c-.2 0-.4-.1-.5-.2l-2.3-2.2c-.8-.7-.8-2 0-2.7.7-.7 1.9-.7 2.6 0l.2.2.2-.2c.7-.7 1.9-.7 2.6 0 .8.7.8 2 0 2.7l-2.3 2.2c-.1.1-.3.2-.5.2z"/></svg></span><span class="nav-mi-body"><strong>Support on Ko-fi</strong><small>ko-fi.com/rustcorewatch</small></span></button>
                 </div>
@@ -155,6 +156,7 @@
             <button id="btnAttSlowdownCheck" type="button" class="attention-pill attention-action-pill" title="Diagnose CPU, RAM, startup, thermal throttling &amp; 24h spikes">🐢 Why is my PC slow?</button>
             <button id="btnAttNetCheck" type="button" class="attention-pill attention-action-pill" title="Run ordered 4-stage Adapter → Gateway → DNS → Internet check">🌐 Connection</button>
             <button id="btnAttDiskCheck" type="button" class="attention-pill attention-action-pill" title="Inspect storage offenders, OneDrive stubs &amp; recoverable space">💾 Storage</button>
+            <button id="btnAttConfigDoctor" type="button" class="attention-pill attention-action-pill" title="On-demand check for RAM XMP/EXPO, 60 Hz monitor reset, GPU PCIe width, Resizable BAR &amp; power plan">⚙️ Config Doctor</button>
         </div>
     </div>
     <div id="viewDashboardGrid" class="dashboard-grid">
@@ -726,6 +728,7 @@
         </header>
         <div id="disk-map-drives-strip" class="disk-map-drives-strip" aria-label="Quick drive selector"></div>
         <div id="disk-map-health-banner" class="disk-map-health-banner" hidden></div>
+        <div id="disk-map-known-folders" class="disk-map-drives-strip" aria-label="Windows Known Folders (OneDrive redirection &amp; local footprint)"></div>
         <div class="disk-map-controls">
             <label>Volume <select id="disk-map-drive" class="tab-sort-select"></select></label>
             <label>Scan path <input id="disk-map-path" class="tab-search-input" type="text" spellcheck="false"></label>
@@ -751,6 +754,7 @@
                 <button class="filter-pill active" type="button" data-disk-mode="entries">Directory Tree</button>
                 <button class="filter-pill" type="button" data-disk-mode="largest">Largest Files</button>
                 <button class="filter-pill" type="button" data-disk-mode="extensions">Extensions</button>
+                <button class="filter-pill" type="button" data-disk-mode="find" title="Instant filename search across the scanned volume tree">🔎 Fast File Finder</button>
                 <button id="disk-map-ext-chip" class="filter-pill active" type="button" hidden title="Clear active extension filter"></button>
             </div>
             <div id="disk-map-breadcrumbs" class="disk-map-breadcrumbs" aria-label="Path breadcrumbs"></div>
@@ -823,8 +827,8 @@
         <div class="ww-split">
             <div class="ww-pane">
                 <div class="ww-pane-head">
-                    <h3>📊 Live Process SSD Writers</h3>
-                    <span class="dashboard-hint">Ranked by real-time write B/s &amp; session bytes</span>
+                    <h3>📊 Process Write Activity (All I/O)</h3>
+                    <span class="dashboard-hint">System-wide per-process write counters (all drives/pipes — use Hot-File Watcher for per-drive paths)</span>
                 </div>
                 <div class="ww-table-scroll">
                     <table class="tasks-table">
@@ -1024,6 +1028,33 @@
                 <summary>📄 Raw Diff Text (Exportable Markdown)</summary>
                 <pre id="snap-diff-output" class="mod-pre" style="margin-top:6px;">Select two snapshots (or a snapshot vs. Current Live System) and click Compare Diff.</pre>
             </details>
+            <div class="mod-card" style="margin-top:10px;">
+                <div class="mod-card-head">
+                    <strong>🕒 System Change Timeline (&ldquo;What Changed?&rdquo;)</strong>
+                    <div class="panel-actions">
+                        <label style="display:flex;align-items:center;gap:4px;">Window
+                            <select id="snap-timeline-days" class="tab-sort-select">
+                                <option value="7">Last 7 days</option>
+                                <option value="30" selected>Last 30 days</option>
+                                <option value="90">Last 90 days</option>
+                            </select>
+                        </label>
+                        <button id="snap-timeline-refresh" class="console-clear-btn btn-accent-action" type="button">↻ Load Timeline</button>
+                        <button id="snap-timeline-copy" class="console-clear-btn" type="button">📋 Copy Redacted</button>
+                    </div>
+                </div>
+                <div id="snap-timeline-filters" class="mod-filter-bar" style="margin:6px 0;">
+                    <button type="button" class="mod-filter-pill active" data-tl-cat="all">All</button>
+                    <button type="button" class="mod-filter-pill" data-tl-cat="update">Windows Updates</button>
+                    <button type="button" class="mod-filter-pill" data-tl-cat="driver">Drivers</button>
+                    <button type="button" class="mod-filter-pill" data-tl-cat="app">Apps</button>
+                    <button type="button" class="mod-filter-pill" data-tl-cat="snapshot">Snapshot Diffs</button>
+                    <button type="button" class="mod-filter-pill" data-tl-cat="crash">Crashes</button>
+                    <button type="button" class="mod-filter-pill" data-tl-cat="capture">Perf Captures</button>
+                </div>
+                <p id="snap-timeline-summary" class="mod-card-sub">Correlates Windows Updates, drivers, app installs, snapshot diffs, UltimaDiagX crashes &amp; Gaming Captures.</p>
+                <div id="snap-timeline-list" class="mod-grid" style="margin-top:6px;max-height:340px;overflow-y:auto;"></div>
+            </div>
         </div>
     </section>
     </template>
@@ -1099,6 +1130,7 @@
                     <label>Source Folder<span class="panel-actions"><input name="source" id="backup-src-input" class="tab-search-input flex-fill" placeholder="C:\Users\Me\Documents" required><button id="backup-browse-src" class="console-clear-btn" type="button" aria-label="Browse source folder">…</button></span></label>
                     <label>Destination Folder<span class="panel-actions"><input name="destination" id="backup-dst-input" class="tab-search-input flex-fill" placeholder="E:\Backups\Documents" required><button id="backup-browse-dst" class="console-clear-btn" type="button" aria-label="Browse destination folder">…</button></span></label>
                     <label>Mode<select name="mode" class="tab-sort-select"><option value="incremental">Incremental (/E)</option><option value="mirror">Mirror (/MIR)</option></select></label>
+                    <label style="display:flex;align-items:center;gap:6px;"><input type="checkbox" name="versioning" id="backup-versioning-input" checked><span>Keep deleted/overwritten Mirror files in <code>_CoreWatch_Previous</code></span></label>
                     <label>Exclude Dirs (comma)<input name="excludes" id="backup-excludes-input" class="tab-search-input" value="node_modules, .git, target"></label>
                     <div class="mod-filter-bar" style="align-self:end;">
                         <button type="button" class="mod-filter-pill" data-backup-excl="dev">Dev Preset</button>
@@ -1125,6 +1157,7 @@
         <p id="security-status" class="mod-status" role="status">Ready.</p>
         <div id="security-kpi" class="mod-kpi-strip"></div>
         <div class="mod-scroll">
+            <div id="security-anticheat-card" class="mod-card" style="margin-bottom:10px;"></div>
             <div id="security-checks-grid" class="mod-grid"></div>
             <div class="mod-toolbar">
                 <button class="console-clear-btn" type="button" data-repair-kind="flush_dns">Flush DNS</button>
@@ -2124,27 +2157,27 @@
     <template id="tpl-viewGameBlackboxPanel">
     <section id="viewGameBlackboxPanel" class="tab-view-panel mod-panel" hidden aria-labelledby="gameBlackboxTitle">
         <div class="mod-head">
-            <h2 id="gameBlackboxTitle" data-abbr="📦 GAME BLACKBOX · FLIGHT RECORDER &amp; A/B VERIFIER|📦 GAME BLACKBOX|📦 BLACKBOX">📦 GAME BLACKBOX · FLIGHT RECORDER &amp; A/B VERIFIER</h2>
+            <h2 id="gameBlackboxTitle" data-abbr="📊 GAMING CAPTURE &amp; COMPARE|📊 CAPTURE &amp; COMPARE|📊 CAPTURE">📊 GAMING CAPTURE &amp; COMPARE</h2>
             <div class="mod-toolbar">
-                <label class="settings-check" title="Automatically capture a T-90s snapshot on severe stutters, long frame hitches, or thermal throttling"><input id="gbb-autostamp-toggle" type="checkbox" checked> Auto-Stamp Hitches</label>
-                <button id="gbb-arm-btn" class="console-clear-btn btn-accent-action" type="button" data-abbr="🛡️ Arm Recorder|🛡️ Arm|🛡️">🛡️ Arm Flight Recorder</button>
-                <button id="gbb-stamp-btn" class="console-clear-btn" type="button" data-abbr="⚡ Stamp (T−90s)|⚡ Stamp|⚡" title="Freeze trailing 90s telemetry into an analyzed incident (Ctrl+Shift+F9)">⚡ Stamp (T−90s)</button>
+                <label class="settings-check" title="Automatically capture a 90s snapshot on severe stutters, long frame hitches, or thermal throttling"><input id="gbb-autostamp-toggle" type="checkbox" checked> Auto-Stamp Hitches</label>
+                <button id="gbb-arm-btn" class="console-clear-btn btn-accent-action" type="button" data-abbr="⏺ Start Capture|⏺ Capture|⏺">⏺ Start 90s Capture</button>
+                <button id="gbb-stamp-btn" class="console-clear-btn" type="button" data-abbr="📌 Save Last 90s|📌 Save|📌" title="Save trailing 90s telemetry into an analyzed snapshot (Ctrl+Shift+F9)">📌 Save Last 90s</button>
                 <button id="gbb-refresh-btn" class="console-clear-btn" type="button" data-abbr="↻ Refresh|↻">↻ Refresh</button>
             </div>
         </div>
-        <p id="gbb-status" class="mod-status" role="status">Zero idle overhead while disarmed. Arm before gaming, then Stamp (or press Ctrl+Shift+F9) right after any hitch or stutter.</p>
+        <p id="gbb-status" class="mod-status" role="status">Zero idle overhead while stopped. Start Capture before playing, then Save Last 90s (or press Ctrl+Shift+F9) right after any stutter or frame drop.</p>
         <div id="gbb-kpi" class="gbb-kpi-row"></div>
         <div class="gbb-stamp-bar">
             <input id="gbb-label-input" class="tab-search-input" type="text" placeholder="Optional session label (e.g. Valorant Stutter #1)…">
             <input id="gbb-fix-tag-input" class="tab-search-input" type="text" placeholder="Optional change tag (e.g. 120 FPS Cap, Closed Chrome, High Fan Curve)…">
-            <button id="gbb-open-profiles-btn" class="console-clear-btn" type="button" title="Pair Blackbox captures with Per-Game Performance Profiles">🎮 Game Profiles</button>
+            <button id="gbb-open-profiles-btn" class="console-clear-btn" type="button" title="Pair performance captures with Per-Game Performance Profiles">🎮 Game Profiles</button>
         </div>
         <div class="mod-scroll">
             <div class="gbb-split">
                 <div class="gbb-col">
                     <div class="gbb-pane">
                         <div class="gbb-pane-head">
-                            <h3 id="gbb-chart-title">📈 Flight Recorder Timeline (T−90s)</h3>
+                            <h3 id="gbb-chart-title">📈 Frame-Time &amp; Telemetry Buffer (Last 90s)</h3>
                             <div class="gbb-legend">
                                 <span class="gbb-dot frame">Frame ms</span>
                                 <span class="gbb-dot cpu">CPU %</span>
@@ -2195,11 +2228,11 @@
             <div class="mod-toolbar">
                 <label class="settings-check" title="Automatically apply matching profile when a game executable starts and revert on exit"><input id="gp2-autowatch-toggle" type="checkbox" checked> Auto-Watch Games</label>
                 <button id="gp2-revert-btn" class="console-clear-btn btn-danger" type="button" data-abbr="↩ Revert Active|↩ Revert" hidden>↩ Revert Active</button>
-                <button id="gp2-open-blackbox-btn" class="console-clear-btn" type="button" data-abbr="📦 Game Blackbox|📦 Blackbox">📦 Game Blackbox</button>
+                <button id="gp2-open-blackbox-btn" class="console-clear-btn" type="button" data-abbr="📊 Capture &amp; Compare|📊 Capture">📊 Capture &amp; Compare</button>
                 <button id="gp2-refresh-btn" class="console-clear-btn" type="button" data-abbr="↻ Refresh|↻">↻ Refresh</button>
             </div>
         </div>
-        <p id="gp2-status" class="mod-status" role="status">Vendor-agnostic, zero-hook, anti-cheat-safe per-game profiles with Hybrid P/E-Core &amp; Dual-CCD X3D routing, EcoQoS background control, 100% exit auto-revert, and Blackbox Proof Mode.</p>
+        <p id="gp2-status" class="mod-status" role="status">Vendor-agnostic, zero-hook, anti-cheat-safe per-game profiles with Hybrid P/E-Core &amp; Dual-CCD X3D routing, EcoQoS background control, 100% exit auto-revert, and Capture Proof Mode.</p>
         <div id="gp2-kpi-row" class="gp2-kpi-row"></div>
         <div class="mod-scroll">
             <details id="gp2-editor-details" class="dashboard-option-group mod-collapsible">
@@ -2256,15 +2289,23 @@
                         <div class="gp2-checks">
                             <label class="settings-check"><input id="gp2-f-noise" type="checkbox" checked> EcoQoS browsers / Discord</label>
                             <label class="settings-check"><input id="gp2-f-night" type="checkbox" checked> Pause Night Light</label>
-                            <label class="settings-check"><input id="gp2-f-blackbox" type="checkbox" checked> Auto-Arm Game Blackbox</label>
+                            <label class="settings-check"><input id="gp2-f-blackbox" type="checkbox" checked> Auto-Start 90s Capture</label>
                         </div>
                         <div class="panel-actions">
+                            <button id="gp2-fill-baseline-btn" type="button" class="console-clear-btn" title="Set all OS/Hardware tweaks to No Change while keeping 90s Performance Capture enabled">📏 Measurement-Only Preset</button>
                             <button id="gp2-cancel-btn" type="button" class="console-clear-btn">Cancel</button>
                             <button id="gp2-save-btn" type="submit" class="console-clear-btn btn-accent-action">💾 Save Profile</button>
                         </div>
                     </div>
                 </form>
             </details>
+            <div id="gp2-receipts-card" class="gp2-receipts-card" hidden>
+                <div class="gp2-receipts-head">
+                    <strong id="gp2-receipts-title">📋 Active Session Receipts</strong>
+                    <span class="mod-card-sub">Shows exact settings applied or restored cleanly</span>
+                </div>
+                <div id="gp2-receipts-list" class="gp2-receipts-list"></div>
+            </div>
             <h3 class="mod-subhead">🎮 CONFIGURED PER-GAME PROFILES</h3>
             <div id="gp2-profiles-list" class="gp2-grid"></div>
         </div>
@@ -3019,6 +3060,27 @@
             </div>
             <div class="display-layout-actions-right">
                 <button id="sd-close-btn" type="button" class="console-clear-btn">Close</button>
+            </div>
+        </div>
+    </dialog>
+    <dialog id="cwConfigDoctorModal" class="dashboard-dialog slowdown-dialog" aria-labelledby="cwConfigDoctorTitle">
+        <div class="slowdown-head">
+            <div class="slowdown-title-wrap">
+                <h2 id="cwConfigDoctorTitle">⚙️ Config Doctor — On-Demand Hardware &amp; Setup Audit</h2>
+                <p id="cd-summary" class="dashboard-hint">Checking RAM XMP/EXPO, display refresh rate, GPU PCIe link &amp; Resizable BAR, and power plan…</p>
+            </div>
+            <div class="panel-actions">
+                <span id="cd-badge" class="diag-pill diag-neutral">—</span>
+                <button id="cd-close-x" type="button" class="console-clear-btn" aria-label="Close">✕</button>
+            </div>
+        </div>
+        <div id="cd-findings" class="slowdown-findings" style="margin-top:8px;"></div>
+        <div class="display-layout-actions" style="margin-top:10px;">
+            <div class="display-layout-actions-left">
+                <button id="cd-rescan-btn" type="button" class="console-clear-btn btn-accent-action">↻ Re-Scan</button>
+            </div>
+            <div class="display-layout-actions-right">
+                <button id="cd-close-btn" type="button" class="console-clear-btn">Close</button>
             </div>
         </div>
     </dialog>

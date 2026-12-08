@@ -223,8 +223,11 @@ fn set_registry_security(setting: Setting, enabled: bool) -> Result<(), String> 
             let (key, _) = hklm
                 .create_subkey(r"SOFTWARE\Microsoft\Windows\CurrentVersion\Explorer")
                 .map_err(|e| format!("Could not open SmartScreen registry key: {e}"))?;
-            key.set_value("SmartScreenEnabled", &(if enabled { "Warn" } else { "Off" }))
-                .map_err(|e| format!("Could not update SmartScreen: {e}"))?;
+            key.set_value(
+                "SmartScreenEnabled",
+                &(if enabled { "Warn" } else { "Off" }),
+            )
+            .map_err(|e| format!("Could not update SmartScreen: {e}"))?;
         }
         Setting::Uac => {
             let (key, _) = hklm
@@ -416,7 +419,9 @@ pub struct PagefileDriveUpdate {
     pub max_mb: u32,
 }
 
-pub fn parse_paging_files_entries(entries: &[String]) -> (bool, HashMap<String, (String, u32, u32)>) {
+pub fn parse_paging_files_entries(
+    entries: &[String],
+) -> (bool, HashMap<String, (String, u32, u32)>) {
     let mut automatic = false;
     let mut map = HashMap::new();
     for raw in entries {
@@ -458,7 +463,8 @@ pub fn read_pagefile_config() -> Result<PagefileConfig, String> {
 
     let mut live_usage: HashMap<String, (u32, u32)> = HashMap::new();
     if let Ok(wmi) = WMIConnection::new() {
-        if let Ok(rows) = wmi.exec_query("SELECT AutomaticManagedPagefile FROM Win32_ComputerSystem")
+        if let Ok(rows) =
+            wmi.exec_query("SELECT AutomaticManagedPagefile FROM Win32_ComputerSystem")
             && let Some(Ok(row)) = rows.into_iter().next()
             && let Ok(Variant::Bool(flag)) = row.get_property("AutomaticManagedPagefile")
         {
@@ -670,8 +676,11 @@ fn same_boot_session(saved: u64, current: u64) -> bool {
 }
 
 fn pending_reboot_store_path() -> Option<PathBuf> {
-    std::env::var_os("LOCALAPPDATA")
-        .map(|d| PathBuf::from(d).join("com.corewatch.rust.dashboard").join("pending-reboot.json"))
+    std::env::var_os("LOCALAPPDATA").map(|d| {
+        PathBuf::from(d)
+            .join("com.corewatch.rust.dashboard")
+            .join("pending-reboot.json")
+    })
 }
 
 fn reboot_tracker() -> &'static Mutex<PersistedRebootState> {

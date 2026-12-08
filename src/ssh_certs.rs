@@ -145,7 +145,10 @@ fn list_keys() -> Vec<SshKeyInfo> {
         if path.extension().and_then(|e| e.to_str()) != Some("pub") {
             continue;
         }
-        let pub_text = fs::read_to_string(&path).unwrap_or_default().trim().to_owned();
+        let pub_text = fs::read_to_string(&path)
+            .unwrap_or_default()
+            .trim()
+            .to_owned();
         let key_type = pub_text
             .split_whitespace()
             .next()
@@ -448,7 +451,10 @@ pub fn execute(action: SshCertsAction) -> Result<String, String> {
         }
         SshCertsAction::DeleteHost { alias } => {
             rewrite_host(alias.trim(), None)?;
-            Ok(format!("Removed SSH host '{}' from ~/.ssh/config.", alias.trim()))
+            Ok(format!(
+                "Removed SSH host '{}' from ~/.ssh/config.",
+                alias.trim()
+            ))
         }
         SshCertsAction::LaunchSsh { alias } => {
             let clean = alias.trim();
@@ -457,7 +463,9 @@ pub fn execute(action: SshCertsAction) -> Result<String, String> {
             }
             let wt = Command::new("wt.exe").args(["ssh", clean]).spawn();
             if wt.is_ok() {
-                return Ok(format!("Launched SSH session to '{clean}' in Windows Terminal."));
+                return Ok(format!(
+                    "Launched SSH session to '{clean}' in Windows Terminal."
+                ));
             }
             Command::new("cmd.exe")
                 .args(["/C", "start", "ssh", clean])

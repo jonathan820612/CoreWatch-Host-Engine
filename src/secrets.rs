@@ -1,13 +1,6 @@
 use crate::native::wide;
 use serde::Serialize;
-use std::{
-    ffi::c_void,
-    fs,
-    io::Write,
-    path::Path,
-    ptr,
-    time::Instant,
-};
+use std::{ffi::c_void, fs, io::Write, path::Path, ptr, time::Instant};
 use windows_sys::Win32::{
     Foundation::{GetLastError, LocalFree},
     Networking::WinHttp::*,
@@ -170,10 +163,7 @@ pub fn base64_decode(input: &str) -> Option<Vec<u8>> {
             _ => None,
         }
     }
-    let clean: Vec<u8> = input
-        .bytes()
-        .filter(|b| !b.is_ascii_whitespace())
-        .collect();
+    let clean: Vec<u8> = input.bytes().filter(|b| !b.is_ascii_whitespace()).collect();
     if !clean.len().is_multiple_of(4) {
         return None;
     }
@@ -250,21 +240,22 @@ fn parse_url(url: &str) -> Result<ParsedUrl<'_>, String> {
         return Err("URL host is empty.".into());
     }
     let default_port = if secure { 443 } else { 80 };
-    let (host, port) = if let Some(bracket_end) = authority.strip_prefix('[').and_then(|s| s.find(']')) {
-        let h = &authority[1..1 + bracket_end];
-        let after = &authority[2 + bracket_end..];
-        let p = if let Some(p_str) = after.strip_prefix(':') {
-            p_str.parse::<u16>().map_err(|_| "Invalid port in URL.")?
+    let (host, port) =
+        if let Some(bracket_end) = authority.strip_prefix('[').and_then(|s| s.find(']')) {
+            let h = &authority[1..1 + bracket_end];
+            let after = &authority[2 + bracket_end..];
+            let p = if let Some(p_str) = after.strip_prefix(':') {
+                p_str.parse::<u16>().map_err(|_| "Invalid port in URL.")?
+            } else {
+                default_port
+            };
+            (h, p)
+        } else if let Some((h, p_str)) = authority.rsplit_once(':') {
+            let p = p_str.parse::<u16>().map_err(|_| "Invalid port in URL.")?;
+            (h, p)
         } else {
-            default_port
+            (authority, default_port)
         };
-        (h, p)
-    } else if let Some((h, p_str)) = authority.rsplit_once(':') {
-        let p = p_str.parse::<u16>().map_err(|_| "Invalid port in URL.")?;
-        (h, p)
-    } else {
-        (authority, default_port)
-    };
     Ok(ParsedUrl {
         secure,
         host,
@@ -324,13 +315,12 @@ pub fn http_request(
             0,
         ))?;
         let _ = WinHttpSetTimeouts(session.0, timeout_ms, timeout_ms, timeout_ms, timeout_ms);
-        let conn = WinHttpHandle::new(WinHttpConnect(
-            session.0,
-            host_w.as_ptr(),
-            parsed.port,
-            0,
-        ))?;
-        let flags = if parsed.secure { WINHTTP_FLAG_SECURE } else { 0 };
+        let conn = WinHttpHandle::new(WinHttpConnect(session.0, host_w.as_ptr(), parsed.port, 0))?;
+        let flags = if parsed.secure {
+            WINHTTP_FLAG_SECURE
+        } else {
+            0
+        };
         let req = WinHttpHandle::new(WinHttpOpenRequest(
             conn.0,
             method_w.as_ptr(),
@@ -358,9 +348,7 @@ pub fn http_request(
         } else {
             payload_bytes.as_ptr().cast()
         };
-        let hdr_ptr = headers_w
-            .as_ref()
-            .map_or(ptr::null(), |h| h.as_ptr());
+        let hdr_ptr = headers_w.as_ref().map_or(ptr::null(), |h| h.as_ptr());
         let hdr_len = if headers_w.is_some() { u32::MAX } else { 0 };
         let start = Instant::now();
         if WinHttpSendRequest(
@@ -374,7 +362,10 @@ pub fn http_request(
         ) == 0
             || WinHttpReceiveResponse(req.0, ptr::null_mut()) == 0
         {
-            return Err(format!("WinHTTP request failed (OS error {})", GetLastError()));
+            return Err(format!(
+                "WinHTTP request failed (OS error {})",
+                GetLastError()
+            ));
         }
         let (mut status, mut sz) = (0u32, 4u32);
         if WinHttpQueryHeaders(
@@ -386,7 +377,10 @@ pub fn http_request(
             ptr::null_mut(),
         ) == 0
         {
-            return Err(format!("WinHTTP status query failed (OS error {})", GetLastError()));
+            return Err(format!(
+                "WinHTTP status query failed (OS error {})",
+                GetLastError()
+            ));
         }
         let mut out = Vec::new();
         let mut scratch = [0u8; 16 * 1024];

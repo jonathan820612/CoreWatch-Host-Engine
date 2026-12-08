@@ -424,8 +424,9 @@ impl VigemHandle {
             size: std::mem::size_of::<VigemCheckVersion>() as u32,
             version: VIGEM_COMMON_VERSION,
         };
-        h.ioctl_in(IOCTL_VIGEM_CHECK_VERSION, &ver)
-            .map_err(|_| "ViGEmBus driver version check failed (update ViGEmBus to v1.17+).".to_owned())?;
+        h.ioctl_in(IOCTL_VIGEM_CHECK_VERSION, &ver).map_err(|_| {
+            "ViGEmBus driver version check failed (update ViGEmBus to v1.17+).".to_owned()
+        })?;
         Ok(h)
     }
 
@@ -553,11 +554,7 @@ pub fn bridge_status() -> VigemBridgeStatus {
     let installed = is_vigem_installed();
     let mgr = manager().lock().unwrap_or_else(|e| e.into_inner());
     if let Some(ref rt) = mgr.runtime {
-        let prof = rt
-            .profile
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .clone();
+        let prof = rt.profile.lock().unwrap_or_else(|e| e.into_inner()).clone();
         VigemBridgeStatus {
             vigem_installed: installed,
             active: true,

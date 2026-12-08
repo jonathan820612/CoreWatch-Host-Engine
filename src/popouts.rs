@@ -165,7 +165,10 @@ pub async fn open_dashboard_popout(
         .build()
         .map_err(|error| error.to_string())?;
     crate::window_menu::install(&window).map_err(|error| error.to_string())?;
-    if app.state::<std::sync::Arc<crate::Dashboard>>().low_memory_active {
+    if app
+        .state::<std::sync::Arc<crate::Dashboard>>()
+        .low_memory_active
+    {
         crate::webview_mem::set_memory_usage_target(&window, true);
     }
     publish(&app, None);

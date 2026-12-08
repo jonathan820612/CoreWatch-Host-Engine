@@ -1,4 +1,4 @@
-//! Game Blackbox — Lightweight Flight-Recorder Incident Timeline & A/B Fix Verifier (`v2.4.0`)
+//! Game Performance Capture — Lightweight 90s Rolling Buffer & A/B Fix Compare (`v2.4.0`)
 //!
 //! Zero-idle overhead design:
 //! - Remains completely passive (zero threads, zero ETW wakeups, zero disk writes) while disarmed.
@@ -59,15 +59,23 @@ pub struct TimelineSample {
     pub cpu_spike: bool,
     pub thermal_throttling: bool,
     pub power_throttling: bool,
+    #[serde(default, skip_serializing)]
+    pub frame_deltas_ms: Vec<f32>,
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
+#[serde(default, rename_all = "camelCase")]
 pub struct SessionMetrics {
     pub sample_count: usize,
     pub duration_secs: u64,
     pub dominant_app: String,
+    pub dominant_pid: u32,
     pub fps_source: String,
+    pub exact_frame_count: usize,
+    pub dxgi_sample_count: usize,
+    pub dwm_sample_count: usize,
+    pub coverage_pct: u8,
+    pub provenance_quality: String,
     pub avg_fps: Option<f32>,
     pub one_pct_low_fps: Option<f32>,
     pub point_one_pct_low_fps: Option<f32>,
@@ -98,6 +106,17 @@ pub struct Suspect {
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
+pub struct DiagxClue {
+    pub timestamp_ms: u64,
+    pub provider: String,
+    pub event_id: u16,
+    pub severity: String,
+    pub confidence: u8,
+    pub summary: String,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
 pub struct IncidentCapture {
     pub id: String,
     pub stamped_at_ms: u64,
@@ -108,6 +127,7 @@ pub struct IncidentCapture {
     pub metrics: SessionMetrics,
     pub suspects: Vec<Suspect>,
     pub recent_diagx_note: Option<String>,
+    pub diagx_clues: Vec<DiagxClue>,
     pub samples: Vec<TimelineSample>,
 }
 
@@ -122,8 +142,8 @@ pub struct MetricDelta {
     pub regressed: bool,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
 pub struct SessionComparison {
     pub baseline_id: String,
     pub baseline_label: String,
@@ -132,6 +152,9 @@ pub struct SessionComparison {
     pub fix_tag: String,
     pub verdict: String,
     pub summary: String,
+    pub baseline_provenance: String,
+    pub candidate_provenance: String,
+    pub confidence_note: String,
     pub deltas: Vec<MetricDelta>,
 }
 
@@ -401,7 +424,10 @@ impl BlackboxEngine {
                 eng.hotkey_active.store(true, Ordering::Release);
                 let mut msg = MSG::default();
                 while GetMessageW(&mut msg, std::ptr::null_mut(), 0, 0) > 0 {
-                    if msg.message == WM_HOTKEY && msg.wParam == HOTKEY_ID as usize && eng.is_armed() {
+                    if msg.message == WM_HOTKEY
+                        && msg.wParam == HOTKEY_ID as usize
+                        && eng.is_armed()
+                    {
                         on_trigger();
                     }
                 }
@@ -455,6 +481,7 @@ impl BlackboxEngine {
         fix_tag: Option<String>,
         trigger: &str,
         recent_diagx_note: Option<String>,
+        diagx_clues: Vec<DiagxClue>,
         fallback_sample: Option<TimelineSample>,
     ) -> Result<IncidentCapture, String> {
         let mut st = self.inner.lock().unwrap_or_else(|e| e.into_inner());
@@ -466,12 +493,18 @@ impl BlackboxEngine {
         }
         if samples.is_empty() {
             return Err(
-                "No flight-recorder samples captured yet. Arm Game Blackbox and play or wait 1 second before stamping."
+                "No rolling telemetry samples captured yet. Start 90s Capture and play or wait 1 second before saving a snapshot."
                     .into(),
             );
         }
+        let effective_note = recent_diagx_note.or_else(|| {
+            diagx_clues
+                .first()
+                .map(|c| format!("{} (Event {}) — {}", c.provider, c.event_id, c.summary))
+        });
         let metrics = compute_session_metrics(&samples);
-        let suspects = analyze_suspects(&samples, &metrics, recent_diagx_note.as_deref());
+        let suspects =
+            analyze_suspects(&samples, &metrics, effective_note.as_deref(), &diagx_clues);
         let now_ms = now_epoch_ms();
         let clean_label = label
             .map(|s| s.trim().chars().take(64).collect::<String>())
@@ -492,7 +525,8 @@ impl BlackboxEngine {
             trigger: trigger.to_owned(),
             metrics,
             suspects,
-            recent_diagx_note,
+            recent_diagx_note: effective_note,
+            diagx_clues,
             samples,
         };
         st.persisted.incidents.insert(0, capture.clone());
@@ -503,7 +537,11 @@ impl BlackboxEngine {
         Ok(capture)
     }
 
-    pub fn set_baseline(&self, incident_id: &str, fix_tag: Option<String>) -> Result<BlackboxStatus, String> {
+    pub fn set_baseline(
+        &self,
+        incident_id: &str,
+        fix_tag: Option<String>,
+    ) -> Result<BlackboxStatus, String> {
         let mut st = self.inner.lock().unwrap_or_else(|e| e.into_inner());
         let mut found = false;
         for inc in &mut st.persisted.incidents {
@@ -597,6 +635,7 @@ impl BlackboxEngine {
 #[derive(Default)]
 pub struct LiveSampleInput<'a> {
     pub fps: Option<hud_fps::FpsSnapshot>,
+    pub frame_deltas_ms: Vec<f32>,
     pub cpu_pct: Option<f32>,
     pub cpu_mhz: Option<u64>,
     pub ram: Option<(u64, u64)>,
@@ -650,6 +689,7 @@ pub fn build_live_sample(input: LiveSampleInput<'_>) -> TimelineSample {
         cpu_spike,
         thermal_throttling: input.throttling.0,
         power_throttling: input.throttling.1,
+        frame_deltas_ms: input.frame_deltas_ms,
     }
 }
 
@@ -657,14 +697,16 @@ pub fn compute_session_metrics(samples: &[TimelineSample]) -> SessionMetrics {
     if samples.is_empty() {
         return SessionMetrics::default();
     }
-    let mut app_counts: HashMap<&str, usize> = HashMap::new();
+    let mut app_counts: HashMap<(&str, u32), usize> = HashMap::new();
     let mut source_counts: HashMap<&str, usize> = HashMap::new();
+    let mut dxgi_sample_count = 0usize;
+    let mut dwm_sample_count = 0usize;
     let mut fps_vals = Vec::new();
     let mut one_pct_vals = Vec::new();
     let mut point_one_vals = Vec::new();
     let mut frame_ms_vals = Vec::new();
     let mut max_frame_ms: Option<f32> = None;
-    let mut stutter_count = 0u32;
+    let mut fallback_stutter_count = 0u32;
     let mut peak_cpu: Option<f32> = None;
     let mut peak_ram: Option<f32> = None;
     let mut peak_cpu_temp: Option<f32> = None;
@@ -675,10 +717,15 @@ pub fn compute_session_metrics(samples: &[TimelineSample]) -> SessionMetrics {
 
     for s in samples {
         if !s.fg_app.is_empty() {
-            *app_counts.entry(s.fg_app.as_str()).or_default() += 1;
+            *app_counts.entry((s.fg_app.as_str(), s.fg_pid)).or_default() += 1;
         }
         if !s.fps_source.is_empty() && s.fps_source != "None" {
             *source_counts.entry(s.fps_source.as_str()).or_default() += 1;
+            if s.fps_source.eq_ignore_ascii_case("DXGI") {
+                dxgi_sample_count += 1;
+            } else if s.fps_source.eq_ignore_ascii_case("DWM") {
+                dwm_sample_count += 1;
+            }
         }
         if let Some(v) = s.fps.filter(|v| v.is_finite() && *v > 0.0) {
             fps_vals.push(v);
@@ -695,7 +742,7 @@ pub fn compute_session_metrics(samples: &[TimelineSample]) -> SessionMetrics {
         if let Some(v) = s.max_frame_ms.filter(|v| v.is_finite()) {
             max_frame_ms = Some(max_frame_ms.map_or(v, |m| m.max(v)));
         }
-        stutter_count = stutter_count.saturating_add(s.stutter_count);
+        fallback_stutter_count = fallback_stutter_count.saturating_add(s.stutter_count);
         if let Some(v) = s.cpu_pct {
             peak_cpu = Some(peak_cpu.map_or(v, |m| m.max(v)));
         }
@@ -717,24 +764,99 @@ pub fn compute_session_metrics(samples: &[TimelineSample]) -> SessionMetrics {
         }
     }
 
+    let ((dominant_app, dominant_pid), dominant_count) = app_counts
+        .into_iter()
+        .max_by_key(|(_, c)| *c)
+        .map_or((("Desktop", 0), 0), |((name, pid), c)| ((name, pid), c));
+    let coverage_pct = ((dominant_count * 100) / samples.len().max(1)).min(100) as u8;
+
+    // Pool monotonic DXGI frame deltas from the session (filtered to dominant app when present)
+    let mut exact_deltas: Vec<f64> = Vec::new();
+    for s in samples {
+        let app_matches = dominant_app == "Desktop" || s.fg_app.eq_ignore_ascii_case(dominant_app);
+        if app_matches && !s.frame_deltas_ms.is_empty() {
+            exact_deltas.extend(
+                s.frame_deltas_ms
+                    .iter()
+                    .copied()
+                    .filter(|d| d.is_finite() && *d > 0.05 && *d < 2000.0)
+                    .map(f64::from),
+            );
+        }
+    }
+    if exact_deltas.is_empty() {
+        for s in samples {
+            exact_deltas.extend(
+                s.frame_deltas_ms
+                    .iter()
+                    .copied()
+                    .filter(|d| d.is_finite() && *d > 0.05 && *d < 2000.0)
+                    .map(f64::from),
+            );
+        }
+    }
+
+    let exact_frame_count = exact_deltas.len();
+    let exact_stats = (exact_frame_count >= 12)
+        .then(|| hud_fps::compute_detailed_frame_stats(&exact_deltas))
+        .flatten();
+
     let avg = |vals: &[f32]| -> Option<f32> {
         (!vals.is_empty()).then(|| vals.iter().sum::<f32>() / vals.len() as f32)
     };
-    let min_val = |vals: &[f32]| -> Option<f32> {
-        vals.iter().copied().reduce(f32::min)
-    };
-    let avg_frame_ms = avg(&frame_ms_vals);
-    let frametime_variance_ms = avg_frame_ms.map(|mean| {
-        let var = frame_ms_vals
+    let min_val = |vals: &[f32]| -> Option<f32> { vals.iter().copied().reduce(f32::min) };
+
+    let (
+        avg_fps,
+        one_pct_low_fps,
+        point_one_pct_low_fps,
+        avg_frame_ms,
+        max_frame_ms,
+        frametime_variance_ms,
+        stutter_count,
+    ) = if let Some(st) = exact_stats {
+        let mean = st.avg_frame_ms;
+        let var = exact_deltas
             .iter()
             .map(|&v| {
                 let d = v - mean;
                 d * d
             })
-            .sum::<f32>()
-            / frame_ms_vals.len().max(1) as f32;
-        var.sqrt()
-    });
+            .sum::<f64>()
+            / exact_deltas.len().max(1) as f64;
+        (
+            Some(st.avg_fps as f32),
+            st.one_pct_low.map(|v| v as f32),
+            st.point_one_pct_low.map(|v| v as f32),
+            Some(mean as f32),
+            Some(st.max_frame_ms as f32),
+            Some(var.sqrt() as f32),
+            st.stutter_count,
+        )
+    } else {
+        let avg_fm = avg(&frame_ms_vals);
+        let var_fm = avg_fm.map(|mean| {
+            let var = frame_ms_vals
+                .iter()
+                .map(|&v| {
+                    let d = v - mean;
+                    d * d
+                })
+                .sum::<f32>()
+                / frame_ms_vals.len().max(1) as f32;
+            var.sqrt()
+        });
+        (
+            avg(&fps_vals),
+            min_val(&one_pct_vals),
+            min_val(&point_one_vals),
+            avg_fm,
+            max_frame_ms,
+            var_fm,
+            fallback_stutter_count,
+        )
+    };
+
     let first_ts = samples.first().map_or(0, |s| s.ts_ms);
     let last_ts = samples.last().map_or(0, |s| s.ts_ms);
     let duration_secs = last_ts
@@ -743,23 +865,44 @@ pub fn compute_session_metrics(samples: &[TimelineSample]) -> SessionMetrics {
         .unwrap_or(0)
         .max(samples.len() as u64);
 
-    let dominant_app = app_counts
-        .into_iter()
-        .max_by_key(|(_, c)| *c)
-        .map_or_else(|| "Desktop".into(), |(name, _)| name.to_owned());
-    let fps_source = source_counts
-        .into_iter()
-        .max_by_key(|(_, c)| *c)
-        .map_or_else(|| "Pending".into(), |(src, _)| src.to_owned());
+    let fps_source = if exact_stats.is_some() {
+        "DXGI".to_owned()
+    } else {
+        source_counts
+            .into_iter()
+            .max_by_key(|(_, c)| *c)
+            .map_or_else(|| "Pending".into(), |(src, _)| src.to_owned())
+    };
+
+    let provenance_quality = if dxgi_sample_count > 0 && dwm_sample_count == 0 {
+        if exact_stats.is_some() {
+            "High (Monotonic DXGI ETW)"
+        } else {
+            "High (DXGI ETW)"
+        }
+    } else if dxgi_sample_count > 0 {
+        "Mixed (DXGI + DWM)"
+    } else if dwm_sample_count > 0 {
+        "Low (DWM Compositor Fallback)"
+    } else {
+        "No Frame Data"
+    }
+    .to_owned();
 
     SessionMetrics {
         sample_count: samples.len(),
         duration_secs,
-        dominant_app,
+        dominant_app: dominant_app.to_owned(),
+        dominant_pid,
         fps_source,
-        avg_fps: avg(&fps_vals),
-        one_pct_low_fps: min_val(&one_pct_vals),
-        point_one_pct_low_fps: min_val(&point_one_vals),
+        exact_frame_count,
+        dxgi_sample_count,
+        dwm_sample_count,
+        coverage_pct,
+        provenance_quality,
+        avg_fps,
+        one_pct_low_fps,
+        point_one_pct_low_fps,
         avg_frame_ms,
         max_frame_ms,
         frametime_variance_ms,
@@ -778,6 +921,7 @@ pub fn analyze_suspects(
     samples: &[TimelineSample],
     metrics: &SessionMetrics,
     recent_diagx_note: Option<&str>,
+    diagx_clues: &[DiagxClue],
 ) -> Vec<Suspect> {
     let mut suspects = Vec::new();
 
@@ -785,7 +929,11 @@ pub fn analyze_suspects(
         || metrics.peak_cpu_temp_c.is_some_and(|t| t >= 90.0)
         || metrics.peak_gpu_temp_c.is_some_and(|t| t >= 85.0)
     {
-        let conf = if metrics.thermal_throttle_samples > 0 { 92 } else { 76 };
+        let conf = if metrics.thermal_throttle_samples > 0 {
+            92
+        } else {
+            76
+        };
         suspects.push(Suspect {
             id: "thermal-throttle".into(),
             severity: if metrics.thermal_throttle_samples > 0 { "crit" } else { "warn" }.into(),
@@ -875,19 +1023,34 @@ pub fn analyze_suspects(
                 "Adapter throughput spiked to {:.1} MB/s during the capture window.",
                 metrics.peak_net_kbps / 1024.0
             ),
-            next_step: "Pause background updaters/downloads or run Network Manager Latency Check.".into(),
+            next_step: "Pause background updaters/downloads or run Network Manager Latency Check."
+                .into(),
             drill_view: "network".into(),
         });
     }
 
-    if let Some(note) = recent_diagx_note.filter(|n| !n.trim().is_empty()) {
+    if !diagx_clues.is_empty() {
+        for clue in diagx_clues.iter().take(2) {
+            suspects.push(Suspect {
+                id: format!("diagx-{}-{}", clue.provider, clue.event_id),
+                severity: clue.severity.clone(),
+                confidence: clue.confidence,
+                title: format!("UltimaDiagX Clue: {} ({})", clue.provider, clue.event_id),
+                evidence: clue.summary.clone(),
+                next_step: "Open UltimaDiagX to inspect this matching event & crash correlation."
+                    .into(),
+                drill_view: "diagx".into(),
+            });
+        }
+    } else if let Some(note) = recent_diagx_note.filter(|n| !n.trim().is_empty()) {
         suspects.push(Suspect {
             id: "diagx-event".into(),
             severity: "crit".into(),
             confidence: 88,
             title: "Windows / Driver Error Logged Near Window".into(),
             evidence: note.to_owned(),
-            next_step: "Inspect the matching TDR, WHEA, or driver reset event inside UltimaDiagX.".into(),
+            next_step: "Inspect the matching TDR, WHEA, or driver reset event inside UltimaDiagX."
+                .into(),
             drill_view: "diagx".into(),
         });
     }
@@ -983,11 +1146,71 @@ pub fn compare_incident_pair(
     let mut deltas = Vec::new();
     let mut score = 0i32;
 
-    push_opt_delta(&mut deltas, &mut score, DeltaSpec { label: "Avg FPS", baseline: b.avg_fps, candidate: c.avg_fps, unit: "FPS", higher_is_better: true, threshold: 1.5, weight: 2 });
-    push_opt_delta(&mut deltas, &mut score, DeltaSpec { label: "1% Low FPS", baseline: b.one_pct_low_fps, candidate: c.one_pct_low_fps, unit: "FPS", higher_is_better: true, threshold: 1.5, weight: 3 });
-    push_opt_delta(&mut deltas, &mut score, DeltaSpec { label: "0.1% Low FPS", baseline: b.point_one_pct_low_fps, candidate: c.point_one_pct_low_fps, unit: "FPS", higher_is_better: true, threshold: 1.5, weight: 2 });
-    push_opt_delta(&mut deltas, &mut score, DeltaSpec { label: "Max Frame Time", baseline: b.max_frame_ms, candidate: c.max_frame_ms, unit: "ms", higher_is_better: false, threshold: 2.0, weight: 2 });
-    push_opt_delta(&mut deltas, &mut score, DeltaSpec { label: "Frametime StdDev", baseline: b.frametime_variance_ms, candidate: c.frametime_variance_ms, unit: "ms", higher_is_better: false, threshold: 0.5, weight: 1 });
+    push_opt_delta(
+        &mut deltas,
+        &mut score,
+        DeltaSpec {
+            label: "Avg FPS",
+            baseline: b.avg_fps,
+            candidate: c.avg_fps,
+            unit: "FPS",
+            higher_is_better: true,
+            threshold: 1.5,
+            weight: 2,
+        },
+    );
+    push_opt_delta(
+        &mut deltas,
+        &mut score,
+        DeltaSpec {
+            label: "1% Low FPS",
+            baseline: b.one_pct_low_fps,
+            candidate: c.one_pct_low_fps,
+            unit: "FPS",
+            higher_is_better: true,
+            threshold: 1.5,
+            weight: 3,
+        },
+    );
+    push_opt_delta(
+        &mut deltas,
+        &mut score,
+        DeltaSpec {
+            label: "0.1% Low FPS",
+            baseline: b.point_one_pct_low_fps,
+            candidate: c.point_one_pct_low_fps,
+            unit: "FPS",
+            higher_is_better: true,
+            threshold: 1.5,
+            weight: 2,
+        },
+    );
+    push_opt_delta(
+        &mut deltas,
+        &mut score,
+        DeltaSpec {
+            label: "Max Frame Time",
+            baseline: b.max_frame_ms,
+            candidate: c.max_frame_ms,
+            unit: "ms",
+            higher_is_better: false,
+            threshold: 2.0,
+            weight: 2,
+        },
+    );
+    push_opt_delta(
+        &mut deltas,
+        &mut score,
+        DeltaSpec {
+            label: "Frametime StdDev",
+            baseline: b.frametime_variance_ms,
+            candidate: c.frametime_variance_ms,
+            unit: "ms",
+            higher_is_better: false,
+            threshold: 0.5,
+            weight: 1,
+        },
+    );
 
     let stutter_diff = c.stutter_count as i64 - b.stutter_count as i64;
     let stutter_improved = stutter_diff <= -2;
@@ -1006,23 +1229,93 @@ pub fn compare_incident_pair(
         regressed: stutter_regressed,
     });
 
-    push_opt_delta(&mut deltas, &mut score, DeltaSpec { label: "Peak CPU Temp", baseline: b.peak_cpu_temp_c, candidate: c.peak_cpu_temp_c, unit: "C", higher_is_better: false, threshold: 2.0, weight: 1 });
-    push_opt_delta(&mut deltas, &mut score, DeltaSpec { label: "Peak GPU Temp", baseline: b.peak_gpu_temp_c, candidate: c.peak_gpu_temp_c, unit: "C", higher_is_better: false, threshold: 2.0, weight: 1 });
+    push_opt_delta(
+        &mut deltas,
+        &mut score,
+        DeltaSpec {
+            label: "Peak CPU Temp",
+            baseline: b.peak_cpu_temp_c,
+            candidate: c.peak_cpu_temp_c,
+            unit: "C",
+            higher_is_better: false,
+            threshold: 2.0,
+            weight: 1,
+        },
+    );
+    push_opt_delta(
+        &mut deltas,
+        &mut score,
+        DeltaSpec {
+            label: "Peak GPU Temp",
+            baseline: b.peak_gpu_temp_c,
+            candidate: c.peak_gpu_temp_c,
+            unit: "C",
+            higher_is_better: false,
+            threshold: 2.0,
+            weight: 1,
+        },
+    );
 
-    let (verdict, summary) = if score >= 2 {
+    let base_prov = format!(
+        "{} · {} samples ({}% {})",
+        b.provenance_quality, b.sample_count, b.coverage_pct, b.dominant_app
+    );
+    let cand_prov = format!(
+        "{} · {} samples ({}% {})",
+        c.provenance_quality, c.sample_count, c.coverage_pct, c.dominant_app
+    );
+
+    let mut inconclusive_reasons = Vec::new();
+    if b.sample_count < 5 || c.sample_count < 5 {
+        inconclusive_reasons.push("insufficient sample count (< 5 samples)");
+    }
+    if b.dxgi_sample_count == 0 || c.dxgi_sample_count == 0 {
+        inconclusive_reasons.push("compositor/DWM fallback without per-game DXGI ETW frames");
+    }
+    if !b.dominant_app.eq_ignore_ascii_case(&c.dominant_app)
+        && b.dominant_app != "Desktop"
+        && c.dominant_app != "Desktop"
+    {
+        inconclusive_reasons.push("dominant executable differs between Baseline and Follow-Up");
+    }
+
+    let (verdict, summary, confidence_note) = if !inconclusive_reasons.is_empty() {
+        let joined = inconclusive_reasons.join("; ");
+        (
+            "Inconclusive",
+            format!("Comparison marked Inconclusive: {joined}."),
+            format!(
+                "Verify both runs capture ≥ 5s of the same game with DXGI ETW active (run as Admin for DXGI Present telemetry). Reason: {joined}."
+            ),
+        )
+    } else if score >= 2 {
         (
             "Improved",
-            "Follow-up session outperformed the Baseline on frame pacing, lows, or thermals.",
+            "Follow-up session outperformed the Baseline on frame pacing, lows, or thermals."
+                .into(),
+            format!(
+                "High-confidence DXGI comparison across {} frames (Baseline) vs {} frames (Follow-Up).",
+                b.exact_frame_count, c.exact_frame_count
+            ),
         )
     } else if score <= -2 {
         (
             "Regressed",
-            "Follow-up session degraded vs. Baseline — consider rolling back the tagged change.",
+            "Follow-up session degraded vs. Baseline — consider rolling back the tagged change."
+                .into(),
+            format!(
+                "High-confidence DXGI comparison across {} frames (Baseline) vs {} frames (Follow-Up).",
+                b.exact_frame_count, c.exact_frame_count
+            ),
         )
     } else {
         (
             "Unchanged",
-            "No statistically meaningful improvement or regression across captured metrics.",
+            "No statistically meaningful improvement or regression across captured metrics.".into(),
+            format!(
+                "High-confidence DXGI comparison across {} frames (Baseline) vs {} frames (Follow-Up).",
+                b.exact_frame_count, c.exact_frame_count
+            ),
         )
     };
 
@@ -1039,7 +1332,10 @@ pub fn compare_incident_pair(
         candidate_label: candidate.label.clone(),
         fix_tag: tag,
         verdict: verdict.into(),
-        summary: summary.into(),
+        summary,
+        baseline_provenance: base_prov,
+        candidate_provenance: cand_prov,
+        confidence_note,
         deltas,
     }
 }
@@ -1049,19 +1345,41 @@ fn format_incident_markdown(
     comparison: Option<&SessionComparison>,
 ) -> String {
     let mut out = format!(
-        "# RustCoreWatch Game Blackbox Incident\n- **Session:** {}\n- **Dominant App:** {}\n- **Trigger:** {}\n- **Samples:** {} ({}s)\n",
-        inc.label, inc.metrics.dominant_app, inc.trigger, inc.metrics.sample_count, inc.metrics.duration_secs
+        "# RustCoreWatch Performance Capture Snapshot\n- **Session:** {}\n- **Dominant App:** {} ({}% coverage)\n- **Capture Provenance:** {} · {} frames\n- **Trigger:** {}\n- **Samples:** {} ({}s)\n",
+        inc.label,
+        inc.metrics.dominant_app,
+        inc.metrics.coverage_pct,
+        inc.metrics.provenance_quality,
+        inc.metrics.exact_frame_count,
+        inc.trigger,
+        inc.metrics.sample_count,
+        inc.metrics.duration_secs
     );
+    if !inc.diagx_clues.is_empty() {
+        out.push_str("\n## Correlated UltimaDiagX Clues\n");
+        for c in &inc.diagx_clues {
+            out.push_str(&format!(
+                "- [{}% conf] {} (Event {}) — {}\n",
+                c.confidence, c.provider, c.event_id, c.summary
+            ));
+        }
+    }
     if !inc.fix_tag.is_empty() {
         out.push_str(&format!("- **Tagged Change:** {}\n", inc.fix_tag));
     }
     if let Some(fps) = inc.metrics.avg_fps {
-        out.push_str(&format!("- **Avg FPS:** {fps:.1} ({})\n", inc.metrics.fps_source));
+        out.push_str(&format!(
+            "- **Avg FPS:** {fps:.1} ({})\n",
+            inc.metrics.fps_source
+        ));
     }
     if let Some(low) = inc.metrics.one_pct_low_fps {
         out.push_str(&format!("- **1% Low FPS:** {low:.1}\n"));
     }
-    out.push_str(&format!("- **Stutters (>2x median):** {}\n\n## Ranked Suspects\n", inc.metrics.stutter_count));
+    out.push_str(&format!(
+        "- **Stutters (>2x median):** {}\n\n## Ranked Suspects\n",
+        inc.metrics.stutter_count
+    ));
     for s in &inc.suspects {
         out.push_str(&format!(
             "1. **{}** ({}% confidence) — {}\n   - Next Step: {}\n",
@@ -1129,6 +1447,7 @@ mod tests {
             cpu_spike: bg_cpu >= 15.0,
             thermal_throttling: cpu_temp >= 95.0,
             power_throttling: false,
+            frame_deltas_ms: Vec::new(),
         }
     }
 
@@ -1150,12 +1469,26 @@ mod tests {
             ));
         }
         let baseline = engine
-            .stamp_incident(Some("Before Fix".into()), None, "Manual Stamp", None, None)
+            .stamp_incident(
+                Some("Before Fix".into()),
+                None,
+                "Manual Stamp",
+                None,
+                Vec::new(),
+                None,
+            )
             .unwrap();
         assert_eq!(baseline.metrics.stutter_count, 15);
         assert!(baseline.suspects.iter().any(|s| s.id == "thermal-throttle"));
-        assert!(baseline.suspects.iter().any(|s| s.id == "background-cpu-spike"));
-        engine.set_baseline(&baseline.id, Some("Baseline".into())).unwrap();
+        assert!(
+            baseline
+                .suspects
+                .iter()
+                .any(|s| s.id == "background-cpu-spike")
+        );
+        engine
+            .set_baseline(&baseline.id, Some("Baseline".into()))
+            .unwrap();
 
         // Simulate post-fix clean run
         let engine2 = BlackboxEngine::open(Some(dir.path()));
@@ -1176,15 +1509,102 @@ mod tests {
                 Some("120 FPS Cap + Closed Chrome".into()),
                 "Manual Stamp",
                 None,
+                Vec::new(),
                 None,
             )
             .unwrap();
-        let cmp = engine2
-            .compare_sessions(None, &after.id, None)
-            .unwrap();
+        let cmp = engine2.compare_sessions(None, &after.id, None).unwrap();
         assert_eq!(cmp.verdict, "Improved");
-        assert!(cmp.deltas.iter().any(|d| d.label == "1% Low FPS" && d.improved));
-        assert!(cmp.deltas.iter().any(|d| d.label == "Stutters (>2x median)" && d.improved));
+        assert!(
+            cmp.deltas
+                .iter()
+                .any(|d| d.label == "1% Low FPS" && d.improved)
+        );
+        assert!(
+            cmp.deltas
+                .iter()
+                .any(|d| d.label == "Stutters (>2x median)" && d.improved)
+        );
+    }
+
+    #[test]
+    fn monotonic_frame_deltas_prevent_hitch_double_counting_and_compute_true_session_lows() {
+        let mut samples = Vec::new();
+        for i in 0..5 {
+            let mut s = synthetic_sample(1000 + i * 1000, 120.0, 120.0, 2, "", 2.0, 65.0);
+            s.frame_deltas_ms = vec![8.33; 100];
+            if i == 2 {
+                // Inject exactly 2 real hitches in the entire 5-second session
+                s.frame_deltas_ms[10] = 32.0;
+                s.frame_deltas_ms[50] = 35.0;
+            }
+            samples.push(s);
+        }
+        let metrics = compute_session_metrics(&samples);
+        assert_eq!(metrics.exact_frame_count, 500);
+        assert_eq!(
+            metrics.stutter_count, 2,
+            "must not sum rolling fallback stutter_count"
+        );
+        assert_eq!(metrics.provenance_quality, "High (Monotonic DXGI ETW)");
+        assert!(metrics.one_pct_low_fps.unwrap() > 100.0);
+    }
+
+    #[test]
+    fn comparison_marks_dwm_only_short_or_mismatched_app_runs_inconclusive() {
+        let base_s = vec![synthetic_sample(1000, 120.0, 95.0, 0, "", 2.0, 65.0); 5];
+        let mut dwm_s = vec![synthetic_sample(2000, 60.0, 60.0, 0, "", 2.0, 65.0); 5];
+        for s in &mut dwm_s {
+            s.fps_source = "DWM".into();
+        }
+        let b = IncidentCapture {
+            id: "b".into(),
+            label: "Base".into(),
+            metrics: compute_session_metrics(&base_s),
+            ..Default::default()
+        };
+        let c = IncidentCapture {
+            id: "c".into(),
+            label: "DWM".into(),
+            fix_tag: "Test".into(),
+            metrics: compute_session_metrics(&dwm_s),
+            ..Default::default()
+        };
+        let cmp = compare_incident_pair(&b, &c);
+        assert_eq!(cmp.verdict, "Inconclusive");
+        assert!(cmp.confidence_note.contains("DXGI ETW"));
+    }
+
+    #[test]
+    fn structured_diagx_clues_surface_in_suspects_and_markdown() {
+        let engine = BlackboxEngine::open(None);
+        for i in 0..5 {
+            engine.push_sample_direct(synthetic_sample(
+                1000 + i * 1000,
+                90.0,
+                60.0,
+                1,
+                "",
+                2.0,
+                70.0,
+            ));
+        }
+        let clue = DiagxClue {
+            timestamp_ms: 3500,
+            provider: "Display".into(),
+            event_id: 4101,
+            severity: "crit".into(),
+            confidence: 95,
+            summary: "Display driver nvlddmkm stopped responding".into(),
+        };
+        let cap = engine
+            .stamp_incident(None, None, "Manual Stamp", None, vec![clue], None)
+            .unwrap();
+        assert_eq!(cap.diagx_clues.len(), 1);
+        assert!(cap.suspects.iter().any(|s| s.id == "diagx-Display-4101"));
+        let md = engine.export_markdown(&cap.id).unwrap();
+        assert!(md.contains("Display (Event 4101)"));
+        assert!(md.contains("Capture Provenance"));
     }
 
     #[test]
@@ -1192,7 +1612,15 @@ mod tests {
         let engine = BlackboxEngine::open(None);
         engine.armed.store(true, Ordering::Release);
         for i in 0..3 {
-            engine.push_sample_direct(synthetic_sample(1000 + i * 1000, 120.0, 100.0, 0, "", 2.0, 65.0));
+            engine.push_sample_direct(synthetic_sample(
+                1000 + i * 1000,
+                120.0,
+                100.0,
+                0,
+                "",
+                2.0,
+                65.0,
+            ));
         }
         // Fourth sample hits thermal throttling -> should fire auto-stamp once
         let triggered = engine.record_tick(synthetic_sample(4000, 75.0, 40.0, 6, "", 5.0, 96.0));

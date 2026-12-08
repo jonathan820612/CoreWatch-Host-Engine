@@ -276,7 +276,9 @@ pub fn snapshot() -> Snapshot {
         let h_sock = s.spawn(sockets);
         (
             h_counts.join().unwrap_or_default(),
-            h_svc.join().unwrap_or_else(|_| Err("SCM worker panicked".into())),
+            h_svc
+                .join()
+                .unwrap_or_else(|_| Err("SCM worker panicked".into())),
             h_sock.join().unwrap_or_else(|_| (Vec::new(), Vec::new())),
         )
     });
@@ -700,7 +702,10 @@ mod tests {
             );
         }
         let svcs = enum_services_native().unwrap();
-        assert!(!svcs.is_empty(), "native SCM should enumerate Windows services");
+        assert!(
+            !svcs.is_empty(),
+            "native SCM should enumerate Windows services"
+        );
     }
 
     #[test]

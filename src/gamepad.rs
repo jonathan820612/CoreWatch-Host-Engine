@@ -9,14 +9,8 @@
 use crate::{battery, dashboard_actions, devices, system_controls};
 use serde::{Deserialize, Serialize};
 use std::{
-    collections::HashMap,
-    ffi::c_void,
-    os::windows::process::CommandExt,
-    process::Command,
-    ptr,
-    sync::OnceLock,
-    thread,
-    time::Duration,
+    collections::HashMap, ffi::c_void, os::windows::process::CommandExt, process::Command, ptr,
+    sync::OnceLock, thread, time::Duration,
 };
 use windows_sys::Win32::{
     Foundation::{CloseHandle, HANDLE, INVALID_HANDLE_VALUE},
@@ -90,10 +84,8 @@ fn xinput_api() -> Option<&'static XInputApi> {
                 if module.is_null() {
                     continue;
                 }
-                let p_get =
-                    unsafe { GetProcAddress(module, c"XInputGetState".as_ptr().cast()) };
-                let p_set =
-                    unsafe { GetProcAddress(module, c"XInputSetState".as_ptr().cast()) };
+                let p_get = unsafe { GetProcAddress(module, c"XInputGetState".as_ptr().cast()) };
+                let p_set = unsafe { GetProcAddress(module, c"XInputSetState".as_ptr().cast()) };
                 let p_bat = unsafe {
                     GetProcAddress(module, c"XInputGetBatteryInformation".as_ptr().cast())
                 };
@@ -336,8 +328,10 @@ pub fn poll_xinput_slots() -> (Option<String>, Vec<XInputSlotState>) {
                 connected: true,
                 packet_number: st.packet_number,
                 buttons: st.gamepad.buttons,
-                left_trigger: (f64::from(st.gamepad.left_trigger) / 255.0 * 1000.0).round() / 1000.0,
-                right_trigger: (f64::from(st.gamepad.right_trigger) / 255.0 * 1000.0).round() / 1000.0,
+                left_trigger: (f64::from(st.gamepad.left_trigger) / 255.0 * 1000.0).round()
+                    / 1000.0,
+                right_trigger: (f64::from(st.gamepad.right_trigger) / 255.0 * 1000.0).round()
+                    / 1000.0,
                 lx: (norm_axis(st.gamepad.thumb_lx) * 1000.0).round() / 1000.0,
                 ly: (norm_axis(st.gamepad.thumb_ly) * 1000.0).round() / 1000.0,
                 rx: (norm_axis(st.gamepad.thumb_rx) * 1000.0).round() / 1000.0,
@@ -351,7 +345,12 @@ pub fn poll_xinput_slots() -> (Option<String>, Vec<XInputSlotState>) {
     (Some(api.dll_name.to_owned()), slots)
 }
 
-pub fn set_rumble(slot: u32, left_pct: u8, right_pct: u8, duration_ms: u64) -> Result<String, String> {
+pub fn set_rumble(
+    slot: u32,
+    left_pct: u8,
+    right_pct: u8,
+    duration_ms: u64,
+) -> Result<String, String> {
     if slot >= 4 {
         return Err("XInput slot must be 0..3.".into());
     }
@@ -362,7 +361,10 @@ pub fn set_rumble(slot: u32, left_pct: u8, right_pct: u8, duration_ms: u64) -> R
     };
     let rc = unsafe { (api.set_state)(slot, &mut vib) };
     if rc != 0 {
-        return Err(format!("Controller slot {} is not connected (XInput code {rc}).", slot + 1));
+        return Err(format!(
+            "Controller slot {} is not connected (XInput code {rc}).",
+            slot + 1
+        ));
     }
     let active = left_pct > 0 || right_pct > 0;
     let dur = safe_rumble_duration_ms(duration_ms, active);
@@ -500,8 +502,8 @@ fn scan_hid_controllers() -> Vec<HidControllerInfo> {
             let path_low = path_str.to_ascii_lowercase();
             // Quick filter: only inspect known controller VIDs or Bluetooth/XInput/IG_ gamepad interfaces
             let known_vid = [
-                "vid_045e", "vid_054c", "vid_057e", "vid_2dc8", "vid_044f", "vid_231d",
-                "vid_28de", "vid_0e6f", "vid_20d6", "vid_0f0d", "vid_3537", "ig_",
+                "vid_045e", "vid_054c", "vid_057e", "vid_2dc8", "vid_044f", "vid_231d", "vid_28de",
+                "vid_0e6f", "vid_20d6", "vid_0f0d", "vid_3537", "ig_",
             ]
             .iter()
             .any(|v| path_low.contains(v));
@@ -595,7 +597,11 @@ pub fn gamepad_snapshot(include_hid: bool) -> GamepadSnapshot {
 // 5. GAMING & WIRELESS DEVICE MANAGER (Controllers, Earbuds, Phones, Peripherals)
 // =========================================================================
 
-pub fn classify_device_category(name: &str, pnp_class: &str, device_id: &str) -> Option<&'static str> {
+pub fn classify_device_category(
+    name: &str,
+    pnp_class: &str,
+    device_id: &str,
+) -> Option<&'static str> {
     let n = name.to_ascii_lowercase();
     let c = pnp_class.to_ascii_lowercase();
     let id = device_id.to_ascii_lowercase();
@@ -610,7 +616,21 @@ pub fn classify_device_category(name: &str, pnp_class: &str, device_id: &str) ->
 
     // 1. Gamepads / Controllers / Joysticks / Wheels
     if n.contains("xbox")
-        || n.contains("controller") && !n.contains("host controller") && !n.contains("bus controller") && !n.contains("memory controller") && !n.contains("storage controller") && !n.contains("raid controller") && !n.contains("ethernet") && !n.contains("family controller") && !n.contains("usb") && !n.contains("sata") && !n.contains("nvme") && !n.contains("audio controller") && !n.contains("smbus") && !n.contains("lpc") && !n.contains("graphics")
+        || n.contains("controller")
+            && !n.contains("host controller")
+            && !n.contains("bus controller")
+            && !n.contains("memory controller")
+            && !n.contains("storage controller")
+            && !n.contains("raid controller")
+            && !n.contains("ethernet")
+            && !n.contains("family controller")
+            && !n.contains("usb")
+            && !n.contains("sata")
+            && !n.contains("nvme")
+            && !n.contains("audio controller")
+            && !n.contains("smbus")
+            && !n.contains("lpc")
+            && !n.contains("graphics")
         || n.contains("dualsense")
         || n.contains("dualshock")
         || n.contains("wireless controller")
@@ -647,7 +667,8 @@ pub fn classify_device_category(name: &str, pnp_class: &str, device_id: &str) ->
         || n.contains("wf-1000")
         || n.contains("sennheiser")
         || n.contains("astro a")
-        || (c == "audioendpoint" && (n.contains("bluetooth") || n.contains("hands-free") || n.contains("stereo")))
+        || (c == "audioendpoint"
+            && (n.contains("bluetooth") || n.contains("hands-free") || n.contains("stereo")))
     {
         return Some("audio");
     }
@@ -720,8 +741,9 @@ fn valid_pnp_instance_id(id: &str) -> bool {
         || up.starts_with("BTH")
         || up.starts_with("HID\\");
     allowed_prefix
-        && t.chars()
-            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '\\' | '&' | '_' | '-' | '.' | '{' | '}'))
+        && t.chars().all(|c| {
+            c.is_ascii_alphanumeric() || matches!(c, '\\' | '&' | '_' | '-' | '.' | '{' | '}')
+        })
 }
 
 fn is_bluetooth_adapter_pnp(name: &str, pnp_class: &str, device_id: &str) -> bool {
@@ -730,10 +752,12 @@ fn is_bluetooth_adapter_pnp(name: &str, pnp_class: &str, device_id: &str) -> boo
     }
     let up_id = device_id.to_ascii_uppercase();
     let low_name = name.to_ascii_lowercase();
-    if up_id.starts_with("BTHENUM\\") || up_id.starts_with("BTHLE\\") || up_id.starts_with("BTH\\") {
+    if up_id.starts_with("BTHENUM\\") || up_id.starts_with("BTHLE\\") || up_id.starts_with("BTH\\")
+    {
         return false;
     }
-    if low_name.contains("enumerator") || low_name.contains("rfcomm") || low_name.contains("avrcp") {
+    if low_name.contains("enumerator") || low_name.contains("rfcomm") || low_name.contains("avrcp")
+    {
         return false;
     }
     up_id.starts_with("USB\\") || up_id.starts_with("PCI\\") || up_id.starts_with("ACPI\\")
@@ -753,9 +777,8 @@ fn remove_bluetooth_device_native(address_hex: &str) -> Result<String, String> {
 
     type FnBluetoothRemoveDevice = unsafe extern "system" fn(*const u64) -> u32;
     let wide = crate::native::wide("bthprops.cpl");
-    let module = unsafe {
-        LoadLibraryExW(wide.as_ptr(), ptr::null_mut(), LOAD_LIBRARY_SEARCH_SYSTEM32)
-    };
+    let module =
+        unsafe { LoadLibraryExW(wide.as_ptr(), ptr::null_mut(), LOAD_LIBRARY_SEARCH_SYSTEM32) };
     if module.is_null() {
         return Err("Windows Bluetooth API (bthprops.cpl) is unavailable.".into());
     }
@@ -778,7 +801,10 @@ fn remove_bluetooth_device_native(address_hex: &str) -> Result<String, String> {
 
 fn is_verified_bluetooth_device_id(instance_id: &str, bt_device_ids: &[String]) -> bool {
     let target = instance_id.trim();
-    !target.is_empty() && bt_device_ids.iter().any(|id| id.trim().eq_ignore_ascii_case(target))
+    !target.is_empty()
+        && bt_device_ids
+            .iter()
+            .any(|id| id.trim().eq_ignore_ascii_case(target))
 }
 
 fn verify_pnp_bluetooth_adapter(instance_id: &str) -> Result<(), String> {
@@ -884,7 +910,9 @@ fn reset_windows_calibration(vid_pid: Option<&str>) -> Result<String, String> {
     use winreg::{RegKey, enums::HKEY_CURRENT_USER};
     let hkcu = RegKey::predef(HKEY_CURRENT_USER);
     let Ok(root) = hkcu.open_subkey_with_flags(DI_CAL_ROOT, winreg::enums::KEY_ALL_ACCESS) else {
-        return Ok("No custom Windows DirectInput calibrations exist (already factory default).".into());
+        return Ok(
+            "No custom Windows DirectInput calibrations exist (already factory default).".into(),
+        );
     };
     if let Some(vp) = vid_pid {
         if !valid_vid_pid(vp) {
@@ -921,9 +949,14 @@ fn write_windows_calibration(
     rx_center: f32,
     ry_center: f32,
 ) -> Result<String, String> {
-    use winreg::{RegKey, RegValue, enums::{HKEY_CURRENT_USER, REG_BINARY}};
+    use winreg::{
+        RegKey, RegValue,
+        enums::{HKEY_CURRENT_USER, REG_BINARY},
+    };
     if !valid_vid_pid(vid_pid) {
-        return Err("Select or enter a valid controller VID_xxxx&PID_xxxx (e.g. VID_045E&PID_0B12).".into());
+        return Err(
+            "Select or enter a valid controller VID_xxxx&PID_xxxx (e.g. VID_045E&PID_0B12).".into(),
+        );
     }
     let hkcu = RegKey::predef(HKEY_CURRENT_USER);
     let base = format!(
@@ -940,12 +973,30 @@ fn write_windows_calibration(
         (p * 65535.0).round() as u32
     };
     let axes: [(u32, [u8; 12]); 6] = [
-        (0, encode_di_axis_calibration(0, center_u32(lx_center), 65535)),
-        (1, encode_di_axis_calibration(0, center_u32(ly_center), 65535)),
-        (2, encode_di_axis_calibration(0, trig_max_u32(lt_max_pct) / 2, trig_max_u32(lt_max_pct))),
-        (3, encode_di_axis_calibration(0, center_u32(rx_center), 65535)),
-        (4, encode_di_axis_calibration(0, center_u32(ry_center), 65535)),
-        (5, encode_di_axis_calibration(0, trig_max_u32(rt_max_pct) / 2, trig_max_u32(rt_max_pct))),
+        (
+            0,
+            encode_di_axis_calibration(0, center_u32(lx_center), 65535),
+        ),
+        (
+            1,
+            encode_di_axis_calibration(0, center_u32(ly_center), 65535),
+        ),
+        (
+            2,
+            encode_di_axis_calibration(0, trig_max_u32(lt_max_pct) / 2, trig_max_u32(lt_max_pct)),
+        ),
+        (
+            3,
+            encode_di_axis_calibration(0, center_u32(rx_center), 65535),
+        ),
+        (
+            4,
+            encode_di_axis_calibration(0, center_u32(ry_center), 65535),
+        ),
+        (
+            5,
+            encode_di_axis_calibration(0, trig_max_u32(rt_max_pct) / 2, trig_max_u32(rt_max_pct)),
+        ),
     ];
     for (idx, bytes) in axes {
         let (sub, _) = hkcu
@@ -1020,12 +1071,22 @@ pub fn gaming_devices_snapshot() -> GamingDevicesSnapshot {
                 false,
             )
             .into_iter()
-            .map(|e| (e.name, e.pnp_class, e.device_id, e.manufacturer, e.error_code))
+            .map(|e| {
+                (
+                    e.name,
+                    e.pnp_class,
+                    e.device_id,
+                    e.manufacturer,
+                    e.error_code,
+                )
+            })
             .collect::<Vec<_>>()
         });
         let bt = h_bt.join().unwrap_or_default();
         let (_, xi) = h_xi.join().unwrap_or((None, Vec::new()));
-        let aud = h_audio.join().unwrap_or_else(|_| Err("Audio scan failed".into()));
+        let aud = h_audio
+            .join()
+            .unwrap_or_else(|_| Err("Audio scan failed".into()));
         let pnp = h_pnp.join().unwrap_or_default();
         (bt, xi, aud, pnp)
     });
@@ -1219,13 +1280,26 @@ pub fn gaming_devices_snapshot() -> GamingDevicesSnapshot {
         "peripheral" => 3,
         _ => 4,
     };
-    devices_list.sort_by(|a, b| order(&a.category).cmp(&order(&b.category)).then(a.name.cmp(&b.name)));
+    devices_list.sort_by(|a, b| {
+        order(&a.category)
+            .cmp(&order(&b.category))
+            .then(a.name.cmp(&b.name))
+    });
     bluetooth_adapters.sort_by(|a, b| a.name.cmp(&b.name));
 
     let total = devices_list.len();
-    let controllers_count = devices_list.iter().filter(|d| d.category == "controller").count();
-    let audio_count = devices_list.iter().filter(|d| d.category == "audio").count();
-    let phones_count = devices_list.iter().filter(|d| d.category == "phone").count();
+    let controllers_count = devices_list
+        .iter()
+        .filter(|d| d.category == "controller")
+        .count();
+    let audio_count = devices_list
+        .iter()
+        .filter(|d| d.category == "audio")
+        .count();
+    let phones_count = devices_list
+        .iter()
+        .filter(|d| d.category == "phone")
+        .count();
     let issues_count = devices_list.iter().filter(|d| d.has_issue).count()
         + bluetooth_adapters.iter().filter(|a| a.has_issue).count();
 
@@ -1348,13 +1422,7 @@ pub fn execute(action: GamepadAction) -> Result<String, String> {
             rx_center,
             ry_center,
         } => write_windows_calibration(
-            &vid_pid,
-            lt_max_pct,
-            rt_max_pct,
-            lx_center,
-            ly_center,
-            rx_center,
-            ry_center,
+            &vid_pid, lt_max_pct, rt_max_pct, lx_center, ly_center, rx_center, ry_center,
         ),
         GamepadAction::DisableGamepadPowerSaving => disable_gamepad_power_saving(),
         GamepadAction::OpenSteamController => {
@@ -1403,7 +1471,11 @@ mod tests {
             Some("peripheral")
         );
         assert_eq!(
-            classify_device_category("Realtek Gaming 2.5GbE Family Controller", "Net", "PCI\\VEN_10EC"),
+            classify_device_category(
+                "Realtek Gaming 2.5GbE Family Controller",
+                "Net",
+                "PCI\\VEN_10EC"
+            ),
             None
         );
     }
@@ -1445,7 +1517,10 @@ mod tests {
         );
         assert!(xi_ms < 250, "XInput poll took too long: {xi_ms}ms");
         assert!(hid_ms < 1000, "HID gamepad scan took too long: {hid_ms}ms");
-        assert!(aud_ms < 500, "Audio endpoint enumeration took too long: {aud_ms}ms");
+        assert!(
+            aud_ms < 500,
+            "Audio endpoint enumeration took too long: {aud_ms}ms"
+        );
     }
 
     #[test]
@@ -1473,7 +1548,13 @@ mod tests {
         assert_eq!(safe_rumble_duration_ms(0, false), 0);
 
         let bt_ids = vec![r"USB\VID_8087&PID_0032\5&12345&0&14".to_string()];
-        assert!(is_verified_bluetooth_device_id(r"usb\vid_8087&pid_0032\5&12345&0&14", &bt_ids));
-        assert!(!is_verified_bluetooth_device_id(r"PCI\VEN_10DE&DEV_2782\4&123&0&0008", &bt_ids));
+        assert!(is_verified_bluetooth_device_id(
+            r"usb\vid_8087&pid_0032\5&12345&0&14",
+            &bt_ids
+        ));
+        assert!(!is_verified_bluetooth_device_id(
+            r"PCI\VEN_10DE&DEV_2782\4&123&0&0008",
+            &bt_ids
+        ));
     }
 }

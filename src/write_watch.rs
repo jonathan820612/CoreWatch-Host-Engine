@@ -176,10 +176,19 @@ pub struct WriteWatchSnapshot {
 #[derive(Debug, Clone, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum WriteWatchAction {
-    Reveal { path: String },
-    Throttle { pid: u32 },
-    Terminate { pid: u32 },
-    BuildReport { #[serde(default)] redacted: bool },
+    Reveal {
+        path: String,
+    },
+    Throttle {
+        pid: u32,
+    },
+    Terminate {
+        pid: u32,
+    },
+    BuildReport {
+        #[serde(default)]
+        redacted: bool,
+    },
 }
 
 #[derive(Debug, Clone)]
@@ -393,7 +402,10 @@ fn should_skip_hot_path(path: &str) -> bool {
         || lower.contains("\\$recycle.bin\\")
 }
 
-fn resolve_watcher_paths(scope: &str, custom_path: Option<&str>) -> Result<(&'static str, Vec<PathBuf>), String> {
+fn resolve_watcher_paths(
+    scope: &str,
+    custom_path: Option<&str>,
+) -> Result<(&'static str, Vec<PathBuf>), String> {
     match scope {
         "drive" | "folder" => {
             let raw = custom_path
@@ -405,7 +417,10 @@ fn resolve_watcher_paths(scope: &str, custom_path: Option<&str>) -> Result<(&'st
                 return Err("The selected watch folder is not an existing local directory.".into());
             }
             let canonical = path.canonicalize().map_err(|e| e.to_string())?;
-            Ok((if scope == "drive" { "drive" } else { "folder" }, vec![canonical]))
+            Ok((
+                if scope == "drive" { "drive" } else { "folder" },
+                vec![canonical],
+            ))
         }
         _ => {
             let mut dirs = Vec::new();
@@ -560,10 +575,7 @@ fn watcher_loop(
 
 impl WriteWatchState {
     pub fn sample(&self, drives: Vec<crate::storage::Volume>) -> WriteWatchSnapshot {
-        let mut inner = self
-            .profiler
-            .lock()
-            .unwrap_or_else(|e| e.into_inner());
+        let mut inner = self.profiler.lock().unwrap_or_else(|e| e.into_inner());
         let kind = ProcessRefreshKind::nothing()
             .with_cpu()
             .with_memory()
@@ -607,12 +619,8 @@ impl WriteWatchState {
             active_keys.insert(key);
 
             let disk = proc_ref.disk_usage();
-            let (total_write, total_read, total_ops) =
-                read_process_io_counters(pid_u32).unwrap_or((
-                    disk.total_written_bytes,
-                    disk.total_read_bytes,
-                    0,
-                ));
+            let (total_write, total_read, total_ops) = read_process_io_counters(pid_u32)
+                .unwrap_or((disk.total_written_bytes, disk.total_read_bytes, 0));
 
             let baseline = baselines.entry(key).or_insert(ProcessBaseline {
                 first_write_bytes: total_write,
@@ -653,8 +661,7 @@ impl WriteWatchState {
             let session_write_ops = total_ops.saturating_sub(baseline.first_write_ops);
             let session_avg_bps = session_write_bytes as f64 / session_secs as f64;
             let effective_bps = (write_bps as f64).max(session_avg_bps);
-            let projected_gb_day =
-                (effective_bps * SECS_PER_DAY) / (1024.0 * 1024.0 * 1024.0);
+            let projected_gb_day = (effective_bps * SECS_PER_DAY) / (1024.0 * 1024.0 * 1024.0);
             let projected_tb_year = (projected_gb_day * 365.0) / 1024.0;
 
             let (severity, reason) = classify_writer(
@@ -877,7 +884,11 @@ impl WriteWatchState {
 fn process_name_for_pid(pid: u32) -> Option<String> {
     let mut sys = System::new();
     let kind = ProcessRefreshKind::nothing();
-    sys.refresh_processes_specifics(ProcessesToUpdate::Some(&[sysinfo::Pid::from_u32(pid)]), true, kind);
+    sys.refresh_processes_specifics(
+        ProcessesToUpdate::Some(&[sysinfo::Pid::from_u32(pid)]),
+        true,
+        kind,
+    );
     sys.process(sysinfo::Pid::from_u32(pid))
         .map(|p| p.name().to_string_lossy().into_owned())
 }
@@ -905,18 +916,23 @@ fn throttle_process(pid: u32) -> Result<String, String> {
     if let Some(name) = process_name_for_pid(pid)
         && is_protected_process_name(&name)
     {
-        return Err(format!("Refusing to throttle protected Windows process {name}."));
+        return Err(format!(
+            "Refusing to throttle protected Windows process {name}."
+        ));
     }
     let raw = unsafe { OpenProcess(PROCESS_SET_INFORMATION, 0, pid) };
-    let _guard = HandleGuard::valid(raw)
-        .ok_or_else(|| "Access denied opening process priority (try Administrator mode).".to_owned())?;
+    let _guard = HandleGuard::valid(raw).ok_or_else(|| {
+        "Access denied opening process priority (try Administrator mode).".to_owned()
+    })?;
     if unsafe { SetPriorityClass(raw, IDLE_PRIORITY_CLASS) } == 0 {
         return Err(format!(
             "Windows could not lower process priority ({}).",
             std::io::Error::last_os_error()
         ));
     }
-    Ok(format!("Lowered PID {pid} to Idle / Low background priority."))
+    Ok(format!(
+        "Lowered PID {pid} to Idle / Low background priority."
+    ))
 }
 
 fn terminate_process(pid: u32) -> Result<String, String> {
@@ -987,8 +1003,12 @@ pub fn format_writewatch_report(snap: &WriteWatchSnapshot, redacted: bool) -> St
             d.mount,
             d.kind,
             d.health.unwrap_or("Unknown"),
-            d.wear_percent.map(|w| format!("{w}%")).unwrap_or_else(|| "—".into()),
-            d.temperature_c.map(|t| format!("{t}°C")).unwrap_or_else(|| "—".into()),
+            d.wear_percent
+                .map(|w| format!("{w}%"))
+                .unwrap_or_else(|| "—".into()),
+            d.temperature_c
+                .map(|t| format!("{t}°C"))
+                .unwrap_or_else(|| "—".into()),
         ));
     }
     lines.push(String::new());
@@ -1008,7 +1028,10 @@ pub fn format_writewatch_report(snap: &WriteWatchSnapshot, redacted: bool) -> St
     }
     if !snap.hot_files.is_empty() {
         lines.push(String::new());
-        lines.push(format!("## Live Hot-File Hits (scope: {})", snap.watcher_scope));
+        lines.push(format!(
+            "## Live Hot-File Hits (scope: {})",
+            snap.watcher_scope
+        ));
         for f in snap.hot_files.iter().take(25) {
             lines.push(format!(
                 "- {} hits · {:.1} KiB delta · {}",
@@ -1046,8 +1069,16 @@ mod tests {
     #[test]
     fn hot_file_aggregation_and_redaction() {
         let mut tracker = HotFileTracker::default();
-        tracker.record_hit(r"C:\Users\Tester\AppData\Local\Vendor\telemetry.log", Some(1000), 1);
-        tracker.record_hit(r"C:\Users\Tester\AppData\Local\Vendor\telemetry.log", Some(2500), 2);
+        tracker.record_hit(
+            r"C:\Users\Tester\AppData\Local\Vendor\telemetry.log",
+            Some(1000),
+            1,
+        );
+        tracker.record_hit(
+            r"C:\Users\Tester\AppData\Local\Vendor\telemetry.log",
+            Some(2500),
+            2,
+        );
         let (total, top) = tracker.top_rows();
         assert_eq!(total, 2);
         assert_eq!(top.len(), 1);

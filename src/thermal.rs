@@ -136,6 +136,8 @@ pub struct FanChannel {
     pub expected_rpm: Option<u32>,
     pub rpm_jitter_pct: f64,
     pub baseline_samples: u32,
+    pub state_badge: &'static str,
+    pub state_detail: String,
     pub issues: Vec<HealthFinding>,
     pub hidden: bool,
 }
@@ -194,6 +196,7 @@ pub struct ThermalSnapshot {
     pub last_check_summary: Option<String>,
     pub providers: Vec<crate::thermal_providers::ProviderStatus>,
     pub silenced_alerts: Vec<String>,
+    pub wake_status: Option<String>,
     pub note: Option<String>,
 }
 
@@ -201,10 +204,20 @@ pub struct ThermalSnapshot {
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum ThermalAction {
     Refresh,
-    SetActive { active: bool },
-    SetManual { control_id: String, percent: u8 },
-    SetAuto { control_id: String },
-    SetCurve { control_id: String, curve: FanCurve },
+    SetActive {
+        active: bool,
+    },
+    SetManual {
+        control_id: String,
+        percent: u8,
+    },
+    SetAuto {
+        control_id: String,
+    },
+    SetCurve {
+        control_id: String,
+        curve: FanCurve,
+    },
     ConfigureChannel {
         channel_id: String,
         label: Option<String>,
@@ -226,10 +239,15 @@ pub enum ThermalAction {
     },
     ClearSilencedAlerts,
     UnhideAll,
-    ApplyPreset { preset: String },
+    ApplyPreset {
+        preset: String,
+    },
     ResetAllAuto,
     RunHealthCheck,
     ResetBaselines,
+    RetryDevice {
+        channel_id: String,
+    },
 }
 
 // =========================================================================
@@ -563,8 +581,13 @@ pub fn classify_fan_role(name: &str, hardware: &str, category: &str) -> &'static
     {
         return "pump";
     }
-    if category == "cooler" || h.contains("kraken") || h.contains("commander") || h.contains("h100")
-        || h.contains("h150") || h.contains("icue") || h.contains("aquacomputer")
+    if category == "cooler"
+        || h.contains("kraken")
+        || h.contains("commander")
+        || h.contains("h100")
+        || h.contains("h150")
+        || h.contains("icue")
+        || h.contains("aquacomputer")
     {
         return if n.contains("fan") { "cooler" } else { "pump" };
     }
@@ -607,7 +630,9 @@ fn is_bogus_temp_reading(category: &str, name: &str, value_c: f64) -> bool {
     // Unconnected motherboard SuperIO thermistor pins commonly float at 125–128°C (0x7F/0x80 ADC rail)
     if category == "motherboard" {
         let n = name.to_ascii_lowercase();
-        if (n.starts_with("temperature #") || n.starts_with("board temp #") || n.contains(" temp #"))
+        if (n.starts_with("temperature #")
+            || n.starts_with("board temp #")
+            || n.contains(" temp #"))
             && (value_c >= 120.0 || value_c <= 3.0)
         {
             return true;
@@ -621,7 +646,8 @@ fn is_bogus_temp_reading(category: &str, name: &str, value_c: f64) -> bool {
 
 fn temp_thresholds(category: &str, name: &str) -> (f64, f64) {
     let n = name.to_ascii_lowercase();
-    if category == "cooler" || n.contains("liquid") || n.contains("coolant") || n.contains("water") {
+    if category == "cooler" || n.contains("liquid") || n.contains("coolant") || n.contains("water")
+    {
         (42.0, 50.0)
     } else if category == "storage" {
         (58.0, 70.0)
@@ -744,7 +770,8 @@ fn evaluate_channel_health(
 
     // 1b. Unplugged / tach-less motherboard headers (never spun, no baseline, not pump/cpu/gpu)
     //     Keep them 100% healthy and controllable without false "Seized Fan" alarms!
-    let never_spun = tracker.rpm_max.is_none() && baseline_samples == 0 && tracker.pending_cmd.is_none();
+    let never_spun =
+        tracker.rpm_max.is_none() && baseline_samples == 0 && tracker.pending_cmd.is_none();
     if rpm == Some(0) && never_spun && !matches!(role, "pump" | "cpu" | "gpu") {
         return HealthEvaluation {
             score: 100,
@@ -891,10 +918,7 @@ fn evaluate_channel_health(
             true
         };
         if pwm_steady && mean >= 400.0 {
-            let var = recent_rpm
-                .iter()
-                .map(|v| (v - mean).powi(2))
-                .sum::<f64>()
+            let var = recent_rpm.iter().map(|v| (v - mean).powi(2)).sum::<f64>()
                 / recent_rpm.len() as f64;
             let std_dev = var.sqrt();
             jitter_pct = ((std_dev / mean) * 100.0 * 10.0).round() / 10.0;
@@ -904,7 +928,11 @@ fn evaluate_channel_health(
                 .fold(0.0_f64, f64::max);
             let cov_limit = if role == "pump" { 6.5 } else { 8.5 };
             if jitter_pct >= cov_limit || max_step >= 260.0 {
-                let code = if role == "pump" { "PUMP_CAVITATION" } else { "BEARING_WOBBLE" };
+                let code = if role == "pump" {
+                    "PUMP_CAVITATION"
+                } else {
+                    "BEARING_WOBBLE"
+                };
                 let key = format!("{code}::{channel_id}");
                 if !is_silenced(silenced, &key) {
                     score -= if role == "pump" { 30 } else { 20 };
@@ -991,6 +1019,9 @@ struct EngineInner {
     temp_minmax: HashMap<String, (f64, f64)>,
     trackers: HashMap<String, ChannelTracker>,
     last_check_summary: Option<String>,
+    wake_recovering_until: Option<Instant>,
+    wake_status: Option<(Instant, String)>,
+    channel_fallback: HashMap<String, String>,
     last_active: Instant,
     emergency_failsafe: bool,
 }
@@ -1058,6 +1089,9 @@ impl ThermalEngine {
                 last_check_summary: recovered_from_crash.then(|| {
                     "Previous session exited unexpectedly while manual fan overrides were active; hardware Auto cooling was restored for safety.".into()
                 }),
+                wake_recovering_until: None,
+                wake_status: None,
+                channel_fallback: HashMap::new(),
                 last_active: Instant::now(),
                 emergency_failsafe: false,
             }),
@@ -1118,7 +1152,11 @@ impl ThermalEngine {
         }
     }
 
-    fn apply_control_channel(guard: &mut EngineInner, control_id: &str, pct: u8) -> Result<(), String> {
+    fn apply_control_channel(
+        guard: &mut EngineInner,
+        control_id: &str,
+        pct: u8,
+    ) -> Result<(), String> {
         if control_id.starts_with("native/sio/") || control_id.starts_with("nvml/gpu/") {
             return crate::hw_sensors::set_native_fan_pwm(control_id, pct);
         }
@@ -1138,7 +1176,11 @@ impl ThermalEngine {
             return;
         }
         if control_id.starts_with("aio/nzxt/") {
-            let ch = if control_id.contains("/pump") { Some(1) } else { Some(2) };
+            let ch = if control_id.contains("/pump") {
+                Some(1)
+            } else {
+                Some(2)
+            };
             crate::aio_hid::reset_nzxt_kraken_auto(ch);
             return;
         }
@@ -1548,9 +1590,9 @@ impl ThermalEngine {
                     continue;
                 }
                 if !is_bogus_temp_reading(&t.category, &t.name, t.value) {
-                    let dup = temp_map.values().any(|e| {
-                        e.category == t.category && e.name.eq_ignore_ascii_case(&t.name)
-                    });
+                    let dup = temp_map
+                        .values()
+                        .any(|e| e.category == t.category && e.name.eq_ignore_ascii_case(&t.name));
                     if !dup {
                         temp_map.insert(
                             t.id.clone(),
@@ -1577,9 +1619,9 @@ impl ThermalEngine {
                 {
                     continue;
                 }
-                let dup = temp_map.values().any(|e| {
-                    e.category == t.category && e.name.eq_ignore_ascii_case(&t.name)
-                });
+                let dup = temp_map
+                    .values()
+                    .any(|e| e.category == t.category && e.name.eq_ignore_ascii_case(&t.name));
                 if !dup {
                     temp_map.insert(
                         t.id.clone(),
@@ -1628,7 +1670,11 @@ impl ThermalEngine {
         let mut coolant_c: Option<f64> = None;
 
         let mut sorted_temp_entries: Vec<_> = temp_map.into_iter().collect();
-        sorted_temp_entries.sort_by(|a, b| a.1.category.cmp(&b.1.category).then_with(|| a.1.name.cmp(&b.1.name)));
+        sorted_temp_entries.sort_by(|a, b| {
+            a.1.category
+                .cmp(&b.1.category)
+                .then_with(|| a.1.name.cmp(&b.1.name))
+        });
 
         for (id, cand) in sorted_temp_entries {
             let TempCandidate {
@@ -1658,10 +1704,18 @@ impl ThermalEngine {
                         *mx = val;
                     }
                 })
-                .or_insert_with(|| (raw_min.unwrap_or(val).min(val), raw_max.unwrap_or(val).max(val)));
+                .or_insert_with(|| {
+                    (
+                        raw_min.unwrap_or(val).min(val),
+                        raw_max.unwrap_or(val).max(val),
+                    )
+                });
             let (default_warn, default_crit) = temp_thresholds(&category, &name);
             let (warn_c, crit_c) = if let Some(&(fw_warn, fw_crit)) = hw_limits.get(&hardware) {
-                (fw_warn.unwrap_or(default_warn), fw_crit.unwrap_or(default_crit))
+                (
+                    fw_warn.unwrap_or(default_warn),
+                    fw_crit.unwrap_or(default_crit),
+                )
             } else {
                 (default_warn, default_crit)
             };
@@ -1964,8 +2018,8 @@ impl ThermalEngine {
         let mut fans_out: Vec<FanChannel> = Vec::new();
         let mut all_findings: Vec<HealthFinding> = Vec::new();
         if failsafe_active {
-            let reason = trip_reason
-                .unwrap_or_else(|| "Cooling back below hysteresis threshold".into());
+            let reason =
+                trip_reason.unwrap_or_else(|| "Cooling back below hysteresis threshold".into());
             all_findings.push(HealthFinding {
                 key: "THERMAL_FAILSAFE::system".into(),
                 severity: "crit",
@@ -2075,10 +2129,8 @@ impl ThermalEngine {
                     } else {
                         match mode {
                             ControlMode::Curve(ref curve) => {
-                                let sensor_temp = temp_lookup
-                                    .get(&curve.sensor_id)
-                                    .copied()
-                                    .or(host_temp);
+                                let sensor_temp =
+                                    temp_lookup.get(&curve.sensor_id).copied().or(host_temp);
                                 if let Some(st) = sensor_temp {
                                     let raw_target =
                                         interpolate_curve(curve, st, tracker.last_curve_out);
@@ -2173,6 +2225,36 @@ impl ThermalEngine {
                     all_findings.push(issue.clone());
                 }
             }
+            let wake_active = guard
+                .wake_recovering_until
+                .is_some_and(|until| Instant::now() < until);
+            let fallback_err = control_id
+                .as_ref()
+                .and_then(|cid| guard.channel_fallback.get(cid))
+                .cloned();
+            let (state_badge, state_detail) = if wake_active {
+                (
+                    "Waiting after wake",
+                    "Waiting for hardware controllers to finish waking from sleep…".to_owned(),
+                )
+            } else if let Some(err) = fallback_err {
+                (
+                    "Cooling Fallback: Auto",
+                    format!(
+                        "Controller write rejected ({err}); holding hardware Auto until Retry."
+                    ),
+                )
+            } else if controllable {
+                (
+                    "Controllable",
+                    "Direct PWM / curve control active".to_owned(),
+                )
+            } else {
+                (
+                    "Read-only",
+                    "Tachometer reporting only — no writable PWM channel".to_owned(),
+                )
+            };
             fans_out.push(FanChannel {
                 id,
                 name,
@@ -2196,6 +2278,8 @@ impl ThermalEngine {
                 expected_rpm: eval.expected_rpm,
                 rpm_jitter_pct: eval.jitter_pct,
                 baseline_samples: baseline_samples_now,
+                state_badge,
+                state_detail,
                 issues: eval.issues,
                 hidden,
             });
@@ -2225,7 +2309,15 @@ impl ThermalEngine {
 
         // Apply any curve/manual PWM updates via Pure-Rust SuperIO/NVML/AIO HID or optional helper
         for (cid, pct) in commands_to_apply {
-            let _ = Self::apply_control_channel(&mut guard, &cid, pct);
+            match Self::apply_control_channel(&mut guard, &cid, pct) {
+                Ok(()) => {
+                    guard.channel_fallback.remove(&cid);
+                }
+                Err(err) => {
+                    guard.channel_fallback.insert(cid.clone(), err);
+                    Self::reset_control_channel(&mut guard, &cid);
+                }
+            }
         }
         if baselines_dirty {
             self.save_baselines_locked(&guard.baselines);
@@ -2349,7 +2441,10 @@ impl ThermalEngine {
             .filter(|f| !f.hidden && f.role == "pump")
             .filter_map(|f| f.rpm)
             .collect();
-        let pump_count = fans_out.iter().filter(|f| !f.hidden && f.role == "pump").count();
+        let pump_count = fans_out
+            .iter()
+            .filter(|f| !f.hidden && f.role == "pump")
+            .count();
         let max_pump_rpm = pump_rpms.iter().copied().max();
         let flow_lph = flows.first().map(|f| f.lph);
         let cpu_coolant_delta_c = match (cpu_max_c, coolant_c) {
@@ -2429,7 +2524,9 @@ impl ThermalEngine {
                     code: "GPU_THROTTLE",
                     channel: "NVIDIA GPU".into(),
                     title: format!("GPU Throttling Active: {reason}"),
-                    detail: "NVML reports active GPU clock slowdown due to thermal or power limits.".into(),
+                    detail:
+                        "NVML reports active GPU clock slowdown due to thermal or power limits."
+                            .into(),
                     advice: "Raise GPU fan curve or verify case intake airflow.".into(),
                 });
             }
@@ -2478,6 +2575,22 @@ impl ThermalEngine {
             None
         };
 
+        if guard
+            .wake_recovering_until
+            .is_some_and(|until| Instant::now() >= until)
+        {
+            guard.wake_recovering_until = None;
+        }
+        if guard
+            .wake_status
+            .as_ref()
+            .is_some_and(|(at, _)| at.elapsed() > Duration::from_secs(15))
+            && guard.wake_recovering_until.is_none()
+        {
+            guard.wake_status = None;
+        }
+        let wake_status = guard.wake_status.as_ref().map(|(_, s)| s.clone());
+
         let snap = ThermalSnapshot {
             elevated,
             helper_available,
@@ -2502,6 +2615,7 @@ impl ThermalEngine {
             last_check_summary: guard.last_check_summary.clone(),
             providers,
             silenced_alerts: guard.config.silenced_alerts.clone(),
+            wake_status,
             note,
         };
         guard.last_snapshot = Some((Instant::now(), snap.clone()));
@@ -2518,6 +2632,98 @@ impl ThermalEngine {
             }
         }
         self.tick_once()
+    }
+
+    pub fn on_power_resume(self: &Arc<Self>) {
+        if self.smoke_test || self.stopping.load(Ordering::Acquire) {
+            return;
+        }
+        {
+            let mut guard = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+            guard.wake_recovering_until = Some(Instant::now() + Duration::from_secs(6));
+            guard.wake_status = Some((
+                Instant::now(),
+                "Waiting after wake — re-initializing thermal controllers…".into(),
+            ));
+            guard.channel_fallback.clear();
+            for tr in guard.trackers.values_mut() {
+                tr.last_curve_out = None;
+            }
+        }
+        for _ in 0..10 {
+            if self.stopping.load(Ordering::Acquire) {
+                return;
+            }
+            thread::sleep(Duration::from_millis(250));
+        }
+        if self.stopping.load(Ordering::Acquire) {
+            return;
+        }
+        {
+            let mut guard = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+            guard.session = None;
+            guard.channel_fallback.clear();
+            for tr in guard.trackers.values_mut() {
+                tr.last_curve_out = None;
+            }
+        }
+        let _ = self.tick_once();
+        let mut guard = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        guard.wake_recovering_until = None;
+        guard.wake_status = Some((
+            Instant::now(),
+            "Recovered after wake — fan curves & controls re-applied.".into(),
+        ));
+    }
+
+    pub fn capture_profile_state(&self) -> (String, HashMap<String, ControlMode>) {
+        let guard = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        let preset = if guard.config.active_preset.is_empty() {
+            "auto".to_owned()
+        } else {
+            guard.config.active_preset.clone()
+        };
+        (preset, guard.config.channels.clone())
+    }
+
+    pub fn restore_profile_state(
+        &self,
+        preset: String,
+        modes: HashMap<String, ControlMode>,
+    ) -> Result<(), String> {
+        if self.smoke_test {
+            return Ok(());
+        }
+        if preset != "custom" {
+            return self
+                .execute(ThermalAction::ApplyPreset { preset })
+                .map(|_| ());
+        }
+        {
+            let mut guard = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+            Self::reset_all_controls(&mut guard);
+            for tr in guard.trackers.values_mut() {
+                tr.last_curve_out = None;
+            }
+            for (cid, mode) in &modes {
+                if let ControlMode::Manual { percent } = mode {
+                    let safe = if cid.contains("gpu") {
+                        (*percent).max(GPU_FAN_MIN_SAFETY_PCT)
+                    } else if cid.starts_with("aio/nzxt/") && cid.ends_with("/1") {
+                        (*percent).max(PUMP_MIN_SAFETY_PCT)
+                    } else {
+                        *percent
+                    };
+                    let _ = Self::apply_control_channel(&mut guard, cid, safe);
+                }
+            }
+            guard.config.active_preset = "custom".into();
+            guard.config.channels = modes;
+            let cfg = guard.config.clone();
+            self.save_config_locked(&cfg);
+        }
+        let _ = self.tick_once();
+        Ok(())
     }
 
     pub fn execute(&self, action: ThermalAction) -> Result<ThermalSnapshot, String> {
@@ -2561,8 +2767,7 @@ impl ThermalEngine {
                     .unwrap_or_else(|| {
                         let fallback_floor = if control_id.contains("gpu") {
                             GPU_FAN_MIN_SAFETY_PCT
-                        } else if control_id.starts_with("aio/nzxt/")
-                            && control_id.ends_with("/1")
+                        } else if control_id.starts_with("aio/nzxt/") && control_id.ends_with("/1")
                         {
                             PUMP_MIN_SAFETY_PCT
                         } else {
@@ -2779,30 +2984,66 @@ impl ThermalEngine {
                                 sensor_id,
                                 hysteresis_c: 3.0,
                                 points: vec![
-                                    CurvePoint { temp_c: 35.0, percent: enforce_pump_floor(fan.role, 30) },
-                                    CurvePoint { temp_c: 55.0, percent: enforce_pump_floor(fan.role, 45) },
-                                    CurvePoint { temp_c: 75.0, percent: 68 },
-                                    CurvePoint { temp_c: 88.0, percent: 95 },
+                                    CurvePoint {
+                                        temp_c: 35.0,
+                                        percent: enforce_pump_floor(fan.role, 30),
+                                    },
+                                    CurvePoint {
+                                        temp_c: 55.0,
+                                        percent: enforce_pump_floor(fan.role, 45),
+                                    },
+                                    CurvePoint {
+                                        temp_c: 75.0,
+                                        percent: 68,
+                                    },
+                                    CurvePoint {
+                                        temp_c: 88.0,
+                                        percent: 95,
+                                    },
                                 ],
                             }),
                             "balanced" => ControlMode::Curve(FanCurve {
                                 sensor_id,
                                 hysteresis_c: 2.0,
                                 points: vec![
-                                    CurvePoint { temp_c: 35.0, percent: enforce_pump_floor(fan.role, 35) },
-                                    CurvePoint { temp_c: 55.0, percent: enforce_pump_floor(fan.role, 55) },
-                                    CurvePoint { temp_c: 72.0, percent: 78 },
-                                    CurvePoint { temp_c: 85.0, percent: 100 },
+                                    CurvePoint {
+                                        temp_c: 35.0,
+                                        percent: enforce_pump_floor(fan.role, 35),
+                                    },
+                                    CurvePoint {
+                                        temp_c: 55.0,
+                                        percent: enforce_pump_floor(fan.role, 55),
+                                    },
+                                    CurvePoint {
+                                        temp_c: 72.0,
+                                        percent: 78,
+                                    },
+                                    CurvePoint {
+                                        temp_c: 85.0,
+                                        percent: 100,
+                                    },
                                 ],
                             }),
                             "performance" => ControlMode::Curve(FanCurve {
                                 sensor_id,
                                 hysteresis_c: 2.0,
                                 points: vec![
-                                    CurvePoint { temp_c: 30.0, percent: enforce_pump_floor(fan.role, 50) },
-                                    CurvePoint { temp_c: 50.0, percent: 72 },
-                                    CurvePoint { temp_c: 68.0, percent: 90 },
-                                    CurvePoint { temp_c: 78.0, percent: 100 },
+                                    CurvePoint {
+                                        temp_c: 30.0,
+                                        percent: enforce_pump_floor(fan.role, 50),
+                                    },
+                                    CurvePoint {
+                                        temp_c: 50.0,
+                                        percent: 72,
+                                    },
+                                    CurvePoint {
+                                        temp_c: 68.0,
+                                        percent: 90,
+                                    },
+                                    CurvePoint {
+                                        temp_c: 78.0,
+                                        percent: 100,
+                                    },
                                 ],
                             }),
                             "max" => {
@@ -2826,9 +3067,31 @@ impl ThermalEngine {
                 let mut guard = self.inner.lock().unwrap_or_else(|e| e.into_inner());
                 guard.baselines.clear();
                 guard.trackers.clear();
-                guard.last_check_summary = Some("Learned fan/pump baselines cleared — recalibrating.".into());
+                guard.last_check_summary =
+                    Some("Learned fan/pump baselines cleared — recalibrating.".into());
                 self.save_baselines_locked(&guard.baselines);
                 drop(guard);
+                Ok(self.tick_once())
+            }
+            ThermalAction::RetryDevice { channel_id } => {
+                {
+                    let mut guard = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+                    let cid_opt = guard.last_snapshot.as_ref().and_then(|(_, snap)| {
+                        snap.fans
+                            .iter()
+                            .find(|f| f.id == channel_id)
+                            .and_then(|f| f.control_id.clone())
+                    });
+                    if let Some(cid) = cid_opt {
+                        guard.channel_fallback.remove(&cid);
+                    }
+                    guard.channel_fallback.remove(&channel_id);
+                    if let Some(tr) = guard.trackers.get_mut(&channel_id) {
+                        tr.last_curve_out = None;
+                        tr.pwm_unresponsive = false;
+                    }
+                    guard.session = None;
+                }
                 Ok(self.tick_once())
             }
             ThermalAction::RunHealthCheck => {
@@ -2848,13 +3111,17 @@ impl ThermalEngine {
                     .iter()
                     .filter(|t| !t.hidden && t.category == "cpu")
                     .map(|t| t.value_c)
-                    .fold(None, |acc: Option<f64>, v| Some(acc.map_or(v, |a| a.max(v))));
+                    .fold(None, |acc: Option<f64>, v| {
+                        Some(acc.map_or(v, |a| a.max(v)))
+                    });
                 let pre_gpu = snap_before
                     .temperatures
                     .iter()
                     .filter(|t| !t.hidden && t.category == "gpu")
                     .map(|t| t.value_c)
-                    .fold(None, |acc: Option<f64>, v| Some(acc.map_or(v, |a| a.max(v))));
+                    .fold(None, |acc: Option<f64>, v| {
+                        Some(acc.map_or(v, |a| a.max(v)))
+                    });
                 if pre_cpu.is_some_and(|t| t >= 82.0) || pre_gpu.is_some_and(|t| t >= 78.0) {
                     self.check_running.store(false, Ordering::Release);
                     let mut guard = self.inner.lock().unwrap_or_else(|e| e.into_inner());
@@ -2896,7 +3163,11 @@ impl ThermalEngine {
                 {
                     let mut guard = self.inner.lock().unwrap_or_else(|e| e.into_inner());
                     for (_, cid, role, min_p) in &controllable {
-                        let low = if *role == "pump" { 65 } else { 45u8.max(*min_p) };
+                        let low = if *role == "pump" {
+                            65
+                        } else {
+                            45u8.max(*min_p)
+                        };
                         let _ = Self::apply_control_channel(&mut guard, cid, low);
                     }
                 }
@@ -2907,13 +3178,17 @@ impl ThermalEngine {
                     .iter()
                     .filter(|t| !t.hidden && t.category == "cpu")
                     .map(|t| t.value_c)
-                    .fold(None, |acc: Option<f64>, v| Some(acc.map_or(v, |a| a.max(v))));
+                    .fold(None, |acc: Option<f64>, v| {
+                        Some(acc.map_or(v, |a| a.max(v)))
+                    });
                 let mid_gpu = low_snap
                     .temperatures
                     .iter()
                     .filter(|t| !t.hidden && t.category == "gpu")
                     .map(|t| t.value_c)
-                    .fold(None, |acc: Option<f64>, v| Some(acc.map_or(v, |a| a.max(v))));
+                    .fold(None, |acc: Option<f64>, v| {
+                        Some(acc.map_or(v, |a| a.max(v)))
+                    });
                 if mid_cpu.is_some_and(|t| t >= 85.0) || mid_gpu.is_some_and(|t| t >= 81.0) {
                     {
                         let mut guard = self.inner.lock().unwrap_or_else(|e| e.into_inner());
@@ -2979,9 +3254,8 @@ impl ThermalEngine {
                                 base.buckets.insert(b_hi, (f64::from(hi), 8));
                             }
                             (Some(lo), Some(hi)) => {
-                                warnings.push(format!(
-                                    "{name}: Weak PWM response ({lo} -> {hi} RPM)"
-                                ));
+                                warnings
+                                    .push(format!("{name}: Weak PWM response ({lo} -> {hi} RPM)"));
                             }
                             _ => {
                                 passed += 1;
@@ -3020,9 +3294,18 @@ mod tests {
             sensor_id: "cpu".into(),
             hysteresis_c: 3.0,
             points: vec![
-                CurvePoint { temp_c: 40.0, percent: 30 },
-                CurvePoint { temp_c: 60.0, percent: 60 },
-                CurvePoint { temp_c: 80.0, percent: 100 },
+                CurvePoint {
+                    temp_c: 40.0,
+                    percent: 30,
+                },
+                CurvePoint {
+                    temp_c: 60.0,
+                    percent: 60,
+                },
+                CurvePoint {
+                    temp_c: 80.0,
+                    percent: 100,
+                },
             ],
         };
         assert_eq!(interpolate_curve(&curve, 30.0, None), 30);
@@ -3053,22 +3336,62 @@ mod tests {
             ..Default::default()
         };
         // Silent GPU at 38°C & 0% PWM (both 0 RPM and tach-less NVML) => healthy 0-dB Idle
-        let idle = evaluate_channel_health("gpu0", "GPU Fan 1", "gpu", Some(0), Some(0.0), Some(38.0), &tracker, None, &[]);
+        let idle = evaluate_channel_health(
+            "gpu0",
+            "GPU Fan 1",
+            "gpu",
+            Some(0),
+            Some(0.0),
+            Some(38.0),
+            &tracker,
+            None,
+            &[],
+        );
         assert_eq!(idle.status, "0-dB Idle");
         assert_eq!(idle.score, 100);
         assert!(idle.issues.is_empty());
-        let idle_no_tach = evaluate_channel_health("gpu1", "GPU Fan 2", "gpu", None, Some(0.0), Some(39.0), &tracker, None, &[]);
+        let idle_no_tach = evaluate_channel_health(
+            "gpu1",
+            "GPU Fan 2",
+            "gpu",
+            None,
+            Some(0.0),
+            Some(39.0),
+            &tracker,
+            None,
+            &[],
+        );
         assert_eq!(idle_no_tach.status, "0-dB Idle");
         assert_eq!(idle_no_tach.score, 100);
 
         // Quiet AIO pump (e.g. Arctic Liquid Freezer) at 850–1,000 RPM => Healthy!
-        let quiet_pump = evaluate_channel_health("pump0", "Arctic AIO Pump", "pump", Some(950), Some(50.0), Some(42.0), &ChannelTracker::default(), None, &[]);
+        let quiet_pump = evaluate_channel_health(
+            "pump0",
+            "Arctic AIO Pump",
+            "pump",
+            Some(950),
+            Some(50.0),
+            Some(42.0),
+            &ChannelTracker::default(),
+            None,
+            &[],
+        );
         assert_eq!(quiet_pump.status, "Healthy");
         assert_eq!(quiet_pump.score, 100);
         assert!(quiet_pump.issues.is_empty());
 
         // Struggling pump below 600 RPM => Critical PUMP_LOW_RPM, unless silenced!
-        let low_pump = evaluate_channel_health("pump0", "Arctic AIO Pump", "pump", Some(480), Some(50.0), Some(42.0), &ChannelTracker::default(), None, &[]);
+        let low_pump = evaluate_channel_health(
+            "pump0",
+            "Arctic AIO Pump",
+            "pump",
+            Some(480),
+            Some(50.0),
+            Some(42.0),
+            &ChannelTracker::default(),
+            None,
+            &[],
+        );
         assert!(low_pump.issues.iter().any(|i| i.code == "PUMP_LOW_RPM"));
         let silenced_pump = evaluate_channel_health(
             "pump0",
@@ -3085,13 +3408,33 @@ mod tests {
         assert!(silenced_pump.issues.is_empty());
 
         // Unplugged motherboard chassis header (never spun) => Idle / No Tach (no false stall)
-        let unplugged = evaluate_channel_health("fan6", "Fan #6", "chassis", Some(0), Some(50.0), Some(42.0), &tracker, None, &[]);
+        let unplugged = evaluate_channel_health(
+            "fan6",
+            "Fan #6",
+            "chassis",
+            Some(0),
+            Some(50.0),
+            Some(42.0),
+            &tracker,
+            None,
+            &[],
+        );
         assert_eq!(unplugged.status, "Idle / No Tach");
         assert_eq!(unplugged.score, 100);
         assert!(unplugged.issues.is_empty());
 
         // Stalled CPU fan at 60% PWM => Critical stall alert
-        let stalled = evaluate_channel_health("cpu0", "CPU_FAN", "cpu", Some(0), Some(60.0), Some(72.0), &tracker, None, &[]);
+        let stalled = evaluate_channel_health(
+            "cpu0",
+            "CPU_FAN",
+            "cpu",
+            Some(0),
+            Some(60.0),
+            Some(72.0),
+            &tracker,
+            None,
+            &[],
+        );
         assert_eq!(stalled.status, "Critical");
         assert!(stalled.issues.iter().any(|i| i.code == "FAN_STALL"));
 
@@ -3103,7 +3446,17 @@ mod tests {
             steady.rpm_samples.push_back(900);
             steady.pwm_samples.push_back(60.0);
         }
-        let drag = evaluate_channel_health("sys1", "SYS_FAN1", "chassis", Some(900), Some(60.0), Some(50.0), &steady, Some(&base), &[]);
+        let drag = evaluate_channel_health(
+            "sys1",
+            "SYS_FAN1",
+            "chassis",
+            Some(900),
+            Some(60.0),
+            Some(50.0),
+            &steady,
+            Some(&base),
+            &[],
+        );
         assert!(drag.score <= 65);
         assert!(drag.issues.iter().any(|i| i.code == "BEARING_SEVERE_DRAG"));
 
@@ -3113,7 +3466,17 @@ mod tests {
             wobble.rpm_samples.push_back(r);
             wobble.pwm_samples.push_back(80.0);
         }
-        let cav = evaluate_channel_health("aio0", "AIO_PUMP", "pump", Some(1980), Some(80.0), Some(55.0), &wobble, None, &[]);
+        let cav = evaluate_channel_health(
+            "aio0",
+            "AIO_PUMP",
+            "pump",
+            Some(1980),
+            Some(80.0),
+            Some(55.0),
+            &wobble,
+            None,
+            &[],
+        );
         assert!(cav.issues.iter().any(|i| i.code == "PUMP_CAVITATION"));
     }
 
@@ -3126,9 +3489,17 @@ mod tests {
         assert!(!is_non_live_temp_sensor("Temperature #1"));
         assert!(!is_non_live_temp_sensor("Core (Tctl/Tdie)"));
 
-        assert!(is_bogus_temp_reading("motherboard", "Temperature #5", 127.0));
+        assert!(is_bogus_temp_reading(
+            "motherboard",
+            "Temperature #5",
+            127.0
+        ));
         assert!(is_bogus_temp_reading("motherboard", "Board Temp #4", 124.0));
-        assert!(!is_bogus_temp_reading("storage", "Composite Temperature", 45.0));
+        assert!(!is_bogus_temp_reading(
+            "storage",
+            "Composite Temperature",
+            45.0
+        ));
         assert!(!is_bogus_temp_reading("motherboard", "VRM MOS", 52.0));
     }
 }

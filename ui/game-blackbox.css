@@ -1,4 +1,4 @@
-/* Game Blackbox — Flight Recorder & A/B Fix Verifier (CoreWatch Cockpit Theme) */
+/* Game Performance Capture — 90s Rolling Buffer & A/B Fix Comparison (CoreWatch Theme) */
 .gbb-kpi-row {
     display: grid;
     grid-template-columns: repeat(5, minmax(0, 1fr));
@@ -329,4 +329,9 @@
 .gbb-verdict-banner.Regressed {
     border-color: rgba(245, 101, 101, 0.6);
     background: rgba(245, 101, 101, 0.1);
+}
+
+.gbb-verdict-banner.Inconclusive {
+    border-color: rgba(236, 201, 75, 0.65);
+    background: rgba(236, 201, 75, 0.12);
 }

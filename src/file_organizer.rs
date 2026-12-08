@@ -55,9 +55,16 @@ pub struct OrganizerState {
 #[derive(Debug, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum OrganizerAction {
-    SaveRule { rule: OrganizerRule },
-    ToggleRule { id: String, enabled: bool },
-    DeleteRule { id: String },
+    SaveRule {
+        rule: OrganizerRule,
+    },
+    ToggleRule {
+        id: String,
+        enabled: bool,
+    },
+    DeleteRule {
+        id: String,
+    },
     ResetDefaults,
     Preview {
         source: String,
@@ -93,13 +100,52 @@ pub fn default_rules() -> Vec<OrganizerRule> {
         enabled: true,
     };
     vec![
-        mk("images", "Images", "Images", &["png", "jpg", "jpeg", "webp", "gif", "bmp", "svg", "heic"]),
-        mk("docs", "Documents", "Documents", &["pdf", "doc", "docx", "xls", "xlsx", "ppt", "pptx", "txt", "md", "csv"]),
-        mk("videos", "Videos", "Videos", &["mp4", "mkv", "mov", "avi", "webm", "wmv"]),
-        mk("audio", "Audio", "Audio", &["mp3", "wav", "flac", "ogg", "m4a", "aac"]),
-        mk("archives", "Archives", "Archives", &["zip", "7z", "rar", "tar", "gz", "xz"]),
-        mk("installers", "Installers", "Installers", &["exe", "msi", "msix", "msixbundle", "iso"]),
-        mk("code", "Code & Config", "Code", &["rs", "ps1", "py", "js", "ts", "json", "toml", "yaml", "yml", "html", "css"]),
+        mk(
+            "images",
+            "Images",
+            "Images",
+            &["png", "jpg", "jpeg", "webp", "gif", "bmp", "svg", "heic"],
+        ),
+        mk(
+            "docs",
+            "Documents",
+            "Documents",
+            &[
+                "pdf", "doc", "docx", "xls", "xlsx", "ppt", "pptx", "txt", "md", "csv",
+            ],
+        ),
+        mk(
+            "videos",
+            "Videos",
+            "Videos",
+            &["mp4", "mkv", "mov", "avi", "webm", "wmv"],
+        ),
+        mk(
+            "audio",
+            "Audio",
+            "Audio",
+            &["mp3", "wav", "flac", "ogg", "m4a", "aac"],
+        ),
+        mk(
+            "archives",
+            "Archives",
+            "Archives",
+            &["zip", "7z", "rar", "tar", "gz", "xz"],
+        ),
+        mk(
+            "installers",
+            "Installers",
+            "Installers",
+            &["exe", "msi", "msix", "msixbundle", "iso"],
+        ),
+        mk(
+            "code",
+            "Code & Config",
+            "Code",
+            &[
+                "rs", "ps1", "py", "js", "ts", "json", "toml", "yaml", "yml", "html", "css",
+            ],
+        ),
     ]
 }
 
@@ -108,7 +154,14 @@ fn detect_known_folders() -> Vec<KnownFolder> {
         return Vec::new();
     };
     let mut out = Vec::new();
-    for name in ["Downloads", "Desktop", "Documents", "Pictures", "Videos", "Music"] {
+    for name in [
+        "Downloads",
+        "Desktop",
+        "Documents",
+        "Pictures",
+        "Videos",
+        "Music",
+    ] {
         let p = profile.join(name);
         if p.is_dir() {
             let count = fs::read_dir(&p)
@@ -231,7 +284,12 @@ impl OrganizerManager {
                 Ok(OrganizerResult {
                     state: self.snapshot(),
                     moves: Vec::new(),
-                    message: if enabled { "Enabled rule." } else { "Disabled rule." }.into(),
+                    message: if enabled {
+                        "Enabled rule."
+                    } else {
+                        "Disabled rule."
+                    }
+                    .into(),
                 })
             }
             OrganizerAction::DeleteRule { id } => {
@@ -263,8 +321,14 @@ impl OrganizerManager {
                 recursive,
             } => {
                 let rules = self.rules.lock().unwrap_or_else(|e| e.into_inner()).clone();
-                let moves = plan_moves(Path::new(source.trim()), Path::new(dest.trim()), &rules, recursive)?;
-                let total_mb = moves.iter().map(|m| m.bytes).sum::<u64>() as f64 / (1024.0 * 1024.0);
+                let moves = plan_moves(
+                    Path::new(source.trim()),
+                    Path::new(dest.trim()),
+                    &rules,
+                    recursive,
+                )?;
+                let total_mb =
+                    moves.iter().map(|m| m.bytes).sum::<u64>() as f64 / (1024.0 * 1024.0);
                 let msg = format!(
                     "Dry-run preview: {} file(s) ({total_mb:.1} MiB) matched enabled rules.",
                     moves.len()
@@ -282,7 +346,12 @@ impl OrganizerManager {
                 skip_duplicates,
             } => {
                 let rules = self.rules.lock().unwrap_or_else(|e| e.into_inner()).clone();
-                let planned = plan_moves(Path::new(source.trim()), Path::new(dest.trim()), &rules, recursive)?;
+                let planned = plan_moves(
+                    Path::new(source.trim()),
+                    Path::new(dest.trim()),
+                    &rules,
+                    recursive,
+                )?;
                 let mut completed = Vec::new();
                 let mut skipped_dups = 0usize;
                 let mut skipped_locked = 0usize;
@@ -411,7 +480,10 @@ fn should_skip_file(path: &Path, meta: &fs::Metadata) -> bool {
         .and_then(|e| e.to_str())
         .unwrap_or("")
         .to_ascii_lowercase();
-    matches!(ext.as_str(), "lnk" | "tmp" | "crdownload" | "part" | "partial" | "download")
+    matches!(
+        ext.as_str(),
+        "lnk" | "tmp" | "crdownload" | "part" | "partial" | "download"
+    )
 }
 
 fn plan_moves(
@@ -421,10 +493,15 @@ fn plan_moves(
     recursive: bool,
 ) -> Result<Vec<PlannedMove>, String> {
     if !source.is_dir() {
-        return Err(format!("Source folder does not exist: {}", source.display()));
+        return Err(format!(
+            "Source folder does not exist: {}",
+            source.display()
+        ));
     }
     if dashboard_actions::is_protected_system_path(source) {
-        return Err("Refusing to organize a protected Windows system or profile root directory.".into());
+        return Err(
+            "Refusing to organize a protected Windows system or profile root directory.".into(),
+        );
     }
     let dest_root = if dest.as_os_str().is_empty() {
         source
@@ -433,7 +510,12 @@ fn plan_moves(
     };
     let rule_folders: HashSet<String> = rules
         .iter()
-        .map(|r| dest_root.join(&r.folder).to_string_lossy().to_ascii_lowercase())
+        .map(|r| {
+            dest_root
+                .join(&r.folder)
+                .to_string_lossy()
+                .to_ascii_lowercase()
+        })
         .collect();
 
     let mut moves = Vec::new();
@@ -454,7 +536,9 @@ fn plan_moves(
                 if recursive {
                     let low = path.to_string_lossy().to_ascii_lowercase();
                     if !rule_folders.contains(&low)
-                        && (meta.file_attributes() & (FILE_ATTRIBUTE_HIDDEN | FILE_ATTRIBUTE_SYSTEM)) == 0
+                        && (meta.file_attributes()
+                            & (FILE_ATTRIBUTE_HIDDEN | FILE_ATTRIBUTE_SYSTEM))
+                            == 0
                     {
                         stack.push(path);
                     }

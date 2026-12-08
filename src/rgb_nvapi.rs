@@ -77,7 +77,8 @@ type FnInitialize = unsafe extern "C" fn() -> i32;
 type FnUnload = unsafe extern "C" fn() -> i32;
 type FnEnumPhysicalGpus = unsafe extern "C" fn(*mut *mut c_void, *mut i32) -> i32;
 type FnGpuGetFullName = unsafe extern "C" fn(*mut c_void, *mut u8) -> i32;
-type FnGpuGetPciIds = unsafe extern "C" fn(*mut c_void, *mut u32, *mut u32, *mut u32, *mut u32) -> i32;
+type FnGpuGetPciIds =
+    unsafe extern "C" fn(*mut c_void, *mut u32, *mut u32, *mut u32, *mut u32) -> i32;
 type FnI2cXferEx = unsafe extern "C" fn(*mut c_void, *mut NvI2cInfoV3, *mut u32) -> i32;
 
 struct NvApiVtable {
@@ -115,7 +116,8 @@ impl NvApiVtable {
             if module.is_null() {
                 return Err("nvapi64.dll not found (non-NVIDIA GPU or driver absent).".into());
             }
-            let Some(qi_raw) = GetProcAddress(module, c"nvapi_QueryInterface".as_ptr().cast()) else {
+            let Some(qi_raw) = GetProcAddress(module, c"nvapi_QueryInterface".as_ptr().cast())
+            else {
                 FreeLibrary(module);
                 return Err("nvapi_QueryInterface export missing in nvapi64.dll.".into());
             };
@@ -139,7 +141,8 @@ impl NvApiVtable {
             let pci_ptr = qi(NVAPI_ID_GPU_GET_PCI_IDENTIFIERS);
             let write_ptr = qi(NVAPI_ID_I2C_WRITE_EX);
             let read_ptr = qi(NVAPI_ID_I2C_READ_EX);
-            if enum_ptr.is_null() || pci_ptr.is_null() || write_ptr.is_null() || read_ptr.is_null() {
+            if enum_ptr.is_null() || pci_ptr.is_null() || write_ptr.is_null() || read_ptr.is_null()
+            {
                 if let Some(u) = unload {
                     let _ = u();
                 }
@@ -200,7 +203,13 @@ impl NvApiVtable {
         }
     }
 
-    fn write_block(&self, gpu: *mut c_void, addr: u8, cmd: u8, payload: &[u8]) -> Result<(), String> {
+    fn write_block(
+        &self,
+        gpu: *mut c_void,
+        addr: u8,
+        cmd: u8,
+        payload: &[u8],
+    ) -> Result<(), String> {
         let len = payload.len().min(32);
         let mut reg = cmd;
         let mut buf = [0u8; 34];
@@ -229,7 +238,13 @@ impl NvApiVtable {
         self.write_byte(gpu, addr, 0x01, val)
     }
 
-    fn ene_write_block(&self, gpu: *mut c_void, addr: u8, reg: u16, bytes: &[u8]) -> Result<(), String> {
+    fn ene_write_block(
+        &self,
+        gpu: *mut c_void,
+        addr: u8,
+        reg: u16,
+        bytes: &[u8],
+    ) -> Result<(), String> {
         let swapped = reg.swap_bytes();
         self.write_word(gpu, addr, 0x00, swapped)?;
         if self.write_block(gpu, addr, 0x03, bytes).is_err() {
@@ -271,8 +286,12 @@ impl NvApiEneGpuDevice {
         if self.direct_mode_active == enable {
             return Ok(());
         }
-        self.nvapi
-            .ene_write_reg(self.gpu_handle, self.i2c_addr, ENE_REG_DIRECT, u8::from(enable))?;
+        self.nvapi.ene_write_reg(
+            self.gpu_handle,
+            self.i2c_addr,
+            ENE_REG_DIRECT,
+            u8::from(enable),
+        )?;
         self.nvapi
             .ene_write_reg(self.gpu_handle, self.i2c_addr, ENE_REG_APPLY, ENE_APPLY_VAL)?;
         self.direct_mode_active = enable;
@@ -373,11 +392,31 @@ impl NvApiEneGpuDevice {
 
     pub fn to_device_info(&self, preview_hex: &str, active_mode: usize) -> RgbDeviceInfo {
         let modes = vec![
-            RgbModeInfo { index: 0, name: "Static".into(), raw_bytes: Vec::new() },
-            RgbModeInfo { index: 1, name: "Breathing".into(), raw_bytes: Vec::new() },
-            RgbModeInfo { index: 2, name: "Spectrum Cycle".into(), raw_bytes: Vec::new() },
-            RgbModeInfo { index: 3, name: "Rainbow".into(), raw_bytes: Vec::new() },
-            RgbModeInfo { index: 4, name: "Off".into(), raw_bytes: Vec::new() },
+            RgbModeInfo {
+                index: 0,
+                name: "Static".into(),
+                raw_bytes: Vec::new(),
+            },
+            RgbModeInfo {
+                index: 1,
+                name: "Breathing".into(),
+                raw_bytes: Vec::new(),
+            },
+            RgbModeInfo {
+                index: 2,
+                name: "Spectrum Cycle".into(),
+                raw_bytes: Vec::new(),
+            },
+            RgbModeInfo {
+                index: 3,
+                name: "Rainbow".into(),
+                raw_bytes: Vec::new(),
+            },
+            RgbModeInfo {
+                index: 4,
+                name: "Off".into(),
+                raw_bytes: Vec::new(),
+            },
         ];
         let active_mode_name = modes
             .get(active_mode)
@@ -406,6 +445,8 @@ impl NvApiEneGpuDevice {
             }],
             preview_hex: preview_hex.to_owned(),
             lamp_array_id: None,
+            state_badge: "Ready".into(),
+            state_detail: String::new(),
         }
     }
 
@@ -421,9 +462,18 @@ impl NvApiEneGpuDevice {
         let mut leds_hex = Vec::with_capacity(self.led_count);
         for i in 0..self.led_count {
             let base = self.direct_reg + (i * 3) as u16;
-            let r = self.nvapi.ene_read_reg(self.gpu_handle, self.i2c_addr, base).unwrap_or(0);
-            let b = self.nvapi.ene_read_reg(self.gpu_handle, self.i2c_addr, base + 1).unwrap_or(0);
-            let g = self.nvapi.ene_read_reg(self.gpu_handle, self.i2c_addr, base + 2).unwrap_or(0);
+            let r = self
+                .nvapi
+                .ene_read_reg(self.gpu_handle, self.i2c_addr, base)
+                .unwrap_or(0);
+            let b = self
+                .nvapi
+                .ene_read_reg(self.gpu_handle, self.i2c_addr, base + 1)
+                .unwrap_or(0);
+            let g = self
+                .nvapi
+                .ene_read_reg(self.gpu_handle, self.i2c_addr, base + 2)
+                .unwrap_or(0);
             leds_hex.push(RgbColor { r, g, b }.to_hex());
         }
         serde_json::json!({
@@ -447,7 +497,10 @@ pub fn scan_nvapi_gpus() -> (Vec<NvApiEneGpuDevice>, String) {
     let mut count = 0i32;
     let rc = unsafe { (nvapi.enum_gpus)(handles.as_mut_ptr(), &mut count) };
     if rc != 0 || count <= 0 {
-        return (Vec::new(), "NVAPI initialized · 0 NVIDIA physical GPUs found.".into());
+        return (
+            Vec::new(),
+            "NVAPI initialized · 0 NVIDIA physical GPUs found.".into(),
+        );
     }
 
     let mut found = Vec::new();
@@ -455,7 +508,13 @@ pub fn scan_nvapi_gpus() -> (Vec<NvApiEneGpuDevice>, String) {
     for (idx, &gpu) in handles.iter().enumerate().take(count.min(64) as usize) {
         let (mut dev_id, mut subsys_id, mut rev_id, mut ext_dev_id) = (0u32, 0u32, 0u32, 0u32);
         if unsafe {
-            (nvapi.get_pci_ids)(gpu, &mut dev_id, &mut subsys_id, &mut rev_id, &mut ext_dev_id)
+            (nvapi.get_pci_ids)(
+                gpu,
+                &mut dev_id,
+                &mut subsys_id,
+                &mut rev_id,
+                &mut ext_dev_id,
+            )
         } != 0
         {
             continue;
@@ -481,7 +540,9 @@ pub fn scan_nvapi_gpus() -> (Vec<NvApiEneGpuDevice>, String) {
             continue;
         }
         if is_workstation_or_compute_gpu(&gpu_name) {
-            notes.push(format!("{gpu_name} (workstation/compute card skipped safely)"));
+            notes.push(format!(
+                "{gpu_name} (workstation/compute card skipped safely)"
+            ));
             continue;
         }
 
@@ -508,8 +569,12 @@ pub fn scan_nvapi_gpus() -> (Vec<NvApiEneGpuDevice>, String) {
                 continue;
             }
             // Read config table bytes 0x02 and 0x03 for exact LED count
-            let cfg2 = nvapi.ene_read_reg(gpu, addr, ENE_REG_CONFIG_TABLE + 0x02).unwrap_or(1);
-            let cfg3 = nvapi.ene_read_reg(gpu, addr, ENE_REG_CONFIG_TABLE + 0x03).unwrap_or(1);
+            let cfg2 = nvapi
+                .ene_read_reg(gpu, addr, ENE_REG_CONFIG_TABLE + 0x02)
+                .unwrap_or(1);
+            let cfg3 = nvapi
+                .ene_read_reg(gpu, addr, ENE_REG_CONFIG_TABLE + 0x03)
+                .unwrap_or(1);
             let is_v2 = sig.starts_with("AUMA0-E6K5-") || sig.starts_with("AUDA0-E6K5-");
             let raw_leds = if sig.ends_with("-0107")
                 || sig.ends_with("-1107")
@@ -556,9 +621,15 @@ pub fn scan_nvapi_gpus() -> (Vec<NvApiEneGpuDevice>, String) {
     }
 
     let status = if !found.is_empty() {
-        format!("NVIDIA NVAPI active · {} GPU RGB controller(s) ready", found.len())
+        format!(
+            "NVIDIA NVAPI active · {} GPU RGB controller(s) ready",
+            found.len()
+        )
     } else if !notes.is_empty() {
-        format!("NVAPI active · no supported GPU RGB detected ({})", notes.join(", "))
+        format!(
+            "NVAPI active · no supported GPU RGB detected ({})",
+            notes.join(", ")
+        )
     } else {
         "NVAPI active · no supported GPU RGB controllers detected".into()
     };
@@ -589,7 +660,11 @@ mod tests {
     #[test]
     fn ene_color_order_is_rbg() {
         assert_eq!(
-            ene_encode_rbg(RgbColor { r: 0x11, g: 0x22, b: 0x33 }),
+            ene_encode_rbg(RgbColor {
+                r: 0x11,
+                g: 0x22,
+                b: 0x33
+            }),
             [0x11, 0x33, 0x22]
         );
     }
@@ -610,7 +685,10 @@ mod tests {
         let info = NvI2cInfoV3::new(0x67, &mut reg, 1, data.as_mut_ptr(), 2);
         assert_eq!(info.i2c_dev_address, 0xCE);
         assert_eq!(info.version >> 16, 3);
-        assert_eq!((info.version & 0xFFFF) as usize, mem::size_of::<NvI2cInfoV3>());
+        assert_eq!(
+            (info.version & 0xFFFF) as usize,
+            mem::size_of::<NvI2cInfoV3>()
+        );
         assert!(is_workstation_or_compute_gpu("NVIDIA RTX A6000"));
         assert!(is_workstation_or_compute_gpu("NVIDIA Tesla V100"));
         assert!(!is_workstation_or_compute_gpu("NVIDIA GeForce RTX 4070 Ti"));

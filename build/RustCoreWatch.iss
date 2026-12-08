@@ -73,7 +73,7 @@ SelectComponentsDesc=Choose a preset or pick the exact tabs and modules you want
 SelectComponentsLabel2=Manage modules in Settings or by re-running Setup.
 
 [Types]
-Name: "full"; Description: "Full Suite — All 27 Tabs & Modules (Recommended)"
+Name: "full"; Description: "Full Suite — All 29 Tabs & Modules (Recommended)"
 Name: "essentials"; Description: "Home & Essentials — Telemetry, Diagnostics, Protection, Storage & RGB"
 Name: "gamer"; Description: "Gamer & RGB Enthusiast — Telemetry, RGB Studio, Profiles, Network & Alerts"
 Name: "developer"; Description: "Developer Workstation — Full Dev & Work, Network, Diagnostics & RGB"
@@ -106,9 +106,9 @@ Name: "tabs\ops\battery"; Description: "Battery & Wireless Peripherals"; Types: 
 Name: "tabs\ops\security"; Description: "Security & Repair Toolkit"; Types: full essentials itpro
 
 Name: "tabs\gaming"; Description: "Gaming & RGB"; Types: full essentials gamer developer
-Name: "tabs\gaming\gameblackbox"; Description: "Game Blackbox (90s Flight Recorder & A/B Fix Verifier)"; Types: full essentials gamer developer
+Name: "tabs\gaming\gameblackbox"; Description: "Gaming Capture & Compare (90s Rolling Buffer & A/B Compare)"; Types: full essentials gamer developer
 Name: "tabs\gaming\gameprofiles"; Description: "Per-Game Performance & Telemetry Profiles (Hybrid/X3D Routing & Proof Mode)"; Types: full essentials gamer developer
-Name: "tabs\gaming\gamepad"; Description: "Gamepad & Controller Diagnostics Lab"; Types: full essentials gamer developer
+Name: "tabs\gaming\gamepad"; Description: "Input & HID Diagnostics Lab (Gamepad, ANSI Keyboard, Mouse & Generic HID)"; Types: full essentials gamer developer
 Name: "tabs\gaming\gamingdevices"; Description: "Gaming & Wireless Device Manager (Controllers, Earbuds, Phones)"; Types: full essentials gamer developer
 Name: "tabs\gaming\rgbstudio"; Description: "RGB Lighting Studio (Direct USB HID / NVAPI / SMBus)"; Types: full essentials gamer developer
 

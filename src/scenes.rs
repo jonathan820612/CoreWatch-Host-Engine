@@ -275,7 +275,11 @@ impl ScenesEngine {
 
     pub fn set_auto_trigger(&self, enabled: bool) -> ScenesSnapshot {
         let mut st = self.store.lock().unwrap_or_else(|e| e.into_inner());
-        let next_trigger = if enabled { st.auto_triggered_by.clone() } else { None };
+        let next_trigger = if enabled {
+            st.auto_triggered_by.clone()
+        } else {
+            None
+        };
         if st.auto_trigger_enabled != enabled || st.auto_triggered_by != next_trigger {
             st.auto_trigger_enabled = enabled;
             st.auto_triggered_by = next_trigger;
@@ -407,7 +411,8 @@ mod tests {
     fn scene_process_trigger_activates_and_reverts_cleanly() {
         let dir = tempfile::tempdir().unwrap();
         let eng = ScenesEngine::open(Some(dir.path()));
-        let hit = eng.evaluate_process_triggers(&["explorer.exe".into(), "cyberpunk2077.exe".into()]);
+        let hit =
+            eng.evaluate_process_triggers(&["explorer.exe".into(), "cyberpunk2077.exe".into()]);
         assert!(hit.is_some());
         let (scene, proc_name) = hit.unwrap();
         assert_eq!(scene.id, "gaming-overdrive");
@@ -415,16 +420,24 @@ mod tests {
 
         eng.mark_active(&scene.id, proc_name);
         // Still running -> no duplicate trigger
-        assert!(eng.evaluate_process_triggers(&["cyberpunk2077.exe".into()]).is_none());
+        assert!(
+            eng.evaluate_process_triggers(&["cyberpunk2077.exe".into()])
+                .is_none()
+        );
         // Exited -> reverts to Focus Workstation
-        let rev = eng.evaluate_process_triggers(&["explorer.exe".into()]).unwrap();
+        let rev = eng
+            .evaluate_process_triggers(&["explorer.exe".into()])
+            .unwrap();
         assert_eq!(rev.0.id, "focus-workstation");
         assert!(rev.1.is_none());
 
         // Manual override while game runs stays respected
         eng.mark_active("gaming-overdrive", Some("cyberpunk2077.exe".into()));
         eng.mark_active("silent-night", None);
-        assert!(eng.evaluate_process_triggers(&["cyberpunk2077.exe".into()]).is_none());
+        assert!(
+            eng.evaluate_process_triggers(&["cyberpunk2077.exe".into()])
+                .is_none()
+        );
     }
 
     #[test]
@@ -442,7 +455,10 @@ mod tests {
             }
             if let Some(ref th) = sc.thermal_preset {
                 assert!(
-                    matches!(th.as_str(), "auto" | "silent" | "balanced" | "performance" | "max"),
+                    matches!(
+                        th.as_str(),
+                        "auto" | "silent" | "balanced" | "performance" | "max"
+                    ),
                     "Scene '{}' references unknown thermal preset '{}'",
                     sc.id,
                     th

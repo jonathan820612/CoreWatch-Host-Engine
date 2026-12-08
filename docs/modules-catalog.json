@@ -3,8 +3,8 @@
   "presets": [
     {
       "id": "full",
-      "name": "Full Installation — All 27 Tabs & Modules (Recommended)",
-      "description": "Installs RustCoreWatch Dashboard plus all 27 built-in native Rust modules across Network, System, Ops & Guard, Dev & Work, WriteWatch, RGB Studio, and Thermal & Cooling Lab."
+      "name": "Full Installation — All 29 Tabs & Modules (Recommended)",
+      "description": "Installs RustCoreWatch Dashboard plus all 29 built-in native Rust modules across Network, System, Ops & Guard, Dev & Work, WriteWatch, Gaming Capture & Compare, RGB Studio, and Thermal & Cooling Lab."
     },
     {
       "id": "essentials",
@@ -438,14 +438,14 @@
     },
     {
       "id": "gameblackbox",
-      "name": "Game Blackbox (Flight Recorder & A/B Verifier)",
-      "shortName": "Game Blackbox",
-      "icon": "📦",
+      "name": "Gaming Capture & Compare",
+      "shortName": "Capture & Compare",
+      "icon": "📊",
       "group": "Gaming",
       "navSlot": "gaming",
       "tabButtonId": "tabGameBlackbox",
       "panelId": "viewGameBlackboxPanel",
-      "description": "Zero-idle 90s rolling flight recorder (DXGI/DWM frametimes, background CPU spikes, thermals & throttling) with ranked suspects and Before/After A/B fix verification.",
+      "description": "Zero-idle 90s rolling performance buffer (DXGI/DWM frametimes, background CPU spikes, thermals & throttling) with ranked stutter causes and before/after fix comparison.",
       "files": [
         "src\\game_blackbox.rs"
       ],
@@ -461,7 +461,7 @@
       "navSlot": "gaming",
       "tabButtonId": "tabGameProfiles",
       "panelId": "viewGameProfilesPanel",
-      "description": "Vendor-agnostic, zero-hook per-executable profiles with Hybrid P/E-Core & Dual-CCD X3D affinity routing, EcoQoS background throttling, 100% OS auto-revert, and Blackbox Proof Mode.",
+      "description": "Vendor-agnostic, zero-hook per-executable profiles with Hybrid P/E-Core & Dual-CCD X3D affinity routing, EcoQoS background throttling, 100% OS auto-revert, and Capture Proof Mode.",
       "files": [
         "src\\game_profiles.rs"
       ],

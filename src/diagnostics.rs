@@ -123,9 +123,9 @@ struct Finding {
 pub struct Event {
     #[serde(flatten)]
     pub record: Record,
-    category: &'static str,
-    subsystem: &'static str,
-    summary: &'static str,
+    pub category: &'static str,
+    pub subsystem: &'static str,
+    pub summary: &'static str,
     recommended_fix: &'static str,
     benign: bool,
     #[serde(skip_serializing_if = "Vec::is_empty")]
@@ -270,12 +270,17 @@ fn classify(record: Record) -> Event {
             "Benign unless system clock drifts noticeably; Windows retries automatically.",
             true,
         ),
-        (_, _) if (provider.contains("appmodel") || provider.contains("appxdeployment")) && record.level == 3 => (
-            "Windows Update & Services",
-            "Background Store / MSIX / WinGet package broker warning.",
-            "Generally benign background Windows package check; safe to ignore unless an app fails to launch.",
-            true,
-        ),
+        (_, _)
+            if (provider.contains("appmodel") || provider.contains("appxdeployment"))
+                && record.level == 3 =>
+        {
+            (
+                "Windows Update & Services",
+                "Background Store / MSIX / WinGet package broker warning.",
+                "Generally benign background Windows package check; safe to ignore unless an app fails to launch.",
+                true,
+            )
+        }
         ("application error", 1000) => (
             "Applications & Crashes",
             "An application crashed with an unhandled exception. Inspect the faulting module and exception code.",
@@ -342,13 +347,20 @@ fn classify(record: Record) -> Event {
             "Flush DNS cache, test Cloudflare (1.1.1.1) or Google (8.8.8.8) in Network Manager, or check router uplink.",
             false,
         ),
-        ("e1dexpress" | "e1rexpress" | "rt640x64" | "ndis" | "netwtw10" | "netwtw12" | "netwtw14", 27 | 32 | 5002 | 5005 | 10400) => (
+        (
+            "e1dexpress" | "e1rexpress" | "rt640x64" | "ndis" | "netwtw10" | "netwtw12"
+            | "netwtw14",
+            27 | 32 | 5002 | 5005 | 10400,
+        ) => (
             "Network & DNS",
             "Network adapter link flap, hardware reset, or driver fault.",
             "Update NIC/Wi-Fi drivers from motherboard vendor and disable Energy-Efficient Ethernet (EEE) if drops persist.",
             false,
         ),
-        ("microsoft-windows-whea-logger" | "microsoft-windows-kernel-whea", 1 | 17 | 18 | 19 | 20 | 47) => (
+        (
+            "microsoft-windows-whea-logger" | "microsoft-windows-kernel-whea",
+            1 | 17 | 18 | 19 | 20 | 47,
+        ) => (
             "Hardware / WHEA",
             "Windows Hardware Error Architecture (WHEA) logged a CPU, cache, memory ECC, or PCIe hardware error.",
             "If Event 18/19: ease CPU Curve Optimizer / overclock & verify RAM XMP. If Event 17: reseat GPU/NVMe or update BIOS.",
@@ -372,36 +384,65 @@ fn classify(record: Record) -> Event {
             "Generally benign unless experiencing active Wi-Fi disconnects.",
             true,
         ),
-        (_, _) if provider.contains("wlan") || provider.contains("dhcp") || provider.contains("tcpip") || provider.contains("dns") => (
-            "Network & DNS",
-            "Windows recorded a Wi-Fi, DHCP lease, or IP stack warning/error.",
-            "Use Network Manager → Active Diagnostics & Wi-Fi/Routing to inspect signal, gateway, and DHCP lease.",
-            false,
-        ),
-        (_, _) if provider.contains("defender") || provider.contains("security") || provider.contains("bitlocker") || provider.contains("schannel") => (
-            "System Security",
-            "Windows Security, Defender, BitLocker, or TLS/Schannel reported an event.",
-            "Open Security & Repair to inspect Defender health, Secure Boot, HVCI, and expiring certificates.",
-            provider.contains("schannel") && record.level == 3,
-        ),
+        (_, _)
+            if provider.contains("wlan")
+                || provider.contains("dhcp")
+                || provider.contains("tcpip")
+                || provider.contains("dns") =>
+        {
+            (
+                "Network & DNS",
+                "Windows recorded a Wi-Fi, DHCP lease, or IP stack warning/error.",
+                "Use Network Manager → Active Diagnostics & Wi-Fi/Routing to inspect signal, gateway, and DHCP lease.",
+                false,
+            )
+        }
+        (_, _)
+            if provider.contains("defender")
+                || provider.contains("security")
+                || provider.contains("bitlocker")
+                || provider.contains("schannel") =>
+        {
+            (
+                "System Security",
+                "Windows Security, Defender, BitLocker, or TLS/Schannel reported an event.",
+                "Open Security & Repair to inspect Defender health, Secure Boot, HVCI, and expiring certificates.",
+                provider.contains("schannel") && record.level == 3,
+            )
+        }
         (_, _) if provider.contains("taskscheduler") => (
             "Windows Update & Services",
             "A scheduled background task failed to launch or returned a non-zero exit code.",
             "Inspect the task name and action path in the event message; remove orphaned tasks from uninstalled apps.",
             false,
         ),
-        (_, _) if provider.contains("ntfs") || provider.contains("disk") || provider.contains("partmgr") || provider.contains("vds") => (
-            "Storage & Disk",
-            "Windows storage subsystem recorded a volume or disk warning/error.",
-            "Check Disk Map / Dashboard SMART indicators and run chkdsk /scan on affected volumes.",
-            false,
-        ),
-        (_, _) if provider.contains("nvlddmkm") || provider.contains("amdwddmg") || provider.contains("dwm") || provider.contains("dxkrnl") || provider.contains("display") => (
-            "Graphics / GPU",
-            "Graphics stack or Desktop Window Manager (DWM) reported an error.",
-            "Update GPU drivers, check display cable/HDR settings, and verify GPU temperatures under load.",
-            false,
-        ),
+        (_, _)
+            if provider.contains("ntfs")
+                || provider.contains("disk")
+                || provider.contains("partmgr")
+                || provider.contains("vds") =>
+        {
+            (
+                "Storage & Disk",
+                "Windows storage subsystem recorded a volume or disk warning/error.",
+                "Check Disk Map / Dashboard SMART indicators and run chkdsk /scan on affected volumes.",
+                false,
+            )
+        }
+        (_, _)
+            if provider.contains("nvlddmkm")
+                || provider.contains("amdwddmg")
+                || provider.contains("dwm")
+                || provider.contains("dxkrnl")
+                || provider.contains("display") =>
+        {
+            (
+                "Graphics / GPU",
+                "Graphics stack or Desktop Window Manager (DWM) reported an error.",
+                "Update GPU drivers, check display cable/HDR settings, and verify GPU temperatures under load.",
+                false,
+            )
+        }
         (_, _) if record.key.channel == "Application" => (
             "Applications & Crashes",
             "Application-channel event logged by installed software.",
@@ -756,7 +797,10 @@ fn synthesize_crash_brief(
                 (
                     "Moderate",
                     "Graphics / GPU",
-                    format!("KP-41 + {} (Event {})", gpu.record.provider, gpu.record.event_id),
+                    format!(
+                        "KP-41 + {} (Event {})",
+                        gpu.record.provider, gpu.record.event_id
+                    ),
                     "Windows rebooted unexpectedly (Kernel-Power 41) alongside graphics driver timeout/reset events, suggesting a GPU hang, driver crash, or transient GPU power spike.",
                     "Clean-install GPU drivers, check PCIe power connectors (separate PSU rails), and monitor GPU temps/power.",
                 )
@@ -764,7 +808,10 @@ fn synthesize_crash_brief(
                 (
                     "Moderate",
                     "Storage & Disk",
-                    format!("KP-41 + {} (Event {})", disk.record.provider, disk.record.event_id),
+                    format!(
+                        "KP-41 + {} (Event {})",
+                        disk.record.provider, disk.record.event_id
+                    ),
                     "Windows rebooted unexpectedly (Kernel-Power 41) alongside disk/storage controller errors, pointing to an NVMe/SATA dropout or system drive stall.",
                     "Check SSD SMART wear/health, update NVMe firmware, and reseat M.2/SATA cables.",
                 )
@@ -1167,50 +1214,218 @@ fn curated_code_info(value: u32) -> Option<(&'static str, &'static str, &'static
     // Returns (short_symbol, explanation, recommended_fix)
     let entry = match value {
         // Common BSOD BugCheck Stop Codes
-        0x0000_000A => ("IRQL_NOT_LESS_OR_EQUAL", "A kernel driver accessed invalid paged memory at an elevated IRQL.", "Update recently installed drivers, test RAM stability, and run verifier if persistent."),
-        0x0000_001A => ("MEMORY_MANAGEMENT", "Severe memory management error in RAM or pagefile.", "Run Windows Memory Diagnostic / MemTest86, reseat DIMMs, and test without XMP/EXPO."),
-        0x0000_001E => ("KMODE_EXCEPTION_NOT_HANDLED", "A kernel-mode program generated an unhandled exception.", "Update GPU, network, and chipset drivers; inspect faulting .sys driver in dump."),
-        0x0000_0024 => ("NTFS_FILE_SYSTEM", "NTFS filesystem driver encountered a fatal error.", "Run chkdsk /f on affected volumes and check drive SMART status."),
-        0x0000_003B => ("SYSTEM_SERVICE_EXCEPTION", "An exception occurred transitioning from non-privileged to privileged kernel code.", "Update graphics/capture drivers and anti-cheat software; check DISM & SFC."),
-        0x0000_0050 => ("PAGE_FAULT_IN_NONPAGED_AREA", "Invalid system memory reference by a driver or faulty RAM.", "Test RAM modules, update antivirus/storage drivers, and run chkdsk /scan."),
-        0x0000_007A => ("KERNEL_DATA_INPAGE_ERROR", "Requested page of kernel data from pagefile could not be read from disk.", "Check SSD/HDD cable, SMART health, and storage controller drivers immediately."),
-        0x0000_007E => ("SYSTEM_THREAD_EXCEPTION_NOT_HANDLED", "A system thread generated an unhandled exception.", "Check BIOS & graphics/chipset drivers; ensure free disk space on C:."),
-        0x0000_009F => ("DRIVER_POWER_STATE_FAILURE", "A driver failed to complete a sleep/resume power IRP in time.", "Update chipset, USB, GPU, and Wi-Fi drivers; check powercfg /energy."),
-        0x0000_00BE => ("ATTEMPTED_WRITE_TO_READONLY_MEMORY", "A driver attempted to write to read-only memory.", "Update recently installed kernel drivers (GPU, audio, RGB, or anti-cheat)."),
-        0x0000_00C2 => ("BAD_POOL_CALLER", "A kernel driver made an invalid memory pool request.", "Update third-party kernel drivers and security software."),
-        0x0000_00D1 => ("DRIVER_IRQL_NOT_LESS_OR_EQUAL", "A kernel driver touched pageable memory at too high an IRQL.", "Identify the named .sys driver (often NIC, Wi-Fi, or GPU) and update or roll it back."),
-        0x0000_00EF => ("CRITICAL_PROCESS_DIED", "A critical Windows system process terminated unexpectedly.", "Run SFC /scannow and DISM /Online /Cleanup-Image /RestoreHealth; check SSD health."),
-        0x0000_00F4 => ("CRITICAL_OBJECT_TERMINATION", "A critical system process or thread exited.", "Verify system SSD/NVMe health and run SFC / DISM."),
-        0x0000_0101 => ("CLOCK_WATCHDOG_TIMEOUT", "A secondary CPU core failed to respond to clock interrupts (CPU lockup).", "Increase CPU Vcore or reduce CPU overclock / Curve Optimizer; update motherboard BIOS."),
-        0x0000_0109 => ("CRITICAL_STRUCTURE_CORRUPTION", "Kernel Patch Protection detected corrupted kernel code or data.", "Test RAM for errors and remove outdated unsigned kernel drivers."),
-        0x0000_0116 => ("VIDEO_TDR_FAILURE", "GPU driver failed to recover within the timeout period.", "Clean-install GPU drivers with DDU, check GPU temps/power cables, and reset GPU OC."),
-        0x0000_0119 => ("VIDEO_SCHEDULER_INTERNAL_ERROR", "The GPU video scheduler detected a fatal violation.", "Update GPU drivers and Windows DirectX / OS updates."),
-        0x0000_0124 => ("WHEA_UNCORRECTABLE_ERROR", "Fatal hardware error reported by CPU, cache, memory, or PCIe bus.", "Reset CPU/RAM overclocks, update BIOS microcode, check CPU cooling, and reseat GPU/NVMe."),
-        0x0000_0133 => ("DPC_WATCHDOG_VIOLATION", "A driver spent too long inside a Deferred Procedure Call (DPC).", "Update SSD/NVMe firmware, Wi-Fi/NIC drivers, and GPU drivers."),
-        0x0000_0139 => ("KERNEL_SECURITY_CHECK_FAILURE", "Kernel detected corruption of a critical data structure (GS cookie/list).", "Update anti-cheat/VPN/RGB kernel drivers and run memory diagnostics."),
-        0x0000_013A => ("KERNEL_MODE_HEAP_CORRUPTION", "Kernel-mode heap manager detected memory corruption.", "Update third-party drivers and test RAM stability."),
-        0x0000_0154 => ("UNEXPECTED_STORE_EXCEPTION", "Windows compressed memory store caught an unexpected I/O exception.", "Check SSD health/firmware and run chkdsk & SFC /scannow."),
-        0x0000_0192 => ("KERNEL_AUTO_BOOST_LOCK_ACQUISITION_WITH_RAISED_IRQL", "A driver acquired a mutex/lock at raised IRQL.", "Update recently added hardware/security kernel drivers."),
+        0x0000_000A => (
+            "IRQL_NOT_LESS_OR_EQUAL",
+            "A kernel driver accessed invalid paged memory at an elevated IRQL.",
+            "Update recently installed drivers, test RAM stability, and run verifier if persistent.",
+        ),
+        0x0000_001A => (
+            "MEMORY_MANAGEMENT",
+            "Severe memory management error in RAM or pagefile.",
+            "Run Windows Memory Diagnostic / MemTest86, reseat DIMMs, and test without XMP/EXPO.",
+        ),
+        0x0000_001E => (
+            "KMODE_EXCEPTION_NOT_HANDLED",
+            "A kernel-mode program generated an unhandled exception.",
+            "Update GPU, network, and chipset drivers; inspect faulting .sys driver in dump.",
+        ),
+        0x0000_0024 => (
+            "NTFS_FILE_SYSTEM",
+            "NTFS filesystem driver encountered a fatal error.",
+            "Run chkdsk /f on affected volumes and check drive SMART status.",
+        ),
+        0x0000_003B => (
+            "SYSTEM_SERVICE_EXCEPTION",
+            "An exception occurred transitioning from non-privileged to privileged kernel code.",
+            "Update graphics/capture drivers and anti-cheat software; check DISM & SFC.",
+        ),
+        0x0000_0050 => (
+            "PAGE_FAULT_IN_NONPAGED_AREA",
+            "Invalid system memory reference by a driver or faulty RAM.",
+            "Test RAM modules, update antivirus/storage drivers, and run chkdsk /scan.",
+        ),
+        0x0000_007A => (
+            "KERNEL_DATA_INPAGE_ERROR",
+            "Requested page of kernel data from pagefile could not be read from disk.",
+            "Check SSD/HDD cable, SMART health, and storage controller drivers immediately.",
+        ),
+        0x0000_007E => (
+            "SYSTEM_THREAD_EXCEPTION_NOT_HANDLED",
+            "A system thread generated an unhandled exception.",
+            "Check BIOS & graphics/chipset drivers; ensure free disk space on C:.",
+        ),
+        0x0000_009F => (
+            "DRIVER_POWER_STATE_FAILURE",
+            "A driver failed to complete a sleep/resume power IRP in time.",
+            "Update chipset, USB, GPU, and Wi-Fi drivers; check powercfg /energy.",
+        ),
+        0x0000_00BE => (
+            "ATTEMPTED_WRITE_TO_READONLY_MEMORY",
+            "A driver attempted to write to read-only memory.",
+            "Update recently installed kernel drivers (GPU, audio, RGB, or anti-cheat).",
+        ),
+        0x0000_00C2 => (
+            "BAD_POOL_CALLER",
+            "A kernel driver made an invalid memory pool request.",
+            "Update third-party kernel drivers and security software.",
+        ),
+        0x0000_00D1 => (
+            "DRIVER_IRQL_NOT_LESS_OR_EQUAL",
+            "A kernel driver touched pageable memory at too high an IRQL.",
+            "Identify the named .sys driver (often NIC, Wi-Fi, or GPU) and update or roll it back.",
+        ),
+        0x0000_00EF => (
+            "CRITICAL_PROCESS_DIED",
+            "A critical Windows system process terminated unexpectedly.",
+            "Run SFC /scannow and DISM /Online /Cleanup-Image /RestoreHealth; check SSD health.",
+        ),
+        0x0000_00F4 => (
+            "CRITICAL_OBJECT_TERMINATION",
+            "A critical system process or thread exited.",
+            "Verify system SSD/NVMe health and run SFC / DISM.",
+        ),
+        0x0000_0101 => (
+            "CLOCK_WATCHDOG_TIMEOUT",
+            "A secondary CPU core failed to respond to clock interrupts (CPU lockup).",
+            "Increase CPU Vcore or reduce CPU overclock / Curve Optimizer; update motherboard BIOS.",
+        ),
+        0x0000_0109 => (
+            "CRITICAL_STRUCTURE_CORRUPTION",
+            "Kernel Patch Protection detected corrupted kernel code or data.",
+            "Test RAM for errors and remove outdated unsigned kernel drivers.",
+        ),
+        0x0000_0116 => (
+            "VIDEO_TDR_FAILURE",
+            "GPU driver failed to recover within the timeout period.",
+            "Clean-install GPU drivers with DDU, check GPU temps/power cables, and reset GPU OC.",
+        ),
+        0x0000_0119 => (
+            "VIDEO_SCHEDULER_INTERNAL_ERROR",
+            "The GPU video scheduler detected a fatal violation.",
+            "Update GPU drivers and Windows DirectX / OS updates.",
+        ),
+        0x0000_0124 => (
+            "WHEA_UNCORRECTABLE_ERROR",
+            "Fatal hardware error reported by CPU, cache, memory, or PCIe bus.",
+            "Reset CPU/RAM overclocks, update BIOS microcode, check CPU cooling, and reseat GPU/NVMe.",
+        ),
+        0x0000_0133 => (
+            "DPC_WATCHDOG_VIOLATION",
+            "A driver spent too long inside a Deferred Procedure Call (DPC).",
+            "Update SSD/NVMe firmware, Wi-Fi/NIC drivers, and GPU drivers.",
+        ),
+        0x0000_0139 => (
+            "KERNEL_SECURITY_CHECK_FAILURE",
+            "Kernel detected corruption of a critical data structure (GS cookie/list).",
+            "Update anti-cheat/VPN/RGB kernel drivers and run memory diagnostics.",
+        ),
+        0x0000_013A => (
+            "KERNEL_MODE_HEAP_CORRUPTION",
+            "Kernel-mode heap manager detected memory corruption.",
+            "Update third-party drivers and test RAM stability.",
+        ),
+        0x0000_0154 => (
+            "UNEXPECTED_STORE_EXCEPTION",
+            "Windows compressed memory store caught an unexpected I/O exception.",
+            "Check SSD health/firmware and run chkdsk & SFC /scannow.",
+        ),
+        0x0000_0192 => (
+            "KERNEL_AUTO_BOOST_LOCK_ACQUISITION_WITH_RAISED_IRQL",
+            "A driver acquired a mutex/lock at raised IRQL.",
+            "Update recently added hardware/security kernel drivers.",
+        ),
         // Common NTSTATUS / App Crash Codes
-        0xC000_0005 => ("STATUS_ACCESS_VIOLATION", "Process attempted to read or write protected/unmapped memory.", "Update the faulting app/GPU driver, verify game/app files, or check RAM stability."),
-        0xC000_001D => ("STATUS_ILLEGAL_INSTRUCTION", "CPU encountered an unsupported or corrupted instruction (e.g. AVX2).", "Verify CPU instruction requirements or repair corrupted application binaries."),
-        0xC000_007B => ("STATUS_INVALID_IMAGE_FORMAT", "32-bit/64-bit DLL mismatch or corrupted Visual C++ / DirectX DLL.", "Reinstall Microsoft Visual C++ Redistributables (x64 & x86) from App Installer."),
-        0xC000_00FD => ("STATUS_STACK_OVERFLOW", "A thread exhausted its call stack (infinite recursion or deep call chain).", "Update the crashing application or disable buggy third-party plugins/overlays."),
-        0xC000_0135 => ("STATUS_DLL_NOT_FOUND", "A required DLL dependency could not be located on PATH.", "Reinstall the application or missing VC++ / .NET runtime."),
-        0xC000_0142 => ("STATUS_DLL_INIT_FAILED", "A DLL failed during initialization (DllMain returned FALSE).", "Repair VC++ runtimes, check antivirus quarantine, and run SFC /scannow."),
-        0xC000_0409 => ("STATUS_STACK_BUFFER_OVERRUN", "Fail-fast security check detected stack corruption or assertion failure.", "Update the application, GPU drivers, and check system integrity with SFC."),
-        0xC000_0602 => ("STATUS_FAIL_FAST_EXCEPTION", "Application intentionally aborted via fail-fast due to corrupted state.", "Update the affected Windows Store / WinUI app or repair Windows packages."),
-        0xE043_4352 => ("CLR_MANAGED_EXCEPTION", "Unhandled .NET CLR managed exception.", "Inspect the accompanying .NET Runtime Event 1026 for the exact exception & stack trace."),
-        0x8000_0003 => ("STATUS_BREAKPOINT", "Software breakpoint hit outside a debugger (often Chromium/Electron OOM or fatal assert).", "Check available RAM/VRAM and update the Electron/browser app."),
+        0xC000_0005 => (
+            "STATUS_ACCESS_VIOLATION",
+            "Process attempted to read or write protected/unmapped memory.",
+            "Update the faulting app/GPU driver, verify game/app files, or check RAM stability.",
+        ),
+        0xC000_001D => (
+            "STATUS_ILLEGAL_INSTRUCTION",
+            "CPU encountered an unsupported or corrupted instruction (e.g. AVX2).",
+            "Verify CPU instruction requirements or repair corrupted application binaries.",
+        ),
+        0xC000_007B => (
+            "STATUS_INVALID_IMAGE_FORMAT",
+            "32-bit/64-bit DLL mismatch or corrupted Visual C++ / DirectX DLL.",
+            "Reinstall Microsoft Visual C++ Redistributables (x64 & x86) from App Installer.",
+        ),
+        0xC000_00FD => (
+            "STATUS_STACK_OVERFLOW",
+            "A thread exhausted its call stack (infinite recursion or deep call chain).",
+            "Update the crashing application or disable buggy third-party plugins/overlays.",
+        ),
+        0xC000_0135 => (
+            "STATUS_DLL_NOT_FOUND",
+            "A required DLL dependency could not be located on PATH.",
+            "Reinstall the application or missing VC++ / .NET runtime.",
+        ),
+        0xC000_0142 => (
+            "STATUS_DLL_INIT_FAILED",
+            "A DLL failed during initialization (DllMain returned FALSE).",
+            "Repair VC++ runtimes, check antivirus quarantine, and run SFC /scannow.",
+        ),
+        0xC000_0409 => (
+            "STATUS_STACK_BUFFER_OVERRUN",
+            "Fail-fast security check detected stack corruption or assertion failure.",
+            "Update the application, GPU drivers, and check system integrity with SFC.",
+        ),
+        0xC000_0602 => (
+            "STATUS_FAIL_FAST_EXCEPTION",
+            "Application intentionally aborted via fail-fast due to corrupted state.",
+            "Update the affected Windows Store / WinUI app or repair Windows packages.",
+        ),
+        0xE043_4352 => (
+            "CLR_MANAGED_EXCEPTION",
+            "Unhandled .NET CLR managed exception.",
+            "Inspect the accompanying .NET Runtime Event 1026 for the exact exception & stack trace.",
+        ),
+        0x8000_0003 => (
+            "STATUS_BREAKPOINT",
+            "Software breakpoint hit outside a debugger (often Chromium/Electron OOM or fatal assert).",
+            "Check available RAM/VRAM and update the Electron/browser app.",
+        ),
         // Common Windows Update / Win32 HRESULTs
-        0x8007_0002 => ("ERROR_FILE_NOT_FOUND", "The system cannot find the file specified (common in Windows Update or service paths).", "Check the target file path or reset Windows Update SoftwareDistribution cache."),
-        0x8007_0005 => ("E_ACCESSDENIED", "Access is denied — insufficient permissions or blocked by security policy.", "Run as Administrator, verify folder ACLs, or check Controlled Folder Access."),
-        0x8007_000E => ("E_OUTOFMEMORY", "Not enough memory / virtual address space available.", "Close high-RAM apps in Tasks & Ports and verify pagefile size."),
-        0x8007_0422 => ("ERROR_SERVICE_DISABLED", "The service cannot be started because it is disabled.", "Enable the required Windows service in Tasks & Ports → Windows Services."),
-        0x800F_081F => ("CBS_E_SOURCE_MISSING", "Component Based Servicing source files could not be found (DISM/WU).", "Run DISM /Online /Cleanup-Image /RestoreHealth with internet access or a matching Windows ISO."),
-        0x800F_0922 => ("CBS_E_INSTALLERS_FAILED", "Windows Update failed (often low EFI System Partition space or VPN blocking).", "Verify EFI partition free space in Disk Partitioner and disconnect VPN during update."),
-        0x8024_002E => ("WU_E_WU_DISABLED", "Windows Update is disabled by Group Policy or WSUS configuration.", "Check Group Policy / registry WindowsUpdate keys."),
-        0x8024_402F => ("WU_E_PT_ECP_SUCCEEDED_WITH_ERRORS", "Windows Update encountered a transient network connection interruption.", "Check DNS/firewall/proxy settings and retry Windows Update."),
+        0x8007_0002 => (
+            "ERROR_FILE_NOT_FOUND",
+            "The system cannot find the file specified (common in Windows Update or service paths).",
+            "Check the target file path or reset Windows Update SoftwareDistribution cache.",
+        ),
+        0x8007_0005 => (
+            "E_ACCESSDENIED",
+            "Access is denied — insufficient permissions or blocked by security policy.",
+            "Run as Administrator, verify folder ACLs, or check Controlled Folder Access.",
+        ),
+        0x8007_000E => (
+            "E_OUTOFMEMORY",
+            "Not enough memory / virtual address space available.",
+            "Close high-RAM apps in Tasks & Ports and verify pagefile size.",
+        ),
+        0x8007_0422 => (
+            "ERROR_SERVICE_DISABLED",
+            "The service cannot be started because it is disabled.",
+            "Enable the required Windows service in Tasks & Ports → Windows Services.",
+        ),
+        0x800F_081F => (
+            "CBS_E_SOURCE_MISSING",
+            "Component Based Servicing source files could not be found (DISM/WU).",
+            "Run DISM /Online /Cleanup-Image /RestoreHealth with internet access or a matching Windows ISO.",
+        ),
+        0x800F_0922 => (
+            "CBS_E_INSTALLERS_FAILED",
+            "Windows Update failed (often low EFI System Partition space or VPN blocking).",
+            "Verify EFI partition free space in Disk Partitioner and disconnect VPN during update.",
+        ),
+        0x8024_002E => (
+            "WU_E_WU_DISABLED",
+            "Windows Update is disabled by Group Policy or WSUS configuration.",
+            "Check Group Policy / registry WindowsUpdate keys.",
+        ),
+        0x8024_402F => (
+            "WU_E_PT_ECP_SUCCEEDED_WITH_ERRORS",
+            "Windows Update encountered a transient network connection interruption.",
+            "Check DNS/firewall/proxy settings and retry Windows Update.",
+        ),
         _ => return None,
     };
     Some(entry)
@@ -1372,7 +1587,9 @@ pub fn markdown(report: &Report, dismissed: &[Key]) -> String {
             s.name, s.status, s.critical, s.errors, s.warnings
         );
     }
-    out.push_str("\n## Windows channels\n\n| Channel | Records | Coverage |\n| --- | ---: | --- |\n");
+    out.push_str(
+        "\n## Windows channels\n\n| Channel | Records | Coverage |\n| --- | ---: | --- |\n",
+    );
     for channel in &report.channels {
         let coverage = channel.error.as_deref().unwrap_or(if channel.limited {
             "Record limit reached"
@@ -1532,7 +1749,8 @@ fn redact_ipv4_literals(text: &str) -> String {
                     break;
                 }
             }
-            let end_ok = j >= bytes.len() || (!bytes[j].is_ascii_alphanumeric() && bytes[j] != b'.');
+            let end_ok =
+                j >= bytes.len() || (!bytes[j].is_ascii_alphanumeric() && bytes[j] != b'.');
             if valid && octets == 4 && end_ok {
                 let matched = &text[start..j];
                 if matched != "127.0.0.1" && matched != "0.0.0.0" {
@@ -1606,7 +1824,9 @@ mod tests {
             "&lt;tag&gt; &#124; &#91;action&#93;"
         );
         assert_eq!(
-            redact_ipv4_literals("Host 192.168.1.42 failed (loopback 127.0.0.1 ok, v10.0.26200.8037)"),
+            redact_ipv4_literals(
+                "Host 192.168.1.42 failed (loopback 127.0.0.1 ok, v10.0.26200.8037)"
+            ),
             "Host <REDACTED-IP> failed (loopback 127.0.0.1 ok, v10.0.26200.8037)"
         );
         let kp41 = Record {

@@ -131,7 +131,7 @@ For a release described as signed, verify that the signature status is `Valid` a
 - **Always-On-Top Native Win32 Micro-HUD (`🖥️ HUD`)**, **Unified Automation Scenes**, **SHA-256 Verified Auto-Updater**, and **Microsoft Store MSIX Packaging** (`build/store/Build-Msix.ps1`).
 
 > [!NOTE]
-> Looking ahead to `v2.4` → `v3.0` (`Game Blackbox` flight-recorder incident timeline, proof-driven per-game `Game Profiles`, "What Changed?" Timeline, Core + Feature Packs, on-demand elevation, and cross-platform **Windows 10 + Linux**)? See [**ROADMAP.md**](ROADMAP.md).
+> Looking ahead to `v2.4` → `v3.0` (`Gaming Capture & Compare`, proof-driven per-game `Game Profiles`, "What Changed?" Timeline, Core + Feature Packs, on-demand elevation, and cross-platform **Windows 10 + Linux**)? See [**ROADMAP.md**](ROADMAP.md).
 
 ---
 

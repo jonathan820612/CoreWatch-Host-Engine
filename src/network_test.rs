@@ -359,9 +359,7 @@ fn summarize_icmp(replies: &[crate::network::EchoReply]) -> (Option<f64>, Option
     (avg, jitter, loss)
 }
 
-pub fn classify_ordered_verdict(
-    stages: &[StageResult],
-) -> (&'static str, String, String, String) {
+pub fn classify_ordered_verdict(stages: &[StageResult]) -> (&'static str, String, String, String) {
     let find = |id| stages.iter().find(|s| s.id == id);
     if find("adapter").is_some_and(|s| s.status == "fail") {
         return (
@@ -406,8 +404,10 @@ pub fn classify_ordered_verdict(
     (
         "healthy",
         "All 4 Stages Healthy".into(),
-        "Adapter link, local gateway, DNS resolver, and Internet transit all passed cleanly.".into(),
-        "If problems occur intermittently, arm the Dropout Recorder below to log brief drops.".into(),
+        "Adapter link, local gateway, DNS resolver, and Internet transit all passed cleanly."
+            .into(),
+        "If problems occur intermittently, arm the Dropout Recorder below to log brief drops."
+            .into(),
     )
 }
 
@@ -466,7 +466,8 @@ pub fn run_ordered_check(smoke_test: bool) -> OrderedCheckResult {
                 loss_pct: Some(loss),
             },
         ];
-        let (verdict, verdict_title, verdict_detail, recommendation) = classify_ordered_verdict(&stages);
+        let (verdict, verdict_title, verdict_detail, recommendation) =
+            classify_ordered_verdict(&stages);
         return OrderedCheckResult {
             checked_at,
             verdict,
@@ -525,7 +526,8 @@ pub fn run_ordered_check(smoke_test: bool) -> OrderedCheckResult {
                 loss_pct: None,
             },
         ];
-        let (verdict, verdict_title, verdict_detail, recommendation) = classify_ordered_verdict(&stages);
+        let (verdict, verdict_title, verdict_detail, recommendation) =
+            classify_ordered_verdict(&stages);
         return OrderedCheckResult {
             checked_at,
             verdict,
@@ -550,16 +552,29 @@ pub fn run_ordered_check(smoke_test: bool) -> OrderedCheckResult {
     let adapter_stage = StageResult {
         id: "adapter",
         name: "1. Adapter",
-        status: if active_adapter.is_some_and(|a| a.online) { "pass" } else { "warn" },
+        status: if active_adapter.is_some_and(|a| a.online) {
+            "pass"
+        } else {
+            "warn"
+        },
         headline: format!(
             "{}{}",
             adapter_name.as_deref().unwrap_or("Active Adapter"),
-            if link_mbps > 0 { format!(" · {link_mbps} Mbps") } else { String::new() }
+            if link_mbps > 0 {
+                format!(" · {link_mbps} Mbps")
+            } else {
+                String::new()
+            }
         ),
         detail: format!(
             "IPv4: {}{}",
-            active_cfg.and_then(|c| c.ipv4).map(|ip| ip.to_string()).unwrap_or_else(|| "None".into()),
-            active_cfg.map(|c| if c.dhcp { " (DHCP)" } else { " (Static)" }).unwrap_or("")
+            active_cfg
+                .and_then(|c| c.ipv4)
+                .map(|ip| ip.to_string())
+                .unwrap_or_else(|| "None".into()),
+            active_cfg
+                .map(|c| if c.dhcp { " (DHCP)" } else { " (Static)" })
+                .unwrap_or("")
         ),
         latency_ms: None,
         jitter_ms: None,
@@ -575,7 +590,10 @@ pub fn run_ordered_check(smoke_test: bool) -> OrderedCheckResult {
                 let (avg, jitter, loss) = summarize_icmp(&replies);
                 let status = if loss >= 100.0 {
                     "fail"
-                } else if loss > 0.0 || jitter.is_some_and(|j| j >= 15.0) || avg.is_some_and(|a| a >= 25.0) {
+                } else if loss > 0.0
+                    || jitter.is_some_and(|j| j >= 15.0)
+                    || avg.is_some_and(|a| a >= 25.0)
+                {
                     "warn"
                 } else {
                     "pass"
@@ -586,7 +604,8 @@ pub fn run_ordered_check(smoke_test: bool) -> OrderedCheckResult {
                     status,
                     headline: format!(
                         "{gw} · {}",
-                        avg.map(|a| format!("{a:.1} ms")).unwrap_or_else(|| "Unreachable".into())
+                        avg.map(|a| format!("{a:.1} ms"))
+                            .unwrap_or_else(|| "Unreachable".into())
                     ),
                     detail: format!(
                         "Loss {loss:.0}% · Jitter {:.1} ms · ARP: {}",
@@ -636,7 +655,8 @@ pub fn run_ordered_check(smoke_test: bool) -> OrderedCheckResult {
             dns_times.push(t0.elapsed().as_secs_f64() * 1000.0);
         }
     }
-    let dns_avg = (!dns_times.is_empty()).then(|| dns_times.iter().sum::<f64>() / dns_times.len() as f64);
+    let dns_avg =
+        (!dns_times.is_empty()).then(|| dns_times.iter().sum::<f64>() / dns_times.len() as f64);
     let dns_status = if resolved_ok == 0 {
         "fail"
     } else if resolved_ok < dns_hosts.len() || dns_avg.is_some_and(|a| a >= 250.0) {
@@ -687,7 +707,11 @@ pub fn run_ordered_check(smoke_test: bool) -> OrderedCheckResult {
     let (inet_avg, inet_jitter, inet_loss) = icmp_res;
     let inet_status = if inet_loss >= 100.0 && !https_ok {
         "fail"
-    } else if inet_loss > 0.0 || !https_ok || inet_jitter.is_some_and(|j| j >= 25.0) || inet_avg.is_some_and(|a| a >= 100.0) {
+    } else if inet_loss > 0.0
+        || !https_ok
+        || inet_jitter.is_some_and(|j| j >= 25.0)
+        || inet_avg.is_some_and(|a| a >= 100.0)
+    {
         "warn"
     } else {
         "pass"
@@ -697,9 +721,15 @@ pub fn run_ordered_check(smoke_test: bool) -> OrderedCheckResult {
         name: "4. Internet",
         status: inet_status,
         headline: if let Some(a) = inet_avg {
-            format!("Transit {a:.1} ms · HTTPS {}", if https_ok { "OK" } else { "Failed" })
+            format!(
+                "Transit {a:.1} ms · HTTPS {}",
+                if https_ok { "OK" } else { "Failed" }
+            )
         } else {
-            format!("ICMP Blocked · HTTPS {}", if https_ok { "OK" } else { "Failed" })
+            format!(
+                "ICMP Blocked · HTTPS {}",
+                if https_ok { "OK" } else { "Failed" }
+            )
         },
         detail: format!(
             "Loss {inet_loss:.0}% · Jitter {:.1} ms (1.1.1.1 / cloudflare.com:443)",
@@ -711,7 +741,8 @@ pub fn run_ordered_check(smoke_test: bool) -> OrderedCheckResult {
     };
 
     let stages = vec![adapter_stage, gateway_stage, dns_stage, internet_stage];
-    let (verdict, verdict_title, verdict_detail, recommendation) = classify_ordered_verdict(&stages);
+    let (verdict, verdict_title, verdict_detail, recommendation) =
+        classify_ordered_verdict(&stages);
     OrderedCheckResult {
         checked_at,
         verdict,
@@ -845,7 +876,11 @@ impl Drop for DropoutRecorder {
     }
 }
 
-pub fn compute_sample_stats(samples: &VecDeque<DropoutSample>, total: u64, dropped: u64) -> (f64, Option<f64>, Option<f64>, Option<f64>) {
+pub fn compute_sample_stats(
+    samples: &VecDeque<DropoutSample>,
+    total: u64,
+    dropped: u64,
+) -> (f64, Option<f64>, Option<f64>, Option<f64>) {
     let uptime = if total == 0 {
         100.0
     } else {
@@ -864,7 +899,9 @@ pub fn compute_sample_stats(samples: &VecDeque<DropoutSample>, total: u64, dropp
     };
     let p95 = if !rtts.is_empty() {
         rtts.sort_by(|a, b| a.partial_cmp(b).unwrap_or(std::cmp::Ordering::Equal));
-        let idx = ((rtts.len() as f64 * 0.95).ceil() as usize).saturating_sub(1).min(rtts.len() - 1);
+        let idx = ((rtts.len() as f64 * 0.95).ceil() as usize)
+            .saturating_sub(1)
+            .min(rtts.len() - 1);
         Some(rtts[idx])
     } else {
         None
@@ -874,10 +911,7 @@ pub fn compute_sample_stats(samples: &VecDeque<DropoutSample>, total: u64, dropp
 
 impl RecorderData {
     fn snapshot(&self) -> DropoutSnapshot {
-        let elapsed_secs = self
-            .started_at
-            .map(|s| s.elapsed().as_secs())
-            .unwrap_or(0);
+        let elapsed_secs = self.started_at.map(|s| s.elapsed().as_secs()).unwrap_or(0);
         let limit_secs = u64::from(self.window_mins) * 60;
         let remaining_secs = if self.armed {
             limit_secs.saturating_sub(elapsed_secs)
@@ -1048,9 +1082,15 @@ pub fn format_dropout_report(snap: &DropoutSnapshot, redacted: bool) -> String {
             snap.uptime_pct,
             snap.dropped_samples,
             snap.total_samples,
-            snap.avg_latency_ms.map(|v| format!("{v:.1} ms")).unwrap_or_else(|| "—".into()),
-            snap.p95_latency_ms.map(|v| format!("{v:.1} ms")).unwrap_or_else(|| "—".into()),
-            snap.avg_jitter_ms.map(|v| format!("{v:.1} ms")).unwrap_or_else(|| "—".into()),
+            snap.avg_latency_ms
+                .map(|v| format!("{v:.1} ms"))
+                .unwrap_or_else(|| "—".into()),
+            snap.p95_latency_ms
+                .map(|v| format!("{v:.1} ms"))
+                .unwrap_or_else(|| "—".into()),
+            snap.avg_jitter_ms
+                .map(|v| format!("{v:.1} ms"))
+                .unwrap_or_else(|| "—".into()),
         ),
         String::new(),
         format!("## Recorded Incidents ({})", snap.events.len()),
@@ -1066,7 +1106,9 @@ pub fn format_dropout_report(snap: &DropoutSnapshot, redacted: bool) -> String {
                 ev.layer,
                 ev.detail,
                 ev.dropped_probes,
-                ev.peak_latency_ms.map(|m| format!("{m} ms")).unwrap_or_else(|| "Timeout".into()),
+                ev.peak_latency_ms
+                    .map(|m| format!("{m} ms"))
+                    .unwrap_or_else(|| "Timeout".into()),
             ));
         }
     }
@@ -1098,7 +1140,9 @@ impl DropoutRecorder {
             .to_owned();
 
         let target_ip = if smoke_test {
-            target_str.parse::<Ipv4Addr>().unwrap_or(Ipv4Addr::LOCALHOST)
+            target_str
+                .parse::<Ipv4Addr>()
+                .unwrap_or(Ipv4Addr::LOCALHOST)
         } else {
             crate::network::resolve_ipv4(&target_str)?
         };
@@ -1153,13 +1197,15 @@ impl DropoutRecorder {
                         break;
                     }
                     let gw_ms = gateway_ip.and_then(|gw| {
-                        crate::network::ping(gw, 1)
-                            .ok()
-                            .and_then(|r| r.first().and_then(|x| (x.status == 0).then_some(x.ms).flatten()))
+                        crate::network::ping(gw, 1).ok().and_then(|r| {
+                            r.first()
+                                .and_then(|x| (x.status == 0).then_some(x.ms).flatten())
+                        })
                     });
-                    let tgt_ms = crate::network::ping(target_ip, 1)
-                        .ok()
-                        .and_then(|r| r.first().and_then(|x| (x.status == 0).then_some(x.ms).flatten()));
+                    let tgt_ms = crate::network::ping(target_ip, 1).ok().and_then(|r| {
+                        r.first()
+                            .and_then(|x| (x.status == 0).then_some(x.ms).flatten())
+                    });
                     let dns_ok = if smoke_test {
                         true
                     } else if tick.is_multiple_of(5) || tgt_ms.is_none() {
@@ -1194,7 +1240,11 @@ impl DropoutRecorder {
             })
             .map_err(|e| format!("Could not start dropout recorder thread: {e}"))?;
 
-        let snap = self.data.lock().unwrap_or_else(|e| e.into_inner()).snapshot();
+        let snap = self
+            .data
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .snapshot();
         *self.worker.lock().unwrap_or_else(|e| e.into_inner()) = Some(RecorderHandle {
             stop,
             signal,
@@ -1204,11 +1254,7 @@ impl DropoutRecorder {
     }
 
     pub fn stop(&self) -> DropoutSnapshot {
-        let old = self
-            .worker
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .take();
+        let old = self.worker.lock().unwrap_or_else(|e| e.into_inner()).take();
         drop(old);
         let mut g = self.data.lock().unwrap_or_else(|e| e.into_inner());
         g.armed = false;
@@ -1216,7 +1262,10 @@ impl DropoutRecorder {
     }
 
     pub fn status(&self) -> DropoutSnapshot {
-        self.data.lock().unwrap_or_else(|e| e.into_inner()).snapshot()
+        self.data
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .snapshot()
     }
 
     pub fn export_report(&self, redacted: bool) -> String {

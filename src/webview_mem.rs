@@ -58,8 +58,7 @@ type SetMemoryUsageTargetLevelFn = unsafe extern "system" fn(*mut c_void, i32) -
 
 #[repr(C)]
 struct NoopSuspendHandlerVtbl {
-    query_interface:
-        unsafe extern "system" fn(*mut c_void, *const Guid, *mut *mut c_void) -> i32,
+    query_interface: unsafe extern "system" fn(*mut c_void, *const Guid, *mut *mut c_void) -> i32,
     add_ref: unsafe extern "system" fn(*mut c_void) -> u32,
     release: unsafe extern "system" fn(*mut c_void) -> u32,
     invoke: unsafe extern "system" fn(*mut c_void, i32, i32) -> i32,

@@ -46,13 +46,12 @@ pub fn relaunch_unelevated() -> Result<(), String> {
     use windows_sys::Win32::{
         Foundation::{CloseHandle, HANDLE},
         Security::{
-            DuplicateTokenEx, SecurityImpersonation, TOKEN_ADJUST_DEFAULT,
-            TOKEN_ADJUST_SESSIONID, TOKEN_ASSIGN_PRIMARY, TOKEN_DUPLICATE, TOKEN_QUERY,
-            TokenPrimary,
+            DuplicateTokenEx, SecurityImpersonation, TOKEN_ADJUST_DEFAULT, TOKEN_ADJUST_SESSIONID,
+            TOKEN_ASSIGN_PRIMARY, TOKEN_DUPLICATE, TOKEN_QUERY, TokenPrimary,
         },
         System::Threading::{
-            CreateProcessWithTokenW, OpenProcess, OpenProcessToken,
-            PROCESS_INFORMATION, PROCESS_QUERY_LIMITED_INFORMATION, STARTUPINFOW,
+            CreateProcessWithTokenW, OpenProcess, OpenProcessToken, PROCESS_INFORMATION,
+            PROCESS_QUERY_LIMITED_INFORMATION, STARTUPINFOW,
         },
     };
     #[link(name = "user32")]
@@ -76,7 +75,9 @@ pub fn relaunch_unelevated() -> Result<(), String> {
         let mut shell_pid = 0u32;
         GetWindowThreadProcessId(shell_hwnd, &mut shell_pid);
         if shell_pid == 0 {
-            return Err("Could not locate desktop shell process to restart as Standard User.".into());
+            return Err(
+                "Could not locate desktop shell process to restart as Standard User.".into(),
+            );
         }
         let shell_proc = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, shell_pid);
         if shell_proc.is_null() {
@@ -236,7 +237,11 @@ pub fn is_reparse_or_cloud_stub(path: &Path) -> bool {
     const FILE_ATTRIBUTE_RECALL_ON_DATA_ACCESS: u32 = 0x0040_0000;
     std::fs::symlink_metadata(path).is_ok_and(|meta| {
         let attrs = meta.file_attributes();
-        (attrs & (FILE_ATTRIBUTE_REPARSE_POINT | FILE_ATTRIBUTE_OFFLINE | FILE_ATTRIBUTE_RECALL_ON_DATA_ACCESS)) != 0
+        (attrs
+            & (FILE_ATTRIBUTE_REPARSE_POINT
+                | FILE_ATTRIBUTE_OFFLINE
+                | FILE_ATTRIBUTE_RECALL_ON_DATA_ACCESS))
+            != 0
     })
 }
 
@@ -270,7 +275,9 @@ pub fn recycle_path(path: &Path) -> Result<(), String> {
     op.fFlags = (FOF_ALLOWUNDO | FOF_NOCONFIRMATION | FOF_WANTNUKEWARNING | FOF_SILENT) as u16;
     let rc = unsafe { SHFileOperationW(&mut op) };
     if rc != 0 || op.fAnyOperationsAborted != 0 {
-        return Err(format!("Windows could not move item to Recycle Bin (code {rc})."));
+        return Err(format!(
+            "Windows could not move item to Recycle Bin (code {rc})."
+        ));
     }
     Ok(())
 }

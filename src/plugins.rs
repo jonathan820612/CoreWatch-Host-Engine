@@ -104,8 +104,14 @@ pub struct PluginsSnapshot {
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum PluginAction {
     Refresh,
-    SetEnabled { id: String, enabled: bool },
-    Run { id: String, action_id: Option<String> },
+    SetEnabled {
+        id: String,
+        enabled: bool,
+    },
+    Run {
+        id: String,
+        action_id: Option<String>,
+    },
     CreateStarter,
     CreateRustStarter,
     OpenFolder,
@@ -229,10 +235,8 @@ impl PluginsEngine {
             .into_iter()
             .map(|(manifest, dir)| {
                 let enabled = !st.disabled.iter().any(|d| d == &manifest.id);
-                let (last_output, last_error) = outs
-                    .get(&manifest.id)
-                    .cloned()
-                    .unwrap_or((None, None));
+                let (last_output, last_error) =
+                    outs.get(&manifest.id).cloned().unwrap_or((None, None));
                 PluginInfo {
                     manifest,
                     dir: dir.to_string_lossy().into_owned(),
@@ -270,7 +274,10 @@ impl PluginsEngine {
                 drop(st);
                 Ok((
                     self.snapshot(),
-                    format!("Plugin '{id}' {}.", if enabled { "enabled" } else { "disabled" }),
+                    format!(
+                        "Plugin '{id}' {}.",
+                        if enabled { "enabled" } else { "disabled" }
+                    ),
                 ))
             }
             PluginAction::OpenFolder => {
@@ -281,7 +288,10 @@ impl PluginsEngine {
                         .creation_flags(CREATE_NO_WINDOW)
                         .spawn();
                 }
-                Ok((self.snapshot(), format!("Opened {}", self.plugins_dir.display())))
+                Ok((
+                    self.snapshot(),
+                    format!("Opened {}", self.plugins_dir.display()),
+                ))
             }
             PluginAction::CreateStarter => {
                 let starter_dir = self.plugins_dir.join("hello-corewatch");
@@ -385,12 +395,17 @@ fn main() {
             }
             PluginAction::Run { id, action_id } => {
                 if smoke_test {
-                    return Ok((self.snapshot(), "Plugin execution skipped in smoke test.".into()));
+                    return Ok((
+                        self.snapshot(),
+                        "Plugin execution skipped in smoke test.".into(),
+                    ));
                 }
                 {
                     let st = self.state.lock().unwrap_or_else(|e| e.into_inner());
                     if st.disabled.iter().any(|d| d == &id) {
-                        return Err(format!("Plugin '{id}' is currently disabled. Enable it before running."));
+                        return Err(format!(
+                            "Plugin '{id}' is currently disabled. Enable it before running."
+                        ));
                     }
                 }
                 let (manifest, dir) = self
@@ -405,7 +420,13 @@ fn main() {
                     args.extend(act.args.clone());
                 }
                 let timeout = Duration::from_secs(manifest.timeout_sec.clamp(2, 20));
-                match run_plugin_process(&manifest.entry_command, &args, &dir, context_json, timeout) {
+                match run_plugin_process(
+                    &manifest.entry_command,
+                    &args,
+                    &dir,
+                    context_json,
+                    timeout,
+                ) {
                     Ok(out) => {
                         let summary = out
                             .summary
@@ -543,7 +564,10 @@ fn resolve_and_prepare_entry(cmd: &str, cwd: &Path) -> Result<PathBuf, String> {
     if trimmed.to_ascii_lowercase().ends_with(".rs") {
         let src_path = cwd.join(trimmed);
         if !src_path.is_file() {
-            return Err(format!("Rust plugin source not found: {}", src_path.display()));
+            return Err(format!(
+                "Rust plugin source not found: {}",
+                src_path.display()
+            ));
         }
         let stem = src_path
             .file_stem()
@@ -592,7 +616,9 @@ fn resolve_and_prepare_entry(cmd: &str, cwd: &Path) -> Result<PathBuf, String> {
         let base_canon = cwd.canonicalize().map_err(|e| e.to_string())?;
         let local_canon = local.canonicalize().map_err(|e| e.to_string())?;
         if !local_canon.starts_with(&base_canon) {
-            return Err("Refused plugin entryCommand pointing outside the plugin directory.".into());
+            return Err(
+                "Refused plugin entryCommand pointing outside the plugin directory.".into(),
+            );
         }
         return Ok(local_canon);
     }
@@ -636,11 +662,21 @@ fn run_plugin_process(
     }
     Ok(PluginRunOutput {
         title: None,
-        status: Some(if status.success() { "OK".into() } else { "ERR".into() }),
+        status: Some(if status.success() {
+            "OK".into()
+        } else {
+            "ERR".into()
+        }),
         summary: Some(if stdout.is_empty() {
             "Completed with no output.".into()
         } else {
-            stdout.lines().next().unwrap_or("").chars().take(160).collect()
+            stdout
+                .lines()
+                .next()
+                .unwrap_or("")
+                .chars()
+                .take(160)
+                .collect()
         }),
         metrics: Vec::new(),
         log: Some(if stderr.is_empty() {
@@ -682,8 +718,12 @@ mod tests {
             assert_eq!(fs::read(source_path).unwrap(), custom_source.as_slice());
             assert!(message.contains("already exists"));
             assert!(message.contains(dir.to_str().unwrap()));
-            assert!(snapshot.plugins.iter().any(|p|
-                p.manifest.id == id && p.manifest.name == "My customized plugin"));
+            assert!(
+                snapshot
+                    .plugins
+                    .iter()
+                    .any(|p| p.manifest.id == id && p.manifest.name == "My customized plugin")
+            );
         }
     }
 
@@ -691,7 +731,9 @@ mod tests {
     fn starter_plugin_creates_valid_manifest_and_discovers() {
         let dir = tempfile::tempdir().unwrap();
         let eng = PluginsEngine::open(Some(dir.path()));
-        let (snap, _) = eng.execute(PluginAction::CreateStarter, "{}", true).unwrap();
+        let (snap, _) = eng
+            .execute(PluginAction::CreateStarter, "{}", true)
+            .unwrap();
         assert_eq!(snap.plugins.len(), 1);
         assert_eq!(snap.plugins[0].manifest.id, "hello-corewatch");
         assert!(snap.plugins[0].enabled);
@@ -708,12 +750,30 @@ mod tests {
             .unwrap();
         assert!(!snap2.plugins[0].enabled);
 
-        let (snap3, _) = eng.execute(PluginAction::CreateRustStarter, "{}", true).unwrap();
+        let (snap3, _) = eng
+            .execute(PluginAction::CreateRustStarter, "{}", true)
+            .unwrap();
         assert_eq!(snap3.plugins.len(), 2);
-        assert!(snap3.plugins.iter().any(|p| p.manifest.id == "hello-rust-plugin" && p.manifest.entry_command == "main.rs"));
+        assert!(
+            snap3
+                .plugins
+                .iter()
+                .any(|p| p.manifest.id == "hello-rust-plugin"
+                    && p.manifest.entry_command == "main.rs")
+        );
 
         // Tier 2 safety: disabled plugins cannot run, and external/UNC/traversal entry commands are blocked
-        assert!(eng.execute(PluginAction::Run { id: "hello-corewatch".into(), action_id: None }, "{}", false).is_err());
+        assert!(
+            eng.execute(
+                PluginAction::Run {
+                    id: "hello-corewatch".into(),
+                    action_id: None
+                },
+                "{}",
+                false
+            )
+            .is_err()
+        );
         assert!(resolve_and_prepare_entry(r"C:\Windows\System32\calc.exe", dir.path()).is_err());
         assert!(resolve_and_prepare_entry(r"\\evil\share\tool.exe", dir.path()).is_err());
         assert!(resolve_and_prepare_entry(r"..\outside.exe", dir.path()).is_err());

@@ -116,12 +116,14 @@ pub fn adapter_counters() -> Option<std::collections::HashMap<u64, (u64, u64)>> 
         let rows = slice::from_raw_parts(first, (*table).NumEntries as usize);
         let result = rows
             .iter()
-            .filter(|row: &&windows_sys::Win32::NetworkManagement::IpHelper::MIB_IF_ROW2| {
-                !matches!(row.Type, IF_TYPE_SOFTWARE_LOOPBACK | IF_TYPE_TUNNEL)
-                    && row.InterfaceAndOperStatusFlags._bitfield & 2 == 0
-                    && row.OperStatus == IfOperStatusUp
-                    && row.InterfaceAndOperStatusFlags._bitfield & 1 != 0
-            })
+            .filter(
+                |row: &&windows_sys::Win32::NetworkManagement::IpHelper::MIB_IF_ROW2| {
+                    !matches!(row.Type, IF_TYPE_SOFTWARE_LOOPBACK | IF_TYPE_TUNNEL)
+                        && row.InterfaceAndOperStatusFlags._bitfield & 2 == 0
+                        && row.OperStatus == IfOperStatusUp
+                        && row.InterfaceAndOperStatusFlags._bitfield & 1 != 0
+                },
+            )
             .map(|row| (row.InterfaceLuid.Value, (row.InOctets, row.OutOctets)))
             .collect();
         FreeMibTable(table.cast());
@@ -1224,8 +1226,15 @@ mod tests {
     #[test]
     fn installed_font_families_returns_sorted_unique_non_vertical_names() {
         let fonts = installed_font_families();
-        assert!(!fonts.is_empty(), "expected at least one installed Windows font");
-        assert!(fonts.iter().all(|name| !name.is_empty() && !name.starts_with('@')));
+        assert!(
+            !fonts.is_empty(),
+            "expected at least one installed Windows font"
+        );
+        assert!(
+            fonts
+                .iter()
+                .all(|name| !name.is_empty() && !name.starts_with('@'))
+        );
         assert!(fonts.windows(2).all(|pair| pair[0] < pair[1]));
     }
 }

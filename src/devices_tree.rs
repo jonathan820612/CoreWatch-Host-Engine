@@ -163,7 +163,11 @@ pub fn scan() -> DevicesReport {
             .then_with(|| b.disabled.cmp(&a.disabled))
             .then_with(|| b.outdated.cmp(&a.outdated))
             .then_with(|| a.class.cmp(&b.class))
-            .then_with(|| a.name.to_ascii_lowercase().cmp(&b.name.to_ascii_lowercase()))
+            .then_with(|| {
+                a.name
+                    .to_ascii_lowercase()
+                    .cmp(&b.name.to_ascii_lowercase())
+            })
     });
 
     let problem_count = devices

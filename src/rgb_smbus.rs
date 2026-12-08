@@ -1,12 +1,6 @@
 use crate::rgb_studio::{RgbBackend, RgbColor, RgbDeviceInfo, RgbEffect, RgbModeInfo, RgbZoneInfo};
 use std::{
-    ffi::OsStr,
-    mem,
-    os::windows::ffi::OsStrExt,
-    path::PathBuf,
-    ptr,
-    sync::Arc,
-    thread,
+    ffi::OsStr, mem, os::windows::ffi::OsStrExt, path::PathBuf, ptr, sync::Arc, thread,
     time::Duration,
 };
 use windows_sys::Win32::{
@@ -145,10 +139,14 @@ impl PawnIoLib {
             };
             let lib = Arc::new(Self {
                 module,
-                version: mem::transmute::<unsafe extern "system" fn() -> isize, FnPawnioVersion>(ver),
+                version: mem::transmute::<unsafe extern "system" fn() -> isize, FnPawnioVersion>(
+                    ver,
+                ),
                 open: mem::transmute::<unsafe extern "system" fn() -> isize, FnPawnioOpen>(open),
                 load: mem::transmute::<unsafe extern "system" fn() -> isize, FnPawnioLoad>(load),
-                execute: mem::transmute::<unsafe extern "system" fn() -> isize, FnPawnioExecute>(exec),
+                execute: mem::transmute::<unsafe extern "system" fn() -> isize, FnPawnioExecute>(
+                    exec,
+                ),
                 close: mem::transmute::<unsafe extern "system" fn() -> isize, FnPawnioClose>(close),
             });
             let mut v = 0u32;
@@ -308,7 +306,9 @@ impl PawnIoSmbusBus {
             let pci_device = ((id_out[2] >> 16) & 0xFFFF) as u16;
             let name_bytes = id_out[0].to_le_bytes();
             let nul = name_bytes.iter().position(|&b| b == 0).unwrap_or(8);
-            let hw = String::from_utf8_lossy(&name_bytes[..nul]).trim().to_owned();
+            let hw = String::from_utf8_lossy(&name_bytes[..nul])
+                .trim()
+                .to_owned();
             if !hw.is_empty() {
                 bus_name = format!("{hw} ({label} · {:04X}:{:04X})", pci_vendor, pci_device);
             }
@@ -341,11 +341,7 @@ impl LockedSmbusBus<'_> {
         in_words[2] = cmd as u64;
         in_words[3] = mode as u64;
         unsafe {
-            ptr::copy_nonoverlapping(
-                data.as_ptr(),
-                in_words[4..].as_mut_ptr() as *mut u8,
-                34,
-            );
+            ptr::copy_nonoverlapping(data.as_ptr(), in_words[4..].as_mut_ptr() as *mut u8, 34);
         }
         let mut out_words = [0u64; 5];
         let mut ret_sz = 0usize;
@@ -364,11 +360,7 @@ impl LockedSmbusBus<'_> {
             return Err(format!("SMBus xfer failed (0x{:08X})", hr as u32));
         }
         unsafe {
-            ptr::copy_nonoverlapping(
-                out_words.as_ptr() as *const u8,
-                data.as_mut_ptr(),
-                34,
-            );
+            ptr::copy_nonoverlapping(out_words.as_ptr() as *const u8, data.as_mut_ptr(), 34);
         }
         Ok(())
     }
@@ -409,8 +401,8 @@ impl LockedSmbusBus<'_> {
 
 impl PawnIoSmbusBus {
     fn lock(&self) -> Result<LockedSmbusBus<'_>, String> {
-        let _lock = GlobalSmbusLock::acquire()
-            .ok_or("Timed out acquiring Windows Global SMBus mutex.")?;
+        let _lock =
+            GlobalSmbusLock::acquire().ok_or("Timed out acquiring Windows Global SMBus mutex.")?;
         Ok(LockedSmbusBus { bus: self, _lock })
     }
 
@@ -451,7 +443,11 @@ fn corsair_model_for_pid(pid: u16) -> (&'static str, usize, bool) {
     }
 }
 
-pub fn build_corsair_direct_packet(colors: &[RgbColor], led_count: usize, reverse: bool) -> Vec<u8> {
+pub fn build_corsair_direct_packet(
+    colors: &[RgbColor],
+    led_count: usize,
+    reverse: bool,
+) -> Vec<u8> {
     let fallback = colors.first().copied().unwrap_or(RgbColor::BLACK);
     let mut pkt = Vec::with_capacity(led_count * 3 + 2);
     pkt.push(led_count as u8);
@@ -486,7 +482,10 @@ impl CorsairDramDevice {
             return false;
         };
         let mfg = mfg_raw.swap_bytes();
-        let dev = locked.read_word(addr, 0x07).map(u16::swap_bytes).unwrap_or(0);
+        let dev = locked
+            .read_word(addr, 0x07)
+            .map(u16::swap_bytes)
+            .unwrap_or(0);
         let known_mfg = matches!(
             mfg,
             0x001B | 0x0054 | 0x00B3 | 0x1022 | 0x104A | 0x1131 | 0x1266 | 0x1C68
@@ -511,8 +510,12 @@ impl CorsairDramDevice {
             }
 
             // Read 32-byte Corsair Device Info block atomically under Global SMBus mutex
-            locked.write_byte(addr, CORSAIR_REG_GET_DEVICE_INFO, 0x00).ok()?;
-            locked.write_byte(addr, CORSAIR_REG_BINARY_START, 0x00).ok()?;
+            locked
+                .write_byte(addr, CORSAIR_REG_GET_DEVICE_INFO, 0x00)
+                .ok()?;
+            locked
+                .write_byte(addr, CORSAIR_REG_BINARY_START, 0x00)
+                .ok()?;
             let mut info = [0u8; 32];
             for slot in &mut info {
                 *slot = locked.read_byte(addr, CORSAIR_REG_GET_BINARY_DATA).ok()?;
@@ -558,7 +561,11 @@ impl CorsairDramDevice {
         }
     }
 
-    fn write_direct_word_fallback(&self, locked: &LockedSmbusBus<'_>, pkt: &[u8]) -> Result<(), String> {
+    fn write_direct_word_fallback(
+        &self,
+        locked: &LockedSmbusBus<'_>,
+        pkt: &[u8],
+    ) -> Result<(), String> {
         let mut i = 0usize;
         while i < pkt.len() {
             let mut reg0 = if i == 0 { 0x90u8 } else { 0xA0u8 };
@@ -663,7 +670,10 @@ impl CorsairDramDevice {
             _ => 0x02,
         };
         let hw_bright = ((brightness_pct.min(100) as u16 * 255) / 100) as u8;
-        let random_flag = u8::from(!matches!(mode, CORSAIR_MODE_RAINBOW_WAVE | CORSAIR_MODE_RAINBOW));
+        let random_flag = u8::from(!matches!(
+            mode,
+            CORSAIR_MODE_RAINBOW_WAVE | CORSAIR_MODE_RAINBOW
+        ));
         let mut eff = [0u8; 20];
         eff[0] = mode;
         eff[1] = hw_speed;
@@ -688,7 +698,11 @@ impl CorsairDramDevice {
             let calc = crc8_smbus(&eff);
             let dev_crc = locked.read_byte(self.addr, CORSAIR_REG_GET_CHECKSUM)?;
             if calc == dev_crc {
-                locked.write_byte(self.addr, CORSAIR_REG_WRITE_CONFIG, CORSAIR_ID_EFFECT_CONFIG)?;
+                locked.write_byte(
+                    self.addr,
+                    CORSAIR_REG_WRITE_CONFIG,
+                    CORSAIR_ID_EFFECT_CONFIG,
+                )?;
                 true
             } else {
                 false
@@ -702,12 +716,36 @@ impl CorsairDramDevice {
 
     pub fn to_device_info(&self, preview_hex: &str, active_mode: usize) -> RgbDeviceInfo {
         let modes = vec![
-            RgbModeInfo { index: 0, name: "Static".into(), raw_bytes: Vec::new() },
-            RgbModeInfo { index: 1, name: "Color Pulse".into(), raw_bytes: Vec::new() },
-            RgbModeInfo { index: 2, name: "Color Shift".into(), raw_bytes: Vec::new() },
-            RgbModeInfo { index: 3, name: "Rainbow Wave".into(), raw_bytes: Vec::new() },
-            RgbModeInfo { index: 4, name: "Rainbow".into(), raw_bytes: Vec::new() },
-            RgbModeInfo { index: 5, name: "Off".into(), raw_bytes: Vec::new() },
+            RgbModeInfo {
+                index: 0,
+                name: "Static".into(),
+                raw_bytes: Vec::new(),
+            },
+            RgbModeInfo {
+                index: 1,
+                name: "Color Pulse".into(),
+                raw_bytes: Vec::new(),
+            },
+            RgbModeInfo {
+                index: 2,
+                name: "Color Shift".into(),
+                raw_bytes: Vec::new(),
+            },
+            RgbModeInfo {
+                index: 3,
+                name: "Rainbow Wave".into(),
+                raw_bytes: Vec::new(),
+            },
+            RgbModeInfo {
+                index: 4,
+                name: "Rainbow".into(),
+                raw_bytes: Vec::new(),
+            },
+            RgbModeInfo {
+                index: 5,
+                name: "Off".into(),
+                raw_bytes: Vec::new(),
+            },
         ];
         let active_mode_name = modes
             .get(active_mode)
@@ -736,6 +774,8 @@ impl CorsairDramDevice {
             }],
             preview_hex: preview_hex.to_owned(),
             lamp_array_id: None,
+            state_badge: "Ready".into(),
+            state_detail: String::new(),
         }
     }
 }
@@ -848,8 +888,16 @@ impl EneDramDevice {
             active_mode_index: active_mode,
             active_mode_name: "Direct".into(),
             modes: vec![
-                RgbModeInfo { index: 0, name: "Direct / Static".into(), raw_bytes: Vec::new() },
-                RgbModeInfo { index: 1, name: "Off".into(), raw_bytes: Vec::new() },
+                RgbModeInfo {
+                    index: 0,
+                    name: "Direct / Static".into(),
+                    raw_bytes: Vec::new(),
+                },
+                RgbModeInfo {
+                    index: 1,
+                    name: "Off".into(),
+                    raw_bytes: Vec::new(),
+                },
             ],
             zones: vec![RgbZoneInfo {
                 index: 0,
@@ -858,6 +906,8 @@ impl EneDramDevice {
             }],
             preview_hex: preview_hex.to_owned(),
             lamp_array_id: None,
+            state_badge: "Ready".into(),
+            state_detail: String::new(),
         }
     }
 }
@@ -899,7 +949,8 @@ impl DirectSmbusController {
                 let val = (brightness_pct.min(100) as f32) / 100.0;
                 (0..led_count)
                     .map(|i| {
-                        let hue = (phase * 60.0 + (i as f32) * (360.0 / led_count.max(1) as f32)) % 360.0;
+                        let hue =
+                            (phase * 60.0 + (i as f32) * (360.0 / led_count.max(1) as f32)) % 360.0;
                         RgbColor::from_hsv(hue, 1.0, val)
                     })
                     .collect()
@@ -1168,7 +1219,11 @@ pub fn scan_smbus_dram() -> SmbusScanResult {
             match PawnIoSmbusBus::open_blob(
                 lib.clone(),
                 &piix4_blob,
-                if port == 0 { "AMD PIIX4 Port 0" } else { "AMD PIIX4 Port 1" },
+                if port == 0 {
+                    "AMD PIIX4 Port 0"
+                } else {
+                    "AMD PIIX4 Port 1"
+                },
                 Some(port),
             ) {
                 Ok(b) => buses.push(b),
@@ -1192,7 +1247,8 @@ pub fn scan_smbus_dram() -> SmbusScanResult {
     if buses.is_empty() {
         return SmbusScanResult {
             controllers: Vec::new(),
-            status: "PawnIO active · no supported AMD PIIX4 or Intel i801 SMBus controller found.".into(),
+            status: "PawnIO active · no supported AMD PIIX4 or Intel i801 SMBus controller found."
+                .into(),
             needs_admin: false,
         };
     }
@@ -1231,9 +1287,7 @@ pub fn scan_smbus_dram() -> SmbusScanResult {
 
     let status_bus = active_bus_name.as_deref().unwrap_or(&buses[0].name);
     let status = if controllers.is_empty() {
-        format!(
-            "PawnIO SMBus active ({status_bus}) · 0 RGB RAM controllers detected"
-        )
+        format!("PawnIO SMBus active ({status_bus}) · 0 RGB RAM controllers detected")
     } else {
         format!(
             "PawnIO SMBus active ({status_bus}) · {} RGB RAM module(s) ready",
@@ -1260,8 +1314,16 @@ mod tests {
     #[test]
     fn corsair_direct_packet_encodes_count_colors_and_crc() {
         let colors = [
-            RgbColor { r: 255, g: 0, b: 128 },
-            RgbColor { r: 0, g: 255, b: 64 },
+            RgbColor {
+                r: 255,
+                g: 0,
+                b: 128,
+            },
+            RgbColor {
+                r: 0,
+                g: 255,
+                b: 64,
+            },
         ];
         let pkt = build_corsair_direct_packet(&colors, 2, false);
         assert_eq!(pkt.len(), 2 * 3 + 2);

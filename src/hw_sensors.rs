@@ -20,9 +20,7 @@ use std::{
 };
 use windows_sys::Win32::{
     Foundation::{CloseHandle, FreeLibrary, HANDLE, HMODULE, INVALID_HANDLE_VALUE},
-    Storage::FileSystem::{
-        CreateFileW, FILE_SHARE_READ, FILE_SHARE_WRITE, OPEN_EXISTING,
-    },
+    Storage::FileSystem::{CreateFileW, FILE_SHARE_READ, FILE_SHARE_WRITE, OPEN_EXISTING},
     System::LibraryLoader::{GetProcAddress, LoadLibraryW},
 };
 
@@ -48,7 +46,9 @@ pub fn load_pawnio_blob(filename: &str) -> Result<Vec<u8>, String> {
                 .map_err(|e| format!("Failed reading PawnIO module {}: {e}", path.display()));
         }
     }
-    Err(format!("PawnIO module '{filename}' not found in pawnio/ directory"))
+    Err(format!(
+        "PawnIO module '{filename}' not found in pawnio/ directory"
+    ))
 }
 
 type FnPawnioOpen = unsafe extern "system" fn(*mut HANDLE) -> i32;
@@ -295,10 +295,10 @@ struct CpuIdentity {
 fn detect_cpu_identity() -> CpuIdentity {
     #[cfg(any(target_arch = "x86", target_arch = "x86_64"))]
     {
-        #[cfg(target_arch = "x86_64")]
-        use std::arch::x86_64::__cpuid;
         #[cfg(target_arch = "x86")]
         use std::arch::x86::__cpuid;
+        #[cfg(target_arch = "x86_64")]
+        use std::arch::x86_64::__cpuid;
 
         let leaf0 = __cpuid(0);
         let mut vbytes = [0u8; 12];
@@ -330,7 +330,10 @@ fn detect_cpu_identity() -> CpuIdentity {
         let max_ext = __cpuid(0x8000_0000).eax;
         let mut brand_bytes = [0u8; 48];
         if max_ext >= 0x8000_0004 {
-            for (i, leaf) in [0x8000_0002u32, 0x8000_0003, 0x8000_0004].iter().enumerate() {
+            for (i, leaf) in [0x8000_0002u32, 0x8000_0003, 0x8000_0004]
+                .iter()
+                .enumerate()
+            {
                 let r = __cpuid(*leaf);
                 let off = i * 16;
                 brand_bytes[off..off + 4].copy_from_slice(&r.eax.to_le_bytes());
@@ -348,7 +351,11 @@ fn detect_cpu_identity() -> CpuIdentity {
             vendor,
             family,
             model,
-            brand: if brand.is_empty() { "CPU".into() } else { brand },
+            brand: if brand.is_empty() {
+                "CPU".into()
+            } else {
+                brand
+            },
         }
     }
     #[cfg(not(any(target_arch = "x86", target_arch = "x86_64")))]
@@ -521,9 +528,10 @@ pub fn read_native_cpu() -> Result<Option<CpuReading>, String> {
                     {
                         let c = f64::from(raw & 0x7FF) * 0.125 - 49.0;
                         if (10.0..=130.0).contains(&c) {
-                            reading
-                                .ccd_temps_c
-                                .push((format!("CCD{} (Tdie)", idx + 1), (c * 10.0).round() / 10.0));
+                            reading.ccd_temps_c.push((
+                                format!("CCD{} (Tdie)", idx + 1),
+                                (c * 10.0).round() / 10.0,
+                            ));
                         }
                     }
                 }
@@ -792,7 +800,8 @@ impl DetectedChip {
 }
 
 fn lpc_select_slot(lpc: &PawnModule, slot: u64) -> Result<(), String> {
-    lpc.exec(b"ioctl_select_slot\0", &[slot], &mut []).map(|_| ())
+    lpc.exec(b"ioctl_select_slot\0", &[slot], &mut [])
+        .map(|_| ())
 }
 
 fn lpc_find_bars(lpc: &PawnModule) -> Result<(), String> {
@@ -812,8 +821,12 @@ fn lpc_superio_inw(lpc: &PawnModule, reg: u8) -> Result<u16, String> {
 }
 
 fn lpc_superio_outb(lpc: &PawnModule, reg: u8, val: u8) -> Result<(), String> {
-    lpc.exec(b"ioctl_superio_outb\0", &[u64::from(reg), u64::from(val)], &mut [])
-        .map(|_| ())
+    lpc.exec(
+        b"ioctl_superio_outb\0",
+        &[u64::from(reg), u64::from(val)],
+        &mut [],
+    )
+    .map(|_| ())
 }
 
 fn lpc_pio_inb(lpc: &PawnModule, port: u16) -> Result<u8, String> {
@@ -823,8 +836,12 @@ fn lpc_pio_inb(lpc: &PawnModule, port: u16) -> Result<u8, String> {
 }
 
 fn lpc_pio_outb(lpc: &PawnModule, port: u16, val: u8) -> Result<(), String> {
-    lpc.exec(b"ioctl_pio_outb\0", &[u64::from(port), u64::from(val)], &mut [])
-        .map(|_| ())
+    lpc.exec(
+        b"ioctl_pio_outb\0",
+        &[u64::from(port), u64::from(val)],
+        &mut [],
+    )
+    .map(|_| ())
 }
 
 fn it87_enter(lpc: &PawnModule, slot: u64) -> Result<(), String> {
@@ -860,7 +877,7 @@ fn is_laptop_chassis_type(code: u16) -> bool {
 
 /// Returns true if SMBIOS System Enclosure reports a mobile/laptop form factor where direct
 /// SuperIO `0x2E`/`0x4E` probing risks colliding with a vendor Embedded Controller.
-fn is_laptop_chassis() -> bool {
+pub(crate) fn is_laptop_chassis() -> bool {
     static CACHED: OnceLock<bool> = OnceLock::new();
     *CACHED.get_or_init(|| {
         #[derive(serde::Deserialize)]
@@ -871,7 +888,9 @@ fn is_laptop_chassis() -> bool {
         let Ok(conn) = wmi::WMIConnection::new() else {
             return false;
         };
-        let Ok(rows) = conn.raw_query::<EnclosureRow>("SELECT ChassisTypes FROM Win32_SystemEnclosure") else {
+        let Ok(rows) =
+            conn.raw_query::<EnclosureRow>("SELECT ChassisTypes FROM Win32_SystemEnclosure")
+        else {
             return false;
         };
         rows.into_iter()
@@ -884,7 +903,10 @@ fn is_laptop_chassis() -> bool {
 impl SuperIoManager {
     fn open_and_detect() -> Result<Self, String> {
         if is_laptop_chassis() {
-            return Err("SuperIO direct I/O skipped on laptop/mobile chassis (EC conflict safety guard).".into());
+            return Err(
+                "SuperIO direct I/O skipped on laptop/mobile chassis (EC conflict safety guard)."
+                    .into(),
+            );
         }
         let blob = load_pawnio_blob("LpcIO.bin")?;
         let mut mgr = Self {
@@ -1005,7 +1027,8 @@ impl SuperIoManager {
         };
         let multi_chip = self.chips.len() > 1;
         for (chip_idx, chip) in self.chips.iter().enumerate() {
-            snap.chips.push(format!("{} @ 0x{:04X}", chip.name, chip.base));
+            snap.chips
+                .push(format!("{} @ 0x{:04X}", chip.name, chip.base));
             match chip.kind {
                 SuperIoKind::Ite(chip_id) => {
                     let fan_regs = ite_fan_layout(chip_id);
@@ -1019,7 +1042,8 @@ impl SuperIoManager {
                             0
                         };
                         let mode_byte = mode_r.and_then(|mr| chip.read_ec(mr).ok());
-                        let controllable = pwm_r.is_some() && mode_r.is_some() && mode_byte.is_some();
+                        let controllable =
+                            pwm_r.is_some() && mode_r.is_some() && mode_byte.is_some();
                         let pwm = match (mode_byte, pwm_r) {
                             // Bit 7 set = hardware BIOS SmartGuardian Auto mode (no fixed manual PWM readout)
                             (Some(m), Some(pr)) if (m & 0x80) == 0 => {
@@ -1042,7 +1066,11 @@ impl SuperIoManager {
                                 id,
                                 control_id,
                                 name: if multi_chip {
-                                    format!("{} Fan #{}", chip.name.trim_start_matches("ITE "), idx + 1)
+                                    format!(
+                                        "{} Fan #{}",
+                                        chip.name.trim_start_matches("ITE "),
+                                        idx + 1
+                                    )
                                 } else {
                                     format!("Fan #{}", idx + 1)
                                 },
@@ -1070,7 +1098,11 @@ impl SuperIoManager {
                                 snap.temperatures.push(ProviderTemp {
                                     id: format!("native/sio/{chip_idx}/temp/{}", idx + 1),
                                     name: if multi_chip {
-                                        format!("{} Temp #{}", chip.name.trim_start_matches("ITE "), idx + 1)
+                                        format!(
+                                            "{} Temp #{}",
+                                            chip.name.trim_start_matches("ITE "),
+                                            idx + 1
+                                        )
                                     } else {
                                         format!("Board Temp #{}", idx + 1)
                                     },
@@ -1112,7 +1144,11 @@ impl SuperIoManager {
                                 id,
                                 control_id,
                                 name: if multi_chip {
-                                    format!("{} Fan #{}", chip.name.trim_start_matches("Nuvoton "), idx + 1)
+                                    format!(
+                                        "{} Fan #{}",
+                                        chip.name.trim_start_matches("Nuvoton "),
+                                        idx + 1
+                                    )
                                 } else {
                                     format!("Fan #{}", idx + 1)
                                 },
@@ -1134,7 +1170,11 @@ impl SuperIoManager {
                                 snap.temperatures.push(ProviderTemp {
                                     id: format!("native/sio/{chip_idx}/temp/{}", idx + 1),
                                     name: if multi_chip {
-                                        format!("{} Temp #{}", chip.name.trim_start_matches("Nuvoton "), idx + 1)
+                                        format!(
+                                            "{} Temp #{}",
+                                            chip.name.trim_start_matches("Nuvoton "),
+                                            idx + 1
+                                        )
                                     } else {
                                         format!("Board Temp #{}", idx + 1)
                                     },
@@ -1185,7 +1225,11 @@ impl SuperIoManager {
                 };
                 if !self.saved_pwm.contains_key(control_id) {
                     let orig_mode = chip.read_ec(mode_reg)?;
-                    let orig_duty = if chip_kind.1 { chip.read_ec(duty_reg)? } else { orig_mode };
+                    let orig_duty = if chip_kind.1 {
+                        chip.read_ec(duty_reg)?
+                    } else {
+                        orig_mode
+                    };
                     let orig_main_bit = if fan_idx < 3 {
                         chip.read_ec(0x13).ok().map(|v| (v & (1 << fan_idx)) != 0)
                     } else {
@@ -1210,7 +1254,11 @@ impl SuperIoManager {
                 }
                 let cur_mode = chip.read_ec(mode_reg)?;
                 if chip_kind.1 {
-                    let mode_out = if chip_id == 0x8689 { 0x7F } else { cur_mode & 0x7F };
+                    let mode_out = if chip_id == 0x8689 {
+                        0x7F
+                    } else {
+                        cur_mode & 0x7F
+                    };
                     chip.write_ec(mode_reg, mode_out)?;
                     chip.write_ec(duty_reg, duty)?;
                 } else {
@@ -1447,7 +1495,11 @@ fn read_drive_descriptor(handle: HANDLE, index: u32) -> (String, u32) {
     let bus_type = u32::from_le_bytes([buf[28], buf[29], buf[30], buf[31]]);
     let vendor = read_cstr(vendor_off);
     let prod = read_cstr(prod_off);
-    let combined = if !vendor.is_empty() && !prod.to_ascii_lowercase().contains(&vendor.to_ascii_lowercase()) {
+    let combined = if !vendor.is_empty()
+        && !prod
+            .to_ascii_lowercase()
+            .contains(&vendor.to_ascii_lowercase())
+    {
         format!("{vendor} {prod}")
     } else {
         prod
@@ -1484,7 +1536,9 @@ fn parse_storage_temp_descriptor(buf: &[u8], idx: u32, model: &str) -> Vec<Nativ
             } else {
                 None
             };
-            let crit_c = (50..=125).contains(&crit_global).then_some(f64::from(crit_global));
+            let crit_c = (50..=125)
+                .contains(&crit_global)
+                .then_some(f64::from(crit_global));
             let label = if info_count == 1 || s == 0 {
                 "Composite Temperature".to_owned()
             } else {
@@ -1567,7 +1621,12 @@ fn parse_ata_smart_temp(sector: &[u8]) -> Option<f64> {
     airflow
 }
 
-fn query_storage_temp_property(handle: HANDLE, prop_id: u32, idx: u32, model: &str) -> Vec<NativeDriveTemp> {
+fn query_storage_temp_property(
+    handle: HANDLE,
+    prop_id: u32,
+    idx: u32,
+    model: &str,
+) -> Vec<NativeDriveTemp> {
     let query = StoragePropertyQuery {
         property_id: prop_id,
         query_type: PROPERTY_STANDARD_QUERY,
@@ -1594,7 +1653,12 @@ fn query_storage_temp_property(handle: HANDLE, prop_id: u32, idx: u32, model: &s
     }
 }
 
-fn query_nvme_health_log_temp(handle: HANDLE, prop_id: u32, idx: u32, model: &str) -> Vec<NativeDriveTemp> {
+fn query_nvme_health_log_temp(
+    handle: HANDLE,
+    prop_id: u32,
+    idx: u32,
+    model: &str,
+) -> Vec<NativeDriveTemp> {
     // STORAGE_PROPERTY_QUERY (first 8 bytes before AdditionalParameters) + STORAGE_PROTOCOL_SPECIFIC_DATA (40 bytes) + 512 payload
     let mut buf = vec![0u8; 8 + 40 + 512];
     buf[0..4].copy_from_slice(&prop_id.to_le_bytes());
@@ -1689,11 +1753,7 @@ fn query_ata_smart_temp(handle: HANDLE, idx: u32, model: &str) -> Vec<NativeDriv
         current_task_file: [0xD0, 1, 0, 0x4F, 0xC2, 0xA0, 0xB0, 0],
     };
     unsafe {
-        ptr::copy_nonoverlapping(
-            (&raw const header).cast::<u8>(),
-            buf.as_mut_ptr(),
-            hdr_size,
-        );
+        ptr::copy_nonoverlapping((&raw const header).cast::<u8>(), buf.as_mut_ptr(), hdr_size);
     }
     let mut returned = 0u32;
     let ok = unsafe {
@@ -1724,8 +1784,12 @@ fn query_ata_smart_temp(handle: HANDLE, idx: u32, model: &str) -> Vec<NativeDriv
     Vec::new()
 }
 
-fn read_wmi_storage_temperatures(seen_disks: &std::collections::HashSet<u32>, out: &mut Vec<NativeDriveTemp>) {
-    let Ok(conn) = wmi::WMIConnection::with_namespace_path(r"root\Microsoft\Windows\Storage") else {
+fn read_wmi_storage_temperatures(
+    seen_disks: &std::collections::HashSet<u32>,
+    out: &mut Vec<NativeDriveTemp>,
+) {
+    let Ok(conn) = wmi::WMIConnection::with_namespace_path(r"root\Microsoft\Windows\Storage")
+    else {
         return;
     };
     let Ok(disks) = conn.exec_query("SELECT Number, FriendlyName, BusType FROM MSFT_Disk") else {
@@ -1741,7 +1805,9 @@ fn read_wmi_storage_temperatures(seen_disks: &std::collections::HashSet<u32>, ou
         let Ok(disk) = disk_obj.into_desr::<crate::details::Row>() else {
             continue;
         };
-        let Some(disk_idx) = crate::details::number(&disk, "Number").and_then(|n| u32::try_from(n).ok()) else {
+        let Some(disk_idx) =
+            crate::details::number(&disk, "Number").and_then(|n| u32::try_from(n).ok())
+        else {
             continue;
         };
         if seen_disks.contains(&disk_idx) {
@@ -1758,7 +1824,9 @@ fn read_wmi_storage_temperatures(seen_disks: &std::collections::HashSet<u32>, ou
             "ASSOCIATORS OF {{{path}}} WHERE AssocClass = MSFT_DiskToStorageReliabilityCounter"
         );
         for row in crate::details::rows(Some(&conn), &query) {
-            if let Some(temp) = crate::details::number(&row, "Temperature").filter(|&t| (5..=125).contains(&t)) {
+            if let Some(temp) =
+                crate::details::number(&row, "Temperature").filter(|&t| (5..=125).contains(&t))
+            {
                 let warn_c = crate::details::number(&row, "TemperatureMax")
                     .filter(|&t| (45..=115).contains(&t))
                     .map(|t| t as f64);
@@ -1782,7 +1850,11 @@ pub fn read_native_storage_temperatures() -> Vec<NativeDriveTemp> {
     for idx in 0..16u32 {
         let path = crate::native::wide(&format!(r"\\.\PhysicalDrive{idx}"));
         let mut handle = INVALID_HANDLE_VALUE;
-        for access in [GENERIC_READ_ACCESS | GENERIC_WRITE_ACCESS, GENERIC_READ_ACCESS, 0] {
+        for access in [
+            GENERIC_READ_ACCESS | GENERIC_WRITE_ACCESS,
+            GENERIC_READ_ACCESS,
+            0,
+        ] {
             let h = unsafe {
                 CreateFileW(
                     path.as_ptr(),
@@ -1803,14 +1875,30 @@ pub fn read_native_storage_temperatures() -> Vec<NativeDriveTemp> {
             continue;
         }
         let (model, bus_type) = read_drive_descriptor(handle, idx);
-        let mut found = query_storage_temp_property(handle, STORAGE_DEVICE_TEMPERATURE_PROPERTY, idx, &model);
+        let mut found =
+            query_storage_temp_property(handle, STORAGE_DEVICE_TEMPERATURE_PROPERTY, idx, &model);
         if found.is_empty() {
-            found = query_storage_temp_property(handle, STORAGE_ADAPTER_TEMPERATURE_PROPERTY, idx, &model);
+            found = query_storage_temp_property(
+                handle,
+                STORAGE_ADAPTER_TEMPERATURE_PROPERTY,
+                idx,
+                &model,
+            );
         }
         if found.is_empty() && bus_type == BUS_TYPE_NVME {
-            found = query_nvme_health_log_temp(handle, STORAGE_DEVICE_PROTOCOL_SPECIFIC_PROPERTY, idx, &model);
+            found = query_nvme_health_log_temp(
+                handle,
+                STORAGE_DEVICE_PROTOCOL_SPECIFIC_PROPERTY,
+                idx,
+                &model,
+            );
             if found.is_empty() {
-                found = query_nvme_health_log_temp(handle, STORAGE_ADAPTER_PROTOCOL_SPECIFIC_PROPERTY, idx, &model);
+                found = query_nvme_health_log_temp(
+                    handle,
+                    STORAGE_ADAPTER_PROTOCOL_SPECIFIC_PROPERTY,
+                    idx,
+                    &model,
+                );
             }
         }
         if found.is_empty()
@@ -1934,7 +2022,7 @@ mod tests {
 
     #[test]
     fn identifies_laptop_chassis_codes_for_superio_safety() {
-        assert!(is_laptop_chassis_type(9));  // Laptop
+        assert!(is_laptop_chassis_type(9)); // Laptop
         assert!(is_laptop_chassis_type(10)); // Notebook
         assert!(is_laptop_chassis_type(31)); // Convertible
         assert!(!is_laptop_chassis_type(3)); // Desktop

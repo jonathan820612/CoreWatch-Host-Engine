@@ -264,11 +264,14 @@ fn partition_runtime_block_reason(drive_letter: &str) -> Option<&'static str> {
         && let Some(prof_drv) = profile.chars().next()
         && dl.eq_ignore_ascii_case(&prof_drv.to_string())
     {
-        return Some("Refused: This partition hosts the active Windows User Profile (%USERPROFILE%).");
+        return Some(
+            "Refused: This partition hosts the active Windows User Profile (%USERPROFILE%).",
+        );
     }
     use winreg::{RegKey, enums::HKEY_LOCAL_MACHINE};
     let hklm = RegKey::predef(HKEY_LOCAL_MACHINE);
-    if let Ok(mm) = hklm.open_subkey(r"SYSTEM\CurrentControlSet\Control\Session Manager\Memory Management")
+    if let Ok(mm) =
+        hklm.open_subkey(r"SYSTEM\CurrentControlSet\Control\Session Manager\Memory Management")
         && let Ok(pages) = mm.get_value::<Vec<String>, _>("ExistingPageFiles")
         && pages.iter().any(|entry| {
             entry
@@ -368,9 +371,16 @@ pub fn list_disks(rescan: bool, notice: String, notice_error: bool) -> DiskParti
         let rem = number(&vol, "SizeRemaining").unwrap_or(0);
         let health = health_name(number(&vol, "HealthStatus")).to_owned();
         if let Some(vpath) = text(&vol, "Path") {
-            let norm = vpath.trim().to_ascii_lowercase().trim_end_matches('\\').to_owned();
+            let norm = vpath
+                .trim()
+                .to_ascii_lowercase()
+                .trim_end_matches('\\')
+                .to_owned();
             if norm.starts_with(r"\\?\volume{") {
-                volumes_by_guid.insert(norm, (label.clone(), fs.clone(), total, rem, health.clone()));
+                volumes_by_guid.insert(
+                    norm,
+                    (label.clone(), fs.clone(), total, rem, health.clone()),
+                );
             }
         }
         if let Some(letter) = text(&vol, "DriveLetter")
@@ -413,7 +423,8 @@ pub fn list_disks(rescan: bool, notice: String, notice_error: bool) -> DiskParti
         let allocated_bytes = number(&row, "AllocatedSize").unwrap_or(0);
         let disk_gb = round2(disk_bytes as f64 / 1_073_741_824.0);
         let alloc_gb = round2(allocated_bytes as f64 / 1_073_741_824.0);
-        let unalloc_gb = round2((disk_bytes.saturating_sub(allocated_bytes)) as f64 / 1_073_741_824.0);
+        let unalloc_gb =
+            round2((disk_bytes.saturating_sub(allocated_bytes)) as f64 / 1_073_741_824.0);
         let part_style = partition_style_name(number(&row, "PartitionStyle")).to_owned();
         let mut disk_parts = parts_by_disk.remove(&disk_num).unwrap_or_default();
         disk_parts.sort_by_key(|p| number(p, "Offset").unwrap_or(0));
@@ -474,14 +485,14 @@ pub fn list_disks(rescan: bool, notice: String, notice_error: bool) -> DiskParti
                 // Match by DriveLetter first, then fall back to Volume GUID (populates EFI FAT32 & Recovery NTFS!)
                 let vol_meta = letter_char
                     .and_then(|c| volumes_by_letter.get(&c))
-                    .or_else(|| {
-                        extract_volume_guid(p).and_then(|g| volumes_by_guid.get(&g))
-                    });
+                    .or_else(|| extract_volume_guid(p).and_then(|g| volumes_by_guid.get(&g)));
                 let (label, file_system, free_gb, used_pct, health_status) = vol_meta
                     .map(|(lbl, fs, total, rem, health)| {
                         let free = round2(*rem as f64 / 1_073_741_824.0);
                         let used = if *total > 0 {
-                            Some(round2((total.saturating_sub(*rem) as f64 / *total as f64) * 100.0))
+                            Some(round2(
+                                (total.saturating_sub(*rem) as f64 / *total as f64) * 100.0,
+                            ))
                         } else {
                             None
                         };
@@ -653,8 +664,7 @@ fn validate_letter(raw: Option<&str>) -> Result<Option<char>, String> {
 }
 
 fn run_powershell(script: &str) -> Result<String, String> {
-    let ps = crate::network::system_directory()?
-        .join(r"WindowsPowerShell\v1.0\powershell.exe");
+    let ps = crate::network::system_directory()?.join(r"WindowsPowerShell\v1.0\powershell.exe");
     let output = Command::new(ps)
         .args(["-NoProfile", "-NonInteractive", "-Command", script])
         .creation_flags(CREATE_NO_WINDOW)
@@ -708,7 +718,10 @@ pub fn execute_action(action: PartitionAction) -> Result<DiskPartitionerState, S
         dashboard_actions::label_volume(&mount, &clean)?;
         return Ok(list_disks(
             false,
-            format!("Updated volume label on {}: to '{clean}'.", seg.drive_letter),
+            format!(
+                "Updated volume label on {}: to '{clean}'.",
+                seg.drive_letter
+            ),
             false,
         ));
     }
@@ -869,7 +882,10 @@ pub fn execute_action(action: PartitionAction) -> Result<DiskPartitionerState, S
         } => {
             let seg = find_part(disk, partition)?;
             if seg.is_protected {
-                return Err("Refused: Cannot reassign or remove the drive letter on a protected partition.".into());
+                return Err(
+                    "Refused: Cannot reassign or remove the drive letter on a protected partition."
+                        .into(),
+                );
             }
             if let Some(reason) = partition_runtime_block_reason(&seg.drive_letter) {
                 return Err(reason.into());
@@ -971,7 +987,12 @@ mod tests {
         assert!(is_protected_partition("c", false, false, "Basic"));
         assert!(is_protected_partition("D", true, false, "Basic"));
         assert!(is_protected_partition("D", false, true, "Basic"));
-        assert!(is_protected_partition("", false, false, "EFI System Partition"));
+        assert!(is_protected_partition(
+            "",
+            false,
+            false,
+            "EFI System Partition"
+        ));
         assert!(is_protected_partition("", false, false, "Recovery"));
         assert!(is_protected_partition("", false, false, "Reserved"));
         assert!(!is_protected_partition("D", false, false, "Basic"));
@@ -980,7 +1001,10 @@ mod tests {
 
     #[test]
     fn sanitizes_volume_labels_and_validates_letters_and_clusters() {
-        assert_eq!(sanitize_label("Data_Drive-1; rm -rf"), "Data_Drive-1 rm -rf");
+        assert_eq!(
+            sanitize_label("Data_Drive-1; rm -rf"),
+            "Data_Drive-1 rm -rf"
+        );
         assert_eq!(validate_letter(Some("e")).unwrap(), Some('E'));
         assert!(validate_letter(Some("C")).is_err());
         assert_eq!(validate_letter(Some("")).unwrap(), None);
@@ -989,7 +1013,10 @@ mod tests {
         assert_eq!(validate_cluster(Some(4096)).unwrap(), Some(4096));
         assert!(validate_cluster(Some(1234)).is_err());
         assert!(verify_partition_confirm_token("FORMAT", 1, 2, "D", Some("FORMAT D:")).is_ok());
-        assert!(verify_partition_confirm_token("DELETE", 1, 2, "", Some("DELETE DISK 1 PART 2")).is_ok());
+        assert!(
+            verify_partition_confirm_token("DELETE", 1, 2, "", Some("DELETE DISK 1 PART 2"))
+                .is_ok()
+        );
         assert!(verify_partition_confirm_token("DELETE", 1, 2, "D", None).is_err());
     }
 }

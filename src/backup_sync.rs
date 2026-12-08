@@ -11,6 +11,7 @@ use std::{
 
 const BACKUP_FILE: &str = "backup-jobs.json";
 const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+const VERSION_VAULT_DIR: &str = "_CoreWatch_Previous";
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -20,6 +21,8 @@ pub struct BackupJob {
     pub source: String,
     pub destination: String,
     pub mode: String, // incremental | mirror
+    #[serde(default)]
+    pub versioning: bool,
     pub excludes: Vec<String>,
     pub last_run_ms: Option<u64>,
     pub last_status: Option<String>,
@@ -33,8 +36,140 @@ pub struct BackupRunRecord {
     pub dry_run: bool,
     pub exit_code: i32,
     pub success: bool,
+    #[serde(default)]
+    pub files_to_copy: usize,
+    #[serde(default)]
+    pub files_to_delete: usize,
+    #[serde(default)]
+    pub versioned_count: usize,
+    #[serde(default)]
+    pub vault_path: Option<String>,
     pub summary: String,
     pub output_tail: String,
+}
+
+#[derive(Debug, Clone, Default)]
+pub struct RobocopyDryRunCounts {
+    pub to_copy: Vec<PathBuf>,
+    pub to_overwrite_in_dest: Vec<PathBuf>,
+    pub to_delete_in_dest: Vec<PathBuf>,
+}
+
+pub fn parse_robocopy_list_actions(
+    stdout: &str,
+    src_root: &Path,
+    dst_root: &Path,
+) -> RobocopyDryRunCounts {
+    let mut out = RobocopyDryRunCounts::default();
+    let src_key = normalize_backup_path_key(&src_root.to_string_lossy());
+    for raw_line in stdout.lines() {
+        let trimmed = raw_line.trim();
+        if trimmed.is_empty() {
+            continue;
+        }
+        // Check for "*EXTRA File" lines (tab/multi-space separated before full destination path)
+        if let Some(rest) = trimmed.strip_prefix("*EXTRA File") {
+            let p_str = rest.trim();
+            if !p_str.is_empty() {
+                out.to_delete_in_dest.push(PathBuf::from(p_str));
+            }
+            continue;
+        }
+        // Standard Robocopy /FP /NS /NC status tags: New File, Newer, Older, Changed, Tweaked, Same
+        let (tag, path_part) = if let Some(rest) = trimmed.strip_prefix("New File") {
+            ("new", rest.trim())
+        } else if let Some(rest) = trimmed.strip_prefix("Newer") {
+            ("overwrite", rest.trim())
+        } else if let Some(rest) = trimmed.strip_prefix("Older") {
+            ("overwrite", rest.trim())
+        } else if let Some(rest) = trimmed.strip_prefix("Changed") {
+            ("overwrite", rest.trim())
+        } else if let Some(rest) = trimmed.strip_prefix("Modified") {
+            ("overwrite", rest.trim())
+        } else {
+            continue;
+        };
+        if path_part.is_empty() {
+            continue;
+        }
+        let p = PathBuf::from(path_part);
+        out.to_copy.push(p.clone());
+        if tag == "overwrite" {
+            let p_norm = normalize_backup_path_key(path_part);
+            if let Some(rel) = p_norm
+                .strip_prefix(&src_key)
+                .map(|s| s.trim_start_matches('\\'))
+                && !rel.is_empty()
+            {
+                out.to_overwrite_in_dest.push(dst_root.join(rel));
+            }
+        }
+    }
+    out
+}
+
+fn local_stamp() -> String {
+    use windows_sys::Win32::Foundation::SYSTEMTIME;
+    use windows_sys::Win32::System::SystemInformation::GetLocalTime;
+    let mut st = SYSTEMTIME::default();
+    unsafe { GetLocalTime(&mut st) };
+    format!(
+        "{:04}{:02}{:02}-{:02}{:02}{:02}",
+        st.wYear, st.wMonth, st.wDay, st.wHour, st.wMinute, st.wSecond
+    )
+}
+
+pub fn stage_mirror_versions(
+    dst_root: &Path,
+    counts: &RobocopyDryRunCounts,
+    stamp: &str,
+) -> Result<(usize, Option<PathBuf>), String> {
+    let vault_root = dst_root.join(VERSION_VAULT_DIR).join(stamp);
+    let mut copied = 0usize;
+    let vault_norm = normalize_backup_path_key(&dst_root.join(VERSION_VAULT_DIR).to_string_lossy());
+    for dst_file in counts
+        .to_delete_in_dest
+        .iter()
+        .chain(counts.to_overwrite_in_dest.iter())
+    {
+        if !dst_file.is_file() {
+            continue;
+        }
+        let file_norm = normalize_backup_path_key(&dst_file.to_string_lossy());
+        if file_norm.starts_with(&vault_norm) {
+            continue;
+        }
+        let Ok(rel) = dst_file.strip_prefix(dst_root) else {
+            // Fallback using case-insensitive normalized key strip when casing differs on Windows
+            let dst_key = normalize_backup_path_key(&dst_root.to_string_lossy());
+            let Some(rel_str) = file_norm
+                .strip_prefix(&dst_key)
+                .map(|s| s.trim_start_matches('\\'))
+            else {
+                continue;
+            };
+            if rel_str.is_empty() {
+                continue;
+            }
+            let target = vault_root.join(rel_str);
+            if let Some(parent) = target.parent() {
+                fs::create_dir_all(parent)
+                    .map_err(|e| format!("Failed creating vault dir: {e}"))?;
+            }
+            fs::copy(dst_file, &target)
+                .map_err(|e| format!("Failed versioning '{}': {e}", dst_file.display()))?;
+            copied += 1;
+            continue;
+        };
+        let target = vault_root.join(rel);
+        if let Some(parent) = target.parent() {
+            fs::create_dir_all(parent).map_err(|e| format!("Failed creating vault dir: {e}"))?;
+        }
+        fs::copy(dst_file, &target)
+            .map_err(|e| format!("Failed versioning '{}': {e}", dst_file.display()))?;
+        copied += 1;
+    }
+    Ok((copied, (copied > 0).then_some(vault_root)))
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
@@ -138,7 +273,9 @@ impl BackupManager {
                     || job.source.trim().is_empty()
                     || job.destination.trim().is_empty()
                 {
-                    return Err("Job name, source folder, and destination folder are required.".into());
+                    return Err(
+                        "Job name, source folder, and destination folder are required.".into(),
+                    );
                 }
                 if job.id.trim().is_empty() {
                     job.id = format!("job-{}", now_ms());
@@ -200,6 +337,56 @@ impl BackupManager {
                     }
                 }
                 let robocopy = crate::network::system_directory()?.join("robocopy.exe");
+                let src_path = PathBuf::from(&job.source);
+                let dst_path = PathBuf::from(&job.destination);
+
+                let mut xd: Vec<String> = job
+                    .excludes
+                    .iter()
+                    .map(|s| s.trim().to_owned())
+                    .filter(|s| !s.is_empty())
+                    .collect();
+                if !xd.iter().any(|s| s.eq_ignore_ascii_case(VERSION_VAULT_DIR)) {
+                    xd.push(VERSION_VAULT_DIR.to_owned());
+                }
+
+                // Run /L inspection for Dry-Run counts OR pre-mirror versioning capture
+                let mut dry_counts = RobocopyDryRunCounts::default();
+                let mut versioned_count = 0usize;
+                let mut vault_path: Option<String> = None;
+
+                if dry_run || (job.mode == "mirror" && job.versioning && dst_path.is_dir()) {
+                    let mut list_args = vec![
+                        job.source.clone(),
+                        job.destination.clone(),
+                        if job.mode == "mirror" { "/MIR" } else { "/E" }.to_owned(),
+                        "/L".into(),
+                        "/NJH".into(),
+                        "/NJS".into(),
+                        "/NDL".into(),
+                        "/FP".into(),
+                        "/NS".into(),
+                        "/NC".into(),
+                        "/NP".into(),
+                        "/XD".into(),
+                    ];
+                    list_args.extend(xd.clone());
+                    let list_out = Command::new(&robocopy)
+                        .args(&list_args)
+                        .creation_flags(CREATE_NO_WINDOW)
+                        .output()
+                        .map_err(|e| format!("Failed to inspect mirror delta via robocopy: {e}"))?;
+                    let list_stdout = String::from_utf8_lossy(&list_out.stdout);
+                    dry_counts = parse_robocopy_list_actions(&list_stdout, &src_path, &dst_path);
+
+                    if !dry_run && job.mode == "mirror" && job.versioning {
+                        let (copied, vault) =
+                            stage_mirror_versions(&dst_path, &dry_counts, &local_stamp())?;
+                        versioned_count = copied;
+                        vault_path = vault.map(|p| p.to_string_lossy().into_owned());
+                    }
+                }
+
                 let mut args = vec![
                     job.source.clone(),
                     job.destination.clone(),
@@ -213,12 +400,6 @@ impl BackupManager {
                 if dry_run {
                     args.push("/L".into());
                 }
-                let xd: Vec<String> = job
-                    .excludes
-                    .iter()
-                    .map(|s| s.trim().to_owned())
-                    .filter(|s| !s.is_empty())
-                    .collect();
                 if !xd.is_empty() {
                     args.push("/XD".into());
                     args.extend(xd);
@@ -233,11 +414,25 @@ impl BackupManager {
                 let stdout = String::from_utf8_lossy(&output.stdout).into_owned();
                 let tail: Vec<&str> = stdout.lines().rev().take(24).collect();
                 let output_tail = tail.into_iter().rev().collect::<Vec<_>>().join("\n");
+                let files_to_copy = dry_counts.to_copy.len();
+                let files_to_delete = dry_counts.to_delete_in_dest.len();
+                let mut extra_notes = vec![format!("{} → {}", job.source, job.destination)];
+                if dry_run {
+                    extra_notes.push(format!(
+                        "{files_to_copy} to copy · {files_to_delete} to delete"
+                    ));
+                } else if versioned_count > 0 {
+                    extra_notes.push(format!(
+                        "{versioned_count} replaced/deleted file(s) preserved in {}",
+                        vault_path.as_deref().unwrap_or(VERSION_VAULT_DIR)
+                    ));
+                }
                 let summary = format!(
-                    "{} {} (robocopy exit {code}: {})",
+                    "{} {} (robocopy exit {code}: {}) [{}]",
                     if dry_run { "Dry-run" } else { "Sync" },
                     if success { "completed" } else { "failed" },
-                    decode_robocopy_exit(code)
+                    decode_robocopy_exit(code),
+                    extra_notes.join(" · ")
                 );
                 let ts = now_ms();
                 let mut guard = self.lock();
@@ -253,6 +448,10 @@ impl BackupManager {
                         dry_run,
                         exit_code: code,
                         success,
+                        files_to_copy,
+                        files_to_delete,
+                        versioned_count,
+                        vault_path,
                         summary: summary.clone(),
                         output_tail,
                     },
@@ -299,6 +498,7 @@ mod tests {
             source: r"D:\Data".into(),
             destination: r"D:\Data\Mirror".into(),
             mode: "mirror".into(),
+            versioning: true,
             excludes: vec![],
             last_run_ms: None,
             last_status: None,
@@ -311,5 +511,46 @@ mod tests {
 
         nested.excludes = vec!["node_modules".into()];
         assert!(validate_backup_job_safety(&nested).is_ok());
+    }
+
+    #[test]
+    fn parse_robocopy_extra_and_copy_lines() {
+        let sample = "\
+\t    New File  \t\t D:\\Src\\docs\\readme.md\n\
+\t    Newer     \t\t D:\\Src\\app.exe\n\
+\t  *EXTRA File \t\t E:\\Dst\\stale.log\n";
+        let counts =
+            parse_robocopy_list_actions(sample, Path::new(r"D:\Src"), Path::new(r"E:\Dst"));
+        assert_eq!(counts.to_copy.len(), 2);
+        assert_eq!(
+            counts.to_overwrite_in_dest,
+            vec![PathBuf::from(r"E:\Dst\app.exe")]
+        );
+        assert_eq!(
+            counts.to_delete_in_dest,
+            vec![PathBuf::from(r"E:\Dst\stale.log")]
+        );
+    }
+
+    #[test]
+    fn mirror_versioning_copies_replaced_files_into_vault() {
+        let tmp = tempfile::tempdir().unwrap();
+        let src = tmp.path().join("src");
+        let dst = tmp.path().join("dst");
+        fs::create_dir_all(&src).unwrap();
+        fs::create_dir_all(&dst).unwrap();
+        fs::write(dst.join("old.txt"), b"legacy").unwrap();
+        fs::write(dst.join("keep.txt"), b"v1").unwrap();
+
+        let counts = RobocopyDryRunCounts {
+            to_copy: vec![src.join("keep.txt")],
+            to_overwrite_in_dest: vec![dst.join("keep.txt")],
+            to_delete_in_dest: vec![dst.join("old.txt")],
+        };
+        let (copied, vault) = stage_mirror_versions(&dst, &counts, "20261208-120000").unwrap();
+        assert_eq!(copied, 2);
+        let v = vault.unwrap();
+        assert_eq!(fs::read(v.join("old.txt")).unwrap(), b"legacy");
+        assert_eq!(fs::read(v.join("keep.txt")).unwrap(), b"v1");
     }
 }

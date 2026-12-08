@@ -6,6 +6,7 @@ mod app_installer;
 mod app_settings;
 mod backup_sync;
 mod battery;
+mod config_doctor;
 mod dashboard_actions;
 mod dashboard_runtimes;
 mod details;
@@ -40,9 +41,10 @@ mod pdh;
 mod plugins;
 mod pnp_bus;
 mod popouts;
+mod power_resume;
 mod preferences;
-mod publisher;
 mod profiles;
+mod publisher;
 mod rgb_hid;
 mod rgb_nvapi;
 mod rgb_smbus;
@@ -125,7 +127,10 @@ fn clamp_bounds_to_work_area(
             bounds.y.clamp(work_top, max_vis_y),
         )
     } else {
-        (bounds.x.clamp(work_left, max_x), bounds.y.clamp(work_top, max_y))
+        (
+            bounds.x.clamp(work_left, max_x),
+            bounds.y.clamp(work_top, max_y),
+        )
     };
     preferences::WindowBounds {
         x,
@@ -534,7 +539,12 @@ impl Dashboard {
         lock_or_recover(&self.schedule.0).effectively_paused()
     }
 
-    fn observe_windows(&self, app: &tauri::AppHandle, background_watchdog: bool, exclude: Option<&str>) {
+    fn observe_windows(
+        &self,
+        app: &tauri::AppHandle,
+        background_watchdog: bool,
+        exclude: Option<&str>,
+    ) {
         let main_win = app.get_webview_window("main");
         let main_visible = main_win.as_ref().is_some_and(|window| {
             window.is_visible().unwrap_or(false) && !window.is_minimized().unwrap_or(true)
@@ -594,7 +604,12 @@ impl Dashboard {
 
     /// Details worker wait: when minimized to tray (not paused), wakes every 5s if Smart Alerts
     /// or RGB Thermal needs background monitoring so tray mode never blinds alerts or thermal RGB.
-    fn wait_details(&self, next: Instant, handled: Schedule, background_watchdog: bool) -> (Schedule, bool) {
+    fn wait_details(
+        &self,
+        next: Instant,
+        handled: Schedule,
+        background_watchdog: bool,
+    ) -> (Schedule, bool) {
         let (lock, wake) = &self.schedule;
         let mut state = lock_or_recover(lock);
         loop {
@@ -679,8 +694,8 @@ fn set_telemetry_paused(
     rgb: State<'_, Arc<rgb_studio::RgbEngine>>,
     paused: bool,
 ) -> bool {
-    let bg_active = !state.smoke_test
-        && (alerts.has_enabled_rules() || rgb.needs_thermal_telemetry());
+    let bg_active =
+        !state.smoke_test && (alerts.has_enabled_rules() || rgb.needs_thermal_telemetry());
     state.set_paused(paused, bg_active);
     state.is_paused()
 }
@@ -692,8 +707,8 @@ fn set_telemetry_mode(
     rgb: State<'_, Arc<rgb_studio::RgbEngine>>,
     mode: TelemetryMode,
 ) -> TelemetryMode {
-    let bg_active = !state.smoke_test
-        && (alerts.has_enabled_rules() || rgb.needs_thermal_telemetry());
+    let bg_active =
+        !state.smoke_test && (alerts.has_enabled_rules() || rgb.needs_thermal_telemetry());
     state.set_telemetry_mode(mode, bg_active)
 }
 
@@ -721,9 +736,7 @@ async fn set_window_lock_mode(
     tauri::async_runtime::spawn_blocking(move || {
         let mut changes = preferences::Changes::default();
         changes.window_lock_mode = Some(mode);
-        store
-            .update(changes, |_| ())
-            .map_err(|e| e.to_string())?;
+        store.update(changes, |_| ()).map_err(|e| e.to_string())?;
         Ok(mode)
     })
     .await
@@ -751,7 +764,9 @@ async fn slowdown_check(
         .map(|s| s.inner().clone());
     tauri::async_runtime::spawn_blocking(move || {
         let fast = lock_or_recover(&dash.fast).clone();
-        let details = lock_or_recover(&dash.details).as_ref().map(|(_, d)| d.clone());
+        let details = lock_or_recover(&dash.details)
+            .as_ref()
+            .map(|(_, d)| d.clone());
         slowdown_check::run(slowdown_check::AnalysisInput {
             fast: fast.as_deref(),
             details: details.as_deref(),
@@ -760,6 +775,229 @@ async fn slowdown_check(
             baseline,
             smoke_test: dash.smoke_test,
         })
+    })
+    .await
+    .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+async fn config_doctor_scan() -> Result<config_doctor::ConfigDoctorReport, String> {
+    tauri::async_runtime::spawn_blocking(config_doctor::run_scan)
+        .await
+        .map_err(|e| e.to_string())
+}
+
+fn replace_case_insensitive(haystack: &str, needle: &str, replacement: &str) -> String {
+    if needle.is_empty() {
+        return haystack.to_owned();
+    }
+    let hay_lower = haystack.to_ascii_lowercase();
+    let needle_lower = needle.to_ascii_lowercase();
+    let mut out = String::with_capacity(haystack.len());
+    let mut i = 0usize;
+    while i < haystack.len() {
+        if hay_lower[i..].starts_with(&needle_lower) {
+            out.push_str(replacement);
+            i += needle.len();
+        } else {
+            let ch = haystack[i..].chars().next().unwrap_or('\0');
+            out.push(ch);
+            i += ch.len_utf8();
+        }
+    }
+    out
+}
+
+pub(crate) fn redact_diagnostic_text(
+    raw: &str,
+    user_profile: Option<&str>,
+    hostname: Option<&str>,
+) -> String {
+    let mut s = raw.to_owned();
+    if let Some(prof) = user_profile.map(str::trim).filter(|p| !p.is_empty()) {
+        s = replace_case_insensitive(&s, prof, r"C:\Users\<USER>");
+    }
+    // Redact any \Users\<name>\ or /Users/<name>/ segments
+    for marker in [r"\Users\", "/Users/"] {
+        let mut rebuilt = String::with_capacity(s.len());
+        let lower = s.to_ascii_lowercase();
+        let m_lower = marker.to_ascii_lowercase();
+        let mut idx = 0usize;
+        while idx < s.len() {
+            if lower[idx..].starts_with(&m_lower) {
+                rebuilt.push_str(&s[idx..idx + marker.len()]);
+                let after = idx + marker.len();
+                let end = s[after..]
+                    .find(['\\', '/', ' ', '\r', '\n', '"', '\''])
+                    .map(|off| after + off)
+                    .unwrap_or(s.len());
+                rebuilt.push_str("<USER>");
+                idx = end;
+            } else {
+                let ch = s[idx..].chars().next().unwrap_or('\0');
+                rebuilt.push(ch);
+                idx += ch.len_utf8();
+            }
+        }
+        s = rebuilt;
+    }
+    if let Some(host) = hostname.map(str::trim).filter(|h| h.len() >= 2) {
+        s = replace_case_insensitive(&s, host, "<HOST>");
+    }
+    // Redact non-loopback IPv4 addresses while preserving 127.0.0.1 and 0.0.0.0
+    let bytes = s.as_bytes();
+    let mut masked = String::with_capacity(s.len());
+    let mut pos = 0usize;
+    while pos < bytes.len() {
+        if bytes[pos].is_ascii_digit()
+            && (pos == 0 || (!bytes[pos - 1].is_ascii_alphanumeric() && bytes[pos - 1] != b'.'))
+        {
+            let mut end = pos;
+            while end < bytes.len() && (bytes[end].is_ascii_digit() || bytes[end] == b'.') {
+                end += 1;
+            }
+            let cand = &s[pos..end];
+            let next_ok = end == bytes.len() || !bytes[end].is_ascii_alphanumeric();
+            let parts: Vec<&str> = cand.split('.').collect();
+            if next_ok
+                && parts.len() == 4
+                && parts
+                    .iter()
+                    .all(|p| !p.is_empty() && p.parse::<u8>().is_ok())
+                && cand != "127.0.0.1"
+                && cand != "0.0.0.0"
+            {
+                masked.push_str("<IP>");
+                pos = end;
+                continue;
+            }
+        }
+        let ch = s[pos..].chars().next().unwrap_or('\0');
+        masked.push(ch);
+        pos += ch.len_utf8();
+    }
+    masked
+}
+
+#[tauri::command]
+async fn build_diagnostic_summary(
+    app: tauri::AppHandle,
+    dashboard: State<'_, Arc<Dashboard>>,
+    store: State<'_, Arc<preferences::Store>>,
+) -> Result<String, String> {
+    let dash = dashboard.inner().clone();
+    let pref_snap = store.state();
+    let thermal = app
+        .try_state::<Arc<thermal::ThermalEngine>>()
+        .filter(|_| store.module_available("thermal") && dash.hardware_modules.usable("thermal"))
+        .map(|s| s.inner().clone());
+    let rgb = app
+        .try_state::<Arc<rgb_studio::RgbEngine>>()
+        .filter(|_| {
+            store.module_available("rgbstudio") && dash.hardware_modules.usable("rgbstudio")
+        })
+        .map(|s| s.inner().clone());
+    let alerts = app
+        .try_state::<Arc<smart_alerts::AlertsEngine>>()
+        .map(|s| s.inner().clone());
+
+    tauri::async_runtime::spawn_blocking(move || {
+        let version = env!("CARGO_PKG_VERSION");
+        let priv_mode = if native::elevated() {
+            "Administrator"
+        } else {
+            "Standard User"
+        };
+        let enabled_modules = preferences::INSTALLED_MODULES
+            .iter()
+            .filter(|id| {
+                !pref_snap
+                    .settings
+                    .modules
+                    .disabled
+                    .iter()
+                    .any(|d| d == **id)
+                    && pref_snap.settings.modules.available(id)
+            })
+            .count();
+        let polling = format!("{:?}", pref_snap.settings.telemetry.polling_profile);
+        let nvml_ok = sensors::nvml_available();
+        let helper_ok = sensors::helper_executable().is_some();
+        let pawnio = hw_sensors::pawnio_dll_installed();
+
+        let thermal_line = if let Some(th) = thermal {
+            let snap = th.snapshot();
+            let ctrl = snap.fans.iter().filter(|f| f.controllable).count();
+            let degraded = snap
+                .fans
+                .iter()
+                .filter(|f| f.state_badge == "Cooling Fallback: Auto")
+                .count();
+            format!(
+                "preset='{}' · {}/{} controllable fans · fallback={} · findings={} · pawnIO={} · helper_active={}{}",
+                snap.active_preset,
+                ctrl,
+                snap.fans.len(),
+                degraded,
+                snap.findings.len(),
+                snap.pawn_io,
+                snap.helper_active,
+                snap.wake_status
+                    .as_deref()
+                    .map(|w| format!(" · wake='{w}'"))
+                    .unwrap_or_default()
+            )
+        } else {
+            "disabled/unavailable".into()
+        };
+
+        let rgb_line = if let Some(r) = rgb {
+            let snap = r.snapshot();
+            let err_cnt = snap
+                .devices
+                .iter()
+                .filter(|d| !d.state_badge.is_empty() && d.state_badge != "Ready")
+                .count();
+            format!(
+                "{} device(s) (HID {}, NVAPI {}, SMBus {}, Win11 {}, OpenRGB={}) · flagged={}{}",
+                snap.devices.len(),
+                snap.direct_hid_count,
+                snap.direct_nvapi_count,
+                snap.direct_smbus_count,
+                snap.win11_lamp_count,
+                snap.openrgb_connected,
+                err_cnt,
+                snap.wake_status
+                    .as_deref()
+                    .map(|w| format!(" · wake='{w}'"))
+                    .unwrap_or_default()
+            )
+        } else {
+            "disabled/unavailable".into()
+        };
+
+        let alert_line = alerts
+            .map(|a| {
+                format!(
+                    "{} unread · rules_enabled={}",
+                    a.unread_count(),
+                    a.has_enabled_rules()
+                )
+            })
+            .unwrap_or_else(|| "unavailable".into());
+
+        let raw = format!(
+            "# RustCoreWatch Diagnostic Summary (Redacted)\n\
+             - App: RustCoreWatch v{version}\n\
+             - Privilege: {priv_mode} · Modules Enabled: {enabled_modules} · Polling: {polling}\n\
+             - Backends: NVML={nvml_ok} · PawnIO={pawnio} · SensorHelper={helper_ok}\n\
+             - Thermal Lab: {thermal_line}\n\
+             - RGB Studio: {rgb_line}\n\
+             - Smart Alerts: {alert_line}\n"
+        );
+        let user_profile = std::env::var("USERPROFILE").ok();
+        let hostname = std::env::var("COMPUTERNAME").ok();
+        redact_diagnostic_text(&raw, user_profile.as_deref(), hostname.as_deref())
     })
     .await
     .map_err(|e| e.to_string())
@@ -779,8 +1017,8 @@ fn dashboard_preferences(
     rgb: State<'_, Arc<rgb_studio::RgbEngine>>,
 ) -> preferences::State {
     if window.label() == "main" {
-        let bg_active = !dashboard.smoke_test
-            && (alerts.has_enabled_rules() || rgb.needs_thermal_telemetry());
+        let bg_active =
+            !dashboard.smoke_test && (alerts.has_enabled_rules() || rgb.needs_thermal_telemetry());
         dashboard.observe_windows(window.app_handle(), bg_active, None);
     }
     store.state()
@@ -841,7 +1079,8 @@ async fn save_dashboard_preferences(
                 }
             }
             if next.privacy != previous.privacy {
-                app.state::<Arc<historian::HistorianEngine>>().configure(next.privacy);
+                app.state::<Arc<historian::HistorianEngine>>()
+                    .configure(next.privacy);
             }
             if next.theme.accent_light != previous.theme.accent_light
                 || next.telemetry.temperature_unit != previous.telemetry.temperature_unit
@@ -992,7 +1231,9 @@ fn current_volumes(dashboard: &Dashboard) -> Vec<storage::Volume> {
 }
 
 #[tauri::command]
-async fn disk_map_drives(dashboard: State<'_, Arc<Dashboard>>) -> Result<Vec<storage::Volume>, String> {
+async fn disk_map_drives(
+    dashboard: State<'_, Arc<Dashboard>>,
+) -> Result<Vec<storage::Volume>, String> {
     let dash = dashboard.inner().clone();
     tauri::async_runtime::spawn_blocking(move || current_volumes(&dash))
         .await
@@ -1016,6 +1257,26 @@ async fn disk_map_recycle_batch(
     .map_err(|error| error.to_string())??;
     dashboard.wake();
     Ok(res)
+}
+
+#[tauri::command]
+async fn disk_map_known_folders() -> Result<Vec<disk_map::KnownFolderInfo>, String> {
+    tauri::async_runtime::spawn_blocking(disk_map::inspect_known_folders)
+        .await
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+async fn disk_map_find(
+    dashboard: State<'_, Arc<Dashboard>>,
+    query: String,
+    limit: Option<usize>,
+) -> Result<Vec<disk_map::FileMatch>, String> {
+    let disk = dashboard.disk_scan.clone();
+    let lim = limit.unwrap_or(100);
+    tauri::async_runtime::spawn_blocking(move || disk.find(&query, lim))
+        .await
+        .map_err(|e| e.to_string())?
 }
 
 #[tauri::command]
@@ -1053,7 +1314,8 @@ async fn writewatch_watch_start(
 ) -> Result<(), String> {
     let dash = dashboard.inner().clone();
     tauri::async_runtime::spawn_blocking(move || {
-        dash.write_watch.start_watcher(&scope, custom_path.as_deref())
+        dash.write_watch
+            .start_watcher(&scope, custom_path.as_deref())
     })
     .await
     .map_err(|e| e.to_string())?
@@ -1133,11 +1395,10 @@ async fn disk_map_recycle(
         return Err("Recycle actions are disabled during smoke tests.".into());
     }
     let disk = dashboard.disk_scan.clone();
-    let res = tauri::async_runtime::spawn_blocking(move || {
-        disk.recycle(&path, current_view.as_deref())
-    })
-    .await
-    .map_err(|error| error.to_string())??;
+    let res =
+        tauri::async_runtime::spawn_blocking(move || disk.recycle(&path, current_view.as_deref()))
+            .await
+            .map_err(|error| error.to_string())??;
     dashboard.wake();
     Ok(res)
 }
@@ -1470,11 +1731,10 @@ async fn apply_display_layout(
     state: tauri::State<'_, Arc<Dashboard>>,
     placements: Vec<display_control::MonitorPlacement>,
 ) -> Result<String, String> {
-    let message = tauri::async_runtime::spawn_blocking(move || {
-        display_control::apply_layout(placements)
-    })
-    .await
-    .map_err(|e| e.to_string())??;
+    let message =
+        tauri::async_runtime::spawn_blocking(move || display_control::apply_layout(placements))
+            .await
+            .map_err(|e| e.to_string())??;
     state.wake();
     Ok(message)
 }
@@ -1626,13 +1886,18 @@ fn capture_main_window_bounds(app: &tauri::AppHandle) -> Option<preferences::Win
             return Some(normal);
         }
         let store = app.try_state::<Arc<preferences::Store>>()?;
-        let mut fallback = store.state().settings.window_bounds.unwrap_or(preferences::WindowBounds {
-            x: 120,
-            y: 80,
-            width: 1080,
-            height: 970,
-            maximized: true,
-        });
+        let mut fallback =
+            store
+                .state()
+                .settings
+                .window_bounds
+                .unwrap_or(preferences::WindowBounds {
+                    x: 120,
+                    y: 80,
+                    width: 1080,
+                    height: 970,
+                    maximized: true,
+                });
         fallback.maximized = true;
         return Some(fallback);
     }
@@ -1736,6 +2001,9 @@ pub(crate) fn perform_safe_shutdown(app: &tauri::AppHandle) {
     let game_profs = app
         .try_state::<Arc<game_profiles::GameProfilesEngine>>()
         .map(|s| s.inner().clone());
+    let power_watcher = app
+        .try_state::<Arc<power_resume::PowerResumeWatcher>>()
+        .map(|s| s.inner().clone());
 
     let (done_tx, done_rx) = std::sync::mpsc::channel::<()>();
     let _ = thread::Builder::new()
@@ -1743,6 +2011,9 @@ pub(crate) fn perform_safe_shutdown(app: &tauri::AppHandle) {
         .spawn(move || {
             if let Some(h) = historian {
                 h.flush();
+            }
+            if let Some(pw) = power_watcher {
+                pw.stop();
             }
             if let Some(t) = thermal {
                 t.stop();
@@ -1762,9 +2033,9 @@ pub(crate) fn perform_safe_shutdown(app: &tauri::AppHandle) {
                 bb.stop();
             }
             if let Some(gp) = game_profs
-                && let Some(rev) = gp.deactivate_and_revert()
+                && let Some((rev, _)) = gp.deactivate_and_revert()
             {
-                game_profiles::GameProfilesEngine::restore_os_defaults(&rev);
+                let _ = game_profiles::GameProfilesEngine::restore_os_defaults(&rev);
             }
             let _ = done_tx.send(());
         });
@@ -1828,9 +2099,7 @@ async fn request_app_exit(
                 || app
                     .state::<Arc<rgb_studio::RgbEngine>>()
                     .needs_thermal_telemetry()
-                || app
-                    .state::<Arc<game_blackbox::BlackboxEngine>>()
-                    .is_armed();
+                || app.state::<Arc<game_blackbox::BlackboxEngine>>().is_armed();
             state.observe_windows(&app, bg_active, None);
             return Ok("minimized_to_tray".into());
         }
@@ -1910,7 +2179,12 @@ async fn network_dropout_start(
     let rec = state.dropout_recorder.clone();
     let smoke = state.smoke_test;
     tauri::async_runtime::spawn_blocking(move || {
-        rec.start(window_mins.unwrap_or(15), interval_ms.unwrap_or(2000), target, smoke)
+        rec.start(
+            window_mins.unwrap_or(15),
+            interval_ms.unwrap_or(2000),
+            target,
+            smoke,
+        )
     })
     .await
     .map_err(|e| e.to_string())?
@@ -1933,11 +2207,15 @@ fn network_dropout_status(state: State<'_, Arc<Dashboard>>) -> network_test::Dro
 
 #[tauri::command]
 fn network_dropout_export(state: State<'_, Arc<Dashboard>>, redacted: Option<bool>) -> String {
-    state.dropout_recorder.export_report(redacted.unwrap_or(true))
+    state
+        .dropout_recorder
+        .export_report(redacted.unwrap_or(true))
 }
 
 #[tauri::command]
-async fn dp_list_disks(rescan: Option<bool>) -> Result<disk_partitioner::DiskPartitionerState, String> {
+async fn dp_list_disks(
+    rescan: Option<bool>,
+) -> Result<disk_partitioner::DiskPartitionerState, String> {
     let do_rescan = rescan.unwrap_or(false);
     tauri::async_runtime::spawn_blocking(move || {
         disk_partitioner::list_disks(do_rescan, String::new(), false)
@@ -1951,9 +2229,10 @@ async fn dp_action(
     state: State<'_, Arc<Dashboard>>,
     action: disk_partitioner::PartitionAction,
 ) -> Result<disk_partitioner::DiskPartitionerState, String> {
-    let result = tauri::async_runtime::spawn_blocking(move || disk_partitioner::execute_action(action))
-        .await
-        .map_err(|e| e.to_string())??;
+    let result =
+        tauri::async_runtime::spawn_blocking(move || disk_partitioner::execute_action(action))
+            .await
+            .map_err(|e| e.to_string())??;
     state.wake();
     Ok(result)
 }
@@ -2022,8 +2301,12 @@ async fn rgb_action(
     let res = tauri::async_runtime::spawn_blocking(move || engine.execute(action))
         .await
         .map_err(|e| e.to_string())?;
-    let bg = app.state::<Arc<smart_alerts::AlertsEngine>>().has_enabled_rules()
-        || app.state::<Arc<rgb_studio::RgbEngine>>().needs_thermal_telemetry();
+    let bg = app
+        .state::<Arc<smart_alerts::AlertsEngine>>()
+        .has_enabled_rules()
+        || app
+            .state::<Arc<rgb_studio::RgbEngine>>()
+            .needs_thermal_telemetry();
     dash.sync_watchdog(bg);
     res
 }
@@ -2092,9 +2375,7 @@ async fn historian_export_csv(
 }
 
 #[tauri::command]
-async fn historian_clear(
-    engine: State<'_, Arc<historian::HistorianEngine>>,
-) -> Result<(), String> {
+async fn historian_clear(engine: State<'_, Arc<historian::HistorianEngine>>) -> Result<(), String> {
     let engine = engine.inner().clone();
     tauri::async_runtime::spawn_blocking(move || engine.clear())
         .await
@@ -2374,7 +2655,9 @@ fn apply_scene_orchestration(
     if let Some(ref prof_id) = scene.system_profile
         && let Some(mgr) = app.try_state::<Arc<profiles::ProfileManager>>()
     {
-        match mgr.execute(profiles::ProfileAction::Activate { id: prof_id.clone() }) {
+        match mgr.execute(profiles::ProfileAction::Activate {
+            id: prof_id.clone(),
+        }) {
             Ok(_) => {
                 let _ = tauri::Emitter::emit_to(app, "main", "profiles-changed", ());
                 log.push(format!("Profile: {prof_id}"));
@@ -2410,7 +2693,10 @@ fn apply_scene_orchestration(
         && let Some(al) = app.try_state::<Arc<smart_alerts::AlertsEngine>>()
     {
         match al.execute(smart_alerts::AlertAction::SetMuted { muted }) {
-            Ok(_) => log.push(format!("Alerts: {}", if muted { "Muted" } else { "Active" })),
+            Ok(_) => log.push(format!(
+                "Alerts: {}",
+                if muted { "Muted" } else { "Active" }
+            )),
             Err(err) => log.push(format!("Alerts failed: {err}")),
         }
     }
@@ -2438,8 +2724,12 @@ async fn scenes_action(
             let steps = apply_scene_orchestration(&app, &scene, smoke);
             let snap = engine.mark_active(&id, None);
             let bg = !dash.smoke_test
-                && (app.state::<Arc<smart_alerts::AlertsEngine>>().has_enabled_rules()
-                    || app.state::<Arc<rgb_studio::RgbEngine>>().needs_thermal_telemetry());
+                && (app
+                    .state::<Arc<smart_alerts::AlertsEngine>>()
+                    .has_enabled_rules()
+                    || app
+                        .state::<Arc<rgb_studio::RgbEngine>>()
+                        .needs_thermal_telemetry());
             dash.sync_watchdog(bg);
             dash.wake();
             let detail = if steps.is_empty() {
@@ -2570,31 +2860,81 @@ async fn console_pick_log_file(
         let start = std::env::var_os("USERPROFILE")
             .map(std::path::PathBuf::from)
             .unwrap_or_else(|| std::path::PathBuf::from(r"C:\"));
-        Ok(app_settings::pick(owner, start, app_settings::Picker::LogFile)?
-            .map(|p| p.to_string_lossy().into_owned()))
+        Ok(
+            app_settings::pick(owner, start, app_settings::Picker::LogFile)?
+                .map(|p| p.to_string_lossy().into_owned()),
+        )
     })
     .await
     .map_err(|e| e.to_string())?
 }
 
-fn stamp_blackbox_with_diagx(app: &tauri::AppHandle, trigger: &str, label: Option<String>, fix_tag: Option<String>) {
+fn extract_recent_diagx_clues(dash: &Dashboard) -> (Option<String>, Vec<game_blackbox::DiagxClue>) {
+    let report = lock_or_recover(&dash.diagnostics_report);
+    let Some(rep) = report.as_ref() else {
+        return (None, Vec::new());
+    };
+    let clues: Vec<game_blackbox::DiagxClue> = rep
+        .events
+        .iter()
+        .filter(|ev| ev.record.level <= 3)
+        .take(3)
+        .map(|ev| {
+            let msg = ev
+                .record
+                .message
+                .as_deref()
+                .unwrap_or("System event logged");
+            let short_msg: String = msg
+                .split_whitespace()
+                .collect::<Vec<_>>()
+                .join(" ")
+                .chars()
+                .take(120)
+                .collect();
+            let (severity, confidence) = match ev.record.level {
+                0..=2 => ("crit".to_owned(), 90u8),
+                _ => ("warn".to_owned(), 72u8),
+            };
+            game_blackbox::DiagxClue {
+                timestamp_ms: ev.record.key.time_ms,
+                provider: ev.record.provider.clone(),
+                event_id: ev.record.event_id,
+                severity,
+                confidence,
+                summary: short_msg,
+            }
+        })
+        .collect();
+    let note = clues
+        .first()
+        .map(|c| format!("{} (Event {}) — {}", c.provider, c.event_id, c.summary));
+    (note, clues)
+}
+
+fn stamp_blackbox_with_diagx(
+    app: &tauri::AppHandle,
+    trigger: &str,
+    label: Option<String>,
+    fix_tag: Option<String>,
+) {
     let Some(dash) = app.try_state::<Arc<Dashboard>>() else {
         return;
     };
     let Some(bb) = app.try_state::<Arc<game_blackbox::BlackboxEngine>>() else {
         return;
     };
-    let diag_note = lock_or_recover(&dash.diagnostics_report)
-        .as_ref()
-        .and_then(|rep| rep.events.iter().find(|ev| ev.record.level <= 2))
-        .map(|ev| {
-            let msg = ev.record.message.as_deref().unwrap_or("Critical system event");
-            let short_msg: String = msg.chars().take(120).collect();
-            format!("{} (Event {}) — {short_msg}", ev.record.provider, ev.record.event_id)
-        });
+    let (diag_note, diag_clues) = extract_recent_diagx_clues(&dash);
     let fallback = build_blackbox_sample_from_state(&dash);
     if bb
-        .stamp_incident(label, fix_tag, trigger, diag_note, Some(fallback))
+        .stamp_incident(
+            label,
+            fix_tag,
+            trigger,
+            diag_note,
+            diag_clues,
+            Some(fallback),
+        )
         .is_ok()
     {
         let _ = tauri::Emitter::emit_to(app, "main", "blackbox-updated", ());
@@ -2602,7 +2942,10 @@ fn stamp_blackbox_with_diagx(app: &tauri::AppHandle, trigger: &str, label: Optio
 }
 
 fn arm_game_blackbox(app: &tauri::AppHandle, armed: bool) -> game_blackbox::BlackboxStatus {
-    let bb = app.state::<Arc<game_blackbox::BlackboxEngine>>().inner().clone();
+    let bb = app
+        .state::<Arc<game_blackbox::BlackboxEngine>>()
+        .inner()
+        .clone();
     let dash = app.state::<Arc<Dashboard>>().inner().clone();
     let st = bb.set_armed(armed);
     if armed && !dash.smoke_test {
@@ -2619,15 +2962,14 @@ fn arm_game_blackbox(app: &tauri::AppHandle, armed: bool) -> game_blackbox::Blac
 }
 
 #[tauri::command]
-fn blackbox_status(state: State<'_, Arc<game_blackbox::BlackboxEngine>>) -> game_blackbox::BlackboxStatus {
+fn blackbox_status(
+    state: State<'_, Arc<game_blackbox::BlackboxEngine>>,
+) -> game_blackbox::BlackboxStatus {
     state.status()
 }
 
 #[tauri::command]
-fn blackbox_set_armed(
-    app: tauri::AppHandle,
-    armed: bool,
-) -> game_blackbox::BlackboxStatus {
+fn blackbox_set_armed(app: tauri::AppHandle, armed: bool) -> game_blackbox::BlackboxStatus {
     arm_game_blackbox(&app, armed)
 }
 
@@ -2647,22 +2989,12 @@ async fn blackbox_stamp_incident(
     fix_tag: Option<String>,
     trigger: Option<String>,
 ) -> Result<game_blackbox::IncidentCapture, String> {
-    let diag_note = lock_or_recover(&dash.diagnostics_report)
-        .as_ref()
-        .and_then(|rep| rep.events.iter().find(|ev| ev.record.level <= 2))
-        .map(|ev| {
-            let msg = ev.record.message.as_deref().unwrap_or("Critical system event");
-            let short_msg: String = msg.chars().take(120).collect();
-            format!(
-                "{} (Event {}) — {short_msg}",
-                ev.record.provider, ev.record.event_id
-            )
-        });
+    let (diag_note, diag_clues) = extract_recent_diagx_clues(&dash);
     let fallback = build_blackbox_sample_from_state(&dash);
     let bb = state.inner().clone();
     let trig = trigger.unwrap_or_else(|| "Manual Stamp".to_owned());
     tauri::async_runtime::spawn_blocking(move || {
-        bb.stamp_incident(label, fix_tag, &trig, diag_note, Some(fallback))
+        bb.stamp_incident(label, fix_tag, &trig, diag_note, diag_clues, Some(fallback))
     })
     .await
     .map_err(|e| e.to_string())?
@@ -2720,57 +3052,241 @@ fn apply_game_profile_orchestration(
     explicit_pid: Option<u32>,
 ) -> Result<game_profiles::GameProfilesSnapshot, String> {
     let engine = app.state::<Arc<game_profiles::GameProfilesEngine>>();
+
+    // Always revert any active outgoing session BEFORE capturing baseline state or applying incoming tuning.
+    if let Some((old_rev, proc_receipts)) = engine.deactivate_and_revert() {
+        revert_game_profile_effects(app, &old_rev, proc_receipts);
+    }
+
     let prev_power_plan = dashboard_actions::power_plans()
         .ok()
         .and_then(|plans| plans.into_iter().find(|p| p.active).map(|p| p.id));
     let prev_nl = night_light::status();
     let prev_hud_layout = Some(hud_win32::status().config.layout);
+    let prev_thermal = app.try_state::<Arc<thermal::ThermalEngine>>().map(|th| {
+        let (active_preset, modes) = th.capture_profile_state();
+        game_profiles::ThermalRevertState {
+            active_preset,
+            modes,
+        }
+    });
+    let prev_rgb = app.try_state::<Arc<rgb_studio::RgbEngine>>().map(|rgb| {
+        let cfg = rgb.snapshot().config;
+        game_profiles::RgbRevertState {
+            effect: cfg.effect,
+            primary_hex: cfg.primary_hex,
+            secondary_hex: cfg.secondary_hex,
+            brightness: cfg.brightness,
+            speed: cfg.speed,
+        }
+    });
     let bb_was_armed = app.state::<Arc<game_blackbox::BlackboxEngine>>().is_armed();
 
-    let (prof, _info, prev_revert) = engine.activate_profile(
+    let (prof, _info) = engine.activate_profile(
         prof_id,
         explicit_pid,
         prev_power_plan,
         prev_nl,
         prev_hud_layout,
+        prev_thermal,
+        prev_rgb,
         bb_was_armed,
     )?;
-    if let Some(old_rev) = prev_revert {
-        revert_game_profile_effects(app, &old_rev);
-    }
-    if let Some(ref preset) = prof.thermal_preset
-        && let Some(th) = app.try_state::<Arc<thermal::ThermalEngine>>()
-    {
-        let _ = th.execute(thermal::ThermalAction::ApplyPreset {
-            preset: preset.clone(),
+
+    let mut extra_receipts = Vec::new();
+    let mut extra_actions = Vec::new();
+
+    if let Some(ref preset) = prof.thermal_preset {
+        if let Some(th) = app.try_state::<Arc<thermal::ThermalEngine>>() {
+            match th.execute(thermal::ThermalAction::ApplyPreset {
+                preset: preset.clone(),
+            }) {
+                Ok(_) => {
+                    extra_actions.push(format!("Fan: {preset}"));
+                    extra_receipts.push(game_profiles::SettingReceipt {
+                        setting: "Thermal Fan Preset".into(),
+                        status: "Applied".into(),
+                        detail: format!("Preset '{preset}'"),
+                    });
+                }
+                Err(e) => extra_receipts.push(game_profiles::SettingReceipt {
+                    setting: "Thermal Fan Preset".into(),
+                    status: "Failed".into(),
+                    detail: e,
+                }),
+            }
+        } else {
+            extra_receipts.push(game_profiles::SettingReceipt {
+                setting: "Thermal Fan Preset".into(),
+                status: "Skipped".into(),
+                detail: "Thermal module unavailable".into(),
+            });
+        }
+    } else {
+        extra_receipts.push(game_profiles::SettingReceipt {
+            setting: "Thermal Fan Preset".into(),
+            status: "Skipped".into(),
+            detail: "Unchanged by profile".into(),
         });
     }
-    if let Some(ref rgb_id) = prof.rgb_preset
-        && let Some(rgb) = app.try_state::<Arc<rgb_studio::RgbEngine>>()
-    {
-        let _ = rgb.execute(rgb_studio::RgbAction::ApplyPreset { id: rgb_id.clone() });
+
+    if let Some(ref rgb_id) = prof.rgb_preset {
+        if let Some(rgb) = app.try_state::<Arc<rgb_studio::RgbEngine>>() {
+            match rgb.execute(rgb_studio::RgbAction::ApplyPreset { id: rgb_id.clone() }) {
+                Ok(_) => {
+                    extra_actions.push(format!("RGB: {rgb_id}"));
+                    extra_receipts.push(game_profiles::SettingReceipt {
+                        setting: "RGB Lighting".into(),
+                        status: "Applied".into(),
+                        detail: format!("Preset '{rgb_id}'"),
+                    });
+                }
+                Err(e) => extra_receipts.push(game_profiles::SettingReceipt {
+                    setting: "RGB Lighting".into(),
+                    status: "Failed".into(),
+                    detail: e,
+                }),
+            }
+        } else {
+            extra_receipts.push(game_profiles::SettingReceipt {
+                setting: "RGB Lighting".into(),
+                status: "Skipped".into(),
+                detail: "RGB module unavailable".into(),
+            });
+        }
+    } else {
+        extra_receipts.push(game_profiles::SettingReceipt {
+            setting: "RGB Lighting".into(),
+            status: "Skipped".into(),
+            detail: "Unchanged by profile".into(),
+        });
     }
+
     if let Some(ref hud_lay) = prof.hud_layout {
         let mut cfg = hud_win32::status().config;
         cfg.layout = hud_lay.clone();
-        let _ = hud_win32::apply_config(cfg);
+        let status = if hud_win32::apply_config(cfg).is_ok() {
+            extra_actions.push(format!("HUD: {hud_lay}"));
+            "Applied"
+        } else {
+            "Failed"
+        };
+        extra_receipts.push(game_profiles::SettingReceipt {
+            setting: "Micro-HUD Layout".into(),
+            status: status.into(),
+            detail: format!("Layout '{hud_lay}'"),
+        });
+    } else {
+        extra_receipts.push(game_profiles::SettingReceipt {
+            setting: "Micro-HUD Layout".into(),
+            status: "Skipped".into(),
+            detail: "Unchanged by profile".into(),
+        });
     }
+
     if prof.auto_arm_blackbox {
         let _ = arm_game_blackbox(app, true);
+        extra_actions.push("90s Capture Started".into());
+        extra_receipts.push(game_profiles::SettingReceipt {
+            setting: "Performance Capture".into(),
+            status: "Applied".into(),
+            detail: "Started 90s rolling capture".into(),
+        });
+    } else {
+        extra_receipts.push(game_profiles::SettingReceipt {
+            setting: "Performance Capture".into(),
+            status: "Skipped".into(),
+            detail: "Left in prior state".into(),
+        });
     }
+
+    engine.append_active_receipts(extra_receipts, extra_actions);
     let _ = tauri::Emitter::emit_to(app, "main", "game-profiles-changed", ());
     Ok(engine.snapshot())
 }
 
-fn revert_game_profile_effects(app: &tauri::AppHandle, target: &game_profiles::RevertTarget) {
-    game_profiles::GameProfilesEngine::restore_os_defaults(target);
+fn revert_game_profile_effects(
+    app: &tauri::AppHandle,
+    target: &game_profiles::RevertTarget,
+    mut receipts: Vec<game_profiles::SettingReceipt>,
+) {
+    receipts.extend(game_profiles::GameProfilesEngine::restore_os_defaults(
+        target,
+    ));
+
+    if let Some(ref prev_th) = target.prev_thermal
+        && let Some(th) = app.try_state::<Arc<thermal::ThermalEngine>>()
+    {
+        let status = if th
+            .restore_profile_state(prev_th.active_preset.clone(), prev_th.modes.clone())
+            .is_ok()
+        {
+            "Restored"
+        } else {
+            "Failed"
+        };
+        receipts.push(game_profiles::SettingReceipt {
+            setting: "Thermal Fan Preset".into(),
+            status: status.into(),
+            detail: format!("Restored '{}'", prev_th.active_preset),
+        });
+    }
+
+    if let Some(ref prev_rgb) = target.prev_rgb
+        && let Some(rgb) = app.try_state::<Arc<rgb_studio::RgbEngine>>()
+    {
+        let status = if rgb
+            .execute(rgb_studio::RgbAction::ApplyEffect {
+                effect: prev_rgb.effect,
+                primary_hex: prev_rgb.primary_hex.clone(),
+                secondary_hex: prev_rgb.secondary_hex.clone(),
+                brightness: prev_rgb.brightness,
+                speed: prev_rgb.speed,
+            })
+            .is_ok()
+        {
+            "Restored"
+        } else {
+            "Failed"
+        };
+        receipts.push(game_profiles::SettingReceipt {
+            setting: "RGB Lighting".into(),
+            status: status.into(),
+            detail: format!("Restored {:?} ({})", prev_rgb.effect, prev_rgb.primary_hex),
+        });
+    }
+
     if let Some(ref hud_lay) = target.prev_hud_layout {
         let mut cfg = hud_win32::status().config;
         cfg.layout = hud_lay.clone();
-        let _ = hud_win32::apply_config(cfg);
+        let status = if hud_win32::apply_config(cfg).is_ok() {
+            "Restored"
+        } else {
+            "Failed"
+        };
+        receipts.push(game_profiles::SettingReceipt {
+            setting: "Micro-HUD Layout".into(),
+            status: status.into(),
+            detail: format!("Restored '{hud_lay}'"),
+        });
     }
+
     if target.restore_blackbox {
         let _ = arm_game_blackbox(app, target.blackbox_was_armed);
+        receipts.push(game_profiles::SettingReceipt {
+            setting: "Performance Capture".into(),
+            status: "Restored".into(),
+            detail: if target.blackbox_was_armed {
+                "Kept running"
+            } else {
+                "Stopped back to standby"
+            }
+            .into(),
+        });
+    }
+
+    if let Some(eng) = app.try_state::<Arc<game_profiles::GameProfilesEngine>>() {
+        eng.record_revert_receipts(target.profile_name.clone(), receipts);
     }
     let _ = tauri::Emitter::emit_to(app, "main", "game-profiles-changed", ());
 }
@@ -2841,8 +3357,8 @@ async fn game_profiles_revert(
 ) -> Result<game_profiles::GameProfilesSnapshot, String> {
     let eng = engine.inner().clone();
     tauri::async_runtime::spawn_blocking(move || {
-        if let Some(target) = eng.deactivate_and_revert() {
-            revert_game_profile_effects(&app, &target);
+        if let Some((target, proc_receipts)) = eng.deactivate_and_revert() {
+            revert_game_profile_effects(&app, &target, proc_receipts);
         }
         eng.snapshot()
     })
@@ -2857,12 +3373,19 @@ async fn game_profiles_verify_proof(
     profile_id: String,
     baseline_id: String,
     candidate_id: String,
-) -> Result<(game_blackbox::SessionComparison, game_profiles::GameProfilesSnapshot), String> {
+) -> Result<
+    (
+        game_blackbox::SessionComparison,
+        game_profiles::GameProfilesSnapshot,
+    ),
+    String,
+> {
     let eng = engine.inner().clone();
     let bb = blackbox.inner().clone();
     tauri::async_runtime::spawn_blocking(move || {
         let cmp = bb.compare_sessions(Some(&baseline_id), &candidate_id, None)?;
-        let snap = eng.record_proof_result(&profile_id, &baseline_id, &cmp.verdict, &cmp.summary)?;
+        let snap =
+            eng.record_proof_result(&profile_id, &baseline_id, &cmp.verdict, &cmp.summary)?;
         Ok((cmp, snap))
     })
     .await
@@ -2886,8 +3409,12 @@ async fn alerts_action(
     let res = tauri::async_runtime::spawn_blocking(move || engine.execute(action))
         .await
         .map_err(|e| e.to_string())?;
-    let bg = app.state::<Arc<smart_alerts::AlertsEngine>>().has_enabled_rules()
-        || app.state::<Arc<rgb_studio::RgbEngine>>().needs_thermal_telemetry();
+    let bg = app
+        .state::<Arc<smart_alerts::AlertsEngine>>()
+        .has_enabled_rules()
+        || app
+            .state::<Arc<rgb_studio::RgbEngine>>()
+            .needs_thermal_telemetry();
     dash.sync_watchdog(bg);
     res
 }
@@ -2943,7 +3470,10 @@ async fn snapshots_diff(
     let dir = store.directory().map(std::path::Path::to_path_buf);
     tauri::async_runtime::spawn_blocking(move || {
         let before = snapshots::load_snapshot(dir.as_deref(), &before_id)?;
-        let after = match after_id.as_deref().filter(|s| !s.is_empty() && *s != "__LIVE__") {
+        let after = match after_id
+            .as_deref()
+            .filter(|s| !s.is_empty() && *s != "__LIVE__")
+        {
             Some(id) => snapshots::load_snapshot(dir.as_deref(), id)?,
             None => snapshots::capture_live("Current Live System".into()),
         };
@@ -2962,6 +3492,85 @@ async fn snapshots_delete(
     tauri::async_runtime::spawn_blocking(move || snapshots::delete_snapshot(dir.as_deref(), &id))
         .await
         .map_err(|e| e.to_string())?
+}
+
+fn collect_capture_timeline_events(app: &tauri::AppHandle) -> Vec<snapshots::TimelineEvent> {
+    let Some(bb) = app.try_state::<Arc<game_blackbox::BlackboxEngine>>() else {
+        return Vec::new();
+    };
+    bb.status()
+        .incidents
+        .into_iter()
+        .map(|inc| {
+            let sev = if inc.metrics.stutter_count >= 5
+                || inc.metrics.thermal_throttle_samples > 0
+                || inc.metrics.power_throttle_samples > 0
+            {
+                "warn"
+            } else {
+                "info"
+            };
+            snapshots::TimelineEvent {
+                id: format!("cap-{}", inc.id),
+                timestamp_ms: inc.stamped_at_ms,
+                date_label: String::new(),
+                category: "capture",
+                severity: sev,
+                title: format!("Capture: {} ({})", inc.label, inc.metrics.dominant_app),
+                detail: format!(
+                    "{} · Avg {} FPS · {} stutter(s){}",
+                    inc.trigger,
+                    inc.metrics
+                        .avg_fps
+                        .map(|f| format!("{f:.0}"))
+                        .unwrap_or_else(|| "—".into()),
+                    inc.metrics.stutter_count,
+                    if inc.fix_tag.is_empty() {
+                        String::new()
+                    } else {
+                        format!(" · Change: {}", inc.fix_tag)
+                    }
+                ),
+                correlated_with: None,
+            }
+        })
+        .collect()
+}
+
+#[tauri::command]
+async fn snapshots_timeline(
+    app: tauri::AppHandle,
+    store: State<'_, Arc<preferences::Store>>,
+    days: Option<u32>,
+) -> Result<snapshots::ChangeTimeline, String> {
+    let dir = store.directory().map(std::path::Path::to_path_buf);
+    let capture_events = collect_capture_timeline_events(&app);
+    let lookback = days.unwrap_or(30);
+    tauri::async_runtime::spawn_blocking(move || {
+        snapshots::build_timeline(dir.as_deref(), lookback, capture_events)
+    })
+    .await
+    .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+async fn snapshots_timeline_markdown(
+    app: tauri::AppHandle,
+    store: State<'_, Arc<preferences::Store>>,
+    days: Option<u32>,
+) -> Result<String, String> {
+    let dir = store.directory().map(std::path::Path::to_path_buf);
+    let capture_events = collect_capture_timeline_events(&app);
+    let lookback = days.unwrap_or(30);
+    tauri::async_runtime::spawn_blocking(move || {
+        let tl = snapshots::build_timeline(dir.as_deref(), lookback, capture_events);
+        let raw = snapshots::format_timeline_markdown(&tl);
+        let user_profile = std::env::var("USERPROFILE").ok();
+        let hostname = std::env::var("COMPUTERNAME").ok();
+        redact_diagnostic_text(&raw, user_profile.as_deref(), hostname.as_deref())
+    })
+    .await
+    .map_err(|e| e.to_string())
 }
 
 #[tauri::command]
@@ -3226,8 +3835,10 @@ async fn pick_folder(
                 .unwrap_or_default()
         });
     tauri::async_runtime::spawn_blocking(move || {
-        Ok(app_settings::pick(owner, start, app_settings::Picker::Directory)?
-            .map(|p| p.to_string_lossy().into_owned()))
+        Ok(
+            app_settings::pick(owner, start, app_settings::Picker::Directory)?
+                .map(|p| p.to_string_lossy().into_owned()),
+        )
     })
     .await
     .map_err(|e| e.to_string())?
@@ -3246,11 +3857,8 @@ async fn snapshots_export(
     let exports_root = store.state().settings.directories.exports_root;
     let owner = window.hwnd().map_err(|e| e.to_string())?.0 as isize;
     tauri::async_runtime::spawn_blocking(move || {
-        let Some(path) = app_settings::pick(
-            owner,
-            exports_root.into(),
-            app_settings::Picker::ReportSave,
-        )?
+        let Some(path) =
+            app_settings::pick(owner, exports_root.into(), app_settings::Picker::ReportSave)?
         else {
             return Ok(None);
         };
@@ -3410,11 +4018,21 @@ fn benchmark_idle_finish(
         );
         println!(
             "{:<11} {:>6} {:>8} {:>7} {:>9} {:>9} {:>10} {:>10} {:>5}",
-            "Stage", "DOM", "p95(ms)", "CPU(%)", "Host(WS)", "WV2(WS)", "Total(WS)", "Priv(MB)", "WV2#"
+            "Stage",
+            "DOM",
+            "p95(ms)",
+            "CPU(%)",
+            "Host(WS)",
+            "WV2(WS)",
+            "Total(WS)",
+            "Priv(MB)",
+            "WV2#"
         );
         for s in &stages {
             let dom = s.dom_nodes.map_or_else(|| "-".into(), |v| v.to_string());
-            let p95 = s.p95_frame_ms.map_or_else(|| "-".into(), |v| format!("{v:.2}"));
+            let p95 = s
+                .p95_frame_ms
+                .map_or_else(|| "-".into(), |v| format!("{v:.2}"));
             println!(
                 "{:<11} {:>6} {:>8} {:>7.2} {:>9.1} {:>9.1} {:>10.1} {:>10.1} {:>5}",
                 s.stage,
@@ -3492,8 +4110,12 @@ fn build_blackbox_sample_from_frame(
     });
     let ram = frame.ram.as_ref().map(|r| (r.used, r.total));
     let commit = frame.commit.as_ref().map(|c| (c.used, c.total));
+    let (fg_pid, fg_app) = game_blackbox::foreground_process_info();
+    let (etw_pid, frame_deltas_ms, _etw_src) = hud_fps::drain_blackbox_frame_deltas(fg_pid);
+    let eff_pid = if fg_pid != 0 { fg_pid } else { etw_pid };
     game_blackbox::build_live_sample(game_blackbox::LiveSampleInput {
         fps: Some(hud_fps::latest()),
+        frame_deltas_ms,
         cpu_pct: frame.cpu_percent,
         cpu_mhz: frame.cpu_mhz,
         ram,
@@ -3502,7 +4124,7 @@ fn build_blackbox_sample_from_frame(
         top_proc,
         temps_c: (cpu_temp, gpu_temp),
         throttling: (thermal_throttle, power_throttle),
-        fg: None,
+        fg: Some((eff_pid, fg_app)),
     })
 }
 
@@ -3581,9 +4203,11 @@ fn start_details_worker(
                 break;
             }
             let alerts_active = store.module_available("alerts");
-            let rgb_active = store.module_available("rgbstudio") && state.hardware_modules.usable("rgbstudio");
+            let rgb_active =
+                store.module_available("rgbstudio") && state.hardware_modules.usable("rgbstudio");
             let bg_watchdog = !state.smoke_test
-                && ((alerts_active && alerts.has_enabled_rules()) || (rgb_active && rgb.needs_thermal_telemetry()));
+                && ((alerts_active && alerts.has_enabled_rules())
+                    || (rgb_active && rgb.needs_thermal_telemetry()));
             let (schedule, background_tick) = state.wait_details(next, handled, bg_watchdog);
             if state.is_shutting_down() {
                 break;
@@ -3600,14 +4224,15 @@ fn start_details_worker(
                 let ram_pct = native::memory_usage()
                     .filter(|&(_, total)| total > 0)
                     .map(|(used, total)| (used as f64 / total as f64) * 100.0);
-                let fired_any = alerts_active && alerts.evaluate(&smart_alerts::LiveTelemetryInput {
-                    cpu_temp,
-                    gpu_temp,
-                    ram_pct,
-                    cpu_load: None,
-                    min_drive_free_pct: None,
-                    has_default_route: true,
-                });
+                let fired_any = alerts_active
+                    && alerts.evaluate(&smart_alerts::LiveTelemetryInput {
+                        cpu_temp,
+                        gpu_temp,
+                        ram_pct,
+                        cpu_load: None,
+                        min_drive_free_pct: None,
+                        has_default_route: true,
+                    });
                 if fired_any && rgb_active {
                     rgb.trigger_alert_flash();
                 }
@@ -3630,7 +4255,10 @@ fn start_details_worker(
                     .and_then(|f| f.ram.as_ref())
                     .filter(|r| r.total > 0)
                     .map(|r| (r.used as f64 / r.total as f64) * 100.0);
-                let cpu_load = fast_snap.as_ref().and_then(|f| f.cpu_percent).map(f64::from);
+                let cpu_load = fast_snap
+                    .as_ref()
+                    .and_then(|f| f.cpu_percent)
+                    .map(f64::from);
                 let min_drive_free_pct = details
                     .volumes
                     .iter()
@@ -3641,26 +4269,37 @@ fn start_details_worker(
                         (v.mount.clone(), free_pct)
                     })
                     .min_by(|a, b| a.1.total_cmp(&b.1));
-                let fired_any = alerts_active && alerts.evaluate(&smart_alerts::LiveTelemetryInput {
-                    cpu_temp,
-                    gpu_temp,
-                    ram_pct,
-                    cpu_load,
-                    min_drive_free_pct,
-                    has_default_route: details.dns_uplink.is_some(),
-                });
+                let fired_any = alerts_active
+                    && alerts.evaluate(&smart_alerts::LiveTelemetryInput {
+                        cpu_temp,
+                        gpu_temp,
+                        ram_pct,
+                        cpu_load,
+                        min_drive_free_pct,
+                        has_default_route: details.dns_uplink.is_some(),
+                    });
                 if fired_any && rgb_active {
                     rgb.trigger_alert_flash();
                 }
                 // Feed Long-Term Telemetry Historian (auto-throttled to 30s buckets)
-                let gpu_power_w = details.field("gpuPower").and_then(|s| s.parse::<f32>().ok());
+                let gpu_power_w = details
+                    .field("gpuPower")
+                    .and_then(|s| s.parse::<f32>().ok());
                 let (pump_rpm, top_fan_rpm, cooling_health, storage_max_c) = app
                     .try_state::<Arc<thermal::ThermalEngine>>()
-                    .filter(|_| store.module_available("thermal") && state.hardware_modules.usable("thermal"))
+                    .filter(|_| {
+                        store.module_available("thermal")
+                            && state.hardware_modules.usable("thermal")
+                    })
                     .map(|th| {
                         let ts = th.snapshot();
                         let pump = ts.aio_summary.max_pump_rpm;
-                        let fan = ts.fans.iter().filter(|f| !f.hidden).filter_map(|f| f.rpm).max();
+                        let fan = ts
+                            .fans
+                            .iter()
+                            .filter(|f| !f.hidden)
+                            .filter_map(|f| f.rpm)
+                            .max();
                         let s_max = ts
                             .temperatures
                             .iter()
@@ -3686,7 +4325,8 @@ fn start_details_worker(
                 let gp_engine = app.try_state::<Arc<game_profiles::GameProfilesEngine>>();
                 let check_gp = store.module_available("gameprofiles")
                     && gp_engine.as_ref().is_some_and(|e| e.has_enabled_profiles());
-                let check_scenes = store.module_available("profiles") && scenes.has_active_triggers();
+                let check_scenes =
+                    store.module_available("profiles") && scenes.has_active_triggers();
                 if (check_scenes || check_gp)
                     && last_scene_check.elapsed() >= Duration::from_secs(6)
                 {
@@ -3699,7 +4339,12 @@ fn start_details_worker(
                     let procs: Vec<(u32, String)> = proc_sys
                         .processes()
                         .values()
-                        .map(|p| (p.pid().as_u32(), p.name().to_string_lossy().to_ascii_lowercase()))
+                        .map(|p| {
+                            (
+                                p.pid().as_u32(),
+                                p.name().to_string_lossy().to_ascii_lowercase(),
+                            )
+                        })
                         .collect();
                     if check_scenes {
                         let names: Vec<String> = procs.iter().map(|(_, n)| n.clone()).collect();
@@ -3710,8 +4355,8 @@ fn start_details_worker(
                     }
                     if check_gp && let Some(gp) = gp_engine {
                         let (to_activate, to_revert) = gp.evaluate_processes(&procs);
-                        if let Some(rev) = to_revert {
-                            revert_game_profile_effects(&app, &rev);
+                        if let Some((rev, proc_receipts)) = to_revert {
+                            revert_game_profile_effects(&app, &rev, proc_receipts);
                         }
                         if let Some((prof, pid)) = to_activate {
                             let _ = apply_game_profile_orchestration(&app, &prof.id, pid);
@@ -3784,10 +4429,7 @@ unsafe extern "system" {
     fn SetForegroundWindow(hwnd: *mut core::ffi::c_void) -> i32;
 }
 
-unsafe extern "system" fn focus_existing_enum(
-    hwnd: *mut core::ffi::c_void,
-    lparam: isize,
-) -> i32 {
+unsafe extern "system" fn focus_existing_enum(hwnd: *mut core::ffi::c_void, lparam: isize) -> i32 {
     const SW_SHOW: i32 = 5;
     const SW_RESTORE: i32 = 9;
     let mut title_buf = [0u16; 128];
@@ -3822,7 +4464,8 @@ unsafe extern "system" fn focus_existing_enum(
     }
     // Verify process executable name when accessible; if ACCESS_DENIED (existing instance elevated),
     // accept Tauri/Tao window classes.
-    let mut verified = class == "Window Class" || class.starts_with("WRY") || class.starts_with("Tao");
+    let mut verified =
+        class == "Window Class" || class.starts_with("WRY") || class.starts_with("Tao");
     unsafe {
         use windows_sys::Win32::{
             Foundation::CloseHandle,
@@ -3940,14 +4583,25 @@ fn run_configure_install(args: &[String]) -> Result<(), String> {
                 .collect();
             enabled_override = Some(list);
         } else if let Some(val) = arg.strip_prefix("--startup=") {
-            startup = Some(matches!(val.to_ascii_lowercase().as_str(), "1" | "true" | "yes"));
+            startup = Some(matches!(
+                val.to_ascii_lowercase().as_str(),
+                "1" | "true" | "yes"
+            ));
         } else if let Some(val) = arg.strip_prefix("--low-memory=") {
-            low_memory = Some(matches!(val.to_ascii_lowercase().as_str(), "1" | "true" | "yes"));
+            low_memory = Some(matches!(
+                val.to_ascii_lowercase().as_str(),
+                "1" | "true" | "yes"
+            ));
         } else if let Some(val) = arg.strip_prefix("--run-as-admin=") {
-            run_as_admin = Some(matches!(val.to_ascii_lowercase().as_str(), "1" | "true" | "yes"));
+            run_as_admin = Some(matches!(
+                val.to_ascii_lowercase().as_str(),
+                "1" | "true" | "yes"
+            ));
         } else if let Some(val) = arg.strip_prefix("--onboarding-completed=") {
-            onboarding_completed =
-                Some(matches!(val.to_ascii_lowercase().as_str(), "1" | "true" | "yes"));
+            onboarding_completed = Some(matches!(
+                val.to_ascii_lowercase().as_str(),
+                "1" | "true" | "yes"
+            ));
         } else if let Some(val) = arg.strip_prefix("--data-dir=")
             && !val.trim().is_empty()
         {
@@ -4096,9 +4750,7 @@ fn configure_webview2_memory_args(
     let low_memory = force_low_memory
         || (!isolated_session
             && std::env::var_os("LOCALAPPDATA")
-                .map(|root| {
-                    std::path::PathBuf::from(root).join("com.corewatch.rust.dashboard")
-                })
+                .map(|root| std::path::PathBuf::from(root).join("com.corewatch.rust.dashboard"))
                 .is_some_and(|dir| preferences::read_low_memory_mode(&dir)));
 
     let flags = build_webview2_memory_args(low_memory);
@@ -4255,6 +4907,8 @@ fn main() {
             snapshot,
             refresh,
             slowdown_check,
+            config_doctor_scan,
+            build_diagnostic_summary,
             benchmark_idle_prepare,
             benchmark_idle_sample,
             benchmark_idle_finish,
@@ -4295,6 +4949,8 @@ fn main() {
             disk_map_node,
             disk_map_recycle,
             disk_map_recycle_batch,
+            disk_map_known_folders,
+            disk_map_find,
             writewatch_sample,
             writewatch_reset,
             writewatch_watch_start,
@@ -4361,6 +5017,8 @@ fn main() {
             snapshots_capture,
             snapshots_diff,
             snapshots_delete,
+            snapshots_timeline,
+            snapshots_timeline_markdown,
             ssh_certs_state,
             ssh_certs_action,
             backup_state,
@@ -4576,7 +5234,9 @@ fn main() {
                             uninstalled: Some(
                                 preferences::INSTALLED_MODULES
                                     .iter()
-                                    .filter(|id| !enabled.iter().any(|m| m.eq_ignore_ascii_case(id)))
+                                    .filter(|id| {
+                                        !enabled.iter().any(|m| m.eq_ignore_ascii_case(id))
+                                    })
                                     .map(|id| (*id).to_owned())
                                     .collect(),
                             ),
@@ -4611,22 +5271,33 @@ fn main() {
                     store.update(changes, |_| ())?;
                 }
             }
-            state.hardware_modules.initialize(&store.state().settings.modules);
+            state
+                .hardware_modules
+                .initialize(&store.state().settings.modules);
             let data_dir = store.directory().map(std::path::Path::to_path_buf);
             let profiles_mgr = Arc::new(profiles::ProfileManager::open(data_dir.as_deref()));
-            let rgb_engine = rgb_studio::RgbEngine::open(data_dir.as_deref(), state.smoke_test || !state.hardware_modules.usable("rgbstudio"));
-            let thermal_engine = thermal::ThermalEngine::open(data_dir.as_deref(), state.smoke_test || !state.hardware_modules.usable("thermal"));
+            let rgb_engine = rgb_studio::RgbEngine::open(
+                data_dir.as_deref(),
+                state.smoke_test || !state.hardware_modules.usable("rgbstudio"),
+            );
+            let thermal_engine = thermal::ThermalEngine::open(
+                data_dir.as_deref(),
+                state.smoke_test || !state.hardware_modules.usable("thermal"),
+            );
             let historian_engine = Arc::new(historian::HistorianEngine::open(data_dir.as_deref()));
             historian_engine.configure(store.privacy());
-            let blackbox_engine = Arc::new(game_blackbox::BlackboxEngine::open(data_dir.as_deref()));
-            let game_profiles_engine = Arc::new(game_profiles::GameProfilesEngine::open(data_dir.as_deref()));
+            let blackbox_engine =
+                Arc::new(game_blackbox::BlackboxEngine::open(data_dir.as_deref()));
+            let game_profiles_engine =
+                Arc::new(game_profiles::GameProfilesEngine::open(data_dir.as_deref()));
             let plugins_engine = Arc::new(plugins::PluginsEngine::open(data_dir.as_deref()));
             let scenes_engine = Arc::new(scenes::ScenesEngine::open(data_dir.as_deref()));
             let log_tailer = Arc::new(system_log::SystemLogTailer::default());
             let alerts_engine = Arc::new(smart_alerts::AlertsEngine::open(data_dir.as_deref()));
             let backup_mgr = Arc::new(backup_sync::BackupManager::open(data_dir.as_deref()));
             let homelab_mgr = Arc::new(homelab::HomelabManager::open(data_dir.as_deref()));
-            let organizer_mgr = Arc::new(file_organizer::OrganizerManager::open(data_dir.as_deref()));
+            let organizer_mgr =
+                Arc::new(file_organizer::OrganizerManager::open(data_dir.as_deref()));
             let jira_mgr = Arc::new(jira::JiraManager::open(data_dir.as_deref()));
             state.set_polling_profile(store.polling_profile());
             let initial = store.state().settings;
@@ -4634,7 +5305,24 @@ fn main() {
             app.manage(store);
             app.manage(profiles_mgr);
             app.manage(rgb_engine.clone());
-            app.manage(thermal_engine);
+            app.manage(thermal_engine.clone());
+            if !state.smoke_test {
+                let thermal_wake = thermal_engine.clone();
+                let rgb_wake = rgb_engine.clone();
+                let power_watcher = Arc::new(power_resume::PowerResumeWatcher::start(Arc::new(
+                    move || {
+                        let th = thermal_wake.clone();
+                        let rgb = rgb_wake.clone();
+                        let _ = std::thread::Builder::new()
+                            .name("corewatch-thermal-wake".into())
+                            .spawn(move || th.on_power_resume());
+                        let _ = std::thread::Builder::new()
+                            .name("corewatch-rgb-wake".into())
+                            .spawn(move || rgb.on_power_resume());
+                    },
+                )));
+                app.manage(power_watcher);
+            }
             app.manage(historian_engine.clone());
             app.manage(blackbox_engine.clone());
             app.manage(game_profiles_engine);
@@ -4720,9 +5408,7 @@ fn main() {
                 thread::spawn(move || {
                     thread::sleep(Duration::from_secs(timeout_secs));
                     if !state.rendered.load(Ordering::Acquire) {
-                        eprintln!(
-                            "Dashboard automated session timed out before completing."
-                        );
+                        eprintln!("Dashboard automated session timed out before completing.");
                         app.exit(1);
                         std::process::exit(1);
                     }
@@ -4787,5 +5473,20 @@ mod tests {
         assert!(low.contains("--process-per-site"));
         assert!(low.contains("--js-flags=\"--max-old-space-size=128 --optimize-for-size\""));
         assert!(!low.contains("--disable-software-rasterizer"));
+    }
+
+    #[test]
+    fn diagnostic_summary_redacts_user_host_and_non_loopback_ips() {
+        let sample = "User C:\\Users\\Alice\\AppData on WORKSTATION-PC IP 192.168.1.44 and local 127.0.0.1 (build 10.0.22631.4169)";
+        let redacted =
+            super::redact_diagnostic_text(sample, Some(r"C:\Users\Alice"), Some("WORKSTATION-PC"));
+        assert!(!redacted.contains("Alice"));
+        assert!(!redacted.contains("WORKSTATION-PC"));
+        assert!(!redacted.contains("192.168.1.44"));
+        assert!(redacted.contains("<USER>"));
+        assert!(redacted.contains("<HOST>"));
+        assert!(redacted.contains("<IP>"));
+        assert!(redacted.contains("127.0.0.1"));
+        assert!(redacted.contains("10.0.22631.4169"));
     }
 }

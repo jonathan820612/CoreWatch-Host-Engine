@@ -23,6 +23,10 @@ function createGameProfiles(invoke, helpers = {}) {
     const editorDetails = byId("gp2-editor-details");
     const editorForm = byId("gp2-editor-form");
     const cancelEditBtn = byId("gp2-cancel-btn");
+    const fillBaselineBtn = byId("gp2-fill-baseline-btn");
+    const receiptsCard = byId("gp2-receipts-card");
+    const receiptsTitle = byId("gp2-receipts-title");
+    const receiptsList = byId("gp2-receipts-list");
 
     const fName = byId("gp2-f-name");
     const fExe = byId("gp2-f-exe");
@@ -70,7 +74,7 @@ function createGameProfiles(invoke, helpers = {}) {
                 "Profiles / Proven",
                 `${enabledCount}/${profs.length} Auto · ${provenCount} Proven`,
                 provenCount > 0 ? "is-ok" : "",
-                "Paired with Game Blackbox"
+                "Paired with Game Performance Capture"
             ],
         ];
         kpiHost.replaceChildren(...cards.map(([label, val, tone, title]) => {
@@ -124,7 +128,7 @@ function createGameProfiles(invoke, helpers = {}) {
                 p.thermalPreset ? `Fan: ${p.thermalPreset}` : null,
                 p.rgbPreset ? `RGB: ${p.rgbPreset}` : null,
                 p.hudLayout ? `HUD: ${p.hudLayout}` : null,
-                p.autoArmBlackbox ? "Blackbox" : null,
+                p.autoArmBlackbox ? "90s Capture" : null,
             ].filter(Boolean);
             tags.append(...tagList.map((t) => el("span", "gp2-chip", t)));
 
@@ -187,7 +191,7 @@ function createGameProfiles(invoke, helpers = {}) {
                 verifyBtn.type = "button";
                 verifyBtn.addEventListener("click", async () => {
                     if (baseSel.value === candSel.value) {
-                        setMsg("Choose two different Blackbox captures (Baseline vs Tuned Run) to verify Proof Mode.");
+                        setMsg("Choose two different performance captures (Baseline vs Tuned Run) to verify Proof Mode.");
                         return;
                     }
                     try {
@@ -254,12 +258,35 @@ function createGameProfiles(invoke, helpers = {}) {
         setMsg(`Editing "${p.name}".`);
     }
 
+    function renderReceipts(st) {
+        if (!receiptsCard || !receiptsList) return;
+        const active = st?.activeSession;
+        const list = active?.receipts?.length ? active.receipts : (st?.lastRevertReceipts || []);
+        if (!list.length) {
+            receiptsCard.hidden = true;
+            return;
+        }
+        receiptsCard.hidden = false;
+        if (receiptsTitle) {
+            receiptsTitle.textContent = active
+                ? `📋 Active Session Receipts · ${active.profileName}`
+                : `↩ Last Rollback Receipts · ${st.lastRevertedProfile || "Prior Session"}`;
+        }
+        receiptsList.replaceChildren(...list.map((r) => {
+            const box = el("span", `gp2-receipt-pill is-${r.status}`);
+            box.title = r.detail || "";
+            box.append(el("strong", "", `${r.status}: ${r.setting}`), document.createTextNode(r.detail ? ` (${r.detail})` : ""));
+            return box;
+        }));
+    }
+
     function renderAll(st) {
         snapshot = st;
         if (!st) return;
         if (autoWatchToggle) autoWatchToggle.checked = Boolean(st.autoWatchEnabled);
         if (revertBtn) revertBtn.hidden = !st.activeSession;
         renderKpis(st);
+        renderReceipts(st);
         renderProfiles(st);
     }
 
@@ -296,6 +323,18 @@ function createGameProfiles(invoke, helpers = {}) {
     cancelEditBtn?.addEventListener("click", () => {
         resetEditor();
         if (editorDetails) editorDetails.open = false;
+    });
+    fillBaselineBtn?.addEventListener("click", () => {
+        if (fRouting) fRouting.value = "none";
+        if (fPrio) fPrio.value = "normal";
+        if (fPower) fPower.value = "";
+        if (fThermal) fThermal.value = "";
+        if (fRgb) fRgb.value = "";
+        if (fHud) fHud.value = "";
+        if (fNoise) fNoise.checked = false;
+        if (fNight) fNight.checked = false;
+        if (fBlackbox) fBlackbox.checked = true;
+        setMsg("Configured Measurement-Only Baseline (all OS/Thermal/RGB tweaks skipped; 90s Performance Capture enabled).");
     });
 
     editorForm?.addEventListener("submit", async (ev) => {
