@@ -2126,43 +2126,61 @@
         <div class="mod-head">
             <h2 id="gameBlackboxTitle" data-abbr="📦 GAME BLACKBOX · FLIGHT RECORDER &amp; A/B VERIFIER|📦 GAME BLACKBOX|📦 BLACKBOX">📦 GAME BLACKBOX · FLIGHT RECORDER &amp; A/B VERIFIER</h2>
             <div class="mod-toolbar">
+                <label class="settings-check" title="Automatically capture a T-90s snapshot on severe stutters, long frame hitches, or thermal throttling"><input id="gbb-autostamp-toggle" type="checkbox" checked> Auto-Stamp Hitches</label>
                 <button id="gbb-arm-btn" class="console-clear-btn btn-accent-action" type="button" data-abbr="🛡️ Arm Recorder|🛡️ Arm|🛡️">🛡️ Arm Flight Recorder</button>
-                <button id="gbb-autostamp-btn" class="console-clear-btn btn-accent-action" type="button" data-abbr="⚡ Auto-Stamp: ON|⚡ Auto|⚡" title="Automatically stamp severe stutter, long-frame, or thermal throttle spikes">⚡ Auto-Stamp Hitches: ON</button>
-                <button id="gbb-stamp-btn" class="console-clear-btn btn-accent-action" type="button" data-abbr="⚡ Stamp Incident (T−90s)|⚡ Stamp|⚡" title="Freeze trailing 90s telemetry into an analyzed incident (Ctrl+Shift+F9)">⚡ Stamp Incident (T−90s)</button>
+                <button id="gbb-stamp-btn" class="console-clear-btn" type="button" data-abbr="⚡ Stamp (T−90s)|⚡ Stamp|⚡" title="Freeze trailing 90s telemetry into an analyzed incident (Ctrl+Shift+F9)">⚡ Stamp (T−90s)</button>
                 <button id="gbb-refresh-btn" class="console-clear-btn" type="button" data-abbr="↻ Refresh|↻">↻ Refresh</button>
             </div>
         </div>
         <p id="gbb-status" class="mod-status" role="status">Zero idle overhead while disarmed. Arm before gaming, then Stamp (or press Ctrl+Shift+F9) right after any hitch or stutter.</p>
-        <div id="gbb-kpi" class="mod-kpi-strip"></div>
+        <div id="gbb-kpi" class="gbb-kpi-row"></div>
         <div class="gbb-stamp-bar">
-            <input id="gbb-label-input" class="tab-search-input" type="text" placeholder="Optional session / incident label (e.g. Valorant Stutter #1)…">
+            <input id="gbb-label-input" class="tab-search-input" type="text" placeholder="Optional session label (e.g. Valorant Stutter #1)…">
             <input id="gbb-fix-tag-input" class="tab-search-input" type="text" placeholder="Optional change tag (e.g. 120 FPS Cap, Closed Chrome, High Fan Curve)…">
+            <button id="gbb-open-profiles-btn" class="console-clear-btn" type="button" title="Pair Blackbox captures with Per-Game Performance Profiles">🎮 Game Profiles</button>
         </div>
         <div class="mod-scroll">
-            <div class="gbb-grid">
+            <div class="gbb-split">
                 <div class="gbb-col">
-                    <div class="mod-card">
-                        <strong id="gbb-chart-title">Flight Recorder Timeline</strong>
-                        <div id="gbb-chart-wrap" class="gbb-chart-wrap"></div>
-                        <div class="gbb-legend">
-                            <span>Orange: Frame Time (ms)</span>
-                            <span>Blue: CPU Load (%)</span>
-                            <span>Gold/Red Bars: Stutters (&gt;2× median) / Thermal Throttle</span>
+                    <div class="gbb-pane">
+                        <div class="gbb-pane-head">
+                            <h3 id="gbb-chart-title">📈 Flight Recorder Timeline (T−90s)</h3>
+                            <div class="gbb-legend">
+                                <span class="gbb-dot frame">Frame ms</span>
+                                <span class="gbb-dot cpu">CPU %</span>
+                                <span class="gbb-dot hitch">Stutter / Throttle</span>
+                            </div>
+                        </div>
+                        <div class="gbb-pane-body">
+                            <div id="gbb-chart-wrap" class="gbb-chart-wrap"></div>
                         </div>
                     </div>
-                    <div class="mod-card">
-                        <strong>🕵️ Ranked Root-Cause Suspects</strong>
-                        <div id="gbb-suspects" class="gbb-suspect-list"></div>
+                    <div class="gbb-pane">
+                        <div class="gbb-pane-head">
+                            <h3>🕵️ Ranked Root-Cause Suspects</h3>
+                        </div>
+                        <div class="gbb-pane-body">
+                            <div id="gbb-suspects" class="gbb-suspect-list"></div>
+                        </div>
                     </div>
                 </div>
                 <div class="gbb-col">
-                    <div class="mod-card">
-                        <strong>⚖️ Before / After "Did My Fix Help?" Verifier</strong>
-                        <div id="gbb-verify-host"></div>
+                    <div class="gbb-pane">
+                        <div class="gbb-pane-head">
+                            <h3>⚖️ Before / After "Did My Fix Help?" Verifier</h3>
+                        </div>
+                        <div class="gbb-pane-body">
+                            <div id="gbb-verify-host"></div>
+                        </div>
                     </div>
-                    <div class="mod-card">
-                        <strong>📼 Stamped Incident Captures</strong>
-                        <div id="gbb-incidents" class="gbb-incident-list"></div>
+                    <div class="gbb-pane">
+                        <div class="gbb-pane-head">
+                            <h3>📼 Stamped Incident Captures</h3>
+                            <span id="gbb-incidents-count" class="mod-card-sub">0 saved</span>
+                        </div>
+                        <div class="gbb-pane-body">
+                            <div id="gbb-incidents" class="gbb-incident-list"></div>
+                        </div>
                     </div>
                 </div>
             </div>
@@ -2175,79 +2193,80 @@
         <div class="mod-head">
             <h2 id="gameProfilesTitle" data-abbr="🎮 PER-GAME PERFORMANCE PROFILES|🎮 GAME PROFILES|🎮 GAMES">🎮 PER-GAME PERFORMANCE &amp; TELEMETRY PROFILES</h2>
             <div class="mod-toolbar">
-                <button id="gp2-autowatch-btn" class="console-clear-btn btn-accent-action" type="button" data-abbr="👁️ Auto-Watch: ON|👁️ Auto">👁️ Auto-Watch: ON</button>
-                <button id="gp2-revert-btn" class="console-clear-btn" type="button" data-abbr="↩ Revert Active|↩ Revert" disabled>↩ Revert &amp; Restore OS</button>
+                <label class="settings-check" title="Automatically apply matching profile when a game executable starts and revert on exit"><input id="gp2-autowatch-toggle" type="checkbox" checked> Auto-Watch Games</label>
+                <button id="gp2-revert-btn" class="console-clear-btn btn-danger" type="button" data-abbr="↩ Revert Active|↩ Revert" hidden>↩ Revert Active</button>
+                <button id="gp2-open-blackbox-btn" class="console-clear-btn" type="button" data-abbr="📦 Game Blackbox|📦 Blackbox">📦 Game Blackbox</button>
                 <button id="gp2-refresh-btn" class="console-clear-btn" type="button" data-abbr="↻ Refresh|↻">↻ Refresh</button>
             </div>
         </div>
         <p id="gp2-status" class="mod-status" role="status">Vendor-agnostic, zero-hook, anti-cheat-safe per-game profiles with Hybrid P/E-Core &amp; Dual-CCD X3D routing, EcoQoS background control, 100% exit auto-revert, and Blackbox Proof Mode.</p>
+        <div id="gp2-kpi-row" class="gp2-kpi-row"></div>
         <div class="mod-scroll">
-            <div class="gp2-top-grid">
-                <div class="mod-card">
-                    <strong>🧬 CPU Topology &amp; Active Session</strong>
-                    <div id="gp2-topology-host" style="margin-top:6px;">Detecting CPU topology…</div>
-                    <div id="gp2-active-host" style="margin-top:8px;"></div>
-                </div>
-                <div class="mod-card">
-                    <strong>➕ Add / Edit Per-Game Profile</strong>
-                    <div class="gp2-form-grid" style="margin-top:8px;">
-                        <label>Game Title<input id="gp2-f-name" class="tab-search-input" placeholder="e.g. Battlefield 2042"></label>
-                        <label>Executable (.exe)<input id="gp2-f-exe" class="tab-search-input" placeholder="e.g. bf2042.exe"></label>
-                        <label>Core Routing
-                            <select id="gp2-f-routing" class="tab-sort-select">
-                                <option value="optimal_game">Optimal (P-Cores / CCD0)</option>
-                                <option value="none">All Cores</option>
-                            </select>
-                        </label>
-                        <label>Process Priority
-                            <select id="gp2-f-prio" class="tab-sort-select">
-                                <option value="above_normal">Above Normal (Safe)</option>
-                                <option value="high">High</option>
-                                <option value="normal">Normal</option>
-                            </select>
-                        </label>
-                        <label>Power Plan
-                            <select id="gp2-f-power" class="tab-sort-select">
-                                <option value="gaming">High Performance / Gaming</option>
-                                <option value="balanced">Balanced</option>
-                                <option value="">No Change</option>
-                            </select>
-                        </label>
-                        <label>Cooling Curve
-                            <select id="gp2-f-thermal" class="tab-sort-select">
-                                <option value="performance">Performance</option>
-                                <option value="balanced">Balanced</option>
-                                <option value="max">Max Cooling</option>
-                                <option value="">No Change</option>
-                            </select>
-                        </label>
-                        <label>RGB Preset
-                            <select id="gp2-f-rgb" class="tab-sort-select">
-                                <option value="">No Change</option>
-                                <option value="gaming-crimson">Gaming Crimson</option>
-                                <option value="corewatch-cyber">CoreWatch Cyber</option>
-                                <option value="thermal-gpu">Thermal GPU Guard</option>
-                                <option value="blackout">Stealth Blackout</option>
-                            </select>
-                        </label>
-                        <label>Micro-HUD Layout
-                            <select id="gp2-f-hud" class="tab-sort-select">
-                                <option value="">No Change</option>
-                                <option value="compact">Compact Strip</option>
-                                <option value="horizontal">Horizontal Bar</option>
-                                <option value="vertical">Vertical Stack</option>
-                            </select>
-                        </label>
+            <details id="gp2-editor-details" class="dashboard-option-group mod-collapsible">
+                <summary>+ Create / Edit Per-Game Profile</summary>
+                <form id="gp2-editor-form" class="mod-form gp2-form-wrap">
+                    <label>Game Title<input id="gp2-f-name" class="tab-search-input" placeholder="e.g. Battlefield 2042" required></label>
+                    <label>Executable (.exe)<input id="gp2-f-exe" class="tab-search-input" placeholder="e.g. bf2042.exe" required></label>
+                    <label>Core Routing
+                        <select id="gp2-f-routing" class="tab-sort-select">
+                            <option value="optimal_game">Optimal (P-Cores / CCD0)</option>
+                            <option value="none">All Cores</option>
+                        </select>
+                    </label>
+                    <label>Process Priority
+                        <select id="gp2-f-prio" class="tab-sort-select">
+                            <option value="above_normal">Above Normal (Safe)</option>
+                            <option value="high">High</option>
+                            <option value="normal">Normal</option>
+                        </select>
+                    </label>
+                    <label>Power Plan
+                        <select id="gp2-f-power" class="tab-sort-select">
+                            <option value="gaming">High Performance</option>
+                            <option value="balanced">Balanced</option>
+                            <option value="">No Change</option>
+                        </select>
+                    </label>
+                    <label>Cooling Curve
+                        <select id="gp2-f-thermal" class="tab-sort-select">
+                            <option value="performance">Performance</option>
+                            <option value="balanced">Balanced</option>
+                            <option value="max">Max 100%</option>
+                            <option value="">No Change</option>
+                        </select>
+                    </label>
+                    <label>RGB Preset
+                        <select id="gp2-f-rgb" class="tab-sort-select">
+                            <option value="">No Change</option>
+                            <option value="gaming-crimson">Gaming Crimson</option>
+                            <option value="corewatch-cyber">CoreWatch Cyber</option>
+                            <option value="thermal-gpu">Thermal GPU Guard</option>
+                            <option value="blackout">Stealth Blackout</option>
+                        </select>
+                    </label>
+                    <label>Micro-HUD Layout
+                        <select id="gp2-f-hud" class="tab-sort-select">
+                            <option value="">No Change</option>
+                            <option value="compact">Compact Strip</option>
+                            <option value="horizontal">Horizontal Bar</option>
+                            <option value="vertical">Vertical Stack</option>
+                        </select>
+                    </label>
+                    <div class="gp2-form-footer">
+                        <div class="gp2-checks">
+                            <label class="settings-check"><input id="gp2-f-noise" type="checkbox" checked> EcoQoS browsers / Discord</label>
+                            <label class="settings-check"><input id="gp2-f-night" type="checkbox" checked> Pause Night Light</label>
+                            <label class="settings-check"><input id="gp2-f-blackbox" type="checkbox" checked> Auto-Arm Game Blackbox</label>
+                        </div>
+                        <div class="panel-actions">
+                            <button id="gp2-cancel-btn" type="button" class="console-clear-btn">Cancel</button>
+                            <button id="gp2-save-btn" type="submit" class="console-clear-btn btn-accent-action">💾 Save Profile</button>
+                        </div>
                     </div>
-                    <div class="gp2-check-row">
-                        <label><input id="gp2-f-noise" type="checkbox" checked>EcoQoS throttle browsers/Discord</label>
-                        <label><input id="gp2-f-night" type="checkbox" checked>Pause Night Light</label>
-                        <label><input id="gp2-f-blackbox" type="checkbox" checked>Auto-Arm Game Blackbox</label>
-                        <button id="gp2-save-btn" type="button" class="console-clear-btn btn-accent-action">💾 Save Profile</button>
-                    </div>
-                </div>
-            </div>
-            <div id="gp2-profiles-list" class="gp2-list"></div>
+                </form>
+            </details>
+            <h3 class="mod-subhead">🎮 CONFIGURED PER-GAME PROFILES</h3>
+            <div id="gp2-profiles-list" class="gp2-grid"></div>
         </div>
     </section>
     </template>

@@ -1427,6 +1427,24 @@ mod tests {
     }
 
     #[test]
+    fn installer_and_catalog_include_every_installed_module() {
+        let catalog = include_str!("../docs/modules-catalog.json");
+        let iss = include_str!("../build/RustCoreWatch.iss");
+        for id in INSTALLED_MODULES {
+            if !matches!(*id, "updates" | "appstore") {
+                assert!(
+                    catalog.contains(&format!("\"id\": \"{id}\"")),
+                    "Module '{id}' missing from docs/modules-catalog.json"
+                );
+            }
+            assert!(
+                iss.contains(&format!("'{id}'")),
+                "Module '{id}' missing from build/RustCoreWatch.iss AppendModuleIfSelected manifest"
+            );
+        }
+    }
+
+    #[test]
     fn persists_and_preloads_low_memory_mode() {
         let path = tempfile::tempdir().unwrap();
         assert!(!read_low_memory_mode(path.path()));

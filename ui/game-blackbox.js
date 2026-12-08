@@ -18,9 +18,10 @@ function createGameBlackbox(invoke, helpers = {}) {
     let selectedIncidentId = null;
 
     const armBtn = byId("gbb-arm-btn");
-    const autoStampBtn = byId("gbb-autostamp-btn");
+    const autoStampToggle = byId("gbb-autostamp-toggle");
     const stampBtn = byId("gbb-stamp-btn");
     const refreshBtn = byId("gbb-refresh-btn");
+    const openProfilesBtn = byId("gbb-open-profiles-btn");
     const labelInput = byId("gbb-label-input");
     const tagInput = byId("gbb-fix-tag-input");
     const statusText = byId("gbb-status");
@@ -29,6 +30,7 @@ function createGameBlackbox(invoke, helpers = {}) {
     const chartTitle = byId("gbb-chart-title");
     const suspectsHost = byId("gbb-suspects");
     const incidentsHost = byId("gbb-incidents");
+    const incidentsCount = byId("gbb-incidents-count");
     const verifyHost = byId("gbb-verify-host");
 
     function setMsg(text) {
@@ -49,15 +51,15 @@ function createGameBlackbox(invoke, helpers = {}) {
         const inc = activeIncident();
         const m = (inc && !st.armed) ? inc.metrics : (st.bufferedSamples > 0 ? st.liveMetrics : inc?.metrics);
         const cards = [
-            ["Recorder", st.armed ? `ARMED · ${st.bufferedSamples}/${st.bufferCapacity}s` : "DISARMED (0 Idle)", st.armed ? "diag-ok" : "diag-neutral"],
-            ["Global Hotkey", st.hotkeyActive ? `${st.hotkeyLabel} ACTIVE` : `${st.hotkeyLabel} (Arm to Enable)`, st.hotkeyActive ? "diag-ok" : "diag-neutral"],
-            ["Active / App", inc && !st.armed ? inc.metrics.dominantApp : (st.liveFgApp || "Idle"), "diag-neutral"],
-            ["Avg FPS / 1% Low", m ? `${fmtNum(m.avgFps, 1)} / ${fmtNum(m.onePctLowFps, 1)}` : "—", m?.onePctLowFps && m.onePctLowFps < 45 ? "diag-warn" : "diag-ok"],
-            ["Stutters (>2× Med)", m ? `${m.stutterCount} (${fmtNum(m.maxFrameMs, 1, " ms")})` : "—", m?.stutterCount >= 5 ? "diag-crit" : "diag-neutral"],
+            ["Recorder", st.armed ? `ARMED · ${st.bufferedSamples}/${st.bufferCapacity}s` : "DISARMED · 0 Idle", st.armed ? "is-ok" : ""],
+            ["Global Hotkey", st.hotkeyActive ? `${st.hotkeyLabel} · Active` : `${st.hotkeyLabel} · Standby`, st.hotkeyActive ? "is-ok" : ""],
+            ["Active App", inc && !st.armed ? inc.metrics.dominantApp : (st.liveFgApp || "Idle"), ""],
+            ["Avg FPS / 1% Low", m && (m.avgFps != null || m.onePctLowFps != null) ? `${fmtNum(m.avgFps, 1)} / ${fmtNum(m.onePctLowFps, 1)}` : "—", m?.onePctLowFps != null && m.onePctLowFps < 45 ? "is-warn" : (m?.avgFps != null ? "is-ok" : "")],
+            ["Stutters (>2× Med)", m ? `${m.stutterCount} · ${fmtNum(m.maxFrameMs, 1, " ms")}` : "0 · —", m?.stutterCount >= 5 ? "is-crit" : (m?.stutterCount >= 1 ? "is-warn" : "")],
         ];
-        kpiStrip.replaceChildren(...cards.map(([label, value, cls]) => {
-            const box = el("div", "mod-kpi");
-            box.append(el("span", "mod-kpi-label", label), el("strong", `diag-pill ${cls}`, value));
+        kpiStrip.replaceChildren(...cards.map(([label, value, tone]) => {
+            const box = el("div", `gbb-kpi-card${tone ? ` ${tone}` : ""}`);
+            box.append(el("span", "", label), el("strong", "", value));
             return box;
         }));
     }
@@ -66,7 +68,12 @@ function createGameBlackbox(invoke, helpers = {}) {
         if (!chartWrap) return;
         if (chartTitle) chartTitle.textContent = titleText;
         if (!samples || samples.length === 0) {
-            chartWrap.replaceChildren(el("div", "mod-empty-msg", "Arm Game Blackbox to start buffering 1 Hz frame pacing, CPU, RAM & thermal telemetry (zero disk writes until stamped)."));
+            const empty = el(
+                "div",
+                "gbb-empty-state",
+                "Flight Recorder is standing by. Click Arm Flight Recorder before gaming to buffer 90 seconds of frame pacing, CPU load, and thermals in RAM (zero disk writes until stamped)."
+            );
+            chartWrap.replaceChildren(empty);
             return;
         }
         const W = 680;
@@ -79,7 +86,6 @@ function createGameBlackbox(invoke, helpers = {}) {
         const innerH = H - padT - padB;
         const svg = svgEl("svg", { viewBox: `0 0 ${W} ${H}`, class: "gbb-chart-svg", preserveAspectRatio: "none" });
 
-        // Reference horizontal guide lines (25%, 50%, 75%)
         for (const frac of [0.25, 0.5, 0.75]) {
             const y = padT + innerH * frac;
             svg.append(svgEl("line", { x1: padL, y1: y, x2: W - padR, y2: y, stroke: "rgba(255,255,255,0.08)", "stroke-dasharray": "3 3" }));
@@ -89,7 +95,6 @@ function createGameBlackbox(invoke, helpers = {}) {
         const stepX = n > 1 ? innerW / (n - 1) : innerW;
         const maxFrame = Math.max(40, ...samples.map((s) => s.maxFrameMs || s.frameMs || 16.7));
 
-        // Stutter bars (red markers when stutter_count > 0)
         samples.forEach((s, idx) => {
             if (s.stutterCount > 0 || s.thermalThrottling) {
                 const x = padL + idx * stepX;
@@ -98,7 +103,7 @@ function createGameBlackbox(invoke, helpers = {}) {
                     y: padT,
                     width: 4,
                     height: innerH,
-                    fill: s.thermalThrottling ? "rgba(245, 101, 101, 0.25)" : "rgba(236, 201, 75, 0.22)"
+                    fill: s.thermalThrottling ? "rgba(245, 101, 101, 0.28)" : "rgba(236, 201, 75, 0.24)"
                 }));
             }
         });
@@ -130,7 +135,7 @@ function createGameBlackbox(invoke, helpers = {}) {
     function renderSuspects(inc) {
         if (!suspectsHost) return;
         if (!inc) {
-            suspectsHost.replaceChildren(el("p", "mod-card-sub", "Stamp an incident (Ctrl+Shift+F9 or button above) to freeze T−90s and rank root-cause suspects."));
+            suspectsHost.replaceChildren(el("div", "mod-card-sub", "No capture selected yet. Stamp an incident (or press Ctrl+Shift+F9 while armed) to rank root-cause suspects."));
             return;
         }
         suspectsHost.replaceChildren(...inc.suspects.map((s) => {
@@ -160,8 +165,9 @@ function createGameBlackbox(invoke, helpers = {}) {
     function renderIncidents(st) {
         if (!incidentsHost) return;
         const list = st.incidents || [];
+        if (incidentsCount) incidentsCount.textContent = `${list.length} saved`;
         if (list.length === 0) {
-            incidentsHost.replaceChildren(el("p", "mod-card-sub", "No stamped incidents saved yet."));
+            incidentsHost.replaceChildren(el("div", "mod-card-sub", "No stamped incident captures saved yet."));
             return;
         }
         const selected = activeIncident()?.id;
@@ -173,7 +179,7 @@ function createGameBlackbox(invoke, helpers = {}) {
             });
             const top = el("div", "gbb-incident-top");
             const left = el("strong", "", `${inc.isBaseline ? "📌 " : ""}${inc.label}`);
-            const right = el("span", "mod-card-sub", `${fmtNum(inc.metrics.avgFps, 0, " FPS")} · ${inc.metrics.stutterCount} stutters`);
+            const right = el("span", "diag-pill diag-neutral", `${fmtNum(inc.metrics.avgFps, 0, " FPS")} · ${inc.metrics.stutterCount} stutters`);
             top.append(left, right);
 
             const meta = el("div", "mod-card-sub", `${new Date(inc.stampedAtMs).toLocaleTimeString()} · ${inc.trigger}${inc.fixTag ? ` · Tag: ${inc.fixTag}` : ""}`);
@@ -187,7 +193,7 @@ function createGameBlackbox(invoke, helpers = {}) {
                 void setBaseline(inc.id);
             });
 
-            const cmpBtn = el("button", "console-clear-btn btn-accent-action", "⚖️ Compare vs Baseline");
+            const cmpBtn = el("button", "console-clear-btn btn-accent-action", "⚖️ Compare");
             cmpBtn.type = "button";
             cmpBtn.disabled = !st.baselineId || inc.id === st.baselineId;
             cmpBtn.addEventListener("click", (ev) => {
@@ -195,16 +201,17 @@ function createGameBlackbox(invoke, helpers = {}) {
                 void compareAgainstBaseline(inc.id);
             });
 
-            const copyBtn = el("button", "console-clear-btn", "📋 Markdown");
+            const copyBtn = el("button", "console-clear-btn", "📋 MD");
             copyBtn.type = "button";
+            copyBtn.title = "Copy redacted Markdown report";
             copyBtn.addEventListener("click", (ev) => {
                 ev.stopPropagation();
                 void exportMarkdown(inc.id);
             });
 
-            const delBtn = el("button", "console-clear-btn", "🗑️");
+            const delBtn = el("button", "console-clear-btn btn-danger", "🗑️");
             delBtn.type = "button";
-            delBtn.title = "Delete Incident";
+            delBtn.title = "Delete incident";
             delBtn.addEventListener("click", (ev) => {
                 ev.stopPropagation();
                 void deleteIncident(inc.id);
@@ -220,13 +227,13 @@ function createGameBlackbox(invoke, helpers = {}) {
         if (!verifyHost) return;
         const cmp = st.lastComparison;
         if (!cmp) {
-            verifyHost.replaceChildren(el("p", "mod-card-sub", "Pin one stamped run as Baseline, apply a fix (FPS cap, HAGS, background cleanup, fan curve), stamp a second run, and click Compare vs Baseline to verify whether it helped."));
+            verifyHost.replaceChildren(el("div", "mod-card-sub", "Pin one stamped capture as Baseline, apply a tweak, stamp a follow-up run, then click Compare to verify FPS, 1% Lows, and stutter deltas."));
             return;
         }
         const banner = el("div", `gbb-verdict-banner ${cmp.verdict}`);
         banner.append(
             el("strong", "", `Verdict: ${cmp.verdict} (${cmp.fixTag})`),
-            el("div", "mod-card-sub", `${cmp.baselineLabel} -> ${cmp.candidateLabel} · ${cmp.summary}`)
+            el("div", "mod-card-sub", `${cmp.baselineLabel} → ${cmp.candidateLabel} · ${cmp.summary}`)
         );
         const table = el("table", "gbb-delta-table");
         const thead = el("thead");
@@ -255,19 +262,22 @@ function createGameBlackbox(invoke, helpers = {}) {
         if (armBtn) {
             armBtn.textContent = st.armed ? "⏹ Disarm Recorder" : "🛡️ Arm Flight Recorder";
             armBtn.classList.toggle("btn-accent-action", !st.armed);
+            armBtn.classList.toggle("btn-danger", st.armed);
         }
-        if (autoStampBtn) {
-            autoStampBtn.textContent = st.autoStampHitch ? "⚡ Auto-Stamp Hitches: ON" : "⚡ Auto-Stamp Hitches: OFF";
-            autoStampBtn.classList.toggle("btn-accent-action", st.autoStampHitch);
+        if (stampBtn) {
+            stampBtn.classList.toggle("btn-accent-action", st.armed);
+        }
+        if (autoStampToggle) {
+            autoStampToggle.checked = Boolean(st.autoStampHitch);
         }
         const inc = activeIncident();
         renderKpis(st);
         if (st.armed && st.recentSamples?.length > 0 && (!selectedIncidentId || !inc)) {
-            renderChart(st.recentSamples, `Live Rolling Buffer (${st.liveFgApp || "Desktop"})`);
+            renderChart(st.recentSamples, `📈 Live Rolling Buffer · ${st.liveFgApp || "Desktop"}`);
         } else if (inc) {
-            renderChart(inc.samples, `Stamped Incident: ${inc.label}`);
+            renderChart(inc.samples, `📈 Stamped Timeline · ${inc.label}`);
         } else {
-            renderChart(st.recentSamples, "Flight Recorder Timeline");
+            renderChart(st.recentSamples, "📈 Flight Recorder Timeline (T−90s)");
         }
         renderSuspects(inc);
         renderIncidents(st);
@@ -289,7 +299,7 @@ function createGameBlackbox(invoke, helpers = {}) {
             const st = await invoke("blackbox_set_armed", { armed: nextArmed });
             renderAll(st);
             setMsg(nextArmed
-                ? "Flight Recorder ARMED (1 Hz ring buffer + DXGI/DWM frame telemetry active). Zero disk writes until stamped."
+                ? "Flight Recorder ARMED (1 Hz ring buffer + DXGI/DWM frame telemetry + Ctrl+Shift+F9 active). Zero disk writes until stamped."
                 : "Flight Recorder DISARMED (zero idle CPU wakeups).");
         } catch (err) {
             setMsg(`Could not toggle Flight Recorder: ${err}`);
@@ -361,9 +371,9 @@ function createGameBlackbox(invoke, helpers = {}) {
     }
 
     armBtn?.addEventListener("click", () => void toggleArmed());
-    autoStampBtn?.addEventListener("click", async () => {
+    autoStampToggle?.addEventListener("change", async () => {
         try {
-            const next = await invoke("blackbox_set_auto_stamp", { enabled: !(statusCache?.autoStampHitch) });
+            const next = await invoke("blackbox_set_auto_stamp", { enabled: Boolean(autoStampToggle.checked) });
             renderAll(next);
         } catch (err) {
             setMsg(String(err));
@@ -371,6 +381,7 @@ function createGameBlackbox(invoke, helpers = {}) {
     });
     stampBtn?.addEventListener("click", () => void stampNow("Manual Stamp"));
     refreshBtn?.addEventListener("click", () => void refreshStatus());
+    openProfilesBtn?.addEventListener("click", () => helpers.openView?.("gameprofiles"));
 
     window.__TAURI__?.event?.listen("blackbox-updated", () => {
         if (visible) void refreshStatus();

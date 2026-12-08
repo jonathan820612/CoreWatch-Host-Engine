@@ -1628,7 +1628,7 @@ async function start() {
         return gamepadLab;
     });
     const ensureGameBlackbox = () => gameBlackbox ? Promise.resolve(gameBlackbox) : loadOnce("gameblackbox", async () => {
-        await Promise.all([ensureStyle("style-modules.css"), ensureStyle("game-blackbox.css"), ensureScript("game-blackbox.js")]);
+        await Promise.all([ensureStyle("style-modules.css"), ensureStyle("modules-hub.css"), ensureStyle("game-blackbox.css"), ensureScript("game-blackbox.js")]);
         withPanelsMounted(["viewGameBlackboxPanel"], () => {
             gameBlackbox = typeof createGameBlackbox === "function"
                 ? createGameBlackbox(invoke, { openView: (v) => void selectView(v) })
@@ -1637,7 +1637,7 @@ async function start() {
         return gameBlackbox;
     });
     const ensureGameProfiles = () => gameProfiles ? Promise.resolve(gameProfiles) : loadOnce("gameprofiles", async () => {
-        await Promise.all([ensureStyle("style-modules.css"), ensureStyle("game-profiles.css"), ensureScript("game-profiles.js")]);
+        await Promise.all([ensureStyle("style-modules.css"), ensureStyle("modules-hub.css"), ensureStyle("game-profiles.css"), ensureScript("game-profiles.js")]);
         withPanelsMounted(["viewGameProfilesPanel"], () => {
             gameProfiles = typeof createGameProfiles === "function"
                 ? createGameProfiles(invoke, { openView: (v) => void selectView(v) })

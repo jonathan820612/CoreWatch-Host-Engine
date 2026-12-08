@@ -11,15 +11,18 @@ function createGameProfiles(invoke, helpers = {}) {
     let blackboxIncidents = [];
     let pollTimer = null;
     let visible = false;
+    let editingId = "";
 
     const statusEl = byId("gp2-status");
-    const topoHost = byId("gp2-topology-host");
-    const activeHost = byId("gp2-active-host");
+    const kpiHost = byId("gp2-kpi-row");
     const listHost = byId("gp2-profiles-list");
-    const autoWatchBtn = byId("gp2-autowatch-btn");
+    const autoWatchToggle = byId("gp2-autowatch-toggle");
     const revertBtn = byId("gp2-revert-btn");
+    const openBlackboxBtn = byId("gp2-open-blackbox-btn");
     const refreshBtn = byId("gp2-refresh-btn");
-    const saveBtn = byId("gp2-save-btn");
+    const editorDetails = byId("gp2-editor-details");
+    const editorForm = byId("gp2-editor-form");
+    const cancelEditBtn = byId("gp2-cancel-btn");
 
     const fName = byId("gp2-f-name");
     const fExe = byId("gp2-f-exe");
@@ -37,75 +40,103 @@ function createGameProfiles(invoke, helpers = {}) {
         if (statusEl) statusEl.textContent = text;
     }
 
-    function renderTopology(topo) {
-        if (!topoHost || !topo) return;
-        topoHost.replaceChildren(
-            el("div", "", topo.summaryLabel),
-            el("div", "mod-card-sub", `Game Mask: ${topo.gameMaskHex} · Background Mask: ${topo.backgroundMaskHex} · ${topo.physicalCores}P / ${topo.logicalCpus}T`)
-        );
+    function renderKpis(st) {
+        if (!kpiHost || !st) return;
+        const topo = st.topology;
+        const sess = st.activeSession;
+        const profs = st.profiles || [];
+        const enabledCount = profs.filter((p) => p.enabled).length;
+        const provenCount = profs.filter((p) => p.lastProofVerdict === "Improved").length;
+        const cards = [
+            [
+                "CPU Topology",
+                topo ? topo.summaryLabel : "Detecting…",
+                topo && (topo.isHybrid || topo.isMultiCcd) ? "is-ok" : "",
+                topo ? `${topo.physicalCores} physical cores / ${topo.logicalCpus} logical threads` : ""
+            ],
+            [
+                "Game / BG Affinity Mask",
+                topo ? `${topo.gameMaskHex} / ${topo.backgroundMaskHex}` : "—",
+                "",
+                "Zero-hook Win32 affinity masks"
+            ],
+            [
+                "Active Session",
+                sess ? `${sess.profileName} (${sess.exeName})` : "Idle · Waiting for Game",
+                sess ? "is-ok" : "",
+                sess ? (sess.appliedActions || []).join(" · ") : "Auto-reverts 100% on game exit"
+            ],
+            [
+                "Profiles / Proven",
+                `${enabledCount}/${profs.length} Auto · ${provenCount} Proven`,
+                provenCount > 0 ? "is-ok" : "",
+                "Paired with Game Blackbox"
+            ],
+        ];
+        kpiHost.replaceChildren(...cards.map(([label, val, tone, title]) => {
+            const box = el("div", `gp2-kpi-card${tone ? ` ${tone}` : ""}`);
+            if (title) box.title = title;
+            box.append(el("span", "", label), el("strong", "", val));
+            return box;
+        }));
     }
 
-    function renderActiveSession(sess) {
-        if (!activeHost) return;
-        if (revertBtn) revertBtn.disabled = !sess;
-        if (!sess) {
-            activeHost.replaceChildren(el("div", "mod-card-sub", "No Per-Game Profile currently active. Enable Auto-Watch or click Activate on a profile card."));
-            return;
-        }
-        const actions = (sess.appliedActions || []).join(" · ") || "Active";
-        activeHost.replaceChildren(
-            el("strong", "", `ACTIVE: ${sess.profileName} (${sess.exeName})`),
-            el("div", "mod-card-sub", `Routed Processes: ${sess.routedProcs} · ${actions}`)
-        );
+    function fmtPrio(p) {
+        if (p === "high") return "High Priority";
+        if (p === "above_normal") return "Above Normal";
+        return "Normal";
     }
 
     function renderProfiles(st) {
         if (!listHost) return;
         const profs = st?.profiles || [];
         if (profs.length === 0) {
-            listHost.replaceChildren(el("p", "mod-card-sub", "No Per-Game Profiles saved yet. Add your first game above."));
+            listHost.replaceChildren(el("div", "mod-card-sub", "No Per-Game Profiles saved yet. Open '+ Create / Edit Per-Game Profile' above to add one."));
             return;
         }
         const activeId = st.activeSession?.profileId;
         listHost.replaceChildren(...profs.map((p) => {
-            const card = el("div", `gp2-card${p.id === activeId ? " is-active" : ""}`);
-            const head = el("div", "gp2-card-head");
-            const title = el("div", "");
-            title.append(el("strong", "", p.name), el("div", "mod-card-sub", p.exeName));
+            const isActive = p.id === activeId;
+            const card = el("div", `gp2-card${isActive ? " is-active" : ""}${!p.enabled ? " is-paused" : ""}`);
 
-            const toggleBtn = el("button", "console-clear-btn", p.enabled ? "ON (Auto)" : "Paused");
+            const head = el("div", "gp2-card-head");
+            const titleCol = el("div", "gp2-title-col");
+            titleCol.append(el("strong", "", p.name), el("span", "gp2-exe", p.exeName));
+
+            const toggleBtn = el("button", "console-clear-btn", p.enabled ? "Auto: ON" : "Paused");
             toggleBtn.type = "button";
-            toggleBtn.classList.toggle("btn-accent-action", p.enabled);
+            toggleBtn.title = p.enabled ? "Click to pause auto-triggering for this game" : "Click to re-enable auto-triggering";
+            toggleBtn.classList.toggle("btn-accent-action", p.enabled && !isActive);
             toggleBtn.addEventListener("click", async () => {
                 try {
                     const next = await invoke("game_profiles_toggle", { id: p.id, enabled: !p.enabled });
                     renderAll(next);
                 } catch (e) { setMsg(String(e)); }
             });
-            head.append(title, toggleBtn);
+            head.append(titleCol, toggleBtn);
 
             const tags = el("div", "gp2-tags");
             const tagList = [
                 p.coreRouting === "optimal_game" ? "Core Routing" : "All Cores",
-                `Priority: ${p.priority}`,
-                p.throttleBackgroundNoise ? "EcoQoS Noise" : null,
+                fmtPrio(p.priority),
+                p.throttleBackgroundNoise ? "EcoQoS BG" : null,
                 p.powerPlan ? `Power: ${p.powerPlan}` : null,
-                p.thermalPreset ? `Cooling: ${p.thermalPreset}` : null,
+                p.thermalPreset ? `Fan: ${p.thermalPreset}` : null,
                 p.rgbPreset ? `RGB: ${p.rgbPreset}` : null,
                 p.hudLayout ? `HUD: ${p.hudLayout}` : null,
-                p.autoArmBlackbox ? "Auto-Blackbox" : null,
+                p.autoArmBlackbox ? "Blackbox" : null,
             ].filter(Boolean);
-            tags.append(...tagList.map((t) => el("span", "diag-pill diag-neutral", t)));
+            tags.append(...tagList.map((t) => el("span", "gp2-chip", t)));
 
-            const rowActs = el("div", "gp2-proof-row");
-            const actBtn = el("button", "console-clear-btn btn-accent-action", p.id === activeId ? "Active" : "▶ Activate / Test");
+            const rowActs = el("div", "gp2-actions");
+            const actBtn = el("button", "console-clear-btn btn-accent-action", isActive ? "✓ Active" : "▶ Activate");
             actBtn.type = "button";
-            actBtn.disabled = p.id === activeId;
+            actBtn.disabled = isActive;
             actBtn.addEventListener("click", async () => {
                 try {
                     const next = await invoke("game_profiles_activate", { id: p.id });
                     renderAll(next);
-                    setMsg(`Activated Per-Game Profile "${p.name}". Zero-hook reversible tuning applied.`);
+                    setMsg(`Activated "${p.name}". Zero-hook reversible tuning applied.`);
                 } catch (e) { setMsg(String(e)); }
             });
 
@@ -113,8 +144,9 @@ function createGameProfiles(invoke, helpers = {}) {
             editBtn.type = "button";
             editBtn.addEventListener("click", () => populateEditor(p));
 
-            const delBtn = el("button", "console-clear-btn", "🗑️");
+            const delBtn = el("button", "console-clear-btn btn-danger", "🗑️");
             delBtn.type = "button";
+            delBtn.title = "Delete profile";
             delBtn.addEventListener("click", async () => {
                 try {
                     const next = await invoke("game_profiles_delete", { id: p.id });
@@ -123,19 +155,26 @@ function createGameProfiles(invoke, helpers = {}) {
             });
             rowActs.append(actBtn, editBtn, delBtn);
 
-            // Closed-Loop Proof Mode Section
-            const proof = el("div", "gp2-proof-box");
-            const proofTitle = el("strong", "", `🧪 Proof Mode${p.lastProofVerdict ? `: ${p.lastProofVerdict}` : ""}`);
-            proof.append(proofTitle);
+            const proof = el("div", "gp2-proof");
+            const proofHead = el("div", "gp2-proof-head");
+            const verdictTone = p.lastProofVerdict === "Improved" ? "ok" : p.lastProofVerdict === "Regressed" ? "crit" : "neutral";
+            proofHead.append(
+                el("span", "", "🧪 Proof Mode"),
+                el("span", `diag-pill diag-${verdictTone}`, p.lastProofVerdict || (blackboxIncidents.length >= 2 ? "Ready" : "Needs 2 captures"))
+            );
+            proof.append(proofHead);
+
             if (p.lastProofSummary) {
                 proof.append(el("div", "mod-card-sub", p.lastProofSummary));
             }
             if (blackboxIncidents.length >= 2) {
-                const pRow = el("div", "gp2-proof-row");
+                const pRow = el("div", "gp2-proof-controls");
                 const baseSel = document.createElement("select");
                 baseSel.className = "tab-sort-select";
+                baseSel.title = "Baseline capture";
                 const candSel = document.createElement("select");
                 candSel.className = "tab-sort-select";
+                candSel.title = "Tuned follow-up capture";
                 blackboxIncidents.forEach((inc, idx) => {
                     const opt1 = new Option(`${inc.label} (${Math.round(inc.metrics.avgFps || 0)} FPS)`, inc.id);
                     const opt2 = new Option(`${inc.label} (${Math.round(inc.metrics.avgFps || 0)} FPS)`, inc.id);
@@ -144,11 +183,11 @@ function createGameProfiles(invoke, helpers = {}) {
                     baseSel.add(opt1);
                     candSel.add(opt2);
                 });
-                const verifyBtn = el("button", "console-clear-btn", "⚖️ Verify Proof");
+                const verifyBtn = el("button", "console-clear-btn", "⚖️ Prove");
                 verifyBtn.type = "button";
                 verifyBtn.addEventListener("click", async () => {
                     if (baseSel.value === candSel.value) {
-                        setMsg("Select two different Blackbox captures (Baseline vs Tuned Run) to verify Proof Mode.");
+                        setMsg("Choose two different Blackbox captures (Baseline vs Tuned Run) to verify Proof Mode.");
                         return;
                     }
                     try {
@@ -163,25 +202,19 @@ function createGameProfiles(invoke, helpers = {}) {
                 });
                 pRow.append(baseSel, candSel, verifyBtn);
                 if (p.lastProofVerdict === "Regressed" && p.enabled) {
-                    const rbBtn = el("button", "console-clear-btn", "↩ Rollback & Disable");
+                    const rbBtn = el("button", "console-clear-btn btn-danger", "↩ Rollback");
                     rbBtn.type = "button";
                     rbBtn.addEventListener("click", async () => {
                         try {
-                            if (p.id === activeId) await invoke("game_profiles_revert");
+                            if (isActive) await invoke("game_profiles_revert");
                             const next = await invoke("game_profiles_toggle", { id: p.id, enabled: false });
                             renderAll(next);
-                            setMsg(`Rolled back & disabled "${p.name}" due to Proof Mode regression.`);
+                            setMsg(`Rolled back & disabled "${p.name}" after Proof Mode regression.`);
                         } catch (e) { setMsg(String(e)); }
                     });
                     pRow.append(rbBtn);
                 }
                 proof.append(pRow);
-            } else {
-                const sub = el("div", "mod-card-sub", "Stamp 2 captures in Game Blackbox (baseline + tuned run) to unlock 1-click Proof Mode.");
-                const openBb = el("button", "console-clear-btn", "Open Game Blackbox");
-                openBb.type = "button";
-                openBb.addEventListener("click", () => helpers.openView?.("gameblackbox"));
-                proof.append(sub, openBb);
             }
 
             card.append(head, tags, rowActs, proof);
@@ -189,7 +222,20 @@ function createGameProfiles(invoke, helpers = {}) {
         }));
     }
 
+    function resetEditor() {
+        editingId = "";
+        editorForm?.reset();
+        if (fRouting) fRouting.value = "optimal_game";
+        if (fPrio) fPrio.value = "above_normal";
+        if (fPower) fPower.value = "gaming";
+        if (fThermal) fThermal.value = "performance";
+        if (fNoise) fNoise.checked = true;
+        if (fNight) fNight.checked = true;
+        if (fBlackbox) fBlackbox.checked = true;
+    }
+
     function populateEditor(p) {
+        editingId = p.id || "";
         if (fName) fName.value = p.name || "";
         if (fExe) fExe.value = p.exeName || "";
         if (fRouting) fRouting.value = p.coreRouting || "optimal_game";
@@ -201,18 +247,19 @@ function createGameProfiles(invoke, helpers = {}) {
         if (fNoise) fNoise.checked = Boolean(p.throttleBackgroundNoise);
         if (fNight) fNight.checked = Boolean(p.pauseNightLight);
         if (fBlackbox) fBlackbox.checked = Boolean(p.autoArmBlackbox);
-        setMsg(`Loaded "${p.name}" into editor.`);
+        if (editorDetails) {
+            editorDetails.open = true;
+            editorDetails.scrollIntoView({ behavior: "smooth", block: "nearest" });
+        }
+        setMsg(`Editing "${p.name}".`);
     }
 
     function renderAll(st) {
         snapshot = st;
         if (!st) return;
-        if (autoWatchBtn) {
-            autoWatchBtn.textContent = st.autoWatchEnabled ? "👁️ Auto-Watch: ON" : "👁️ Auto-Watch: OFF";
-            autoWatchBtn.classList.toggle("btn-accent-action", st.autoWatchEnabled);
-        }
-        renderTopology(st.topology);
-        renderActiveSession(st.activeSession);
+        if (autoWatchToggle) autoWatchToggle.checked = Boolean(st.autoWatchEnabled);
+        if (revertBtn) revertBtn.hidden = !st.activeSession;
+        renderKpis(st);
         renderProfiles(st);
     }
 
@@ -229,9 +276,9 @@ function createGameProfiles(invoke, helpers = {}) {
         }
     }
 
-    autoWatchBtn?.addEventListener("click", async () => {
+    autoWatchToggle?.addEventListener("change", async () => {
         try {
-            const next = await invoke("game_profiles_set_auto_watch", { enabled: !(snapshot?.autoWatchEnabled) });
+            const next = await invoke("game_profiles_set_auto_watch", { enabled: Boolean(autoWatchToggle.checked) });
             renderAll(next);
         } catch (e) { setMsg(String(e)); }
     });
@@ -244,12 +291,18 @@ function createGameProfiles(invoke, helpers = {}) {
         } catch (e) { setMsg(String(e)); }
     });
 
+    openBlackboxBtn?.addEventListener("click", () => helpers.openView?.("gameblackbox"));
     refreshBtn?.addEventListener("click", () => void refresh());
+    cancelEditBtn?.addEventListener("click", () => {
+        resetEditor();
+        if (editorDetails) editorDetails.open = false;
+    });
 
-    saveBtn?.addEventListener("click", async () => {
+    editorForm?.addEventListener("submit", async (ev) => {
+        ev.preventDefault();
         try {
             const profile = {
-                id: "",
+                id: editingId,
                 name: fName?.value?.trim() || "",
                 exeName: fExe?.value?.trim() || "",
                 enabled: true,
@@ -265,8 +318,8 @@ function createGameProfiles(invoke, helpers = {}) {
             };
             const next = await invoke("game_profiles_save", { profile });
             renderAll(next);
-            if (fName) fName.value = "";
-            if (fExe) fExe.value = "";
+            resetEditor();
+            if (editorDetails) editorDetails.open = false;
             setMsg(`Saved Per-Game Profile for ${profile.exeName}.`);
         } catch (err) {
             setMsg(String(err));

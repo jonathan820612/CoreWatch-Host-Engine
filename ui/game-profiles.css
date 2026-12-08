@@ -1,93 +1,184 @@
-/* Per-Game Performance & Telemetry Profiles (v2.4.0) */
-.gp2-top-grid {
+/* Per-Game Performance & Telemetry Profiles (CoreWatch Cockpit Theme) */
+.gp2-kpi-row {
     display: grid;
-    grid-template-columns: minmax(280px, 1.1fr) minmax(300px, 1.3fr);
-    gap: 12px;
-    margin-bottom: 12px;
+    grid-template-columns: minmax(190px, 1.35fr) minmax(150px, 1fr) minmax(180px, 1.25fr) minmax(130px, 0.85fr);
+    gap: 6px;
+    flex: 0 0 auto;
 }
 
-@media (max-width: 1020px) {
-    .gp2-top-grid {
-        grid-template-columns: 1fr;
+@media (max-width: 920px) {
+    .gp2-kpi-row {
+        grid-template-columns: repeat(auto-fit, minmax(175px, 1fr));
     }
 }
 
-.gp2-list {
+.gp2-kpi-card {
+    display: flex;
+    flex-direction: column;
+    justify-content: center;
+    gap: 2px;
+    padding: 6px 9px;
+    border-radius: 3px;
+    border: 1px solid var(--cw-border);
+    background: rgba(var(--cw-bg-inset-rgb), var(--cw-inset-alpha));
+    min-width: 0;
+}
+
+.gp2-kpi-card span {
+    font-size: calc(9.5px * var(--cw-font-scale, 1));
+    color: var(--cw-text-muted);
+    text-transform: uppercase;
+    letter-spacing: 0.4px;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+
+.gp2-kpi-card strong {
+    font-size: calc(11.5px * var(--cw-font-scale, 1));
+    color: var(--cw-text-primary);
+    font-family: "Cascadia Mono", Consolas, monospace;
+    font-variant-numeric: tabular-nums;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+
+.gp2-kpi-card.is-ok {
+    border-color: rgba(72, 187, 120, 0.55);
+}
+.gp2-kpi-card.is-ok strong { color: #68d391; }
+
+.gp2-form-wrap {
     display: grid;
-    grid-template-columns: repeat(auto-fill, minmax(360px, 1fr));
+    grid-template-columns: repeat(auto-fit, minmax(175px, 1fr));
+    gap: 8px;
+    align-items: end;
+}
+
+.gp2-form-footer {
+    grid-column: 1 / -1;
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    padding-top: 6px;
+    border-top: 1px solid var(--cw-border);
+}
+
+.gp2-checks {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
     gap: 12px;
 }
 
-.gp2-card {
-    border: 1px solid var(--cw-border);
-    border-radius: 10px;
-    padding: 12px;
-    background: var(--cw-surface-alt, rgba(255, 255, 255, 0.025));
-    display: flex;
-    flex-direction: column;
+.gp2-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(310px, 1fr));
     gap: 8px;
 }
 
+.gp2-card {
+    background: rgba(var(--cw-bg-inset-rgb), var(--cw-inset-alpha));
+    border: 1px solid var(--cw-border-strong);
+    border-radius: 4px;
+    padding: 9px 11px;
+    display: flex;
+    flex-direction: column;
+    gap: 7px;
+    min-width: 0;
+}
+
 .gp2-card.is-active {
-    border-color: var(--cw-accent);
-    box-shadow: 0 0 0 1px rgba(66, 153, 225, 0.3);
+    border-color: var(--cw-accent-light);
+    box-shadow: 0 0 0 1px rgba(var(--cw-accent-rgb), 0.35);
+}
+
+.gp2-card.is-paused {
+    opacity: 0.78;
 }
 
 .gp2-card-head {
     display: flex;
     justify-content: space-between;
-    align-items: center;
+    align-items: flex-start;
     gap: 8px;
+}
+
+.gp2-title-col {
+    display: flex;
+    flex-direction: column;
+    gap: 1px;
+    min-width: 0;
+}
+
+.gp2-title-col strong {
+    font-size: calc(12px * var(--cw-font-scale, 1));
+    color: var(--cw-text-primary);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+
+.gp2-exe {
+    font-family: "Cascadia Mono", Consolas, monospace;
+    font-size: calc(10px * var(--cw-font-scale, 1));
+    color: var(--cw-text-muted);
 }
 
 .gp2-tags {
     display: flex;
     flex-wrap: wrap;
-    gap: 6px;
-}
-
-.gp2-form-grid {
-    display: grid;
-    grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
-    gap: 8px;
-    align-items: end;
-}
-
-.gp2-form-grid label {
-    display: flex;
-    flex-direction: column;
     gap: 4px;
-    font-size: 11px;
-    color: var(--cw-muted);
 }
 
-.gp2-check-row {
+.gp2-chip {
+    display: inline-flex;
+    align-items: center;
+    padding: 2px 6px;
+    border-radius: 3px;
+    border: 1px solid var(--cw-border);
+    background: rgba(var(--cw-bg-surface-rgb), 0.6);
+    font-size: calc(9.5px * var(--cw-font-scale, 1));
+    color: var(--cw-text-secondary);
+    white-space: nowrap;
+}
+
+.gp2-actions {
     display: flex;
     flex-wrap: wrap;
-    gap: 12px;
-    font-size: 12px;
-    margin-top: 6px;
-}
-
-.gp2-check-row label {
-    display: flex;
     align-items: center;
-    gap: 6px;
-    cursor: pointer;
+    gap: 5px;
 }
 
-.gp2-proof-box {
-    border-top: 1px dashed var(--cw-border);
-    padding-top: 8px;
-    margin-top: 4px;
+.gp2-proof {
+    border-top: 1px solid var(--cw-border);
+    padding-top: 6px;
+    margin-top: auto;
     display: flex;
     flex-direction: column;
-    gap: 6px;
+    gap: 5px;
 }
 
-.gp2-proof-row {
+.gp2-proof-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 6px;
+    font-size: calc(10px * var(--cw-font-scale, 1));
+    color: var(--cw-text-muted);
+}
+
+.gp2-proof-controls {
     display: flex;
     flex-wrap: wrap;
-    gap: 6px;
+    gap: 5px;
     align-items: center;
+}
+
+.gp2-proof-controls select {
+    flex: 1 1 115px;
+    min-width: 100px;
 }

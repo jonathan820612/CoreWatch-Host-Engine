@@ -106,6 +106,8 @@ Name: "tabs\ops\battery"; Description: "Battery & Wireless Peripherals"; Types: 
 Name: "tabs\ops\security"; Description: "Security & Repair Toolkit"; Types: full essentials itpro
 
 Name: "tabs\gaming"; Description: "Gaming & RGB"; Types: full essentials gamer developer
+Name: "tabs\gaming\gameblackbox"; Description: "Game Blackbox (90s Flight Recorder & A/B Fix Verifier)"; Types: full essentials gamer developer
+Name: "tabs\gaming\gameprofiles"; Description: "Per-Game Performance & Telemetry Profiles (Hybrid/X3D Routing & Proof Mode)"; Types: full essentials gamer developer
 Name: "tabs\gaming\gamepad"; Description: "Gamepad & Controller Diagnostics Lab"; Types: full essentials gamer developer
 Name: "tabs\gaming\gamingdevices"; Description: "Gaming & Wireless Device Manager (Controllers, Earbuds, Phones)"; Types: full essentials gamer developer
 Name: "tabs\gaming\rgbstudio"; Description: "RGB Lighting Studio (Direct USB HID / NVAPI / SMBus)"; Types: full essentials gamer developer
@@ -425,8 +427,12 @@ begin
     AppendModuleIfSelected('tabs\system\startup', 'startup', ModList, NotFirst);
     AppendModuleIfSelected('tabs\system\sharing', 'sharing', ModList, NotFirst);
     AppendModuleIfSelected('tabs\system\apps', 'apps', ModList, NotFirst);
+    AppendModuleIfSelected('tabs\system\apps', 'updates', ModList, NotFirst);
+    AppendModuleIfSelected('tabs\system\apps', 'appstore', ModList, NotFirst);
     AppendModuleIfSelected('tabs\system\diskmap', 'diskmap', ModList, NotFirst);
     AppendModuleIfSelected('tabs\system\writewatch', 'writewatch', ModList, NotFirst);
+    AppendModuleIfSelected('tabs\gaming\gameblackbox', 'gameblackbox', ModList, NotFirst);
+    AppendModuleIfSelected('tabs\gaming\gameprofiles', 'gameprofiles', ModList, NotFirst);
     AppendModuleIfSelected('tabs\gaming\gamepad', 'gamepad', ModList, NotFirst);
     AppendModuleIfSelected('tabs\gaming\gamingdevices', 'gamingdevices', ModList, NotFirst);
     AppendModuleIfSelected('tabs\gaming\rgbstudio', 'rgbstudio', ModList, NotFirst);
