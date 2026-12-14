@@ -8,13 +8,17 @@ Menu location: **`🎮 Gaming`** → **`🕹️ Input & HID Lab`**.
 > [!NOTE]
 > **Privacy & Foreground-Only Guardrail:** Raw Input capture (`RIM_TYPEMOUSE`, `RIM_TYPEKEYBOARD`, `RIM_TYPEHID`) only activates while **Input & HID Lab** is open and the RustCoreWatch window is the active foreground window (`GetForegroundWindow()`). Capture automatically pauses on tab switch, window blur, or minimize, and typed keys are never logged or saved to disk.
 
+> [!IMPORTANT]
+> **Strict Anti-Cheat Safe Mode:** Whenever **Riot Vanguard**, **Easy Anti-Cheat**, **BattlEye**, **EA Javelin**, **FACEIT**, or **ACE** is detected running, CoreWatch automatically pauses and blocks global Raw Input (`RIDEV_INPUTSINK`) capture and disconnects any active **ViGEmBus** virtual controller bridge (indicated by the **`🛡️ AC Safe`** header badge). See **[Anti-Cheat Safety & Guardrails](Anti-Cheat-Safety.md)**.
+
 ---
 
 ## Sub-Tabs & Diagnostics Tools
 
 ### 1. `🎮 Gamepad`
-- **Interactive Virtual Controller Visualizer**: Live SVG controller shell with switchable **Xbox**, **PlayStation**, and **Nintendo Switch** glyphs, highlighting all buttons, triggers, bumpers, D-pad, and thumbstick movement.
-- **Stick Drift, Circularity & Triggers**: Left/right stick X/Y drift rings, 360° circularity error %, `0–100%` analog trigger throw peaks, switch chatter detection, dual-motor XInput rumble tests, and **250 Hz ViGEmBus Virtual Xbox 360 Bridge** + DirectInput calibration.
+- **Interactive Virtual Controller Visualizer**: Live SVG controller shells with automatic or manual layout selection for **PlayStation (PS1, PS2, PS3, PS4 DualShock 4, PS5 DualSense)**, **Xbox**, and **Nintendo Switch**, highlighting all buttons, triggers, bumpers, D-pad, thumbsticks, **Touchpad**, and **Mic Mute**.
+- **Native PlayStation + Multi-Controller Support**: Direct Win32 Raw Input HID decoding for PS4 DualShock 4 (USB & Bluetooth) and PS5 DualSense fused at **60 FPS** alongside Xbox XInput — allowing Xbox + PlayStation controllers to be tested simultaneously without axis/trigger cross-talk, complete with a **Player 1–4 Roster** and **★ Make P1** priority assignment.
+- **Stick Drift, Circularity & Triggers**: Left/right stick X/Y drift rings, 360° circularity error %, `0–100%` analog trigger throw peaks, switch chatter detection, dual-motor XInput rumble tests (3s max safety cap), and optional **250 Hz ViGEmBus Virtual Xbox 360 Bridge** + DirectInput calibration *(automatically paused when an anti-cheat is active)*.
 
 ### 2. `⌨️ Keyboard (ANSI)`
 - **Virtual ANSI Layouts**: Switch between **ANSI 104 (Full-Size)**, **ANSI 87 (TKL)**, and **ANSI 65% (68-Key)** with proportional keycaps (`2.25u` / `2.75u` Shift, `6.25u` Space, Numpad `2u` Enter/`+`).

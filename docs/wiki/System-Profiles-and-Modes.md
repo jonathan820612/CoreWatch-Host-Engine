@@ -16,6 +16,9 @@ Orchestrates 5 subsystems in a single click: **System Power Profile + Thermal Cu
   - **Max Cooling & Benchmark**: Gaming max power, 100% cooling preset, CPU Thermal gradient RGB, HUD on, Alerts on *(auto-triggers on benchmark apps when enabled)*.
 - **Custom Automation Scenes**: Create your own scene combinations with optional `.exe` process auto-triggers and automatic baseline restoration when the app closes.
 
+> [!NOTE]
+> **Per-Game Profiles Anti-Cheat Safe Mode:** When an active anti-cheat (`Riot Vanguard`, `Easy Anti-Cheat`, `BattlEye`, `EA Javelin`, `FACEIT`, `ACE`) is detected during **Game Profiles** activation, CoreWatch automatically skips `OpenProcess(PROCESS_SET_INFORMATION)` priority/affinity writes on the game PID and logs a `Protected` receipt, while still applying safe OS power plans, cooling curves, RGB presets, and non-anti-cheat background EcoQoS. See **[Anti-Cheat Safety & Guardrails](Anti-Cheat-Safety.md)**.
+
 ## 2. Standalone System Profiles
 - **Presets**: `Normal`, `Work / Focus`, `Gaming`, `Streaming / Present`, `Night` (plus custom modes).
 - Controls Windows **Power Plan** (Balanced / High Performance / Ultimate Performance / Power Saver), **Do Not Disturb (Focus Assist)**, **Keep Screen Awake** (`SetThreadExecutionState`), and **Windows Night Light**.

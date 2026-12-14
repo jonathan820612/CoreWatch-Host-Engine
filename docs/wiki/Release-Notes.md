@@ -4,8 +4,10 @@
 
 ## RustCoreWatch `v2.4.0-beta.2` *(Latest Pre-Release on `v3.0-dev`)*
 
+- **🛡️ Strict Anti-Cheat Safe Mode & Guardrails**:
+  - Automatic detection of **Riot Vanguard**, **Easy Anti-Cheat**, **BattlEye**, **EA Javelin**, **FACEIT**, and **ACE** with a live **`🛡️ AC Safe`** header badge: auto-pauses `RIDEV_INPUTSINK` Raw Input, disconnects `ViGEmBus`, skips `OpenProcess(PROCESS_SET_INFORMATION)` on game PIDs in Game Profiles, protects anti-cheat processes/services in Tasks & WriteWatch, removes legacy `LibreHardwareMonitor` (`WinRing0`) from default installer presets, and runs `build/Test-AntiCheatAudit.ps1` on every build.
 - **📱 Phone Link Phase 1 (Android Hub via ADB + `scrcpy`)**:
-  - Live Android device telemetry (battery %, temperature, charging state, Android version, storage usage, Wi-Fi IP), 1-click **Screen Mirroring (`scrcpy`)** with FPS/Stay-Awake/Screen-Off options, Wireless ADB Pair & Connect, 1-click screenshots, file push to `/sdcard/Download/`, and media/navigation remote controls, plus 1-click WinGet installation for `ADB` and `scrcpy`.
+  - Live Android device telemetry (battery %, temperature, charging state, Android version, storage usage, Wi-Fi IP), 1-click **Screen Mirroring (`scrcpy`)** with FPS/Stay-Awake/Screen-Off options, Wireless ADB Pair & Connect, 1-click screenshots, file push to `/sdcard/Download/`, and media/navigation remote controls, plus 1-click portable HTTPS ZIP installation for `ADB` and `scrcpy` (works in both Standard User and Admin mode).
 - **🎲 Steam Profile & Library + Game Roulette**:
   - Zero-config local Steam VDF/ACF detection + optional DPAPI-encrypted Steam Web API key for full owned-vs-installed library tracking, playtime/backlog metrics, 1-click **Install (`steam://install/`)** & **Play**, and an interactive **Game Roulette**.
 - **🎮 PlayStation (PS1–PS5) & Multi-Controller Upgrade**:
@@ -16,6 +18,8 @@
   - Combined Package Managers + Curated Catalog into **Install Center**, made red `OFF` manager pills click-installable, added **Uninstall** buttons to installed Curated Catalog cards, and added a shared **Activity Log Drawer**.
 - **🖥️ Display Adapter Driver Update Check**:
   - Added 1-click **`↻ Check`** and **`⬇ Install`** controls next to the GPU driver version (converting NVIDIA WDDM strings like `32.0.16.2147` → `621.47` and querying official WHQL releases).
+- **🤖 Automated GitHub Actions Release Pipeline**:
+  - Added `.github/workflows/release.yml` (Node 24–native actions) to run `Test-AntiCheatAudit.ps1`, Clippy, unit tests, JS syntax checks, `Build-Beta.ps1`, and `Test-DefenderAudit.ps1` and publish `Setup.exe`, `Portable.zip`, and `SHA256SUMS.txt` directly from public source.
 
 ---
 

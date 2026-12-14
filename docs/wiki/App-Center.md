@@ -1,4 +1,4 @@
-# 📦 App Center *(Installed Apps, Updates, Package Managers & Curated Catalog)*
+# 📦 App Center *(Installed Apps, Updates & Install Center)*
 
 <!-- SCREENSHOT: app-center.png -->
 *![App Center Screenshot Placeholder](assets/app-center.png)*
@@ -39,8 +39,7 @@ To prevent misleading upgrade prompts (for example, when an app switches install
 - Detects `0.x` preview/rewrite tracks compared against `>= 1.x` catalog entries.
 - Suspected false positives are separated into a dedicated section, excluded from the main update badge count and batch upgrades, and offer 1-click **`Skip v<version>`** or **`Upgrade Anyway`** controls.
 
-### 3. `🧰 Package Managers`
-- Live availability, version detection, and source/package management controls for **WinGet**, **Chocolatey**, and **Scoop**.
-
-### 4. `⭐ Curated Catalog`
-- Search the live **WinGet** catalog or browse curated utility, developer, and Game Dev categories with installed status detection, **`▶ Launch`**, and 1-click or batch installs.
+### 3. `📦 Install Center` *(Package Managers + Curated Catalog)*
+- **Click-Installable Package Manager Pills**: Live availability and version detection for **WinGet**, **Chocolatey**, and **Scoop** — clicking a red `OFF` manager pill installs it directly.
+- **Curated Catalog & Live WinGet Search**: Browse curated utility, developer, and Game Dev categories with installed status detection, **`▶ Launch`**, 1-click/batch installs, and **`🗑 Uninstall`** buttons on installed catalog entries.
+- **Shared Activity Log Drawer**: Displays real-time output, completion receipts, and error diagnostics whenever an install, upgrade, or uninstall runs.

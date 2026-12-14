@@ -5,6 +5,9 @@
 
 Button location: Top Navigation Bar → **`🧭 Tasks & Ports`**.
 
+> [!NOTE]
+> **Anti-Cheat Protection Guardrail:** Core Windows processes/services and active anti-cheat executables/services (`vgc`, `vgk`, `vgtray`, `easyanticheat*`, `beservice`, `bedaisy`, `eaanticheat*`, `faceit*`, `ace-*`, `sguard64`, `ricochet`) are protected and cannot be terminated or stopped mid-match. See **[Anti-Cheat Safety & Guardrails](Anti-Cheat-Safety.md)**.
+
 ---
 
 ## Sub-Views & Controls

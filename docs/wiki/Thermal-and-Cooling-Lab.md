@@ -15,6 +15,9 @@ Menu location: **`🧰 System`** → **`🌡️ Thermal & Cooling Lab`**.
 - **NVMe / SMART**: 4-tier native SSD/HDD temperature reader (`IOCTL_STORAGE_QUERY_PROPERTY` 14/15, NVMe Health Log Page `0x02`, `IOCTL_ATA_PASS_THROUGH` SMART `0xC2`/`0xBE`, and WMI `MSFT_StorageReliabilityCounter` fallback) + ACPI Thermal Zones.
 - **HWiNFO / WMI**: Optional Standard User fallback reading HWiNFO64 SM2 shared memory or LibreHardwareMonitor/OpenHardwareMonitor WMI.
 
+> [!NOTE]
+> **Anti-Cheat Driver Guidance:** For CPU die temps and SuperIO fan control alongside **Riot Vanguard** or **Easy Anti-Cheat**, use the signed **PawnIO** driver (`AMDFamily17.bin` / `IntelMSR.bin` / `LpcIO.bin`). The legacy `LibreHardwareMonitor` (`WinRing0`) helper is excluded from all default installer presets to prevent anti-cheat launch blocks. See **[Anti-Cheat Safety & Guardrails](Anti-Cheat-Safety.md)**.
+
 ---
 
 ## Controls & Fan Health Diagnostics

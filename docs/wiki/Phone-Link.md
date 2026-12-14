@@ -9,7 +9,7 @@ Phone Link Phase 1 connects your Android phone to RustCoreWatch over **USB** or 
 ## Prerequisites & 1-Click Setup
 
 - **ADB (Android Platform-Tools)** and **`scrcpy`** are shown as clickable status pills (`ADB: ON/OFF`, `scrcpy: ON/OFF`) in the toolbar.
-- If either pill is red (`OFF`), click it directly to install it via **WinGet** (`Google.PlatformTools` / `Genymobile.scrcpy`).
+- If either pill is red (`OFF`), click it directly to download and install the official portable ZIP (Google Platform-Tools for `ADB` or Genymobile `scrcpy`) over HTTPS into `%LOCALAPPDATA%\com.corewatch.rust.dashboard\tools\` — works cleanly in both Standard User and Administrator mode.
 - On your Android phone, enable **Settings → Developer Options → USB Debugging** (and **Wireless Debugging** for Wi-Fi pairing).
 
 ---

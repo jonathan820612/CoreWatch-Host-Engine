@@ -13,3 +13,6 @@ Detects background processes making constant, unnecessary writes that accelerate
 - **Drive-Level SMART Wear Strip**: Summarizes physical drives, bus type, SMART wear %, health, and current temperatures per physical drive.
 - **Opt-In Hot-File Directory Watcher**: Arms `ReadDirectoryChangesW` on a target folder/drive only when toggled on to pinpoint exact hot file paths (with 1-click **Redacted Report Export**).
 - **Direct Mitigation Actions**: Open File Location, **Lower Process I/O Priority**, or **End Process**.
+
+> [!NOTE]
+> **Anti-Cheat Protection Guardrail:** Critical Windows processes and active anti-cheat executables (`vgc.exe`, `vgtray.exe`, `easyanticheat*.exe`, `beservice.exe`, `eaanticheat*.exe`, `faceit*.exe`, `ace-service64.exe`, `sguard*.exe`) are blocked from I/O priority throttling. See **[Anti-Cheat Safety & Guardrails](Anti-Cheat-Safety.md)**.

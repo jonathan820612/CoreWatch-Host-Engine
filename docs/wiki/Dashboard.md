@@ -21,7 +21,7 @@ The **Dashboard** is the primary landing view (`tabDashboard`), presenting 7 mod
 
 ### 1. ⚡ Hardware Metrics
 - **Processor**: Live CPU % utilization, throttle status (`None reported` or active thermal/power state), clock speed, CPU die temperature, package wattage, and 24h Historian sparkline overlay.
-- **Graphics**: GPU utilization %, driver version, GPU core temp, board wattage, and **VRAM Allocation** progress bar.
+- **Graphics**: GPU utilization %, driver version with 1-click **`↻ Check`** and **`⬇ Install`** driver update controls, GPU core temp, board wattage, and **VRAM Allocation** progress bar.
 - **RAM Memory Allocation**: Used / Total GiB + **L1 / L2 / L3 Cache Matrix**.
 - **Pagefile Commitment & Top Process**: Current commit charge and highest memory consumer (click to inspect in **Tasks & Ports**).
 

@@ -14,7 +14,7 @@ This guide covers building **RustCoreWatch** from source, running automated qual
 
 ## All-in-One Beta & Release Pipeline (`Build-Beta.ps1`)
 
-The automated build script runs Clippy (`-D warnings`), unit tests, Release compilation, Portable ZIP packaging, Inno Setup installer compilation, SHA-256 checksums, and [Test-DefenderAudit.ps1](../../build/Test-DefenderAudit.ps1):
+The automated build script runs Clippy (`-D warnings`), unit tests, Release compilation, Portable ZIP packaging, Inno Setup installer compilation, SHA-256 checksums, [Test-AntiCheatAudit.ps1](../../build/Test-AntiCheatAudit.ps1), and [Test-DefenderAudit.ps1](../../build/Test-DefenderAudit.ps1):
 
 ```powershell
 # Build Release .exe + Portable ZIP + Defender Audit (skips Inno Setup)
@@ -51,7 +51,7 @@ Add `-UpdateWinGet` to sync `manifests/winget/` from the signed installer and ch
 # 1. Build optimized Release binaries (locked dependencies)
 cargo build --locked --release --bins
 
-# 2. Optional: stage the hardware sensor helper for motherboard SuperIO PWM & SMART temps
+# 2. Optional legacy sensor helper (skip for Riot Vanguard/EAC games; prefer PawnIO)
 .\prepare-sensors.ps1 -Release
 
 # 3. Launch RustCoreWatch (native GUI subsystem — zero console window)
@@ -84,7 +84,7 @@ cargo build --locked
 
 ## Verifying Downloaded Releases (SHA-256 & Authenticode)
 
-Compare the SHA-256 digest of any downloaded installer or portable ZIP against `RustCoreWatch-<version>-SHA256SUMS.txt` in [GitHub Releases](https://github.com/jonathan820612/CoreWatch-Host-Engine/releases):
+Compare the SHA-256 digest of any downloaded installer or portable ZIP against `RustCoreWatch-<version>-SHA256SUMS.txt` in [GitHub Releases](https://github.com/jonathan820612/CoreWatch-Host-Engine/releases) (automatically built from clean public source by [`.github/workflows/release.yml`](../../.github/workflows/release.yml) and audited by [`Test-AntiCheatAudit.ps1`](../../build/Test-AntiCheatAudit.ps1) + [`Test-DefenderAudit.ps1`](../../build/Test-DefenderAudit.ps1)):
 
 ```powershell
 Get-FileHash -LiteralPath '.\RustCoreWatch-<version>-Setup.exe' -Algorithm SHA256
