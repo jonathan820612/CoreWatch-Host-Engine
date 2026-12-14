@@ -45,31 +45,56 @@ jobs:
         shell: pwsh
         run: .\build\Build-Beta.ps1 -SkipTests
 
-      - name: Determine Release Tag & Prerelease Flag
-        id: meta
+      - name: Publish GitHub Release & Upload Assets
         shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
+          $ErrorActionPreference = "Stop"
           $tag = $env:GITHUB_REF_NAME
-          $isPre = ($tag -match '-(alpha|beta|rc)')
-          "tag=$tag" | Out-File -FilePath $env:GITHUB_OUTPUT -Append
-          "prerelease=$($isPre.ToString().ToLowerInvariant())" | Out-File -FilePath $env:GITHUB_OUTPUT -Append
+          $setup    = Get-ChildItem -Path "dist" -Filter "RustCoreWatch-*-Setup.exe" -File | Select-Object -First 1
+          $portable = Get-ChildItem -Path "dist" -Filter "RustCoreWatch-*-Portable.zip" -File | Select-Object -First 1
+          $sums     = Get-ChildItem -Path "dist" -Filter "*SHA256SUMS.txt" -File | Select-Object -First 1
 
-      - name: Publish GitHub Release
-        uses: softprops/action-gh-release@v3
-        with:
-          tag_name: ${{ steps.meta.outputs.tag }}
-          name: RustCoreWatch ${{ steps.meta.outputs.tag }}
-          prerelease: ${{ steps.meta.outputs.prerelease }}
-          generate_release_notes: true
-          body: |
-            ### 🛡️ Anti-Cheat Safe by Design & Verification
-            - Built from clean public source on GitHub Actions (`windows-latest`).
-            - Verified with `build/Test-AntiCheatAudit.ps1` (zero DLL injection, zero `ReadProcessMemory`/`WriteProcessMemory`, zero `SetWindowsHookEx`/`SendInput`, zero `WinRing0` references).
-            - **Strict Anti-Cheat Safe Mode** automatically pauses global Raw Input, disconnects `ViGEmBus`, and skips `OpenProcess(PROCESS_SET_INFORMATION)` on game processes when Riot Vanguard, Easy Anti-Cheat, BattlEye, EA Javelin, FACEIT, or ACE is active.
-            - Verified with `build/Test-DefenderAudit.ps1` (`MpCmdRun.exe` scan + behavioral guardrails) and `SHA256SUMS.txt`.
+          $assets = @($setup, $portable, $sums) | Where-Object { $_ -ne $null } | ForEach-Object { $_.FullName }
+          if ($assets.Count -lt 3) {
+              Write-Host "Contents of dist/:" -ForegroundColor Yellow
+              Get-ChildItem -Path "dist" -Force | Format-Table Name, Length
+              throw "Expected Setup.exe, Portable.zip, and SHA256SUMS.txt in dist/, found $($assets.Count) file(s)."
+          }
+          Write-Host "Uploading release assets:" -ForegroundColor Cyan
+          $assets | ForEach-Object { Write-Host "  - $_" }
 
-            > See the **[Anti-Cheat Safety Wiki](https://github.com/jonathan820612/CoreWatch-Host-Engine/wiki/Anti-Cheat-Safety)** and **[Building & Verification Wiki](https://github.com/jonathan820612/CoreWatch-Host-Engine/wiki/Building-and-Verification)** for full details.
-          files: |
-            dist/RustCoreWatch-*-Setup.exe
-            dist/RustCoreWatch-*-Portable.zip
-            dist/SHA256SUMS.txt
+          $notesPath = Join-Path $env:RUNNER_TEMP "release-notes.md"
+          @"
+          ### 🛡️ Anti-Cheat Safe by Design & Verification
+          - Built from clean public source on GitHub Actions (`windows-latest`).
+          - Verified with `build/Test-AntiCheatAudit.ps1` (zero DLL injection, zero `ReadProcessMemory`/`WriteProcessMemory`, zero `SetWindowsHookEx`/`SendInput`, zero `WinRing0` references).
+          - **Strict Anti-Cheat Safe Mode** automatically pauses global Raw Input, disconnects `ViGEmBus`, and skips `OpenProcess(PROCESS_SET_INFORMATION)` on game processes when Riot Vanguard, Easy Anti-Cheat, BattlEye, EA Javelin, FACEIT, or ACE is active.
+          - Verified with `build/Test-DefenderAudit.ps1` (`MpCmdRun.exe` scan + behavioral guardrails) and `SHA256SUMS.txt`.
+
+          > See the **[Anti-Cheat Safety Wiki](https://github.com/jonathan820612/CoreWatch-Host-Engine/wiki/Anti-Cheat-Safety)** and **[Building & Verification Wiki](https://github.com/jonathan820612/CoreWatch-Host-Engine/wiki/Building-and-Verification)** for full details.
+          "@ | Set-Content -LiteralPath $notesPath -Encoding UTF8
+
+          $exists = $false
+          try {
+              gh release view $tag --repo $env:GITHUB_REPOSITORY 2>$null | Out-Null
+              if ($LASTEXITCODE -eq 0) { $exists = $true }
+          } catch {}
+
+          if ($exists) {
+              gh release upload $tag @assets --repo $env:GITHUB_REPOSITORY --clobber
+              if ($LASTEXITCODE -ne 0) { throw "gh release upload failed ($LASTEXITCODE)" }
+              gh release edit $tag --repo $env:GITHUB_REPOSITORY --title "RustCoreWatch $tag" --notes-file $notesPath
+              if ($LASTEXITCODE -ne 0) { throw "gh release edit failed ($LASTEXITCODE)" }
+          } else {
+              $createArgs = @("release", "create", $tag) + $assets + @(
+                  "--repo", $env:GITHUB_REPOSITORY,
+                  "--title", "RustCoreWatch $tag",
+                  "--notes-file", $notesPath,
+                  "--generate-notes"
+              )
+              if ($tag -match '-(alpha|beta|rc)') { $createArgs += "--prerelease" }
+              & gh @createArgs
+              if ($LASTEXITCODE -ne 0) { throw "gh release create failed ($LASTEXITCODE)" }
+          }
