@@ -73,16 +73,44 @@ jobs:
           $assets | ForEach-Object { Write-Host "  - $_" }
 
           $checksumText = (Get-Content -LiteralPath $sums.FullName -Raw).Trim()
-          $notesBody = @'
-          ### 🛡️ Anti-Cheat Safe by Design & Verification
-          - Built from clean public source on GitHub Actions (`windows-latest`).
-          - Verified with `build/Test-AntiCheatAudit.ps1` (zero DLL injection, zero `ReadProcessMemory`/`WriteProcessMemory`, zero `SetWindowsHookEx`/`SendInput`, zero `WinRing0` references).
-          - **Strict Anti-Cheat Safe Mode** automatically pauses global Raw Input, disconnects `ViGEmBus`, and skips `OpenProcess(PROCESS_SET_INFORMATION)` on game processes when Riot Vanguard, Easy Anti-Cheat, BattlEye, EA Javelin, FACEIT, or ACE is active.
-          - Verified with `build/Test-DefenderAudit.ps1` (`MpCmdRun.exe` scan + behavioral guardrails).
+          $releaseNotesSection = ""
+          $rnFile = "docs/wiki/Release-Notes.md"
+          if (Test-Path -LiteralPath $rnFile) {
+              $rnRaw = Get-Content -LiteralPath $rnFile -Raw
+              $escapedTag = [regex]::Escape($tag)
+              $m = [regex]::Match($rnRaw, "(?ms)^##\s+RustCoreWatch\s+``?$escapedTag``?[^\r\n]*\r?\n(.*?)(?=\r?\n---|\r?\n##\s+RustCoreWatch|\z)")
+              if ($m.Success) {
+                  $releaseNotesSection = $m.Groups[1].Value.Trim()
+              }
+          }
 
-          > See the **[Anti-Cheat Safety Wiki](https://github.com/jonathan820612/CoreWatch-Host-Engine/blob/main/docs/wiki/Anti-Cheat-Safety.md)** and **[Building & Verification Wiki](https://github.com/jonathan820612/CoreWatch-Host-Engine/blob/main/docs/wiki/Building-and-Verification.md)** for full details.
-          '@
-          $notesBody = ($notesBody -replace '(?m)^          ', '') + "`n`n### SHA-256 Checksums`n``````text`n$checksumText`n``````"
+          $noteLines = New-Object System.Collections.Generic.List[string]
+          if ($releaseNotesSection) {
+              $noteLines.Add("## What's New in RustCoreWatch $tag")
+              $noteLines.Add("")
+              $noteLines.Add($releaseNotesSection)
+              $noteLines.Add("")
+              $noteLines.Add("---")
+              $noteLines.Add("")
+          }
+          $noteLines.Add("## 🛡️ Anti-Cheat Safe by Design & Verification")
+          $noteLines.Add("")
+          $noteLines.Add('- Built directly from clean public source on GitHub Actions (`windows-latest`).')
+          $noteLines.Add('- Verified with `build/Test-AntiCheatAudit.ps1` (zero DLL injection, zero `ReadProcessMemory`/`WriteProcessMemory`, zero `SetWindowsHookEx`/`SendInput`, zero `WinRing0` references).')
+          $noteLines.Add('- **Strict Anti-Cheat Safe Mode** automatically pauses global Raw Input, disconnects `ViGEmBus`, and skips `OpenProcess(PROCESS_SET_INFORMATION)` on game processes when Riot Vanguard, Easy Anti-Cheat, BattlEye, EA Javelin, FACEIT, or ACE is active.')
+          $noteLines.Add('- Verified with `build/Test-DefenderAudit.ps1` (`MpCmdRun.exe` unexcluded scan + behavioral guardrails) and `RustSec` dependency audit.')
+          $noteLines.Add("")
+          $noteLines.Add("> [!NOTE]")
+          $noteLines.Add("> See **[Anti-Cheat Safety & Guardrails](https://github.com/jonathan820612/CoreWatch-Host-Engine/blob/main/docs/wiki/Anti-Cheat-Safety.md)**, **[Building & Verification](https://github.com/jonathan820612/CoreWatch-Host-Engine/blob/main/docs/wiki/Building-and-Verification.md)**, and **[Security Policy](https://github.com/jonathan820612/CoreWatch-Host-Engine/blob/main/SECURITY.md)** for full verification details.")
+          $noteLines.Add("")
+          $noteLines.Add("---")
+          $noteLines.Add("")
+          $noteLines.Add("## 🔐 SHA-256 Checksums")
+          $noteLines.Add("")
+          $noteLines.Add('```text')
+          $noteLines.Add($checksumText)
+          $noteLines.Add('```')
+          $notesBody = ($noteLines -join "`n")
           $notesPath = Join-Path $env:RUNNER_TEMP "release-notes.md"
           [System.IO.File]::WriteAllText($notesPath, $notesBody, [System.Text.UTF8Encoding]::new($false))
 
