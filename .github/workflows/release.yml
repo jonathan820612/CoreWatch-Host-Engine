@@ -80,7 +80,7 @@ jobs:
           - **Strict Anti-Cheat Safe Mode** automatically pauses global Raw Input, disconnects `ViGEmBus`, and skips `OpenProcess(PROCESS_SET_INFORMATION)` on game processes when Riot Vanguard, Easy Anti-Cheat, BattlEye, EA Javelin, FACEIT, or ACE is active.
           - Verified with `build/Test-DefenderAudit.ps1` (`MpCmdRun.exe` scan + behavioral guardrails).
 
-          > See the **[Anti-Cheat Safety Wiki](https://github.com/jonathan820612/CoreWatch-Host-Engine/wiki/Anti-Cheat-Safety)** and **[Building & Verification Wiki](https://github.com/jonathan820612/CoreWatch-Host-Engine/wiki/Building-and-Verification)** for full details.
+          > See the **[Anti-Cheat Safety Wiki](https://github.com/jonathan820612/CoreWatch-Host-Engine/blob/v3.0-dev/docs/wiki/Anti-Cheat-Safety.md)** and **[Building & Verification Wiki](https://github.com/jonathan820612/CoreWatch-Host-Engine/blob/v3.0-dev/docs/wiki/Building-and-Verification.md)** for full details.
           '@
           $notesBody = ($notesBody -replace '(?m)^          ', '') + "`n`n### SHA-256 Checksums`n``````text`n$checksumText`n``````"
           $notesPath = Join-Path $env:RUNNER_TEMP "release-notes.md"
