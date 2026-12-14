@@ -372,8 +372,11 @@ fn append_choco_apps(apps: &mut Vec<InstalledApp>, seen: &mut HashSet<String>) {
                     let fname = f.ok()?.file_name().to_string_lossy().into_owned();
                     let lower = fname.to_ascii_lowercase();
                     let prefix = format!("{}.", name.to_ascii_lowercase());
-                    if lower.starts_with(&prefix) && lower.ends_with(".nupkg") {
-                        Some(fname[prefix.len()..fname.len() - 6].to_owned())
+                    if lower.starts_with(&prefix)
+                        && lower.ends_with(".nupkg")
+                        && let Some(ver) = fname.get(prefix.len()..fname.len().saturating_sub(6))
+                    {
+                        Some(ver.to_owned())
                     } else {
                         None
                     }
