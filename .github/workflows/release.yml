@@ -51,50 +51,66 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           $ErrorActionPreference = "Stop"
-          $tag = $env:GITHUB_REF_NAME
-          $setup    = Get-ChildItem -Path "dist" -Filter "RustCoreWatch-*-Setup.exe" -File | Select-Object -First 1
-          $portable = Get-ChildItem -Path "dist" -Filter "RustCoreWatch-*-Portable.zip" -File | Select-Object -First 1
-          $sums     = Get-ChildItem -Path "dist" -Filter "*SHA256SUMS.txt" -File | Select-Object -First 1
-
-          $assets = @($setup, $portable, $sums) | Where-Object { $_ -ne $null } | ForEach-Object { $_.FullName }
-          if ($assets.Count -lt 3) {
-              Write-Host "Contents of dist/:" -ForegroundColor Yellow
-              Get-ChildItem -Path "dist" -Force | Format-Table Name, Length
-              throw "Expected Setup.exe, Portable.zip, and SHA256SUMS.txt in dist/, found $($assets.Count) file(s)."
+          $cargoRaw = Get-Content -LiteralPath "Cargo.toml" -Raw
+          if ($cargoRaw -notmatch '(?m)^version\s*=\s*"([^"]+)"') {
+              throw "Could not parse version from Cargo.toml."
           }
-          Write-Host "Uploading release assets:" -ForegroundColor Cyan
+          $appVer = $Matches[1]
+          $tag = if ($env:GITHUB_REF_NAME -and $env:GITHUB_REF_NAME -like 'v*') { $env:GITHUB_REF_NAME } else { "v$appVer" }
+
+          $allDistFiles = Get-ChildItem -Path "dist" -Recurse -File -ErrorAction SilentlyContinue
+          $setup    = $allDistFiles | Where-Object { $_.Name -eq "RustCoreWatch-$appVer-Setup.exe" } | Select-Object -First 1
+          $portable = $allDistFiles | Where-Object { $_.Name -eq "RustCoreWatch-$appVer-Portable.zip" } | Select-Object -First 1
+          $sums     = $allDistFiles | Where-Object { $_.Name -eq "RustCoreWatch-$appVer-SHA256SUMS.txt" } | Select-Object -First 1
+
+          $assets = @($setup, $portable, $sums) | Where-Object { $null -ne $_ } | ForEach-Object { $_.FullName }
+          if ($assets.Count -lt 3) {
+              Write-Host "Contents of dist/ (recursive):" -ForegroundColor Yellow
+              $allDistFiles | Select-Object FullName, Length | Format-Table -AutoSize
+              throw "Expected Setup.exe, Portable.zip, and SHA256SUMS.txt for v$appVer in dist/, found $($assets.Count) file(s)."
+          }
+          Write-Host "Uploading release assets for ${tag}:" -ForegroundColor Cyan
           $assets | ForEach-Object { Write-Host "  - $_" }
 
-          $notesPath = Join-Path $env:RUNNER_TEMP "release-notes.md"
-          @"
+          $checksumText = (Get-Content -LiteralPath $sums.FullName -Raw).Trim()
+          $notesBody = @'
           ### 🛡️ Anti-Cheat Safe by Design & Verification
           - Built from clean public source on GitHub Actions (`windows-latest`).
           - Verified with `build/Test-AntiCheatAudit.ps1` (zero DLL injection, zero `ReadProcessMemory`/`WriteProcessMemory`, zero `SetWindowsHookEx`/`SendInput`, zero `WinRing0` references).
           - **Strict Anti-Cheat Safe Mode** automatically pauses global Raw Input, disconnects `ViGEmBus`, and skips `OpenProcess(PROCESS_SET_INFORMATION)` on game processes when Riot Vanguard, Easy Anti-Cheat, BattlEye, EA Javelin, FACEIT, or ACE is active.
-          - Verified with `build/Test-DefenderAudit.ps1` (`MpCmdRun.exe` scan + behavioral guardrails) and `SHA256SUMS.txt`.
+          - Verified with `build/Test-DefenderAudit.ps1` (`MpCmdRun.exe` scan + behavioral guardrails).
 
           > See the **[Anti-Cheat Safety Wiki](https://github.com/jonathan820612/CoreWatch-Host-Engine/wiki/Anti-Cheat-Safety)** and **[Building & Verification Wiki](https://github.com/jonathan820612/CoreWatch-Host-Engine/wiki/Building-and-Verification)** for full details.
-          "@ | Set-Content -LiteralPath $notesPath -Encoding UTF8
+          '@
+          $notesBody = ($notesBody -replace '(?m)^          ', '') + "`n`n### SHA-256 Checksums`n``````text`n$checksumText`n``````"
+          $notesPath = Join-Path $env:RUNNER_TEMP "release-notes.md"
+          [System.IO.File]::WriteAllText($notesPath, $notesBody, [System.Text.UTF8Encoding]::new($false))
 
           $exists = $false
-          try {
-              gh release view $tag --repo $env:GITHUB_REPOSITORY 2>$null | Out-Null
-              if ($LASTEXITCODE -eq 0) { $exists = $true }
-          } catch {}
+          $prevPref = $ErrorActionPreference
+          $ErrorActionPreference = "Continue"
+          & gh release view $tag --repo $env:GITHUB_REPOSITORY 2>$null | Out-Null
+          if ($LASTEXITCODE -eq 0) { $exists = $true }
+          $ErrorActionPreference = $prevPref
 
           if ($exists) {
-              gh release upload $tag @assets --repo $env:GITHUB_REPOSITORY --clobber
+              & gh release upload $tag @assets --repo $env:GITHUB_REPOSITORY --clobber
               if ($LASTEXITCODE -ne 0) { throw "gh release upload failed ($LASTEXITCODE)" }
-              gh release edit $tag --repo $env:GITHUB_REPOSITORY --title "RustCoreWatch $tag" --notes-file $notesPath
+              & gh release edit $tag --repo $env:GITHUB_REPOSITORY --title "RustCoreWatch $tag" --notes-file $notesPath
               if ($LASTEXITCODE -ne 0) { throw "gh release edit failed ($LASTEXITCODE)" }
           } else {
               $createArgs = @("release", "create", $tag) + $assets + @(
                   "--repo", $env:GITHUB_REPOSITORY,
                   "--title", "RustCoreWatch $tag",
-                  "--notes-file", $notesPath,
-                  "--generate-notes"
+                  "--notes-file", $notesPath
               )
               if ($tag -match '-(alpha|beta|rc)') { $createArgs += "--prerelease" }
               & gh @createArgs
               if ($LASTEXITCODE -ne 0) { throw "gh release create failed ($LASTEXITCODE)" }
           }
+
+          $uploadedCount = [int](& gh release view $tag --repo $env:GITHUB_REPOSITORY --json assets --jq '.assets | length')
+          if ($uploadedCount -lt 3) {
+              throw "Release $tag verification failed: expected >= 3 assets, found $uploadedCount."
+          }
+          Write-Host "[OK] Verified $uploadedCount asset(s) attached to release $tag." -ForegroundColor Green
