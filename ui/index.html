@@ -56,6 +56,7 @@
                     <button id="tabSnapshots" class="nav-menu-item" type="button" role="menuitem"><span class="nav-mi-icon">📸</span><span class="nav-mi-body"><strong>System Snapshots &amp; Diff</strong><small>Restore Points + Before/After system state diff</small></span></button>
                     <button id="tabBackupSync" class="nav-menu-item" type="button" role="menuitem"><span class="nav-mi-icon">💾</span><span class="nav-mi-body"><strong>Backup &amp; Folder Sync</strong><small>Robocopy incremental/mirror sync with dry-run</small></span></button>
                     <button id="tabBatteryPeripherals" class="nav-menu-item" type="button" role="menuitem"><span class="nav-mi-icon">🔋</span><span class="nav-mi-body"><strong>Battery &amp; Peripherals</strong><small>Battery health, wear, reports &amp; Bluetooth power</small></span></button>
+                    <button id="tabPhoneLink" class="nav-menu-item" type="button" role="menuitem"><span class="nav-mi-icon">📱</span><span class="nav-mi-body"><strong>Phone Link (Android Hub)</strong><small>Screen mirror (scrcpy), wireless ADB, battery, screenshots &amp; file send</small></span></button>
                     <button id="tabSecurityRepair" class="nav-menu-item" type="button" role="menuitem"><span class="nav-mi-icon">🛡️</span><span class="nav-mi-body"><strong>Security &amp; Repair</strong><small>Secure Boot, HVCI, BitLocker, hosts &amp; SFC/DISM</small></span></button>
                 </div>
             </div>
@@ -66,8 +67,9 @@
                 <div class="nav-dropdown-menu" id="navGamingMenu" role="menu">
                     <button id="tabGameBlackbox" class="nav-menu-item" type="button" role="menuitem"><span class="nav-mi-icon">📊</span><span class="nav-mi-body"><strong>Gaming Capture &amp; Compare</strong><small>90s frame-time capture, stutter causes &amp; A/B compare</small></span></button>
                     <button id="tabGameProfiles" class="nav-menu-item" type="button" role="menuitem"><span class="nav-mi-icon">🎮</span><span class="nav-mi-body"><strong>Game Profiles</strong><small>Auto P-Core/CCD0 routing, EcoQoS background control &amp; Proof Mode</small></span></button>
+                    <button id="tabSteamProfile" class="nav-menu-item" type="button" role="menuitem"><span class="nav-mi-icon">🎲</span><span class="nav-mi-body"><strong>Steam Profile &amp; Library</strong><small>Account metrics, owned vs. installed games, 1-click install &amp; Game Roulette</small></span></button>
                     <button id="tabGamepadLab" class="nav-menu-item" type="button" role="menuitem"><span class="nav-mi-icon">🕹️</span><span class="nav-mi-body"><strong>Input &amp; HID Lab</strong><small>Gamepad, ANSI keyboard, mouse, generic HID, virtual devices &amp; latency benches</small></span></button>
-                    <button id="tabGamingDevices" class="nav-menu-item" type="button" role="menuitem"><span class="nav-mi-icon">🎧</span><span class="nav-mi-body"><strong>Gaming &amp; Wireless Devices</strong><small>Wired/wireless controllers, earbuds, headsets, paired phones &amp; audio switch</small></span></button>
+                    <button id="tabGamingDevices" class="nav-menu-item" type="button" role="menuitem"><span class="nav-mi-icon">📡</span><span class="nav-mi-body"><strong>Bluetooth Devices</strong><small>Paired Bluetooth devices, nearby pairing, radio adapters &amp; audio output</small></span></button>
                     <button id="tabRgbStudio" class="nav-menu-item" type="button" role="menuitem"><span class="nav-mi-icon">🌈</span><span class="nav-mi-body"><strong>RGB Lighting Studio</strong><small>Standalone Native USB HID, GPU NVAPI, RAM SMBus &amp; Thermal Reactive</small></span></button>
                 </div>
             </div>
@@ -79,7 +81,7 @@
                     <button id="tabProfiles" class="nav-menu-item" type="button" role="menuitem"><span class="nav-mi-icon">⚡</span><span class="nav-mi-body"><strong>System Profiles &amp; Modes</strong><small>Normal, Work, Gaming, Streaming, Night &amp; custom</small></span></button>
                     <button id="tabStartup" class="nav-menu-item" type="button" role="menuitem"><span class="nav-mi-icon">🚀</span><span class="nav-mi-body"><strong>Startup Apps</strong><small>Windows boot registry &amp; Startup folder entries</small></span></button>
                     <button id="tabSharing" class="nav-menu-item" type="button" role="menuitem"><span class="nav-mi-icon">📂</span><span class="nav-mi-body"><strong>Sharing Center</strong><small>Windows SMB folder shares &amp; network permissions</small></span></button>
-                    <button id="tabInstalledApps" class="nav-menu-item" type="button" role="menuitem"><span class="nav-mi-icon">📦</span><span class="nav-mi-body"><strong>App Center</strong><small>Installed apps, updates, package managers &amp; curated catalog</small></span></button>
+                    <button id="tabInstalledApps" class="nav-menu-item" type="button" role="menuitem"><span class="nav-mi-icon">📦</span><span class="nav-mi-body"><strong>App Center</strong><small>Installed apps, updates &amp; Install Center</small></span></button>
                     <button id="tabAppStore" class="nav-menu-item" type="button" role="menuitem" hidden><span class="nav-mi-icon">⬇️</span><span class="nav-mi-body"><strong>App Installer</strong><small>Package managers &amp; catalog</small></span></button>
                     <button id="tabDiskMap" class="nav-menu-item" type="button" role="menuitem" aria-controls="viewDiskMapPanel"><span class="nav-mi-icon">🗺️</span><span class="nav-mi-body"><strong>Disk Map (Visual Treemap)</strong><small>Fast visual storage treemap, largest files &amp; extensions</small></span></button>
                     <button id="tabWriteWatch" class="nav-menu-item" type="button" role="menuitem" aria-controls="viewWriteWatchPanel"><span class="nav-mi-icon">✍️</span><span class="nav-mi-body"><strong>WriteWatch (SSD Wear Monitor)</strong><small>Live per-app SSD writes, GB/day burn rates &amp; hot-file watcher</small></span></button>
@@ -102,6 +104,7 @@
         </div>
         <div class="header-right-group">
             <button id="status" type="button" role="status" title="Left-click: Cycle Telemetry (Live → Paused → Off) · Right-click: Choose mode directly">Starting telemetry…</button>
+            <button id="btnHeaderAntiCheatSafe" class="tab-btn nav-anticheat-pill" type="button" hidden title="Anti-Cheat Safe Mode active">🛡️<span class="nav-btn-label"> AC Safe</span></button>
             <button id="btnHeaderAlertsBell" class="tab-btn nav-alert-btn" type="button" aria-label="Smart Alerts &amp; Watchdog Rules" title="Smart Alerts &amp; Watchdog Rules">🔔<span id="lblHeaderAlertsCount" class="nav-alert-count" hidden>0</span></button>
             <span class="header-sep" aria-hidden="true"></span>
             <span id="headerQuickSlot" class="header-quick-slot"><div class="nav-dropdown nav-mode-dropdown" id="navModePillDropdown">
@@ -193,7 +196,12 @@
                     <div id="barGpuLoad" class="track-fill dashboard-live-fill"></div>
                 </div>
                 <div class="hardware-metric-footer-row" style="margin-top: 4px;">
-                    <div class="driver-tag tight-tag" id="lblGpuDriver">Driver Version</div>
+                    <div class="gpu-driver-group">
+                        <div class="driver-tag tight-tag" id="lblGpuDriver">Driver Version</div>
+                        <button id="btnGpuDriverCheck" class="gpu-driver-check-btn" type="button" title="Check for newer Display Adapter driver">↻ Check</button>
+                        <span id="lblGpuDriverStatus" class="gpu-driver-status" hidden></span>
+                        <button id="btnGpuDriverInstall" class="gpu-driver-check-btn is-update" type="button" hidden>⬇ Install</button>
+                    </div>
                     <div class="cache-badge-deck" style="gap: 4px;">
                         <span class="hardware-stat-tag text-power" id="lblGpuPower">—</span>
                         <span class="hardware-stat-tag therm-cool" id="badgeGpuTemp"><span id="lblGpuTemp">—</span> <span id="lblGpuTempUnit">°C</span></span>
@@ -1214,14 +1222,14 @@
                 <div id="appmgr-managers-strip" class="panel-actions" aria-label="Detected package managers"></div>
                 <button id="updates-scan-btn" class="console-clear-btn btn-accent-action" type="button">🔍 Scan Updates</button>
                 <button id="updates-winupdate-btn" class="console-clear-btn" type="button">🪟 Windows Update</button>
+                <button id="appcenter-log-toggle" class="console-clear-btn" type="button" title="Toggle App Center install &amp; update activity log">📋 Log</button>
                 <button id="apps-refresh-btn" class="console-clear-btn" type="button">↻ Refresh All</button>
             </div>
         </div>
         <div class="mod-filter-bar" role="tablist" aria-label="App Center sections">
             <button type="button" class="mod-filter-pill active" role="tab" aria-selected="true" data-appmgr-pane="installed">📦 Installed Apps</button>
             <button type="button" class="mod-filter-pill" role="tab" aria-selected="false" data-appmgr-pane="updates">🔄 Updates <span id="appcenter-updates-badge" class="diag-pill diag-warn" hidden>0</span></button>
-            <button type="button" class="mod-filter-pill" role="tab" aria-selected="false" data-appmgr-pane="packages">⬇️ Package Managers</button>
-            <button type="button" class="mod-filter-pill" role="tab" aria-selected="false" data-appmgr-pane="catalog">⭐ Curated Catalog</button>
+            <button type="button" class="mod-filter-pill" role="tab" aria-selected="false" data-appmgr-pane="install">⬇️ Install Center</button>
         </div>
 
         <!-- Pane 1: Installed Apps Inventory (Windows + Scoop + Chocolatey + Update Flags) -->
@@ -1263,9 +1271,9 @@
             </div>
         </div>
 
-        <!-- Pane 3: Package Managers Search & Direct Install -->
-        <div id="appmgr-pane-packages" class="appmgr-pane" hidden>
-            <p id="appstore-status" class="mod-status" role="status">Search and install packages via WinGet, Chocolatey, or Scoop — newly installed apps appear automatically in Installed Apps.</p>
+        <!-- Pane 3: Install Center (Package Managers Search + Curated Catalog) -->
+        <div id="appmgr-pane-install" class="appmgr-pane" hidden>
+            <p id="appstore-status" class="mod-status" role="status">Search and install packages via WinGet, Chocolatey, or Scoop, or pick from the Curated Catalog below.</p>
             <form id="appstore-search-form" class="mod-toolbar" style="margin-bottom: 8px;">
                 <select id="appstore-mgr-select" class="tab-sort-select" aria-label="Select package manager">
                     <option value="winget">WinGet</option>
@@ -1276,25 +1284,38 @@
                 <button class="console-clear-btn btn-accent-action" type="submit">🔍 Search</button>
             </form>
             <div class="mod-scroll">
-                <div id="appstore-search-wrap" class="mod-table-wrap" hidden>
+                <div id="appstore-search-wrap" class="mod-table-wrap" style="margin-bottom: 12px;" hidden>
                     <table class="mod-table"><thead><tr><th>Package</th><th>Package ID</th><th>Version</th><th>Source</th><th>Action</th></tr></thead><tbody id="appstore-search-rows"></tbody></table>
                 </div>
-                <pre id="appstore-log-pre" class="mod-pre"></pre>
+                <div class="appcenter-catalog-section">
+                    <div class="mod-card-head" style="margin-bottom: 6px;">
+                        <strong>⭐ Curated Catalog (WinGet)</strong>
+                    </div>
+                    <div class="mod-toolbar" style="margin-bottom: 8px;">
+                        <input id="appstore-local-filter" class="tab-search-input flex-fill" aria-label="Filter curated apps" placeholder="Filter curated catalog… (/)">
+                        <select id="appstore-cat-filter" class="tab-sort-select" aria-label="Filter app category"><option value="">All Categories</option></select>
+                        <button id="appstore-essentials-btn" class="console-clear-btn" type="button">⭐ Essentials</button>
+                        <button id="appstore-clear-sel-btn" class="console-clear-btn" type="button">Clear</button>
+                        <button id="appstore-install-btn" class="console-clear-btn btn-accent-action" type="button" disabled>⬇️ Install Selected (0)</button>
+                    </div>
+                    <div id="appstore-catalog-grid" class="mod-grid"></div>
+                </div>
             </div>
         </div>
 
-        <!-- Pane 4: Curated Batch Catalog (WinGet) -->
-        <div id="appmgr-pane-catalog" class="appmgr-pane" hidden>
-            <div class="mod-toolbar" style="margin-bottom: 8px;">
-                <input id="appstore-local-filter" class="tab-search-input flex-fill" aria-label="Filter curated apps" placeholder="Filter curated catalog… (/)">
-                <select id="appstore-cat-filter" class="tab-sort-select" aria-label="Filter app category"><option value="">All Categories</option></select>
-                <button id="appstore-essentials-btn" class="console-clear-btn" type="button">⭐ Essentials</button>
-                <button id="appstore-clear-sel-btn" class="console-clear-btn" type="button">Clear</button>
-                <button id="appstore-install-btn" class="console-clear-btn btn-accent-action" type="button" disabled>⬇️ Install Selected (0)</button>
+        <!-- Shared App Center Activity Log Drawer -->
+        <div id="appcenter-log-drawer" class="appcenter-log-drawer" hidden>
+            <div class="appcenter-log-head">
+                <div class="panel-actions">
+                    <strong>📋 App Center Activity Log</strong>
+                    <span id="appcenter-log-badge" class="diag-pill diag-neutral">Idle</span>
+                </div>
+                <div class="panel-actions">
+                    <button id="appcenter-log-clear" class="console-clear-btn" type="button">Clear</button>
+                    <button id="appcenter-log-hide" class="console-clear-btn" type="button">Hide</button>
+                </div>
             </div>
-            <div class="mod-scroll">
-                <div id="appstore-catalog-grid" class="mod-grid"></div>
-            </div>
+            <pre id="appcenter-log-pre" class="mod-pre appcenter-log-pre"></pre>
         </div>
     </section>
     </template>
@@ -1749,11 +1770,11 @@
                     <div class="mod-card-head">
                         <strong id="gp-active-name">No Controller Active</strong>
                         <div class="il-head-actions">
-                            <select id="gp-slot-select" class="tab-sort-select" aria-label="XInput Controller Slot" title="Select which connected XInput controller slot (1–4) to inspect and test">
-                                <option value="0">Slot 1 (Primary)</option>
-                                <option value="1">Slot 2</option>
-                                <option value="2">Slot 3</option>
-                                <option value="3">Slot 4</option>
+                            <select id="gp-slot-select" class="tab-sort-select" aria-label="Inspect Player Slot" title="Select which Player (1–4) to inspect and test">
+                                <option value="0">Player 1 (Primary)</option>
+                                <option value="1">Player 2</option>
+                                <option value="2">Player 3</option>
+                                <option value="3">Player 4</option>
                             </select>
                             <label style="display:inline-flex;align-items:center;gap:6px;font-size:11px;color:var(--cw-text-secondary);">
                                 Test Deadzone <input id="gp-dz-slider" type="range" min="0" max="25" value="5" style="width:90px;"> <strong id="gp-dz-val">5%</strong>
@@ -1761,6 +1782,7 @@
                         </div>
                     </div>
                     <div id="gp-active-sub" class="mod-card-sub">Supports Xbox (XInput), DualSense, DualShock 4, Switch Pro, 8BitDo, HOTAS &amp; HID Joysticks.</div>
+                    <div id="gp-player-roster" class="gp-player-roster"></div>
                     <div id="gp-hid-list" class="panel-actions" style="margin-top:2px;"></div>
                 </div>
 
@@ -1770,9 +1792,14 @@
                             <strong>🎮 Virtual Controller Visualizer</strong>
                             <div class="il-head-actions">
                                 <select id="gp-shell-select" class="tab-sort-select" aria-label="Controller shell legend">
+                                    <option value="auto" selected>✨ Auto-Detect</option>
                                     <option value="xbox">Xbox (A / B / X / Y)</option>
-                                    <option value="playstation">PlayStation (✕ / ○ / □ / △)</option>
-                                    <option value="switch">Nintendo (B / A / Y / X)</option>
+                                    <option value="ps5">PlayStation 5 — DualSense (Touchpad + Mic)</option>
+                                    <option value="ps4">PlayStation 4 — DualShock 4 (Touchpad)</option>
+                                    <option value="ps3">PlayStation 3 — DualShock 3 / SIXAXIS</option>
+                                    <option value="ps2">PlayStation 2 — DualShock 2</option>
+                                    <option value="ps1">PlayStation 1 — Original / Classic</option>
+                                    <option value="switch">Nintendo Switch (B / A / Y / X)</option>
                                 </select>
                             </div>
                         </div>
@@ -2098,11 +2125,12 @@
     <template id="tpl-viewGamingDevicesPanel">
     <section id="viewGamingDevicesPanel" class="tab-view-panel mod-panel" hidden aria-labelledby="gamingDevicesTitle">
         <div class="mod-head">
-            <h2 id="gamingDevicesTitle" data-abbr="🎧 GAMING &amp; WIRELESS DEVICE MANAGER|🎧 GAMING &amp; WIRELESS DEVICES|🎧 GAMING DEVICES|🎧 DEVICES">🎧 GAMING &amp; WIRELESS DEVICE MANAGER</h2>
+            <h2 id="gamingDevicesTitle" data-abbr="📡 BLUETOOTH DEVICES|📡 BLUETOOTH">📡 BLUETOOTH DEVICES</h2>
             <div class="mod-toolbar">
-                <input id="gd-search" class="tab-search-input" aria-label="Filter gaming and wireless devices" placeholder="Filter controllers, earbuds, phones…">
+                <input id="gd-search" class="tab-search-input" aria-label="Filter Bluetooth and connected devices" placeholder="Filter Bluetooth devices, controllers, earbuds, phones…">
                 <button id="gd-refresh-btn" class="console-clear-btn btn-accent-action" type="button" data-abbr="↻ Rescan Devices|↻ Rescan|↻">↻ Rescan Devices</button>
-                <button id="gd-add-bt" class="console-clear-btn btn-accent-action" type="button" data-abbr="➕ Add Bluetooth Device|➕ Add BT|➕ BT" title="Launch Windows Bluetooth Device Pairing Wizard">➕ Add Bluetooth Device</button>
+                <button id="gd-scan-nearby" class="console-clear-btn btn-accent-action" type="button" data-abbr="🔍 Scan Nearby to Pair|🔍 Scan Nearby|🔍 Pair" title="Scan for nearby discoverable Bluetooth devices and pair directly">🔍 Scan Nearby to Pair</button>
+                <button id="gd-add-bt" class="console-clear-btn" type="button" data-abbr="➕ Windows Pair Settings|➕ Win Pair|➕" title="Open Windows Bluetooth Pairing Settings">➕ Windows Pair Settings</button>
                 <button id="gd-scan-hw" class="console-clear-btn" type="button" data-abbr="🔍 Scan Hardware|🔍 Scan|🔍" title="Scan for Plug-and-Play Bluetooth / USB hardware changes (Admin)">🔍 Scan Hardware</button>
                 <button id="gd-open-bt" class="console-clear-btn" type="button" data-abbr="📡 Bluetooth|📡 BT">📡 Bluetooth</button>
                 <button id="gd-open-sound" class="console-clear-btn" type="button" data-abbr="🔊 Sound|🔊">🔊 Sound</button>
@@ -2111,7 +2139,7 @@
                 <button id="gd-open-devmgmt" class="console-clear-btn" type="button" data-abbr="devmgmt.msc|DevMgmt">devmgmt.msc</button>
             </div>
         </div>
-        <p id="gd-status" class="mod-status" role="status">Click Rescan Devices to discover controllers, wireless earbuds, headsets, phones &amp; gaming peripherals.</p>
+        <p id="gd-status" class="mod-status" role="status">Click Rescan Devices to discover paired Bluetooth devices, radio adapters, controllers, earbuds &amp; audio endpoints.</p>
         <div id="gd-kpi" class="mod-kpi-strip"></div>
         <div class="mod-filter-bar" role="group" aria-label="Filter device category">
             <button type="button" class="mod-filter-pill active" data-gd-filter="all">All</button>
@@ -2122,6 +2150,17 @@
             <button type="button" class="mod-filter-pill" data-gd-filter="bluetooth">📡 Bluetooth</button>
         </div>
         <div class="mod-scroll">
+            <div id="gd-nearby-card" class="mod-card" style="margin-bottom:10px;" hidden>
+                <div class="mod-card-head">
+                    <strong>🔍 Nearby Discoverable Bluetooth Devices</strong>
+                    <div class="panel-actions">
+                        <span id="gd-nearby-count" class="diag-pill diag-neutral">0 found</span>
+                        <button id="gd-nearby-close" class="console-clear-btn" type="button">Hide</button>
+                    </div>
+                </div>
+                <div class="mod-card-sub">Put your controller, earbuds, or peripheral in pairing mode (e.g. hold Share + PS on DualShock 4) and click Pair.</div>
+                <div id="gd-nearby-grid" class="mod-grid" style="margin-top:6px;"></div>
+            </div>
             <div id="gd-bt-adapters-card" class="mod-card" style="margin-bottom:10px;">
                 <div class="mod-card-head">
                     <strong>📡 Bluetooth Adapters &amp; USB Dongles</strong>
@@ -2308,6 +2347,145 @@
             </div>
             <h3 class="mod-subhead">🎮 CONFIGURED PER-GAME PROFILES</h3>
             <div id="gp2-profiles-list" class="gp2-grid"></div>
+        </div>
+    </section>
+    </template>
+
+    <template id="tpl-viewSteamProfilePanel">
+    <section id="viewSteamProfilePanel" class="tab-view-panel mod-panel" hidden aria-labelledby="steamProfileTitle">
+        <div class="mod-head">
+            <h2 id="steamProfileTitle" data-abbr="🎲 STEAM PROFILE &amp; LIBRARY|🎲 STEAM PROFILE|🎲 STEAM">🎲 STEAM PROFILE &amp; LIBRARY</h2>
+            <div class="mod-toolbar">
+                <span class="diag-pill diag-ok" title="Active gaming platform">Steam</span>
+                <span class="diag-pill diag-neutral" title="Planned future platform integrations">Epic · GOG Planned</span>
+                <form id="sp-search-form" class="panel-actions" style="margin:0;">
+                    <input id="sp-search-input" class="tab-search-input" aria-label="Search SteamID64, vanity name, or profile URL" placeholder="SteamID64, vanity ID, or profile URL…">
+                    <button class="console-clear-btn btn-accent-action" type="submit">🔍 Lookup</button>
+                </form>
+                <button id="sp-refresh-btn" class="console-clear-btn" type="button" title="Refresh local Steam manifests &amp; profile">↻ Refresh</button>
+                <button id="sp-apikey-toggle" class="console-clear-btn" type="button" title="Configure optional Steam Web API key (encrypted via Windows DPAPI)">🔑 API Key</button>
+            </div>
+        </div>
+
+        <div id="sp-apikey-card" class="mod-card" style="margin-bottom:8px;" hidden>
+            <div class="mod-card-head">
+                <strong>🔑 Steam Web API Key (Encrypted via Windows DPAPI)</strong>
+                <span id="sp-apikey-badge" class="diag-pill diag-neutral">Not Set</span>
+            </div>
+            <div class="mod-card-sub">Steam requires a free Steam Web API key (takes ~30 seconds) to fetch your complete owned library (installed + not installed) and playtime for Game Roulette.</div>
+            <form id="sp-apikey-form" class="mod-toolbar" style="margin-top:6px;">
+                <input id="sp-apikey-input" type="password" class="tab-search-input flex-fill" autocomplete="off" placeholder="Paste 32-character Steam Web API key…">
+                <button class="console-clear-btn btn-accent-action" type="submit">Save Key</button>
+                <button id="sp-apikey-get" class="console-clear-btn" type="button" title="Open steamcommunity.com/dev/apikey to copy your free key">🌐 Get Free Steam API Key</button>
+                <button id="sp-apikey-clear" class="console-clear-btn btn-danger" type="button">Clear Key</button>
+            </form>
+        </div>
+
+        <div id="sp-accounts-strip" class="panel-actions" style="margin-bottom:6px;flex-wrap:wrap;" aria-label="Local and bookmarked Steam accounts"></div>
+        <p id="sp-status" class="mod-status" role="status">Loading local Steam library &amp; profile…</p>
+        <div id="sp-kpi" class="mod-kpi-strip"></div>
+
+        <div class="mod-scroll">
+            <div id="sp-profile-card" class="mod-card sp-profile-card" hidden></div>
+
+            <div id="sp-roulette-card" class="mod-card sp-roulette-card">
+                <div class="mod-card-head">
+                    <strong>🎲 Game Roulette — Pick Something to Play!</strong>
+                    <div class="mod-filter-bar" style="margin:0;" role="group" aria-label="Game Roulette pool">
+                        <button type="button" class="mod-filter-pill active" data-sp-roulette-pool="all">All Owned</button>
+                        <button type="button" class="mod-filter-pill" data-sp-roulette-pool="installed">Installed</button>
+                        <button type="button" class="mod-filter-pill" data-sp-roulette-pool="not_installed">Not Installed</button>
+                        <button type="button" class="mod-filter-pill" data-sp-roulette-pool="unplayed">Unplayed (0h)</button>
+                    </div>
+                </div>
+                <div id="sp-roulette-stage" class="sp-roulette-stage">
+                    <div class="sp-roulette-empty">
+                        <span>Click <strong>Spin Game Roulette</strong> to randomly pick a game from your Steam library — then launch or install it right away!</span>
+                        <button id="sp-roulette-spin" class="console-clear-btn btn-accent-action" type="button">🎲 Spin Game Roulette</button>
+                    </div>
+                </div>
+            </div>
+
+            <div class="mod-card">
+                <div class="mod-toolbar" style="margin-bottom:8px;">
+                    <input id="sp-lib-search" class="tab-search-input flex-fill" aria-label="Filter Steam games" placeholder="Filter Steam games by title or AppID… (/)">
+                    <select id="sp-lib-sort" class="tab-sort-select" aria-label="Sort Steam games">
+                        <option value="playtime">Sort: Most Played</option>
+                        <option value="recent">Sort: Recent (2 Weeks)</option>
+                        <option value="size">Sort: Disk Size</option>
+                        <option value="installed">Sort: Installed First</option>
+                        <option value="name">Sort: Name (A–Z)</option>
+                    </select>
+                </div>
+                <div class="mod-filter-bar" style="margin-bottom:8px;" role="group" aria-label="Filter Steam library">
+                    <button type="button" class="mod-filter-pill active" data-sp-filter="all">All</button>
+                    <button type="button" class="mod-filter-pill" data-sp-filter="installed">✅ Installed</button>
+                    <button type="button" class="mod-filter-pill" data-sp-filter="not_installed">⬇️ Not Installed</button>
+                    <button type="button" class="mod-filter-pill" data-sp-filter="unplayed">🆕 Unplayed (0h)</button>
+                    <button type="button" class="mod-filter-pill" data-sp-filter="recent">🔥 Recently Played</button>
+                    <button type="button" class="mod-filter-pill" data-sp-filter="updates">⬆ Needs Update</button>
+                </div>
+                <div class="mod-table-wrap">
+                    <table class="mod-table" id="sp-lib-table">
+                        <thead><tr><th>Game</th><th>Status</th><th>Disk Size</th><th>Playtime</th><th>Actions</th></tr></thead>
+                        <tbody id="sp-lib-rows"></tbody>
+                    </table>
+                </div>
+                <div id="sp-show-more-wrap" class="mod-show-more-bar" hidden></div>
+            </div>
+        </div>
+    </section>
+    </template>
+
+    <template id="tpl-viewPhoneLinkPanel">
+    <section id="viewPhoneLinkPanel" class="tab-view-panel mod-panel" hidden aria-labelledby="phoneLinkTitle">
+        <div class="mod-head">
+            <h2 id="phoneLinkTitle" data-abbr="📱 PHONE LINK (ANDROID HUB)|📱 PHONE LINK">📱 PHONE LINK (ANDROID HUB)</h2>
+            <div class="mod-toolbar">
+                <div class="panel-actions" aria-label="Phone Link dependencies">
+                    <button id="pl-adb-pill" class="diag-pill diag-neutral appmgr-pill-btn" type="button">ADB: …</button>
+                    <button id="pl-scrcpy-pill" class="diag-pill diag-neutral appmgr-pill-btn" type="button">scrcpy: …</button>
+                </div>
+                <button id="pl-refresh-btn" class="console-clear-btn btn-accent-action" type="button">↻ Rescan</button>
+                <button id="pl-wireless-toggle" class="console-clear-btn" type="button">📶 Wireless ADB</button>
+                <button id="pl-winphone-btn" class="console-clear-btn" type="button" title="Open Microsoft Phone Link (for iPhone or SMS fallback)">🪟 Windows Phone Link</button>
+            </div>
+        </div>
+
+        <div id="pl-wireless-card" class="mod-card" style="margin-bottom:8px;" hidden>
+            <div class="mod-card-head">
+                <strong>📶 Wireless Debugging (Android 11+ Pair &amp; Connect)</strong>
+                <span class="mod-card-sub">Settings → Developer Options → Wireless Debugging</span>
+            </div>
+            <div class="pl-wireless-forms">
+                <form id="pl-pair-form" class="mod-toolbar">
+                    <input id="pl-pair-addr" class="tab-search-input" placeholder="Pair IP:Port (e.g. 192.168.1.50:37123)" required>
+                    <input id="pl-pair-code" class="tab-search-input" style="max-width:130px;" placeholder="6-digit code" required>
+                    <button class="console-clear-btn btn-accent-action" type="submit">🔗 Pair</button>
+                </form>
+                <form id="pl-connect-form" class="mod-toolbar">
+                    <input id="pl-connect-addr" class="tab-search-input" placeholder="Connect IP:Port (e.g. 192.168.1.50:5555)" required>
+                    <button class="console-clear-btn btn-accent-action" type="submit">⚡ Connect</button>
+                </form>
+            </div>
+        </div>
+
+        <div class="mod-toolbar" style="margin-bottom:6px;">
+            <span class="mod-card-sub">Mirror Options:</span>
+            <label class="settings-check"><input id="pl-opt-awake" type="checkbox" checked> Stay Awake</label>
+            <label class="settings-check"><input id="pl-opt-screenoff" type="checkbox"> Turn Phone Screen Off</label>
+            <label class="mod-card-sub" style="display:inline-flex;align-items:center;gap:6px;">Max FPS
+                <select id="pl-opt-fps" class="tab-sort-select">
+                    <option value="60" selected>60 FPS</option>
+                    <option value="120">120 FPS</option>
+                    <option value="0">Unlimited</option>
+                </select>
+            </label>
+        </div>
+
+        <p id="pl-status" class="mod-status" role="status">Scanning ADB devices…</p>
+        <div class="mod-scroll">
+            <div id="pl-devices-grid" class="mod-grid"></div>
         </div>
     </section>
     </template>

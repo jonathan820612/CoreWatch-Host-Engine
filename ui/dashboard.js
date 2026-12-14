@@ -701,6 +701,97 @@ function renderAdapters(adapters, elevated) {
 
 let temperatureUnit = "C";
 let latestTemperature = {};
+const btnGpuDriverCheck = byId("btnGpuDriverCheck");
+const lblGpuDriverStatus = byId("lblGpuDriverStatus");
+const btnGpuDriverInstall = byId("btnGpuDriverInstall");
+let gpuDriverPendingUrl = "";
+let gpuDriverPendingVersion = "";
+
+btnGpuDriverInstall?.addEventListener("click", async () => {
+    if (!gpuDriverPendingUrl) return;
+    const isExe = /\.exe(\?|$)/i.test(gpuDriverPendingUrl);
+    btnGpuDriverInstall.disabled = true;
+    const prevText = btnGpuDriverInstall.textContent;
+    btnGpuDriverInstall.textContent = isExe ? "⏳ Downloading…" : "Opening…";
+    try {
+        const msg = await invoke("install_gpu_driver", {
+            url: gpuDriverPendingUrl,
+            version: gpuDriverPendingVersion || "latest"
+        });
+        showToast(msg, "ok", 4500);
+    } catch (err) {
+        showToast(String(err), "crit", 4500);
+    } finally {
+        btnGpuDriverInstall.disabled = false;
+        btnGpuDriverInstall.textContent = prevText;
+    }
+});
+
+btnGpuDriverCheck?.addEventListener("click", async () => {
+    const gpuName = byId("lblGpuModel")?.textContent?.trim() || "";
+    const driverVersion = byId("lblGpuDriver")?.textContent?.trim() || "";
+    if (!gpuName || gpuName === "Display Adapter") {
+        showToast("Display adapter telemetry is not ready yet.", "info");
+        return;
+    }
+    btnGpuDriverCheck.disabled = true;
+    btnGpuDriverCheck.textContent = "Checking…";
+    try {
+        const res = await invoke("check_gpu_driver_update", { gpuName, driverVersion });
+        btnGpuDriverCheck.dataset.checkedFor = `${gpuName}|${driverVersion}`;
+        const dateNote = res.releaseDate ? ` · Released ${res.releaseDate}` : "";
+        btnGpuDriverCheck.title = `${res.statusText}${dateNote}`;
+        if (res.updateAvailable && res.latestVersion) {
+            gpuDriverPendingUrl = res.downloadUrl || "";
+            gpuDriverPendingVersion = res.latestVersion;
+            if (lblGpuDriverStatus) {
+                lblGpuDriverStatus.hidden = true;
+                lblGpuDriverStatus.textContent = "";
+            }
+            if (btnGpuDriverInstall) {
+                btnGpuDriverInstall.hidden = false;
+                btnGpuDriverInstall.textContent = `⬇ Update ${res.latestVersion} (Install)`;
+                btnGpuDriverInstall.title = `${res.statusText}${dateNote} · Click to download & install`;
+            }
+            showToast(res.statusText, "warn", 4200);
+        } else if (res.latestVersion) {
+            gpuDriverPendingUrl = "";
+            gpuDriverPendingVersion = "";
+            if (btnGpuDriverInstall) btnGpuDriverInstall.hidden = true;
+            if (lblGpuDriverStatus) {
+                lblGpuDriverStatus.hidden = false;
+                lblGpuDriverStatus.className = "gpu-driver-status is-ok";
+                lblGpuDriverStatus.textContent = `✓ Up to date (${res.installedDisplay})`;
+                lblGpuDriverStatus.title = `${res.statusText}${dateNote}`;
+            }
+            showToast(res.statusText, "ok", 3000);
+        } else {
+            gpuDriverPendingUrl = res.downloadUrl || "";
+            gpuDriverPendingVersion = "";
+            if (lblGpuDriverStatus) {
+                lblGpuDriverStatus.hidden = false;
+                lblGpuDriverStatus.className = "gpu-driver-status";
+                lblGpuDriverStatus.textContent = `Installed ${res.installedDisplay}`;
+            }
+            if (btnGpuDriverInstall) {
+                btnGpuDriverInstall.hidden = !gpuDriverPendingUrl;
+                btnGpuDriverInstall.textContent = "🌐 Driver Page";
+                btnGpuDriverInstall.title = res.statusText;
+            }
+            showToast(res.statusText, "info", 3500);
+        }
+    } catch (err) {
+        if (lblGpuDriverStatus) {
+            lblGpuDriverStatus.hidden = false;
+            lblGpuDriverStatus.className = "gpu-driver-status is-err";
+            lblGpuDriverStatus.textContent = "Check failed";
+        }
+        showToast(String(err), "crit");
+    } finally {
+        btnGpuDriverCheck.disabled = false;
+        btnGpuDriverCheck.textContent = "↻ Check";
+    }
+});
 
 function formatTempDisplay(celsius) {
     const c = Number(celsius);
@@ -792,6 +883,12 @@ function renderDetails(details, isSmoke = false) {
     );
     show("lblGpuModel", fields.gpuName);
     show("lblGpuDriver", fields.gpuDriver);
+    if (btnGpuDriverCheck && fields.gpuName && fields.gpuDriver && btnGpuDriverCheck.dataset.checkedFor && btnGpuDriverCheck.dataset.checkedFor !== `${fields.gpuName}|${fields.gpuDriver}`) {
+        gpuDriverPendingUrl = "";
+        gpuDriverPendingVersion = "";
+        if (lblGpuDriverStatus) lblGpuDriverStatus.hidden = true;
+        if (btnGpuDriverInstall) btnGpuDriverInstall.hidden = true;
+    }
     show("lblGpuLoad", fields.gpuLoad == null ? null : fields.gpuLoad + "%");
     bar("barGpuLoad", Number(fields.gpuLoad), true);
     if (fields.gpuLoad != null && Number.isFinite(Number(fields.gpuLoad))) {
@@ -1560,6 +1657,8 @@ async function start() {
     let gamepadLab = null;
     let gameBlackbox = null;
     let gameProfiles = null;
+    let steamProfile = null;
+    let phoneLink = null;
     const inflightLoaders = new Map();
     function loadOnce(key, factory) {
         if (!inflightLoaders.has(key)) {
@@ -1644,6 +1743,22 @@ async function start() {
                 : null;
         });
         return gameProfiles;
+    });
+    const ensureSteamProfile = () => steamProfile ? Promise.resolve(steamProfile) : loadOnce("steamprofile", async () => {
+        await Promise.all([ensureStyle("style-modules.css"), ensureStyle("modules-hub.css"), ensureStyle("steam-profile.css"), ensureScript("steam-profile.js")]);
+        withPanelsMounted(["viewSteamProfilePanel"], () => {
+            steamProfile = typeof createSteamProfile === "function"
+                ? createSteamProfile(invoke, { openView: (v) => void selectView(v) })
+                : null;
+        });
+        return steamProfile;
+    });
+    const ensurePhoneLink = () => phoneLink ? Promise.resolve(phoneLink) : loadOnce("phonelink", async () => {
+        await Promise.all([ensureStyle("style-modules.css"), ensureStyle("modules-hub.css"), ensureStyle("phone-link.css"), ensureScript("phone-link.js")]);
+        withPanelsMounted(["viewPhoneLinkPanel"], () => {
+            phoneLink = typeof createPhoneLink === "function" ? createPhoneLink(invoke) : null;
+        });
+        return phoneLink;
     });
     const ensureModulesHub = () => modulesHub ? Promise.resolve(modulesHub) : loadOnce("moduleshub", async () => {
         await Promise.all([ensureStyle("style-modules.css"), ensureStyle("modules-hub.css"), ensureScript("modules-hub.js")]);
@@ -1738,6 +1853,33 @@ async function start() {
             menu.append(mgr);
         } catch { /* ignore when profiles module is disabled */ }
     }
+    let lastAntiCheatActive = false;
+    let lastAntiCheatSummary = "Anti-Cheat Safe Mode ready.";
+    async function refreshAntiCheatGuardrail() {
+        try {
+            const st = await invoke("anticheat_status");
+            if (!st) return;
+            const pill = byId("btnHeaderAntiCheatSafe");
+            lastAntiCheatSummary = st.summary || lastAntiCheatSummary;
+            if (pill) {
+                pill.hidden = !st.active;
+                pill.title = lastAntiCheatSummary;
+            }
+            if (st.active && !lastAntiCheatActive) {
+                const extras = [];
+                if (st.pausedInputLab) extras.push("Raw Input paused");
+                if (st.pausedVigem) extras.push("ViGEmBus paused");
+                const extraNote = extras.length ? ` (${extras.join(", ")})` : "";
+                showToast(`🛡️ Anti-Cheat Safe Mode active (${st.detected || "Anti-Cheat"})${extraNote}`, "ok");
+            } else if (st.pausedInputLab || st.pausedVigem) {
+                showToast(lastAntiCheatSummary, "ok");
+            }
+            lastAntiCheatActive = Boolean(st.active);
+        } catch { /* ignore when command unavailable */ }
+    }
+    byId("btnHeaderAntiCheatSafe")?.addEventListener("click", () => {
+        showToast(lastAntiCheatSummary, "ok");
+    });
     let currentView = "dashboard";
     let hiddenModules = [];
     const views = [
@@ -1771,6 +1913,8 @@ async function start() {
         ["rgbstudio", "tabRgbStudio", "viewRgbStudioPanel", "rgbstudio", "tabGamingMenu"],
         ["gameblackbox", "tabGameBlackbox", "viewGameBlackboxPanel", "gameblackbox", "tabGamingMenu"],
         ["gameprofiles", "tabGameProfiles", "viewGameProfilesPanel", "gameprofiles", "tabGamingMenu"],
+        ["steamprofile", "tabSteamProfile", "viewSteamProfilePanel", "steamprofile", "tabGamingMenu"],
+        ["phonelink", "tabPhoneLink", "viewPhoneLinkPanel", "phonelink", "tabOpsMenu"],
         ["thermal", "tabThermalLab", "viewThermalLabPanel", "thermal", "tabSystemMenu"],
         ["plugins", "tabPlugins", "viewPluginsPanel", "plugins", "tabSystemMenu"]
     ];
@@ -2174,8 +2318,8 @@ async function start() {
     };
     const shortMenuNames = {
         github: "🐙 GitHub", jira: "📋 Jira", wsl: "🐧 WSL", docker: "🐳 Docker", sshcerts: "🔐 SSH", homelab: "🌐 Homelab",
-        alerts: "🔔 Alerts", updates: "📦 App Center", snapshots: "📸 Snapshots", backupsync: "💾 Backup", battery: "🔋 Battery", security: "🛡️ Security",
-        gamepad: "🕹️ Input Lab", gamingdevices: "🎧 Gaming Devices", rgbstudio: "🌈 RGB Studio", gameblackbox: "📊 Capture & Compare", gameprofiles: "🎮 Game Profiles",
+        alerts: "🔔 Alerts", updates: "📦 App Center", snapshots: "📸 Snapshots", backupsync: "💾 Backup", battery: "🔋 Battery", phonelink: "📱 Phone Link", security: "🛡️ Security",
+        gamepad: "🕹️ Input Lab", gamingdevices: "📡 Bluetooth Devices", rgbstudio: "🌈 RGB Studio", gameblackbox: "📊 Capture & Compare", gameprofiles: "🎮 Game Profiles", steamprofile: "🎲 Steam Profile",
         profiles: "⚡ Profiles", startup: "🚀 Startup", sharing: "📂 Sharing", apps: "📦 App Center", appstore: "⬇️ Installer",
         diskmap: "🗺️ Disk Map", writewatch: "✍️ WriteWatch", devices: "🧩 Devices", organizer: "🗂️ Organizer", thermal: "🌡️ Thermal Lab", plugins: "🧩 Plugins"
     };
@@ -2269,6 +2413,8 @@ async function start() {
             if (prevView === "gamingdevices") gamepadLab?.leaveGamingDevices?.();
             if (prevView === "gameblackbox") gameBlackbox?.leave?.();
             if (prevView === "gameprofiles") gameProfiles?.leave?.();
+            if (prevView === "steamprofile") steamProfile?.leave?.();
+            if (prevView === "phonelink") phoneLink?.leave?.();
             modulesHub?.leave?.(prevView);
             extraModules?.leave?.(prevView);
             if (prevView === "tasks") tasks?.show(false);
@@ -2369,6 +2515,14 @@ async function start() {
                 const gp2 = await ensureGameProfiles();
                 if (seq !== viewSeq) return;
                 await gp2?.show();
+            } else if (name === "steamprofile") {
+                const sp = await ensureSteamProfile();
+                if (seq !== viewSeq) return;
+                await sp?.show();
+            } else if (name === "phonelink") {
+                const pl = await ensurePhoneLink();
+                if (seq !== viewSeq) return;
+                await pl?.show();
             } else if (name === "appstore") {
                 const [, em] = await Promise.all([ensureModulesHub(), ensureExtraModules()]);
                 if (seq !== viewSeq) return;
@@ -2937,10 +3091,12 @@ async function start() {
         { cat: "Mode", label: "↩ Revert System Mode Baseline", hint: "Restore previous power & display state", hidden: () => hiddenModules.includes("profiles"), run: () => void invoke("profiles_action", { action: { kind: "revert_baseline" } }).then(() => { showToast("Reverted to baseline", "ok"); void refreshHeaderModePill(); }).catch((e) => showToast(String(e), "crit")) },
         // RGB Actions
         { cat: "Gaming", label: "🎮 Per-Game Performance Profiles (Game Profiles)", hint: "Hybrid P/E-Core & CCD0 routing, EcoQoS, cooling & Proof Mode", hidden: () => hiddenModules.includes("gameprofiles"), run: () => void selectView("gameprofiles") },
+        { cat: "Gaming", label: "🎲 Steam Profile & Game Roulette", hint: "Account metrics, owned vs. installed library, 1-click install & Game Roulette", hidden: () => hiddenModules.includes("steamprofile"), run: () => void selectView("steamprofile") },
+        { cat: "Ops", label: "📱 Phone Link (Android Hub)", hint: "Screen mirror (scrcpy), wireless ADB, battery, screenshots & file send", hidden: () => hiddenModules.includes("phonelink"), run: () => void selectView("phonelink") },
         { cat: "Gaming", label: "📊 Gaming Capture & Compare", hint: "90s frame-time capture, stutter causes & A/B compare", hidden: () => hiddenModules.includes("gameblackbox"), run: () => void selectView("gameblackbox") },
         { cat: "Gaming", label: "📌 Gaming Capture & Compare: Save Last 90s Snapshot (Ctrl+Shift+F9)", hint: "Freeze rolling telemetry & rank stutter causes immediately", hidden: () => hiddenModules.includes("gameblackbox"), run: () => void ensureGameBlackbox().then((bb) => bb?.stampHotkey?.()) },
         { cat: "Gaming", label: "🕹️ Input & HID Diagnostics Lab", hint: "Test gamepads, ANSI keyboards, mice, generic HID, DPI, polling Hz & reaction time", hidden: () => hiddenModules.includes("gamepad"), run: () => void selectView("gamepad") },
-        { cat: "Gaming", label: "🎧 Gaming & Wireless Device Manager", hint: "Controllers, earbuds, headsets, phones & quick audio switch", hidden: () => hiddenModules.includes("gamingdevices"), run: () => void selectView("gamingdevices") },
+        { cat: "Gaming", label: "📡 Bluetooth Devices", hint: "Paired Bluetooth devices, nearby pairing, radio adapters & audio switch", hidden: () => hiddenModules.includes("gamingdevices"), run: () => void selectView("gamingdevices") },
         { cat: "RGB", label: "⬛ RGB Stealth Blackout", hint: "Turn off all connected RGB LEDs", hidden: () => hiddenModules.includes("rgbstudio"), run: () => void ensureRgbStudio().then((rs) => rs.blackout()).then((ok) => showToast(ok ? "RGB Stealth Blackout active" : "RGB blackout failed", ok ? "info" : "crit")) },
         { cat: "RGB", label: "🎨 Sync RGB to Theme Accent", hint: "Match all RGB hardware to current UI accent", hidden: () => hiddenModules.includes("rgbstudio"), run: () => void window.cwApp.syncRgbAccent(getComputedStyle(document.documentElement).getPropertyValue("--cw-accent").trim() || "#3182ce") },
         { cat: "RGB", label: "💙 RGB Preset: CoreWatch Cyber", hint: "Apply CoreWatch Cyber dual pulse", hidden: () => hiddenModules.includes("rgbstudio"), run: () => void ensureRgbStudio().then((rs) => rs.applyPreset?.("corewatch-cyber")).then((ok) => showToast(ok ? "RGB: CoreWatch Cyber" : "RGB preset failed", ok ? "ok" : "crit")) },
@@ -3057,6 +3213,8 @@ async function start() {
     });
     void refreshHeaderModePill();
     window.__TAURI__?.event?.listen("profiles-changed", () => void refreshHeaderModePill()).catch(() => {});
+    setTimeout(() => void refreshAntiCheatGuardrail(), 2000);
+    setInterval(() => void refreshAntiCheatGuardrail(), 6000);
     document.addEventListener("keydown", (ev) => {
         if (ev.key !== "/" || ev.ctrlKey || ev.metaKey || ev.altKey) return;
         const activeEl = document.activeElement;

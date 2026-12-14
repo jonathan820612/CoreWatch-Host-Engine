@@ -594,7 +594,20 @@ pub fn update_bridge_profile(profile: CorrectionProfile) -> VigemBridgeStatus {
     bridge_status()
 }
 
+pub fn is_running() -> bool {
+    manager()
+        .lock()
+        .map(|mgr| mgr.runtime.is_some())
+        .unwrap_or(false)
+}
+
 pub fn start_bridge(profile: CorrectionProfile) -> Result<VigemBridgeStatus, String> {
+    if let Some(ac) = crate::game_profiles::detect_active_anticheat_now() {
+        stop_bridge();
+        return Err(format!(
+            "Anti-Cheat Safe Mode ({ac} active): ViGEmBus virtual controller bridge is blocked while an anti-cheat is running."
+        ));
+    }
     stop_bridge();
     let bus = VigemHandle::open()?;
     let serial_no = 1u32;

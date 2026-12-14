@@ -38,6 +38,7 @@ mod network;
 mod network_test;
 mod night_light;
 mod pdh;
+mod phone_link;
 mod plugins;
 mod pnp_bus;
 mod popouts;
@@ -59,6 +60,7 @@ mod smart_alerts;
 mod snapshots;
 mod ssh_certs;
 mod startup;
+mod steam_profile;
 mod storage;
 mod system_controls;
 mod system_log;
@@ -2421,6 +2423,18 @@ async fn gaming_devices_snapshot(
 }
 
 #[tauri::command]
+async fn bluetooth_scan_nearby(
+    dashboard: State<'_, Arc<Dashboard>>,
+) -> Result<Vec<gamepad::NearbyBluetoothDevice>, String> {
+    if dashboard.smoke_test {
+        return Ok(Vec::new());
+    }
+    tauri::async_runtime::spawn_blocking(gamepad::scan_nearby_bluetooth_devices)
+        .await
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
 async fn gamepad_action(
     dashboard: State<'_, Arc<Dashboard>>,
     action: gamepad::GamepadAction,
@@ -3292,6 +3306,24 @@ fn revert_game_profile_effects(
 }
 
 #[tauri::command]
+async fn anticheat_status(
+    dashboard: State<'_, Arc<Dashboard>>,
+) -> Result<game_profiles::AntiCheatStatus, String> {
+    if dashboard.smoke_test {
+        return Ok(game_profiles::AntiCheatStatus {
+            active: false,
+            detected: None,
+            paused_input_lab: false,
+            paused_vigem: false,
+            summary: "Smoke test mode.".into(),
+        });
+    }
+    tauri::async_runtime::spawn_blocking(game_profiles::enforce_anticheat_guardrails)
+        .await
+        .map_err(|e| format!("Anti-cheat check failed: {e}"))
+}
+
+#[tauri::command]
 fn game_profiles_state(
     engine: State<'_, Arc<game_profiles::GameProfilesEngine>>,
 ) -> game_profiles::GameProfilesSnapshot {
@@ -3646,6 +3678,106 @@ async fn installed_apps_action(action: installed_apps::AppAction) -> Result<Stri
 }
 
 #[tauri::command]
+async fn steam_profile_load(
+    dashboard: State<'_, Arc<Dashboard>>,
+    store: State<'_, Arc<preferences::Store>>,
+    query: Option<String>,
+) -> Result<steam_profile::SteamSnapshot, String> {
+    if dashboard.smoke_test {
+        return Ok(steam_profile::SteamSnapshot {
+            provider: "steam".into(),
+            steam_installed: false,
+            steam_path: None,
+            has_api_key: false,
+            data_source: "Smoke Test".into(),
+            warning: None,
+            local_accounts: Vec::new(),
+            bookmarks: Vec::new(),
+            profile: None,
+            metrics: steam_profile::SteamLibraryMetrics::default(),
+            games: Vec::new(),
+        });
+    }
+    let dir = store.directory().map(std::path::Path::to_path_buf);
+    tauri::async_runtime::spawn_blocking(move || steam_profile::load_snapshot(dir.as_deref(), query.as_deref()))
+        .await
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+async fn steam_profile_action(
+    dashboard: State<'_, Arc<Dashboard>>,
+    store: State<'_, Arc<preferences::Store>>,
+    action: steam_profile::SteamAction,
+) -> Result<String, String> {
+    if dashboard.smoke_test {
+        return Ok("Steam actions disabled during smoke test.".into());
+    }
+    let dir = store.directory().map(std::path::Path::to_path_buf);
+    tauri::async_runtime::spawn_blocking(move || steam_profile::execute(dir.as_deref(), action))
+        .await
+        .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+async fn check_gpu_driver_update(
+    gpu_name: String,
+    driver_version: String,
+) -> Result<devices::GpuDriverUpdateInfo, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        devices::check_gpu_driver_update(&gpu_name, &driver_version)
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+async fn open_gpu_driver_url(url: String) -> Result<String, String> {
+    tauri::async_runtime::spawn_blocking(move || devices::open_gpu_driver_url(&url))
+        .await
+        .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+async fn install_gpu_driver(url: String, version: String) -> Result<String, String> {
+    tauri::async_runtime::spawn_blocking(move || devices::install_gpu_driver(&url, &version))
+        .await
+        .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+async fn phone_link_snapshot(
+    dashboard: State<'_, Arc<Dashboard>>,
+) -> Result<phone_link::PhoneLinkSnapshot, String> {
+    if dashboard.smoke_test {
+        return Ok(phone_link::PhoneLinkSnapshot {
+            adb_available: false,
+            scrcpy_available: false,
+            adb_path: None,
+            scrcpy_path: None,
+            devices: Vec::new(),
+            status_note: "Phone Link disabled during smoke test.".into(),
+        });
+    }
+    tauri::async_runtime::spawn_blocking(phone_link::snapshot)
+        .await
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+async fn phone_link_action(
+    dashboard: State<'_, Arc<Dashboard>>,
+    action: phone_link::PhoneLinkAction,
+) -> Result<String, String> {
+    if dashboard.smoke_test {
+        return Ok("Phone Link actions disabled during smoke test.".into());
+    }
+    tauri::async_runtime::spawn_blocking(move || phone_link::execute(action))
+        .await
+        .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
 async fn update_center_scan(
     store: State<'_, Arc<preferences::Store>>,
 ) -> Result<update_center::UpdateScan, String> {
@@ -3769,6 +3901,18 @@ async fn app_installer_action(
             serde_json::to_value(app_installer::install_batch(&ids, manager.as_deref())?)
                 .map_err(|e| e.to_string())
         }
+        app_installer::InstallerAction::InstallManager { manager } => {
+            serde_json::to_value(app_installer::install_manager(&manager)?)
+                .map_err(|e| e.to_string())
+        }
+        app_installer::InstallerAction::Uninstall {
+            id,
+            installed_app_id,
+        } => serde_json::to_value(app_installer::uninstall_app(
+            &id,
+            installed_app_id.as_deref(),
+        )?)
+        .map_err(|e| e.to_string()),
         app_installer::InstallerAction::Launch { target } => {
             serde_json::to_value(app_installer::launch_app(&target)?).map_err(|e| e.to_string())
         }
@@ -4972,6 +5116,7 @@ fn main() {
             blackbox_compare_sessions,
             blackbox_delete_incident,
             blackbox_export_markdown,
+            anticheat_status,
             game_profiles_state,
             game_profiles_set_auto_watch,
             game_profiles_save,
@@ -4989,6 +5134,7 @@ fn main() {
             plugins_action,
             gamepad_snapshot,
             gaming_devices_snapshot,
+            bluetooth_scan_nearby,
             gamepad_action,
             gamepad_vigem_status,
             gamepad_vigem_start,
@@ -5031,6 +5177,13 @@ fn main() {
             installed_apps_action,
             update_center_scan,
             update_center_action,
+            steam_profile_load,
+            steam_profile_action,
+            check_gpu_driver_update,
+            open_gpu_driver_url,
+            install_gpu_driver,
+            phone_link_snapshot,
+            phone_link_action,
             homelab_list,
             homelab_action,
             wsl_state,

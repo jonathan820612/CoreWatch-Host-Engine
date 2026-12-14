@@ -1,0 +1,18 @@
+/* Phone Link Phase 1 (Android Hub via ADB + scrcpy) */
+.pl-wireless-forms {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(280px, 1fr));
+    gap: 8px;
+    margin-top: 8px;
+}
+.pl-remote-row {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 4px;
+    margin-top: 4px;
+}
+.pl-push-form {
+    display: flex;
+    gap: 6px;
+    margin-top: 6px;
+}

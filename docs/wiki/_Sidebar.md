@@ -21,12 +21,15 @@
 * [📸 Snapshots & Diff](System-Snapshots-and-Diff.md)
 * [💾 Backup & Folder Sync](Backup-and-Folder-Sync.md)
 * [🔋 Battery & Peripherals](Battery-and-Peripherals.md)
+* [📱 Phone Link (Android Hub)](Phone-Link.md)
 * [🛡️ Security & Repair](Security-and-Repair.md)
 
 ### 🎮 Gaming
+* [🎲 Steam Profile & Library](Steam-Profile-and-Library.md)
 * [🕹️ Input & HID Lab](Gamepad-and-Controller-Lab.md)
-* [🎧 Gaming & Wireless Devices](Gaming-and-Wireless-Devices.md)
+* [📡 Bluetooth Devices](Gaming-and-Wireless-Devices.md)
 * [🌈 RGB Lighting Studio](RGB-Lighting-Studio.md)
+* [🛡️ Anti-Cheat Safety](Anti-Cheat-Safety.md)
 
 ### 🧰 System
 * [⚡ System Profiles & Modes](System-Profiles-and-Modes.md)
@@ -40,5 +43,7 @@
 * [🌡️ Thermal & Cooling Lab](Thermal-and-Cooling-Lab.md)
 * [🧩 Plugins & SDK](Plugins-and-Extension-SDK.md)
 
-### 🛠️ Developer & Modding
+### 🛠️ Developer & Releases
+* [Building & Verification](Building-and-Verification.md)
+* [Release Notes](Release-Notes.md)
 * [Modding & Plugin SDK Guide](Modding-and-Plugin-SDK.md)

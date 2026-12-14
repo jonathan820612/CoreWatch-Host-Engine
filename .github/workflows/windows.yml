@@ -2,7 +2,7 @@ name: Windows checks
 
 on:
   push:
-    branches: [main]
+    branches: [main, v3.0-dev]
   pull_request:
 
 permissions:
@@ -13,6 +13,11 @@ jobs:
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
+      - name: Run Anti-Cheat Static Audit
+        shell: pwsh
+        run: .\build\Test-AntiCheatAudit.ps1
+      - name: Run Clippy (-D warnings)
+        run: cargo clippy --all-targets --locked -- -D warnings
       - name: Run desktop tests from a clean checkout
         run: cargo test --locked --bin RustCoreWatch
       - name: Check bundled JavaScript

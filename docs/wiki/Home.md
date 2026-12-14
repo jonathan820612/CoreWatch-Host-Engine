@@ -1,6 +1,6 @@
 # RustCoreWatch Official Wiki
 
-Welcome to the official **RustCoreWatch** documentation & modding wiki (`v2.4.0-beta.1`).  
+Welcome to the official **RustCoreWatch** documentation & modding wiki (`v2.4.0-beta.2`).  
 This wiki mirrors the **exact navigation bar and module layout inside RustCoreWatch** so every button and dropdown menu item has its own dedicated guide.
 
 > [!NOTE]
@@ -37,14 +37,17 @@ This wiki mirrors the **exact navigation bar and module layout inside RustCoreWa
 2. **[📸 System Snapshots & Diff](System-Snapshots-and-Diff.md)**
 3. **[💾 Backup & Folder Sync](Backup-and-Folder-Sync.md)**
 4. **[🔋 Battery & Peripherals](Battery-and-Peripherals.md)**
-5. **[🛡️ Security & Repair](Security-and-Repair.md)**
+5. **[📱 Phone Link (Android Hub)](Phone-Link.md)** *(Screen Mirror via scrcpy, Wireless ADB, Battery, Screenshots & File Send)*
+6. **[🛡️ Security & Repair](Security-and-Repair.md)**
 
 ---
 
 ### 🎮 Gaming *(Dropdown)*
-1. **[🕹️ Input & HID Lab](Gamepad-and-Controller-Lab.md)** *(Gamepad, ANSI Keyboard, Mouse, Generic HID & Latency Bench)*
-2. **[🎧 Gaming & Wireless Devices](Gaming-and-Wireless-Devices.md)**
-3. **[🌈 RGB Lighting Studio](RGB-Lighting-Studio.md)**
+1. **[🎲 Steam Profile & Library](Steam-Profile-and-Library.md)** *(Metrics, Owned vs. Installed, 1-Click Install & Game Roulette)*
+2. **[🕹️ Input & HID Lab](Gamepad-and-Controller-Lab.md)** *(PS1–PS5, Xbox, Switch, ANSI Keyboard, Mouse, Generic HID & Latency Bench)*
+3. **[📡 Bluetooth Devices](Gaming-and-Wireless-Devices.md)** *(Connect/Disconnect, Scan Nearby to Pair, Radio Adapters & Audio Switch)*
+4. **[🌈 RGB Lighting Studio](RGB-Lighting-Studio.md)**
+5. **[🛡️ Anti-Cheat Safety & Guardrails](Anti-Cheat-Safety.md)** *(Zero-Injection Architecture, Vanguard/EAC Safe Mode & PawnIO Guidance)*
 
 ---
 
@@ -62,7 +65,9 @@ This wiki mirrors the **exact navigation bar and module layout inside RustCoreWa
 
 ---
 
-### Developer & Modding Documentation
+### Developer, Builds & Release Notes
+- **[🔨 Building, Signing & Verification](Building-and-Verification.md)** — Prerequisites, `Build-Beta.ps1`, SHA-256 verification, CLI flags & Low-Memory Mode
+- **[📋 Release Notes](Release-Notes.md)** — Full changelog for `v2.4.0-beta.2`, `v2.4.0-beta.1`, `v2.3.0-beta.9`, and `v2.2`
 - **[🛠️ Modding, Customization & Plugin SDK Guide](Modding-and-Plugin-SDK.md)** — Full `plugin.json` schema, `stdin`/`stdout` JSON protocol, PowerShell / Python / Node / Auto-compiled `.rs` / Cargo `.exe` tutorials, Theme & Layout Profiles
 
 ---

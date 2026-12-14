@@ -1685,14 +1685,71 @@ function createModulesHub(invoke, helpers) {
         void loadUpdates(true);
     });
 
+    const appCenterLog = (() => {
+        let runningCount = 0;
+        const setDrawer = (open) => {
+            const drawer = byId("appcenter-log-drawer");
+            if (drawer) drawer.hidden = !open;
+            const toggle = byId("appcenter-log-toggle");
+            if (toggle) toggle.classList.toggle("active", open);
+        };
+        const setBadge = (text, tone) => {
+            const badge = byId("appcenter-log-badge");
+            if (!badge) return;
+            const map = { ok: "diag-ok", warn: "diag-warn", crit: "diag-crit", neutral: "diag-neutral" };
+            badge.className = "diag-pill " + (map[tone] || "diag-neutral");
+            badge.textContent = text;
+        };
+        const stamp = () => new Date().toLocaleTimeString([], { hour12: false });
+        const append = (text) => {
+            const pre = byId("appcenter-log-pre");
+            if (!pre || !text) return;
+            const clean = String(text).replace(/\r\n/g, "\n").trimEnd();
+            if (!clean) return;
+            pre.textContent = pre.textContent ? `${pre.textContent}\n${clean}` : clean;
+            pre.scrollTop = pre.scrollHeight;
+        };
+        byId("appcenter-log-toggle")?.addEventListener("click", () => {
+            const drawer = byId("appcenter-log-drawer");
+            setDrawer(Boolean(drawer?.hidden));
+        });
+        byId("appcenter-log-hide")?.addEventListener("click", () => setDrawer(false));
+        byId("appcenter-log-clear")?.addEventListener("click", () => {
+            const pre = byId("appcenter-log-pre");
+            if (pre) pre.textContent = "";
+            if (runningCount === 0) setBadge("Idle", "neutral");
+        });
+        return {
+            open: () => setDrawer(true),
+            start(title) {
+                runningCount++;
+                setDrawer(true);
+                setBadge("⏳ Running…", "warn");
+                append(`[${stamp()}] ▶ ${title}`);
+            },
+            append,
+            finish(title, detail = "", ok = true) {
+                runningCount = Math.max(0, runningCount - 1);
+                append(`[${stamp()}] ${ok ? "✅" : "❌"} ${title}`);
+                if (detail && String(detail).trim() && String(detail).trim() !== String(title).trim()) {
+                    append(detail);
+                }
+                if (runningCount > 0) setBadge("⏳ Running…", "warn");
+                else setBadge(ok ? "✅ Done" : "❌ Failed", ok ? "ok" : "crit");
+            }
+        };
+    })();
+    window.cwAppCenterLog = appCenterLog;
+
     function selectAppMgrPane(pane) {
-        const target = ["installed", "updates", "packages", "catalog"].includes(pane) ? pane : "installed";
+        const mapped = (pane === "packages" || pane === "catalog") ? "install" : pane;
+        const target = ["installed", "updates", "install"].includes(mapped) ? mapped : "installed";
         for (const btn of document.querySelectorAll("[data-appmgr-pane]")) {
             const active = btn.dataset.appmgrPane === target;
             btn.classList.toggle("active", active);
             btn.setAttribute("aria-selected", String(active));
         }
-        for (const id of ["installed", "updates", "packages", "catalog"]) {
+        for (const id of ["installed", "updates", "install"]) {
             const el = byId("appmgr-pane-" + id);
             if (el) el.hidden = id !== target;
         }
@@ -1743,7 +1800,9 @@ function createModulesHub(invoke, helpers) {
         }
         upgradingIds.add(up.id);
         syncUpgradeUiState();
-        show(statusTarget, `Upgrading ${displayName || up.name} (${up.id}) via WinGet…`);
+        const label = displayName || up.name;
+        show(statusTarget, `Upgrading ${label} (${up.id}) via WinGet…`);
+        appCenterLog.start(`Upgrading ${label} (${up.id}) via WinGet…`);
         let ok = false;
         try {
             const msg = await invoke("update_center_action", {
@@ -1763,6 +1822,7 @@ function createModulesHub(invoke, helpers) {
             else lastUpgradeOutcomes.set(up.id, { outcome, tone, msg: String(msg) });
             show(statusTarget, msg);
             if (statusTarget !== "updates-status") show("updates-status", msg);
+            appCenterLog.finish(`Upgrade ${label} (${outcome})`, String(msg), outcome === "Verified" || outcome === "Restart required");
             toast(msg, tone, tone === "ok" ? 2800 : 5200);
             ok = true;
         } catch (e) {
@@ -1770,6 +1830,7 @@ function createModulesHub(invoke, helpers) {
             lastUpgradeOutcomes.set(up.id, { outcome: "Failed", tone: "crit", msg: err });
             show(statusTarget, err);
             if (statusTarget !== "updates-status") show("updates-status", err);
+            appCenterLog.finish(`Upgrade failed: ${label}`, err, false);
             toast(err, "warn", 5000);
         } finally {
             upgradingIds.delete(up.id);
@@ -1783,13 +1844,16 @@ function createModulesHub(invoke, helpers) {
     async function runInteractiveUpgrade(up, statusTarget, btn) {
         if (!up?.id) return;
         await withBusy(`interactive:${up.id}`, btn, async () => {
+            appCenterLog.start(`Interactive terminal upgrade: ${up.id}`);
             try {
                 const msg = await invoke("update_center_action", { action: { kind: "upgrade_interactive", id: up.id } });
                 show(statusTarget, msg);
+                appCenterLog.finish(`Launched interactive upgrade for ${up.id}`, String(msg), true);
                 toast(msg, "info");
             } catch (e) {
                 const err = String(e);
                 show(statusTarget, err);
+                appCenterLog.finish(`Interactive upgrade failed: ${up.id}`, err, false);
                 toast(err, "crit");
             }
         });
@@ -2000,13 +2064,16 @@ function createModulesHub(invoke, helpers) {
                     if (cw?.updateAvailable && cw?.installerUrl) {
                         const instBtn = actionButton("⬇️ Verify SHA-256 & Install", () => void withBusy("cw-update", instBtn, async () => {
                             show("updates-status", "Downloading RustCoreWatch update & verifying SHA-256…");
+                            appCenterLog.start("Downloading RustCoreWatch update & verifying SHA-256…");
                             try {
                                 const res = await invoke("settings_action", { action: { kind: "install_update" } });
                                 const msg = res?.message || "Verified update installer launched.";
                                 show("updates-status", msg);
+                                appCenterLog.finish("RustCoreWatch update ready", msg, true);
                                 toast(msg, "ok", 5000);
                             } catch (e) {
                                 show("updates-status", String(e));
+                                appCenterLog.finish("RustCoreWatch update failed", String(e), false);
                                 toast(String(e), "crit", 5000);
                             }
                         }));
@@ -2068,6 +2135,7 @@ function createModulesHub(invoke, helpers) {
         for (const id of ids) upgradingIds.add(id);
         syncUpgradeUiState();
         show("updates-status", `Batch upgrading ${ids.length} package(s) via WinGet…`);
+        appCenterLog.start(`Batch upgrading ${ids.length} package(s) via WinGet: ${ids.join(", ")}`);
         let okBatch = false;
         try {
             const msg = await invoke("update_center_action", { action: { kind: "upgrade_batch", ids } });
@@ -2077,13 +2145,16 @@ function createModulesHub(invoke, helpers) {
             if (match) {
                 const ok = Number(match[1]);
                 const total = Number(match[2]);
+                appCenterLog.finish(`Batch upgrade: ${ok}/${total} verified`, String(msg), ok > 0);
                 toast(`Batch upgrade: ${ok}/${total} verified`, ok === total ? "ok" : ok > 0 ? "warn" : "crit");
             } else {
+                appCenterLog.finish(`Batch upgraded ${ids.length} package(s)`, String(msg), true);
                 toast(`Batch upgraded ${ids.length} package(s)`, "ok");
             }
             okBatch = true;
         } catch (err) {
             show("updates-status", String(err));
+            appCenterLog.finish("Batch upgrade failed", String(err), false);
             toast(String(err), "crit");
         } finally {
             batchUpgrading = false;

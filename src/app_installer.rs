@@ -19,6 +19,7 @@ pub struct CatalogApp {
     pub essential: bool,
     pub installed: bool,
     pub installed_version: Option<String>,
+    pub installed_app_id: Option<String>,
     pub launch_target: Option<String>,
 }
 
@@ -52,6 +53,14 @@ pub enum InstallerAction {
         ids: Vec<String>,
         #[serde(default)]
         manager: Option<String>,
+    },
+    InstallManager {
+        manager: String,
+    },
+    Uninstall {
+        id: String,
+        #[serde(default)]
+        installed_app_id: Option<String>,
     },
     Launch {
         target: String,
@@ -1007,6 +1016,7 @@ pub fn catalog() -> Vec<CatalogApp> {
 
             let installed = matched.is_some() || known_hit.is_some() || path_hit.is_some();
             let installed_version = matched.map(|m| m.version.clone()).filter(|v| !v.is_empty());
+            let installed_app_id = matched.map(|m| m.id.clone());
 
             let install_loc = matched.map(|m| m.install_location.as_str()).unwrap_or("");
             let launch_target = find_spec_launch_target(&s, install_loc, &path_dirs);
@@ -1019,6 +1029,7 @@ pub fn catalog() -> Vec<CatalogApp> {
                 essential: s.essential,
                 installed,
                 installed_version,
+                installed_app_id,
                 launch_target,
             }
         })
@@ -1140,6 +1151,38 @@ fn scoop_executable() -> PathBuf {
         .unwrap_or_else(|| PathBuf::from("scoop.cmd"))
 }
 
+fn winget_executable() -> PathBuf {
+    if let Ok(path_var) = env::var("PATH") {
+        for dir in env::split_paths(&path_var) {
+            let cand = dir.join("winget.exe");
+            if cand.is_file() {
+                return cand;
+            }
+        }
+    }
+    env::var("LOCALAPPDATA")
+        .map(|p| PathBuf::from(p).join(r"Microsoft\WindowsApps\winget.exe"))
+        .ok()
+        .filter(|p| p.is_file())
+        .unwrap_or_else(|| PathBuf::from("winget.exe"))
+}
+
+fn choco_executable() -> PathBuf {
+    if let Ok(path_var) = env::var("PATH") {
+        for dir in env::split_paths(&path_var) {
+            let cand = dir.join("choco.exe");
+            if cand.is_file() {
+                return cand;
+            }
+        }
+    }
+    env::var("ProgramData")
+        .map(|p| PathBuf::from(p).join(r"chocolatey\bin\choco.exe"))
+        .ok()
+        .filter(|p| p.is_file())
+        .unwrap_or_else(|| PathBuf::from("choco.exe"))
+}
+
 fn probe_manager_version(program: &Path, arg: &str) -> Option<String> {
     let out = Command::new(program)
         .arg(arg)
@@ -1160,8 +1203,12 @@ fn probe_manager_version(program: &Path, arg: &str) -> Option<String> {
 }
 
 pub fn package_managers() -> Vec<PackageManagerInfo> {
-    let winget = probe_manager_version(Path::new("winget.exe"), "--version");
-    let choco = probe_manager_version(Path::new("choco.exe"), "--version");
+    let winget_path = winget_executable();
+    let winget = probe_manager_version(&winget_path, "--version")
+        .or_else(|| winget_path.is_file().then(|| "Installed".into()));
+    let choco_path = choco_executable();
+    let choco = probe_manager_version(&choco_path, "--version")
+        .or_else(|| choco_path.is_file().then(|| "Installed".into()));
     let scoop_path = scoop_executable();
     let scoop = probe_manager_version(&scoop_path, "--version")
         .or_else(|| scoop_path.is_file().then(|| "Installed".into()));
@@ -1187,6 +1234,116 @@ pub fn package_managers() -> Vec<PackageManagerInfo> {
     ]
 }
 
+pub fn install_manager(manager: &str) -> Result<String, String> {
+    let ps = crate::network::system_directory()
+        .map(|d| d.join(r"WindowsPowerShell\v1.0\powershell.exe"))
+        .ok()
+        .filter(|p| p.is_file())
+        .unwrap_or_else(|| PathBuf::from("powershell.exe"));
+
+    match manager.trim().to_ascii_lowercase().as_str() {
+        "scoop" => {
+            let script = if crate::native::elevated() {
+                "$p = Join-Path $env:TEMP 'cw-install-scoop.ps1'; \
+                 Invoke-RestMethod -Uri 'https://get.scoop.sh' -OutFile $p; \
+                 & $p -RunAsAdmin; \
+                 Remove-Item -LiteralPath $p -Force -ErrorAction SilentlyContinue"
+            } else {
+                "Set-ExecutionPolicy -ExecutionPolicy RemoteSigned -Scope CurrentUser -Force; \
+                 Invoke-RestMethod -Uri 'https://get.scoop.sh' | Invoke-Expression"
+            };
+            let out = Command::new(&ps)
+                .args(["-NoProfile", "-ExecutionPolicy", "Bypass", "-Command", script])
+                .creation_flags(CREATE_NO_WINDOW)
+                .output()
+                .map_err(|e| format!("Failed launching PowerShell to install Scoop: {e}"))?;
+            let log = format!(
+                "{}\n{}",
+                strip_ansi_and_progress(&String::from_utf8_lossy(&out.stdout)),
+                strip_ansi_and_progress(&String::from_utf8_lossy(&out.stderr))
+            )
+            .trim()
+            .to_owned();
+            let scoop_path = scoop_executable();
+            if out.status.success() || scoop_path.is_file() {
+                Ok(format!(
+                    "Installed Scoop cleanly.\n{}",
+                    if log.is_empty() { "Scoop shim verified.".into() } else { log }
+                ))
+            } else {
+                Err(format!(
+                    "Scoop installation failed ({}):\n{}",
+                    out.status,
+                    if log.is_empty() { "Check internet access and PowerShell execution policy.".into() } else { log }
+                ))
+            }
+        }
+        "choco" | "chocolatey" => {
+            crate::system_controls::require_admin()?;
+            let script = "[System.Net.ServicePointManager]::SecurityProtocol = [System.Net.ServicePointManager]::SecurityProtocol -bor 3072; \
+                          iex ((New-Object System.Net.WebClient).DownloadString('https://community.chocolatey.org/install.ps1'))";
+            let out = Command::new(&ps)
+                .args(["-NoProfile", "-ExecutionPolicy", "Bypass", "-Command", script])
+                .creation_flags(CREATE_NO_WINDOW)
+                .output()
+                .map_err(|e| format!("Failed launching PowerShell to install Chocolatey: {e}"))?;
+            let log = format!(
+                "{}\n{}",
+                strip_ansi_and_progress(&String::from_utf8_lossy(&out.stdout)),
+                strip_ansi_and_progress(&String::from_utf8_lossy(&out.stderr))
+            )
+            .trim()
+            .to_owned();
+            let choco_path = choco_executable();
+            if out.status.success() || choco_path.is_file() {
+                Ok(format!(
+                    "Installed Chocolatey cleanly.\n{}",
+                    if log.is_empty() { "choco.exe verified.".into() } else { log }
+                ))
+            } else {
+                Err(format!(
+                    "Chocolatey installation failed ({}):\n{}",
+                    out.status,
+                    if log.is_empty() { "Check internet access and Administrator privileges.".into() } else { log }
+                ))
+            }
+        }
+        "winget" => {
+            let script = "$bundle = Join-Path $env:TEMP 'Microsoft.DesktopAppInstaller.msixbundle'; \
+                          try { Invoke-WebRequest -Uri 'https://aka.ms/getwinget' -OutFile $bundle -UseBasicParsing; \
+                          Add-AppxPackage -Path $bundle; \
+                          Remove-Item -LiteralPath $bundle -Force -ErrorAction SilentlyContinue } \
+                          catch { if (Get-Command Repair-WinGetPackageManager -ErrorAction SilentlyContinue) { Repair-WinGetPackageManager -Force } else { throw } }";
+            let out = Command::new(&ps)
+                .args(["-NoProfile", "-ExecutionPolicy", "Bypass", "-Command", script])
+                .creation_flags(CREATE_NO_WINDOW)
+                .output()
+                .map_err(|e| format!("Failed launching PowerShell to install WinGet: {e}"))?;
+            let log = format!(
+                "{}\n{}",
+                strip_ansi_and_progress(&String::from_utf8_lossy(&out.stdout)),
+                strip_ansi_and_progress(&String::from_utf8_lossy(&out.stderr))
+            )
+            .trim()
+            .to_owned();
+            let winget_path = winget_executable();
+            if out.status.success() || winget_path.is_file() {
+                Ok(format!(
+                    "Installed WinGet (App Installer) cleanly.\n{}",
+                    if log.is_empty() { "winget.exe verified.".into() } else { log }
+                ))
+            } else {
+                Err(format!(
+                    "WinGet installation failed ({}):\n{}",
+                    out.status,
+                    if log.is_empty() { "Install 'App Installer' from Microsoft Store or check internet access.".into() } else { log }
+                ))
+            }
+        }
+        other => Err(format!("Unsupported package manager: {other}")),
+    }
+}
+
 pub fn search(query: &str, manager: Option<&str>) -> Result<Vec<SearchResult>, String> {
     let q = query.trim();
     if q.is_empty() || q.starts_with('-') {
@@ -1194,7 +1351,7 @@ pub fn search(query: &str, manager: Option<&str>) -> Result<Vec<SearchResult>, S
     }
     match manager.unwrap_or("winget") {
         "choco" => {
-            let out = Command::new("choco.exe")
+            let out = Command::new(choco_executable())
                 .args(["search", q, "--limit-output"])
                 .creation_flags(CREATE_NO_WINDOW)
                 .output()
@@ -1249,7 +1406,7 @@ pub fn search(query: &str, manager: Option<&str>) -> Result<Vec<SearchResult>, S
             Ok(results)
         }
         _ => {
-            let out = Command::new("winget.exe")
+            let out = Command::new(winget_executable())
                 .args([
                     "search",
                     q,
@@ -1281,7 +1438,7 @@ pub fn install_batch(ids: &[String], manager: Option<&str>) -> Result<String, St
             continue;
         }
         let out = match mgr {
-            "choco" => Command::new("choco.exe")
+            "choco" => Command::new(choco_executable())
                 .args(["install", clean, "-y", "--no-progress"])
                 .creation_flags(CREATE_NO_WINDOW)
                 .output(),
@@ -1289,7 +1446,7 @@ pub fn install_batch(ids: &[String], manager: Option<&str>) -> Result<String, St
                 .args(["install", clean])
                 .creation_flags(CREATE_NO_WINDOW)
                 .output(),
-            _ => Command::new("winget.exe")
+            _ => Command::new(winget_executable())
                 .args([
                     "install",
                     "--id",
@@ -1307,15 +1464,29 @@ pub fn install_batch(ids: &[String], manager: Option<&str>) -> Result<String, St
         match out {
             Ok(res) if res.status.success() => {
                 succeeded += 1;
-                log_lines.push(format!("[OK] Installed {clean} via {mgr}"));
+                let stdout_clean = strip_ansi_and_progress(&String::from_utf8_lossy(&res.stdout));
+                let tail = stdout_clean
+                    .lines()
+                    .map(str::trim)
+                    .rfind(|l| !l.is_empty())
+                    .unwrap_or("Done");
+                log_lines.push(format!("[OK] Installed {clean} via {mgr}: {tail}"));
             }
             Ok(res) => {
-                let detail = String::from_utf8_lossy(&res.stdout)
+                let stdout_clean = strip_ansi_and_progress(&String::from_utf8_lossy(&res.stdout));
+                let stderr_clean = strip_ansi_and_progress(&String::from_utf8_lossy(&res.stderr));
+                let combined = format!("{stdout_clean}\n{stderr_clean}");
+                let detail = combined
                     .lines()
-                    .last()
-                    .unwrap_or("")
-                    .trim()
-                    .to_owned();
+                    .map(str::trim)
+                    .filter(|l| !l.is_empty())
+                    .rev()
+                    .take(4)
+                    .collect::<Vec<_>>()
+                    .into_iter()
+                    .rev()
+                    .collect::<Vec<_>>()
+                    .join(" | ");
                 log_lines.push(format!("[FAIL] {clean} ({}): {detail}", res.status));
             }
             Err(e) => {
@@ -1323,11 +1494,70 @@ pub fn install_batch(ids: &[String], manager: Option<&str>) -> Result<String, St
             }
         }
     }
+    if succeeded == 0 {
+        return Err(format!(
+            "Batch install failed ({mgr}): 0/{} succeeded.\n{}",
+            ids.len(),
+            log_lines.join("\n")
+        ));
+    }
     Ok(format!(
         "Batch complete ({mgr}): {succeeded}/{} succeeded.\n{}",
         ids.len(),
         log_lines.join("\n")
     ))
+}
+
+pub fn uninstall_app(id: &str, installed_app_id: Option<&str>) -> Result<String, String> {
+    let clean = id.trim();
+    if !valid_pkg_id(clean) {
+        return Err("Invalid package ID.".into());
+    }
+    let out = Command::new(winget_executable())
+        .args([
+            "uninstall",
+            "--id",
+            clean,
+            "--exact",
+            "--accept-source-agreements",
+            "--disable-interactivity",
+        ])
+        .creation_flags(CREATE_NO_WINDOW)
+        .output();
+
+    if let Ok(res) = out {
+        let stdout_clean = strip_ansi_and_progress(&String::from_utf8_lossy(&res.stdout));
+        let stderr_clean = strip_ansi_and_progress(&String::from_utf8_lossy(&res.stderr));
+        if res.status.success() {
+            let tail = stdout_clean
+                .lines()
+                .map(str::trim)
+                .rfind(|l| !l.is_empty())
+                .unwrap_or("Uninstalled");
+            return Ok(format!("[OK] Uninstalled {clean} via WinGet: {tail}"));
+        }
+        if let Some(app_id) = installed_app_id.map(str::trim).filter(|s| !s.is_empty())
+            && let Ok(msg) = installed_apps::execute(installed_apps::AppAction::Uninstall {
+                id: app_id.to_owned(),
+            })
+        {
+            return Ok(msg);
+        }
+        let detail = format!("{stdout_clean}\n{stderr_clean}")
+            .lines()
+            .map(str::trim)
+            .rfind(|l| !l.is_empty())
+            .unwrap_or("WinGet uninstall failed.")
+            .to_owned();
+        return Err(format!("Uninstall failed for {clean}: {detail}"));
+    }
+
+    if let Some(app_id) = installed_app_id.map(str::trim).filter(|s| !s.is_empty()) {
+        return installed_apps::execute(installed_apps::AppAction::Uninstall {
+            id: app_id.to_owned(),
+        });
+    }
+    Err(format!("Could not launch WinGet to uninstall {clean}."))
 }
 
 #[cfg(test)]

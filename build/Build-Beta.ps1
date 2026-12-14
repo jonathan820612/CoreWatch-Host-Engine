@@ -461,6 +461,7 @@ foreach ($wgFile in @("CoreWatch.RustCoreWatch.yaml", "CoreWatch.RustCoreWatch.l
 }
 
 if (-not $SkipDefenderAudit) {
+    & (Join-Path $BuildDir "Test-AntiCheatAudit.ps1") -ProjectRoot $ProjectRoot
     $auditTargets = New-Object System.Collections.Generic.List[string]
     $stagedExe = Join-Path $StageDir "RustCoreWatch.exe"
     if (Test-Path -LiteralPath $stagedExe) { $auditTargets.Add($stagedExe) }

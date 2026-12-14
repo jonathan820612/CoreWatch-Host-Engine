@@ -46,6 +46,7 @@ function createInputLab(invoke, opts = {}) {
     const statusBanner = () => opts.onStatus?.() || byId("gp-status");
 
     function desiredCaptureFlags(pane) {
+        if (pane === "gamepad") return { kb: false, mouse: false, hid: true };
         if (pane === "keyboard") return { kb: true, mouse: false, hid: false };
         if (pane === "mouse") return { kb: false, mouse: true, hid: false };
         if (pane === "hid") return { kb: false, mouse: false, hid: true };
@@ -78,9 +79,10 @@ function createInputLab(invoke, opts = {}) {
             rawCaptureActive = Boolean(st?.active);
             updateForegroundBadge(rawCaptureActive, false, st?.message);
             void pollNow();
+            const intervalMs = activePane === "gamepad" ? 16 : 33;
             pollTimer = setInterval(() => {
                 if (isVisible && !document.hidden && document.hasFocus()) void pollNow();
-            }, 33);
+            }, intervalMs);
         } catch (err) {
             rawCaptureActive = false;
             updateForegroundBadge(false, false, String(err));
@@ -91,8 +93,16 @@ function createInputLab(invoke, opts = {}) {
         const badge = byId("il-capture-badge");
         if (badge) {
             if (activePane === "gamepad") {
-                badge.className = "diag-pill task-proto-tcp";
-                badge.textContent = "XInput + W3C Live";
+                if (pausedForFocus) {
+                    badge.className = "diag-pill diag-warn";
+                    badge.textContent = "Paused (Unfocused)";
+                } else if (active) {
+                    badge.className = "diag-pill diag-ok";
+                    badge.textContent = "Raw HID + XInput Live";
+                } else {
+                    badge.className = "diag-pill task-proto-tcp";
+                    badge.textContent = "XInput + W3C Live";
+                }
             } else if (pausedForFocus) {
                 badge.className = "diag-pill diag-warn";
                 badge.textContent = "Paused (Unfocused)";
@@ -142,20 +152,37 @@ function createInputLab(invoke, opts = {}) {
     });
 
     // =========================================================================
-    // 2. INTERACTIVE VIRTUAL SVG GAMEPAD (XBOX / PLAYSTATION / SWITCH)
+    // 2. INTERACTIVE VIRTUAL SVG GAMEPAD (XBOX / PS1-PS5 / SWITCH)
     // =========================================================================
     const gpSvgMap = {};
-    let gpShellStyle = "xbox";
+    let gpShellMode = "auto";
+    let renderedShellStyle = "";
+    let lastInpForShell = null;
 
     const SHELL_LABELS = {
-        xbox: { b0: "A", b1: "B", b2: "X", b3: "Y", l1: "LB", r1: "RB", l2: "LT", r2: "RT", b8: "VIEW", b9: "MENU", b16: "XBOX" },
-        playstation: { b0: "✕", b1: "○", b2: "□", b3: "△", l1: "L1", r1: "R1", l2: "L2", r2: "R2", b8: "SHARE", b9: "OPT", b16: "PS" },
+        xbox:   { b0: "A", b1: "B", b2: "X", b3: "Y", l1: "LB", r1: "RB", l2: "LT", r2: "RT", b8: "VIEW", b9: "MENU", b16: "XBOX" },
+        ps5:    { b0: "✕", b1: "○", b2: "□", b3: "△", l1: "L1", r1: "R1", l2: "L2", r2: "R2", b8: "CREATE", b9: "OPT", b16: "PS", b17: "TOUCHPAD", b18: "MIC" },
+        ps4:    { b0: "✕", b1: "○", b2: "□", b3: "△", l1: "L1", r1: "R1", l2: "L2", r2: "R2", b8: "SHARE", b9: "OPT", b16: "PS", b17: "TOUCHPAD" },
+        ps3:    { b0: "✕", b1: "○", b2: "□", b3: "△", l1: "L1", r1: "R1", l2: "L2", r2: "R2", b8: "SELECT", b9: "START", b16: "PS" },
+        ps2:    { b0: "✕", b1: "○", b2: "□", b3: "△", l1: "L1", r1: "R1", l2: "L2", r2: "R2", b8: "SELECT", b9: "START", b16: "ANALOG" },
+        ps1:    { b0: "✕", b1: "○", b2: "□", b3: "△", l1: "L1", r1: "R1", l2: "L2", r2: "R2", b8: "SELECT", b9: "START" },
         switch: { b0: "B", b1: "A", b2: "Y", b3: "X", l1: "L", r1: "R", l2: "ZL", r2: "ZR", b8: "−", b9: "+", b16: "HOME" }
     };
 
-    function buildGamepadSvg() {
+    function resolveShellStyle(inp) {
+        if (gpShellMode !== "auto") return gpShellMode;
+        const det = inp?.detectedShellStyle;
+        return SHELL_LABELS[det] ? det : "xbox";
+    }
+
+    function buildGamepadSvg(style = "xbox") {
         const host = byId("il-gamepad-svg-host");
         if (!host) return;
+        for (const k of Object.keys(gpSvgMap)) delete gpSvgMap[k];
+        renderedShellStyle = SHELL_LABELS[style] ? style : "xbox";
+        const labels = SHELL_LABELS[renderedShellStyle];
+        const isPs = renderedShellStyle.startsWith("ps");
+
         const svg = svgEl("svg", { viewBox: "0 0 560 315", class: "il-device-svg", role: "img", "aria-label": "Interactive virtual controller visualizer" });
 
         // Silhouette body + handles
@@ -166,7 +193,7 @@ function createInputLab(invoke, opts = {}) {
             })
         );
 
-        // Triggers (LT/RT) proportional fill + Bumpers (LB/RB)
+        // Triggers (LT/RT or L2/R2) proportional fill + Bumpers (LB/RB or L1/R1)
         const mkTrigger = (x, id, label) => {
             const g = svgEl("g", { class: "il-svg-part", id: `gpv-t-${id}` });
             const bg = svgEl("rect", { x, y: 16, width: 78, height: 22, rx: 6, class: "il-svg-key" });
@@ -178,15 +205,15 @@ function createInputLab(invoke, opts = {}) {
         };
         const mkBumper = (x, btnIdx, labelKey) => {
             const rect = svgEl("rect", { x, y: 46, width: 88, height: 22, rx: 9, class: "il-svg-key" });
-            const txt = svgEl("text", { x: x + 44, y: 61, class: "il-svg-label" }, SHELL_LABELS[gpShellStyle][labelKey]);
+            const txt = svgEl("text", { x: x + 44, y: 61, class: "il-svg-label" }, labels[labelKey]);
             gpSvgMap[`b_${btnIdx}`] = rect;
             gpSvgMap[`lbl_${labelKey}`] = txt;
             return [rect, txt];
         };
-        svg.append(mkTrigger(118, "lt", "LT 0%"), mkTrigger(364, "rt", "RT 0%"));
+        svg.append(mkTrigger(118, "lt", `${labels.l2} 0%`), mkTrigger(364, "rt", `${labels.r2} 0%`));
         svg.append(...mkBumper(113, 4, "l1"), ...mkBumper(359, 5, "r1"));
 
-        // Left & Right Analog Sockets + Moving Caps
+        // Analog Sticks (symmetrical lower on PS2-PS5, omitted on PS1, asymmetric on Xbox/Switch)
         const mkStick = (cx, cy, btnIdx, tag) => {
             const sock = svgEl("circle", { cx, cy, r: 34, class: "il-svg-socket" });
             const cross = svgEl("path", { d: `M${cx - 28},${cy} H${cx + 28} M${cx},${cy - 28} V${cy + 28}`, class: "il-svg-crosshair" });
@@ -196,11 +223,19 @@ function createInputLab(invoke, opts = {}) {
             gpSvgMap[`stick_${tag}`] = { cx, cy, cap, txt, radius: 18 };
             gpSvgMap[`b_${btnIdx}`] = cap;
         };
-        mkStick(162, 134, 10, "L3");
-        mkStick(334, 190, 11, "R3");
+        if (renderedShellStyle !== "ps1") {
+            if (isPs) {
+                mkStick(214, 196, 10, "L3");
+                mkStick(346, 196, 11, "R3");
+            } else {
+                mkStick(162, 134, 10, "L3");
+                mkStick(334, 190, 11, "R3");
+            }
+        }
 
         // D-Pad (12=Up, 13=Down, 14=Left, 15=Right)
-        const dCx = 218, dCy = 190;
+        const dCx = isPs ? 156 : 218;
+        const dCy = isPs ? 136 : 190;
         const dPads = [
             [12, `M${dCx - 10},${dCy - 10} v-22 h20 v22 z`, "▲", dCx, dCy - 18],
             [13, `M${dCx - 10},${dCy + 10} v22 h20 v-22 z`, "▼", dCx, dCy + 25],
@@ -215,52 +250,97 @@ function createInputLab(invoke, opts = {}) {
             gpSvgMap[`b_${idx}`] = p;
         }
 
-        // Face Buttons (0=Down/A, 1=Right/B, 2=Left/X, 3=Up/Y)
+        // Face Buttons (0=Down/A/Cross, 1=Right/B/Circle, 2=Left/X/Square, 3=Up/Y/Triangle)
         const fCx = 402, fCy = 136;
+        const faceColors = isPs
+            ? ["#60a5fa", "#f87171", "#f472b6", "#4ade80"]
+            : ["#4ade80", "#f87171", "#60a5fa", "#facc15"];
         const faces = [
-            [0, fCx, fCy + 28, "b0", "#4ade80"],
-            [1, fCx + 28, fCy, "b1", "#f87171"],
-            [2, fCx - 28, fCy, "b2", "#60a5fa"],
-            [3, fCx, fCy - 28, "b3", "#facc15"]
+            [0, fCx, fCy + 28, "b0", faceColors[0]],
+            [1, fCx + 28, fCy, "b1", faceColors[1]],
+            [2, fCx - 28, fCy, "b2", faceColors[2]],
+            [3, fCx, fCy - 28, "b3", faceColors[3]]
         ];
         for (const [idx, x, y, lkey, tint] of faces) {
             const c = svgEl("circle", { cx: x, cy: y, r: 14, class: "il-svg-key", style: `--gp-tint:${tint}` });
-            const t = svgEl("text", { x, y: y + 4, class: "il-svg-label" }, SHELL_LABELS[gpShellStyle][lkey]);
+            const t = svgEl("text", { x, y: y + 4, class: "il-svg-label" }, labels[lkey]);
             svg.append(c, t);
             gpSvgMap[`b_${idx}`] = c;
             gpSvgMap[`lbl_${lkey}`] = t;
         }
 
-        // Center View(8), Guide(16), Menu(9)
-        const centers = [[8, 240, 126, 12, "b8"], [16, 280, 118, 15, "b16"], [9, 320, 126, 12, "b9"]];
-        for (const [idx, x, y, r, lkey] of centers) {
-            const c = svgEl("circle", { cx: x, cy: y, r, class: "il-svg-key" });
-            const t = svgEl("text", { x, y: y + 3.5, class: "il-svg-label il-svg-xs" }, SHELL_LABELS[gpShellStyle][lkey]);
-            svg.append(c, t);
-            gpSvgMap[`b_${idx}`] = c;
-            gpSvgMap[`lbl_${lkey}`] = t;
+        // Center Controls: Touchpad for PS4/PS5, Select/Start/PS/Analog for PS1-PS3, View/Xbox/Menu for Xbox/Switch
+        if (renderedShellStyle === "ps4" || renderedShellStyle === "ps5") {
+            const tp = svgEl("rect", { x: 222, y: 84, width: 116, height: 54, rx: 8, class: "il-svg-key il-svg-touchpad" });
+            const tpLbl = svgEl("text", { x: 280, y: 115, class: "il-svg-label il-svg-xs" }, labels.b17);
+            svg.append(tp, tpLbl);
+            gpSvgMap.b_17 = tp;
+            gpSvgMap.lbl_b17 = tpLbl;
+
+            if (renderedShellStyle === "ps4") {
+                svg.append(svgEl("rect", { x: 230, y: 86, width: 100, height: 4, rx: 2, class: "il-svg-lightbar" }));
+            }
+
+            const shareBtn = svgEl("rect", { x: 196, y: 92, width: 18, height: 28, rx: 6, class: "il-svg-key" });
+            const shareLbl = svgEl("text", { x: 205, y: 132, class: "il-svg-label il-svg-xs" }, labels.b8);
+            const optBtn = svgEl("rect", { x: 346, y: 92, width: 18, height: 28, rx: 6, class: "il-svg-key" });
+            const optLbl = svgEl("text", { x: 355, y: 132, class: "il-svg-label il-svg-xs" }, labels.b9);
+            const psBtn = svgEl("circle", { cx: 280, cy: 162, r: 13, class: "il-svg-key" });
+            const psLbl = svgEl("text", { x: 280, y: 165.5, class: "il-svg-label il-svg-xs" }, labels.b16);
+            svg.append(shareBtn, shareLbl, optBtn, optLbl, psBtn, psLbl);
+            gpSvgMap.b_8 = shareBtn;
+            gpSvgMap.lbl_b8 = shareLbl;
+            gpSvgMap.b_9 = optBtn;
+            gpSvgMap.lbl_b9 = optLbl;
+            gpSvgMap.b_16 = psBtn;
+            gpSvgMap.lbl_b16 = psLbl;
+
+            if (renderedShellStyle === "ps5") {
+                const micBtn = svgEl("rect", { x: 266, y: 184, width: 28, height: 14, rx: 5, class: "il-svg-key" });
+                const micLbl = svgEl("text", { x: 280, y: 194, class: "il-svg-label il-svg-xs" }, labels.b18);
+                svg.append(micBtn, micLbl);
+                gpSvgMap.b_18 = micBtn;
+                gpSvgMap.lbl_b18 = micLbl;
+            }
+        } else if (renderedShellStyle === "ps1") {
+            const selBtn = svgEl("rect", { x: 230, y: 128, width: 34, height: 14, rx: 4, class: "il-svg-key" });
+            const selLbl = svgEl("text", { x: 247, y: 154, class: "il-svg-label il-svg-xs" }, labels.b8);
+            const stBtn = svgEl("rect", { x: 296, y: 128, width: 34, height: 14, rx: 4, class: "il-svg-key" });
+            const stLbl = svgEl("text", { x: 313, y: 154, class: "il-svg-label il-svg-xs" }, labels.b9);
+            svg.append(selBtn, selLbl, stBtn, stLbl);
+            gpSvgMap.b_8 = selBtn;
+            gpSvgMap.lbl_b8 = selLbl;
+            gpSvgMap.b_9 = stBtn;
+            gpSvgMap.lbl_b9 = stLbl;
+        } else {
+            const centers = [[8, 240, 126, 13, "b8"], [16, 280, 122, 15, "b16"], [9, 320, 126, 13, "b9"]];
+            for (const [idx, x, y, r, lkey] of centers) {
+                const c = svgEl("circle", { cx: x, cy: y, r, class: "il-svg-key" });
+                const t = svgEl("text", { x, y: y + 3.5, class: "il-svg-label il-svg-xs" }, labels[lkey]);
+                svg.append(c, t);
+                gpSvgMap[`b_${idx}`] = c;
+                gpSvgMap[`lbl_${lkey}`] = t;
+            }
         }
 
         host.replaceChildren(svg);
     }
 
-    function applyGamepadShellLabels() {
-        const labels = SHELL_LABELS[gpShellStyle] || SHELL_LABELS.xbox;
-        for (const [k, text] of Object.entries(labels)) {
-            if (gpSvgMap[`lbl_${k}`]) gpSvgMap[`lbl_${k}`].textContent = text;
-        }
-    }
-
     byId("gp-shell-select")?.addEventListener("change", (ev) => {
-        gpShellStyle = ev.currentTarget.value || "xbox";
-        applyGamepadShellLabels();
+        gpShellMode = ev.currentTarget.value || "auto";
+        buildGamepadSvg(resolveShellStyle(lastInpForShell));
+        if (lastInpForShell) updateGamepadVisual(lastInpForShell);
     });
 
     function updateGamepadVisual(inp) {
-        if (!gpSvgMap.stick_L3) buildGamepadSvg();
+        lastInpForShell = inp || null;
+        const targetStyle = resolveShellStyle(inp);
+        if (!renderedShellStyle || renderedShellStyle !== targetStyle) {
+            buildGamepadSvg(targetStyle);
+        }
         const lt = Math.max(0, Math.min(1, inp?.lt ?? 0));
         const rt = Math.max(0, Math.min(1, inp?.rt ?? 0));
-        const labels = SHELL_LABELS[gpShellStyle] || SHELL_LABELS.xbox;
+        const labels = SHELL_LABELS[renderedShellStyle] || SHELL_LABELS.xbox;
 
         if (gpSvgMap.t_lt) {
             gpSvgMap.t_lt.fill.setAttribute("width", String(Math.round(gpSvgMap.t_lt.maxW * lt)));
@@ -1268,6 +1348,21 @@ function createInputLab(invoke, opts = {}) {
         },
         setPane(pane) { setPane(pane); },
         activePane() { return activePane; },
+        getActiveHidGamepad() {
+            const list = lastSnap?.hidDevices;
+            if (!Array.isArray(list) || !list.length) return null;
+            return list.find((h) => h?.normalizedGamepad && (h.reportCount || 0) > 0)
+                || list.find((h) => h?.normalizedGamepad)
+                || null;
+        },
+        getAllHidGamepads() {
+            const list = lastSnap?.hidDevices;
+            if (!Array.isArray(list) || !list.length) return [];
+            return list
+                .filter((h) => h?.normalizedGamepad)
+                .slice()
+                .sort((a, b) => (b.reportCount || 0) - (a.reportCount || 0));
+        },
         updateGamepadVisual(inp) {
             updateGamepadVisual(inp);
             if (isVisible && activePane === "latency") {

@@ -207,6 +207,44 @@
     gap: 6px;
     margin-top: 8px;
 }
+.gp-player-roster {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+    margin: 6px 0 4px;
+}
+.gp-player-chip {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    padding: 5px 8px;
+    border-radius: 5px;
+    border: 1px solid var(--cw-border-strong);
+    background: var(--cw-bg-app);
+    cursor: pointer;
+    font-size: calc(10.5px * var(--cw-font-scale, 1));
+    transition: border-color 0.12s ease, background-color 0.12s ease;
+}
+.gp-player-chip:hover {
+    border-color: var(--cw-accent);
+}
+.gp-player-chip.is-selected {
+    border-color: #38bdf8;
+    background: rgba(56, 189, 248, 0.12);
+}
+.gp-player-badge {
+    font-family: Consolas, monospace;
+    font-weight: 700;
+    font-size: calc(10px * var(--cw-font-scale, 1));
+    padding: 2px 6px;
+    border-radius: 999px;
+    background: rgba(56, 189, 248, 0.22);
+    color: #38bdf8;
+}
+.gp-player-chip.is-p1 .gp-player-badge {
+    background: rgba(72, 187, 120, 0.22);
+    color: #48bb78;
+}
 .gd-adapter-id {
     font-family: Consolas, monospace;
     font-size: calc(9.5px * var(--cw-font-scale, 1));
@@ -272,6 +310,19 @@
     fill: var(--gp-tint, rgba(56, 189, 248, 0.45));
     stroke: var(--gp-tint, #38bdf8);
     filter: drop-shadow(0 0 6px rgba(56, 189, 248, 0.5));
+}
+.il-svg-touchpad {
+    fill: rgba(148, 163, 184, 0.08);
+    stroke-dasharray: none;
+}
+.il-svg-touchpad.is-pressed {
+    fill: rgba(56, 189, 248, 0.36);
+    stroke: #38bdf8;
+    filter: drop-shadow(0 0 8px rgba(56, 189, 248, 0.55));
+}
+.il-svg-lightbar {
+    fill: rgba(56, 189, 248, 0.85);
+    filter: drop-shadow(0 0 4px rgba(56, 189, 248, 0.75));
 }
 .il-svg-stick-cap {
     fill: rgba(56, 189, 248, 0.22);

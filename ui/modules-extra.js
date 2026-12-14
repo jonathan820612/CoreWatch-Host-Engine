@@ -628,6 +628,43 @@ function createExtraModules(invoke) {
                 launchBtn.title = `Launch ${app.name} (${app.launchTarget})`;
                 foot.append(launchBtn);
             }
+            if (app.installed) {
+                const unBtn = actionButton("🗑 Uninstall", async (ev) => {
+                    ev.preventDefault();
+                    ev.stopPropagation();
+                    if (busyKeys.has("appstore-install")) {
+                        toast("Another package operation is currently running — please wait.", "info");
+                        return;
+                    }
+                    if (!(await confirmDashboardAction(`Uninstall ${app.name}?`, `Uninstall ${app.name} (${app.id}) via WinGet / Windows uninstaller?`, "Uninstall"))) return;
+                    await withBusy("appstore-install", unBtn, async () => {
+                        show("appstore-status", `Uninstalling ${app.name} (${app.id})…`);
+                        window.cwAppCenterLog?.start(`Uninstalling ${app.name} (${app.id})…`);
+                        try {
+                            const out = await invoke("app_installer_action", {
+                                action: {
+                                    kind: "uninstall",
+                                    id: app.id,
+                                    installed_app_id: app.installedAppId || null,
+                                },
+                            });
+                            window.cwAppCenterLog?.finish(`Uninstalled ${app.name}`, String(out), true);
+                            await loadAppStore(true);
+                            window.dispatchEvent(new CustomEvent("cw-apps-changed"));
+                            show("appstore-status", String(out));
+                            toast(`Uninstalled ${app.name}`, "ok");
+                        } catch (err) {
+                            const msg = String(err);
+                            window.cwAppCenterLog?.finish(`Uninstall failed: ${app.name}`, msg, false);
+                            show("appstore-status", msg);
+                            toast(msg, "crit", 4500);
+                        }
+                    });
+                });
+                unBtn.className = "console-clear-btn btn-danger appstore-launch-btn";
+                unBtn.title = `Uninstall ${app.name}`;
+                foot.append(unBtn);
+            }
             card.append(foot);
             grid.append(card);
         }
@@ -644,9 +681,47 @@ function createExtraModules(invoke) {
                 pkgManagers = await invoke("app_installer_managers");
             }
             strip.replaceChildren(...pkgManagers.map((m) => {
-                const badge = pill(m.available ? `${m.name}: ON` : `${m.name}: OFF`, m.available ? "ok" : "crit");
-                badge.title = m.available ? `${m.name} (${m.version || "detected"})` : `${m.name} is not installed`;
-                return badge;
+                const btn = document.createElement("button");
+                btn.type = "button";
+                if (m.available) {
+                    btn.className = "diag-pill diag-ok appmgr-pill-btn";
+                    btn.textContent = `${m.name}: ON`;
+                    btn.title = `${m.name} (${m.version || "detected"})`;
+                    btn.disabled = true;
+                } else {
+                    btn.className = "diag-pill diag-crit appmgr-pill-btn is-installable";
+                    btn.textContent = `${m.name}: OFF`;
+                    btn.title = `Click to install ${m.name}`;
+                    btn.addEventListener("click", async () => {
+                        if (busyKeys.has("appstore-mgr-install")) {
+                            toast("Another package manager install is running — please wait.", "info");
+                            return;
+                        }
+                        const hint = m.id === "choco"
+                            ? "Chocolatey requires CoreWatch to be running as Administrator."
+                            : m.id === "scoop"
+                                ? "Scoop will be installed for your user profile via get.scoop.sh."
+                                : "WinGet (App Installer) will be downloaded and registered.";
+                        if (!(await confirmDashboardAction(`Install ${m.name}?`, hint, `Install ${m.name}`))) return;
+                        await withBusy("appstore-mgr-install", btn, async () => {
+                            btn.disabled = true;
+                            btn.textContent = `⏳ ${m.name}…`;
+                            window.cwAppCenterLog?.start(`Installing package manager: ${m.name}…`);
+                            try {
+                                const out = await invoke("app_installer_action", { action: { kind: "install_manager", manager: m.id } });
+                                window.cwAppCenterLog?.finish(`Installed ${m.name}`, String(out), true);
+                                toast(`${m.name} installed`, "ok", 3500);
+                                await loadPackageManagers(true);
+                            } catch (err) {
+                                const msg = String(err);
+                                window.cwAppCenterLog?.finish(`Failed to install ${m.name}`, msg, false);
+                                toast(msg, "crit", 5000);
+                                await loadPackageManagers(true);
+                            }
+                        });
+                    });
+                }
+                return btn;
             }));
         } catch { /* ignore */ }
     }
@@ -671,7 +746,7 @@ function createExtraModules(invoke) {
     }
     window.addEventListener("cw-appmgr-pane", (ev) => {
         if (ev.detail === "managers") void loadPackageManagers(false);
-        else if (ev.detail === "packages" || ev.detail === "catalog") void loadAppStore(false);
+        else if (ev.detail === "install" || ev.detail === "packages" || ev.detail === "catalog") void loadAppStore(false);
     });
     window.addEventListener("cw-appmgr-refresh", () => void loadAppStore(true));
 
@@ -694,17 +769,20 @@ function createExtraModules(invoke) {
             const ids = [...selectedPkgIds];
             if (!ids.length) return;
             show("appstore-status", `Installing ${ids.length} package(s) via WinGet…`);
+            window.cwAppCenterLog?.start(`Installing ${ids.length} curated package(s) via WinGet: ${ids.join(", ")}`);
             try {
                 const logOut = await invoke("app_installer_action", { action: { kind: "install_batch", ids } });
-                byId("appstore-log-pre").textContent = logOut;
+                window.cwAppCenterLog?.finish("Curated batch install finished", String(logOut), true);
                 selectedPkgIds.clear();
                 await loadAppStore(true);
                 window.dispatchEvent(new CustomEvent("cw-apps-changed"));
                 show("appstore-status", "Batch install finished — Installed Apps refreshed.");
                 toast("Batch install finished", "ok");
             } catch (err) {
-                byId("appstore-log-pre").textContent = String(err);
-                show("appstore-status", String(err));
+                const msg = String(err);
+                window.cwAppCenterLog?.finish("Curated batch install failed", msg, false);
+                show("appstore-status", msg);
+                toast(msg, "crit", 4500);
             }
         }).finally(() => updateBatchBtn());
     });
@@ -733,16 +811,19 @@ function createExtraModules(invoke) {
                         }
                         void withBusy("appstore-install", inst, async () => {
                             show("appstore-status", `Installing ${r.id} via ${pkgMgr}…`);
+                            window.cwAppCenterLog?.start(`Installing ${r.name || r.id} (${r.id}) via ${pkgMgr}…`);
                             try {
                                 const out = await invoke("app_installer_action", { action: { kind: "install_batch", ids: [r.id], manager: pkgMgr } });
-                                byId("appstore-log-pre").textContent = out;
+                                window.cwAppCenterLog?.finish(`Installed ${r.name || r.id}`, String(out), true);
                                 await loadAppStore(true);
                                 window.dispatchEvent(new CustomEvent("cw-apps-changed"));
                                 show("appstore-status", `Finished ${r.id} via ${pkgMgr} — Installed Apps refreshed.`);
                                 toast(`Installed ${r.name || r.id}`, "ok");
                             } catch (err) {
-                                byId("appstore-log-pre").textContent = String(err);
-                                show("appstore-status", String(err));
+                                const msg = String(err);
+                                window.cwAppCenterLog?.finish(`Install failed: ${r.name || r.id}`, msg, false);
+                                show("appstore-status", msg);
+                                toast(msg, "crit", 4500);
                             }
                         }).finally(() => updateBatchBtn());
                     });
@@ -1088,7 +1169,7 @@ function createExtraModules(invoke) {
         devices: loadDevices,
         organizer: loadOrganizer,
         appstore: () => {
-            window.selectAppMgrPane?.("packages");
+            window.selectAppMgrPane?.("install");
             return loadAppStore(false);
         },
         github: loadGitHub,

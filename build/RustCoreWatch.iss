@@ -68,7 +68,7 @@ Name: "english"; MessagesFile: "compiler:Default.isl"
 
 [Messages]
 WelcomeLabel1=Welcome to RustCoreWatch Setup
-WelcomeLabel2=This wizard installs [name/ver] — a native Rust system telemetry dashboard, standalone RGB lighting studio, diagnostics lab, and operations suite.%n%nOn the next steps you can choose a preset or pick the exact tabs and optional hardware components you want installed.
+WelcomeLabel2=This wizard installs [name/ver] — a native Rust system telemetry dashboard, standalone RGB lighting studio, diagnostics lab, and operations suite.%n%nAnti-Cheat Safe by Design: zero DLL injection, zero game memory hooks, and automatic Anti-Cheat Safe Mode for Riot Vanguard, Easy Anti-Cheat, and BattlEye.%n%nOn the next steps you can choose a preset or pick the exact tabs and optional hardware components you want installed.
 SelectComponentsDesc=Choose a preset or pick the exact tabs and modules you want enabled in RustCoreWatch.
 SelectComponentsLabel2=Manage modules in Settings or by re-running Setup.
 
@@ -127,7 +127,7 @@ Name: "tabs\system\plugins"; Description: "Plugins & Extension SDK (Native Rust 
 ; Optional Companion Tools & Hardware Sensor Helper
 Name: "extras"; Description: "Optional Hardware Sensors & Companion Tools"; Types: full essentials gamer developer itpro
 #ifdef HasSensors
-Name: "extras\sensors"; Description: "Full Hardware Sensor & Fan Control Helper (Motherboard SuperIO PWM, NVMe/SATA SMART Temps & AIO)"; Types: full essentials gamer developer itpro
+Name: "extras\sensors"; Description: "Full Hardware Sensor & Fan Control Helper (Legacy LibreHardwareMonitor — skip for Riot Vanguard/EAC games; prefer PawnIO)"; Types: custom
 #endif
 #ifdef HasFleetAgent
 Name: "extras\agent"; Description: "CoreWatch Remote Fleet Companion Agent (corewatch-agent.exe for Homelab/LAN hosts)"; Types: full developer itpro
@@ -138,8 +138,8 @@ Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; GroupDescription: "S
 Name: "priv_user"; Description: "Standard User mode (Recommended — no UAC prompt; GPU sensors & HID/NVAPI RGB)"; GroupDescription: "Launch Privilege Mode:"; Flags: exclusive
 Name: "priv_admin"; Description: "Administrator mode (Auto-elevate — CPU die temps via PawnIO, SMBus RAM RGB & System controls)"; GroupDescription: "Launch Privilege Mode:"; Flags: exclusive unchecked
 Name: "lowmemory"; Description: "Enable Low-Memory Mode (disables WebView2 GPU compositor; saves ~200 MB RAM)"; GroupDescription: "Performance:"; Flags: unchecked
-Name: "installpawnio"; Description: "Install PawnIO signed kernel driver via WinGet (needed for CPU die temps & SMBus RAM RGB)"; GroupDescription: "Hardware Drivers:"; Check: not IsPawnIoInstalled; Flags: unchecked
-Name: "installvigem"; Description: "Install ViGEmBus signed virtual controller driver via WinGet (for Gamepad drift & weak-trigger bridge)"; GroupDescription: "Hardware Drivers:"; Check: not IsVigemInstalled; Flags: unchecked
+Name: "installpawnio"; Description: "Install PawnIO signed kernel driver via WinGet (Anti-Cheat & Defender safe — recommended for CPU die temps & SMBus RAM RGB)"; GroupDescription: "Hardware Drivers:"; Check: not IsPawnIoInstalled; Flags: unchecked
+Name: "installvigem"; Description: "Install ViGEmBus signed virtual controller driver via WinGet (optional — disable virtual controller bridge during competitive anti-cheat matches)"; GroupDescription: "Hardware Drivers:"; Check: not IsVigemInstalled; Flags: unchecked
 Name: "dev_path"; Description: "Add RustCoreWatch folder to User PATH (run --smoke-test, --sensor-status, --rgb-probe from terminal)"; GroupDescription: "Developer Options:"; Flags: unchecked
 Name: "dev_plugins_shortcut"; Description: "Create Start Menu shortcut to the Plugins SDK folder"; GroupDescription: "Developer Options:"; Flags: unchecked
 Name: "dev_diag_shortcut"; Description: "Create Start Menu shortcut for Developer Diagnostics CLI (sensor status & SHA-256 self-check)"; GroupDescription: "Developer Options:"; Flags: unchecked

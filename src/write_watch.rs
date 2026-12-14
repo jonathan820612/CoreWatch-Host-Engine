@@ -906,6 +906,18 @@ fn is_protected_process_name(name: &str) -> bool {
             | "winlogon.exe"
             | "dwm.exe"
             | "svchost.exe"
+            | "vgc.exe"
+            | "vgtray.exe"
+            | "easyanticheat.exe"
+            | "easyanticheat_eos.exe"
+            | "beservice.exe"
+            | "eaanticheat.gameservice.exe"
+            | "eaanticheat.gameservicelauncher.exe"
+            | "faceitclient.exe"
+            | "faceitservice.exe"
+            | "ace-service64.exe"
+            | "sguard64.exe"
+            | "sguardsvc64.exe"
     )
 }
 
@@ -917,7 +929,7 @@ fn throttle_process(pid: u32) -> Result<String, String> {
         && is_protected_process_name(&name)
     {
         return Err(format!(
-            "Refusing to throttle protected Windows process {name}."
+            "Refusing to throttle protected Windows or anti-cheat process {name}."
         ));
     }
     let raw = unsafe { OpenProcess(PROCESS_SET_INFORMATION, 0, pid) };

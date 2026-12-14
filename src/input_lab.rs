@@ -195,6 +195,21 @@ pub struct HidHatValue {
     pub direction: String,
 }
 
+#[derive(Debug, Clone, Default, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct NormalizedHidGamepad {
+    pub lx: f64,
+    pub ly: f64,
+    pub rx: f64,
+    pub ry: f64,
+    pub lt: f64,
+    pub rt: f64,
+    pub buttons_mask: u32,
+    pub shell_style: String,
+    pub model: String,
+    pub has_touchpad: bool,
+}
+
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct GenericHidState {
@@ -208,6 +223,7 @@ pub struct GenericHidState {
     pub tested_buttons: Vec<u16>,
     pub axes: Vec<HidAxisValue>,
     pub hat: Option<HidHatValue>,
+    pub normalized_gamepad: Option<NormalizedHidGamepad>,
     pub polling: PollingStats,
     pub last_report_hex: String,
     pub report_count: u64,
@@ -470,6 +486,7 @@ struct CachedHidDevice {
     tested_buttons: HashSet<u16>,
     axes: Vec<HidAxisValue>,
     hat: Option<HidHatValue>,
+    normalized_gamepad: Option<NormalizedHidGamepad>,
     polling: PollingTracker,
     last_report_hex: String,
     report_count: u64,
@@ -541,12 +558,37 @@ fn is_window_foreground(main_hwnd: isize) -> bool {
 // 3. PUBLIC CONTROL & POLLING API
 // =========================================================================
 
+pub fn is_running() -> bool {
+    engine_mutex()
+        .lock()
+        .ok()
+        .and_then(|g| {
+            g.as_ref()
+                .and_then(|rt| rt.state.lock().ok().map(|s| s.active))
+        })
+        .unwrap_or(false)
+}
+
 pub fn start(
     main_hwnd: isize,
     capture_keyboard: bool,
     capture_mouse: bool,
     capture_hid: bool,
 ) -> Result<InputLabStatus, String> {
+    if let Some(ac) = crate::game_profiles::detect_active_anticheat_now() {
+        stop_if_running();
+        return Ok(InputLabStatus {
+            active: false,
+            capture_keyboard: false,
+            capture_mouse: false,
+            capture_hid: false,
+            device_count: 0,
+            message: format!(
+                "Anti-Cheat Safe Mode ({ac} active): Raw Input capture is paused while an anti-cheat is running."
+            ),
+        });
+    }
+
     let mut guard = engine_mutex()
         .lock()
         .map_err(|_| "Input Lab lock poisoned")?;
@@ -717,6 +759,7 @@ pub fn poll_snapshot() -> InputLabSnapshot {
                 tested_buttons: tested,
                 axes: h.axes.clone(),
                 hat: h.hat.clone(),
+                normalized_gamepad: h.normalized_gamepad.clone(),
                 polling: h.polling.snapshot(now_us),
                 last_report_hex: h.last_report_hex.clone(),
                 report_count: h.report_count,
@@ -1540,6 +1583,245 @@ fn process_hid_packet(
     }
     dev.axes = axes;
     dev.hat = hat;
+    dev.normalized_gamepad = decode_normalized_gamepad(
+        &dev.vid,
+        &dev.pid,
+        &dev.name,
+        report,
+        &dev.pressed_buttons,
+        &dev.axes,
+        dev.hat.as_ref(),
+    );
+}
+
+fn norm_u8_axis(b: u8) -> f64 {
+    ((f64::from(b) - 127.5) / 127.5).clamp(-1.0, 1.0)
+}
+
+fn norm_u8_trig(b: u8) -> f64 {
+    (f64::from(b) / 255.0).clamp(0.0, 1.0)
+}
+
+fn dpad_nibble_bits(nibble: u8) -> u32 {
+    match nibble & 0x0F {
+        0 => 1 << 12,
+        1 => (1 << 12) | (1 << 15),
+        2 => 1 << 15,
+        3 => (1 << 13) | (1 << 15),
+        4 => 1 << 13,
+        5 => (1 << 13) | (1 << 14),
+        6 => 1 << 14,
+        7 => (1 << 12) | (1 << 14),
+        _ => 0,
+    }
+}
+
+fn decode_normalized_gamepad(
+    vid_hex: &str,
+    pid_hex: &str,
+    name: &str,
+    report: &[u8],
+    pressed_buttons: &[u16],
+    axes: &[HidAxisValue],
+    hat: Option<&HidHatValue>,
+) -> Option<NormalizedHidGamepad> {
+    let vid = u16::from_str_radix(vid_hex.trim_start_matches("0x").trim_start_matches("0X"), 16)
+        .unwrap_or(0);
+    let pid = u16::from_str_radix(pid_hex.trim_start_matches("0x").trim_start_matches("0X"), 16)
+        .unwrap_or(0);
+    let low_name = name.to_ascii_lowercase();
+    if vid == 0x045E || low_name.contains("xbox") || low_name.contains("xinput") {
+        return None;
+    }
+    let (model, _family, shell_style, has_touchpad) =
+        crate::gamepad::identify_controller(vid, pid, name);
+
+    // 1. Sony DualShock 4 (USB & Bluetooth basic 0x01 / Bluetooth extended 0x11)
+    if vid == 0x054C && matches!(pid, 0x05C4 | 0x09CC | 0x0BA0) {
+        let off = if report.first() == Some(&0x01) && report.len() >= 10 {
+            Some(1usize)
+        } else if report.first() == Some(&0x11) && report.len() >= 12 {
+            Some(3usize)
+        } else {
+            None
+        };
+        if let Some(o) = off {
+            let b0 = report[o + 4];
+            let b1 = report[o + 5];
+            let b2 = report[o + 6];
+            let mut mask = dpad_nibble_bits(b0);
+            if (b0 & 0x10) != 0 { mask |= 1 << 2; } // Square
+            if (b0 & 0x20) != 0 { mask |= 1 << 0; } // Cross
+            if (b0 & 0x40) != 0 { mask |= 1 << 1; } // Circle
+            if (b0 & 0x80) != 0 { mask |= 1 << 3; } // Triangle
+            if (b1 & 0x01) != 0 { mask |= 1 << 4; } // L1
+            if (b1 & 0x02) != 0 { mask |= 1 << 5; } // R1
+            if (b1 & 0x04) != 0 { mask |= 1 << 6; } // L2
+            if (b1 & 0x08) != 0 { mask |= 1 << 7; } // R2
+            if (b1 & 0x10) != 0 { mask |= 1 << 8; } // Share
+            if (b1 & 0x20) != 0 { mask |= 1 << 9; } // Options
+            if (b1 & 0x40) != 0 { mask |= 1 << 10; } // L3
+            if (b1 & 0x80) != 0 { mask |= 1 << 11; } // R3
+            if (b2 & 0x01) != 0 { mask |= 1 << 16; } // PS
+            if (b2 & 0x02) != 0 { mask |= 1 << 17; } // Touchpad Click
+            return Some(NormalizedHidGamepad {
+                lx: norm_u8_axis(report[o]),
+                ly: norm_u8_axis(report[o + 1]),
+                rx: norm_u8_axis(report[o + 2]),
+                ry: norm_u8_axis(report[o + 3]),
+                lt: norm_u8_trig(report[o + 7]),
+                rt: norm_u8_trig(report[o + 8]),
+                buttons_mask: mask,
+                shell_style: shell_style.into(),
+                model,
+                has_touchpad,
+            });
+        }
+    }
+
+    // 2. Sony DualSense / DualSense Edge (USB 0x01 >=11, BT basic 0x01 <=12, BT extended 0x31)
+    if vid == 0x054C && matches!(pid, 0x0CE6 | 0x0DF2) {
+        if report.first() == Some(&0x01) && report.len() <= 12 && report.len() >= 10 {
+            let b0 = report[5];
+            let b1 = report[6];
+            let b2 = report[7];
+            let mut mask = dpad_nibble_bits(b0);
+            if (b0 & 0x10) != 0 { mask |= 1 << 2; }
+            if (b0 & 0x20) != 0 { mask |= 1 << 0; }
+            if (b0 & 0x40) != 0 { mask |= 1 << 1; }
+            if (b0 & 0x80) != 0 { mask |= 1 << 3; }
+            if (b1 & 0x01) != 0 { mask |= 1 << 4; }
+            if (b1 & 0x02) != 0 { mask |= 1 << 5; }
+            if (b1 & 0x04) != 0 { mask |= 1 << 6; }
+            if (b1 & 0x08) != 0 { mask |= 1 << 7; }
+            if (b1 & 0x10) != 0 { mask |= 1 << 8; }
+            if (b1 & 0x20) != 0 { mask |= 1 << 9; }
+            if (b1 & 0x40) != 0 { mask |= 1 << 10; }
+            if (b1 & 0x80) != 0 { mask |= 1 << 11; }
+            if (b2 & 0x01) != 0 { mask |= 1 << 16; }
+            if (b2 & 0x02) != 0 { mask |= 1 << 17; }
+            return Some(NormalizedHidGamepad {
+                lx: norm_u8_axis(report[1]),
+                ly: norm_u8_axis(report[2]),
+                rx: norm_u8_axis(report[3]),
+                ry: norm_u8_axis(report[4]),
+                lt: norm_u8_trig(report[8]),
+                rt: norm_u8_trig(report[9]),
+                buttons_mask: mask,
+                shell_style: shell_style.into(),
+                model,
+                has_touchpad,
+            });
+        }
+        let off = if report.first() == Some(&0x01) && report.len() >= 11 {
+            Some(1usize)
+        } else if report.first() == Some(&0x31) && report.len() >= 12 {
+            Some(2usize)
+        } else {
+            None
+        };
+        if let Some(o) = off {
+            let b0 = report[o + 7];
+            let b1 = report[o + 8];
+            let b2 = report[o + 9];
+            let mut mask = dpad_nibble_bits(b0);
+            if (b0 & 0x10) != 0 { mask |= 1 << 2; }
+            if (b0 & 0x20) != 0 { mask |= 1 << 0; }
+            if (b0 & 0x40) != 0 { mask |= 1 << 1; }
+            if (b0 & 0x80) != 0 { mask |= 1 << 3; }
+            if (b1 & 0x01) != 0 { mask |= 1 << 4; }
+            if (b1 & 0x02) != 0 { mask |= 1 << 5; }
+            if (b1 & 0x04) != 0 { mask |= 1 << 6; }
+            if (b1 & 0x08) != 0 { mask |= 1 << 7; }
+            if (b1 & 0x10) != 0 { mask |= 1 << 8; }
+            if (b1 & 0x20) != 0 { mask |= 1 << 9; }
+            if (b1 & 0x40) != 0 { mask |= 1 << 10; }
+            if (b1 & 0x80) != 0 { mask |= 1 << 11; }
+            if (b2 & 0x01) != 0 { mask |= 1 << 16; } // PS
+            if (b2 & 0x02) != 0 { mask |= 1 << 17; } // Touchpad
+            if (b2 & 0x04) != 0 { mask |= 1 << 18; } // Mic Mute
+            return Some(NormalizedHidGamepad {
+                lx: norm_u8_axis(report[o]),
+                ly: norm_u8_axis(report[o + 1]),
+                rx: norm_u8_axis(report[o + 2]),
+                ry: norm_u8_axis(report[o + 3]),
+                lt: norm_u8_trig(report[o + 4]),
+                rt: norm_u8_trig(report[o + 5]),
+                buttons_mask: mask,
+                shell_style: shell_style.into(),
+                model,
+                has_touchpad,
+            });
+        }
+    }
+
+    // 3. Generic HID Gamepad fallback (PS3/PS2/PS1, Switch, DirectInput)
+    let axis_val = |names: &[&str]| -> f64 {
+        axes.iter()
+            .find(|a| names.iter().any(|n| a.name.eq_ignore_ascii_case(n)))
+            .map_or(0.0, |a| a.normalized)
+    };
+    let lx = axis_val(&["X"]);
+    let ly = axis_val(&["Y"]);
+    let has_rz = axes.iter().any(|a| a.name.eq_ignore_ascii_case("Rz"));
+    let (rx, ry, lt, rt) = if has_rz {
+        let rx = axis_val(&["Z"]);
+        let ry = axis_val(&["Rz"]);
+        let lt = axes
+            .iter()
+            .find(|a| a.name.eq_ignore_ascii_case("Rx") || a.name.eq_ignore_ascii_case("Slider"))
+            .map_or(0.0, |a| ((a.normalized + 1.0) * 0.5).clamp(0.0, 1.0));
+        let rt = axes
+            .iter()
+            .find(|a| a.name.eq_ignore_ascii_case("Ry") || a.name.eq_ignore_ascii_case("Dial"))
+            .map_or(0.0, |a| ((a.normalized + 1.0) * 0.5).clamp(0.0, 1.0));
+        (rx, ry, lt, rt)
+    } else {
+        let rx = axis_val(&["Rx", "Z"]);
+        let ry = axis_val(&["Ry"]);
+        let lt = axes
+            .iter()
+            .find(|a| a.name.eq_ignore_ascii_case("Slider"))
+            .map_or(0.0, |a| ((a.normalized + 1.0) * 0.5).clamp(0.0, 1.0));
+        let rt = axes
+            .iter()
+            .find(|a| a.name.eq_ignore_ascii_case("Dial"))
+            .map_or(0.0, |a| ((a.normalized + 1.0) * 0.5).clamp(0.0, 1.0));
+        (rx, ry, lt, rt)
+    };
+
+    let mut mask: u32 = 0;
+    if let Some(h) = hat {
+        match h.direction.as_str() {
+            "N" => mask |= 1 << 12,
+            "NE" => mask |= (1 << 12) | (1 << 15),
+            "E" => mask |= 1 << 15,
+            "SE" => mask |= (1 << 13) | (1 << 15),
+            "S" => mask |= 1 << 13,
+            "SW" => mask |= (1 << 13) | (1 << 14),
+            "W" => mask |= 1 << 14,
+            "NW" => mask |= (1 << 12) | (1 << 14),
+            _ => {}
+        }
+    }
+    for &u in pressed_buttons {
+        let idx = u.saturating_sub(1);
+        if idx < 24 {
+            mask |= 1u32 << idx;
+        }
+    }
+    Some(NormalizedHidGamepad {
+        lx,
+        ly,
+        rx,
+        ry,
+        lt,
+        rt,
+        buttons_mask: mask,
+        shell_style: shell_style.into(),
+        model,
+        has_touchpad,
+    })
 }
 
 fn build_cached_hid_device(
@@ -1664,6 +1946,7 @@ fn build_cached_hid_device(
         tested_buttons: HashSet::new(),
         axes: Vec::new(),
         hat: None,
+        normalized_gamepad: None,
         polling: PollingTracker::default(),
         last_report_hex: String::new(),
         report_count: 0,

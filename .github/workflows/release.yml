@@ -1,0 +1,75 @@
+name: Build & Publish Release
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Ensure Inno Setup 6 is available
+        shell: pwsh
+        run: |
+          $iscc = Get-Command iscc.exe -ErrorAction SilentlyContinue
+          if (-not $iscc -and -not (Test-Path "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe") -and -not (Test-Path "$env:LOCALAPPDATA\Programs\Inno Setup 6\ISCC.exe")) {
+              choco install innosetup -y --no-progress
+          }
+
+      - name: Run Anti-Cheat Static Audit
+        shell: pwsh
+        run: .\build\Test-AntiCheatAudit.ps1
+
+      - name: Run Clippy (-D warnings)
+        run: cargo clippy --all-targets --locked -- -D warnings
+
+      - name: Run desktop tests
+        run: cargo test --locked --bin RustCoreWatch
+
+      - name: Check bundled JavaScript
+        shell: pwsh
+        run: |
+          foreach ($script in Get-ChildItem ui -Filter '*.js') {
+              node --check $script.FullName
+              if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          }
+
+      - name: Build Release EXE, Portable ZIP, Installer & Run Defender Audit
+        shell: pwsh
+        run: .\build\Build-Beta.ps1 -SkipClippy -SkipTests
+
+      - name: Determine Release Tag & Prerelease Flag
+        id: meta
+        shell: pwsh
+        run: |
+          $tag = $env:GITHUB_REF_NAME
+          $isPre = ($tag -match '-(alpha|beta|rc)')
+          "tag=$tag" | Out-File -FilePath $env:GITHUB_OUTPUT -Append
+          "prerelease=$($isPre.ToString().ToLowerInvariant())" | Out-File -FilePath $env:GITHUB_OUTPUT -Append
+
+      - name: Publish GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ steps.meta.outputs.tag }}
+          name: RustCoreWatch ${{ steps.meta.outputs.tag }}
+          prerelease: ${{ steps.meta.outputs.prerelease }}
+          generate_release_notes: true
+          body: |
+            ### 🛡️ Anti-Cheat Safe by Design & Verification
+            - Built from clean public source on GitHub Actions (`windows-latest`).
+            - Verified with `build/Test-AntiCheatAudit.ps1` (zero DLL injection, zero `ReadProcessMemory`/`WriteProcessMemory`, zero `SetWindowsHookEx`/`SendInput`, zero `WinRing0` references).
+            - **Strict Anti-Cheat Safe Mode** automatically pauses global Raw Input, disconnects `ViGEmBus`, and skips `OpenProcess(PROCESS_SET_INFORMATION)` on game processes when Riot Vanguard, Easy Anti-Cheat, BattlEye, EA Javelin, FACEIT, or ACE is active.
+            - Verified with `build/Test-DefenderAudit.ps1` (`MpCmdRun.exe` scan + behavioral guardrails) and `SHA256SUMS.txt`.
+
+            > See the **[Anti-Cheat Safety Wiki](https://github.com/jonathan820612/CoreWatch-Host-Engine/wiki/Anti-Cheat-Safety)** and **[Building & Verification Wiki](https://github.com/jonathan820612/CoreWatch-Host-Engine/wiki/Building-and-Verification)** for full details.
+          files: |
+            dist/RustCoreWatch-*-Setup.exe
+            dist/RustCoreWatch-*-Portable.zip
+            dist/SHA256SUMS.txt

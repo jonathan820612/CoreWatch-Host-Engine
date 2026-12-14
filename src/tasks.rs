@@ -390,6 +390,19 @@ fn protected(pid: u32, name: &str) -> bool {
                 | "powershell"
                 | "system"
                 | "registry"
+                | "vgc"
+                | "vgtray"
+                | "easyanticheat"
+                | "easyanticheat_eos"
+                | "beservice"
+                | "eaanticheat.gameservice"
+                | "eaanticheat.gameservicelauncher"
+                | "faceitclient"
+                | "faceitservice"
+                | "ace-service64"
+                | "sguard64"
+                | "sguardsvc64"
+                | "ricochet"
         )
 }
 
@@ -416,6 +429,17 @@ fn is_protected_service(name: &str) -> bool {
             | "systemeventsbroker"
             | "gpsvc"
             | "profsvc"
+            | "vgc"
+            | "vgk"
+            | "easyanticheat"
+            | "easyanticheat_eos"
+            | "beservice"
+            | "bedaisy"
+            | "eaanticheatservice"
+            | "faceit"
+            | "faceitservice"
+            | "ace-game"
+            | "ace-base"
     )
 }
 

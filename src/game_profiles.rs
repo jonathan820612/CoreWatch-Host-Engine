@@ -13,7 +13,8 @@ use std::{
     io::Write,
     mem,
     path::{Path, PathBuf},
-    sync::Mutex,
+    sync::{Mutex, OnceLock},
+    time::{Duration, Instant},
 };
 use sysinfo::{ProcessesToUpdate, System};
 use windows_sys::Win32::{
@@ -47,6 +48,99 @@ const NOISE_EXECUTABLES: &[&str] = &[
     "obs64.exe",
     "epicgameslauncher.exe",
 ];
+
+const ANTICHEAT_PROCESSES: &[(&str, &str)] = &[
+    ("vgc.exe", "Riot Vanguard"),
+    ("vgtray.exe", "Riot Vanguard"),
+    ("easyanticheat.exe", "Easy Anti-Cheat"),
+    ("easyanticheat_eos.exe", "Easy Anti-Cheat (EOS)"),
+    ("beservice.exe", "BattlEye"),
+    ("eaanticheat.gameservice.exe", "EA Javelin Anti-Cheat"),
+    ("eaanticheat.gameservicelauncher.exe", "EA Javelin Anti-Cheat"),
+    ("faceitservice.exe", "FACEIT Anti-Cheat"),
+    ("faceitclient.exe", "FACEIT Anti-Cheat"),
+    ("ace-service64.exe", "Anti-Cheat Expert (ACE)"),
+    ("sguard64.exe", "Anti-Cheat Expert (ACE)"),
+];
+
+fn detect_active_anticheat(sys: &System) -> Option<&'static str> {
+    for proc in sys.processes().values() {
+        let name = proc.name().to_string_lossy().to_ascii_lowercase();
+        if let Some((_, label)) = ANTICHEAT_PROCESSES.iter().find(|(exe, _)| *exe == name) {
+            return Some(*label);
+        }
+    }
+    None
+}
+
+fn is_anticheat_process(lower_name: &str) -> bool {
+    ANTICHEAT_PROCESSES.iter().any(|(exe, _)| *exe == lower_name)
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AntiCheatStatus {
+    pub active: bool,
+    pub detected: Option<String>,
+    pub paused_input_lab: bool,
+    pub paused_vigem: bool,
+    pub summary: String,
+}
+
+static AC_CACHE: OnceLock<Mutex<(Instant, Option<&'static str>)>> = OnceLock::new();
+
+pub fn detect_active_anticheat_now() -> Option<&'static str> {
+    let cache = AC_CACHE.get_or_init(|| {
+        Mutex::new((
+            Instant::now()
+                .checked_sub(Duration::from_secs(10))
+                .unwrap_or_else(Instant::now),
+            None,
+        ))
+    });
+    if let Ok(guard) = cache.lock()
+        && guard.0.elapsed() < Duration::from_secs(2)
+    {
+        return guard.1;
+    }
+    let mut sys = System::new();
+    sys.refresh_processes(ProcessesToUpdate::All, true);
+    let found = detect_active_anticheat(&sys);
+    if let Ok(mut guard) = cache.lock() {
+        *guard = (Instant::now(), found);
+    }
+    found
+}
+
+pub fn enforce_anticheat_guardrails() -> AntiCheatStatus {
+    if let Some(ac) = detect_active_anticheat_now() {
+        let paused_input_lab = crate::input_lab::is_running();
+        if paused_input_lab {
+            crate::input_lab::stop_if_running();
+        }
+        let paused_vigem = crate::vigem::is_running();
+        if paused_vigem {
+            crate::vigem::stop_if_running();
+        }
+        AntiCheatStatus {
+            active: true,
+            detected: Some(ac.to_owned()),
+            paused_input_lab,
+            paused_vigem,
+            summary: format!(
+                "Anti-Cheat Safe Mode ({ac} active): global Raw Input, ViGEmBus bridge, and game handle priority/affinity tuning are paused."
+            ),
+        }
+    } else {
+        AntiCheatStatus {
+            active: false,
+            detected: None,
+            paused_input_lab: false,
+            paused_vigem: false,
+            summary: "No anti-cheat detected.".into(),
+        }
+    }
+}
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -841,9 +935,24 @@ impl GameProfilesEngine {
             && (topo.is_hybrid || topo.is_multi_ccd))
             .then_some(topo.game_affinity_mask);
 
+        let active_ac = detect_active_anticheat(&sys);
+
         if let Some(pid) = game_pid {
             if game_prio.is_some() || game_mask.is_some() {
-                if let Some(saved) = apply_process_tuning(pid, game_prio, game_mask, false) {
+                if let Some(ac_name) = active_ac {
+                    let desc = format!(
+                        "Anti-Cheat Safe Mode ({ac_name}): skipped game handle priority/affinity tuning"
+                    );
+                    applied_actions.push(desc);
+                    receipts.push(SettingReceipt {
+                        setting: "CPU Routing & Priority".into(),
+                        status: "Protected".into(),
+                        detail: format!(
+                            "Anti-Cheat Safe Mode ({ac_name} active): skipped OpenProcess(PROCESS_SET_INFORMATION) on game PID {pid}; OS power plan & cooling still applied"
+                        ),
+                    });
+                } else if let Some(saved) = apply_process_tuning(pid, game_prio, game_mask, false)
+                {
                     saved_procs.push(saved);
                     let desc = format!(
                         "Game PID {pid}: {:?} + {}",
@@ -894,6 +1003,7 @@ impl GameProfilesEngine {
             for proc in sys.processes().values() {
                 let name = proc.name().to_string_lossy().to_ascii_lowercase();
                 if NOISE_EXECUTABLES.iter().any(|n| *n == name)
+                    && !is_anticheat_process(&name)
                     && let Some(saved) = apply_process_tuning(
                         proc.pid().as_u32(),
                         Some(BELOW_NORMAL_PRIORITY_CLASS),
