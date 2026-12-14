@@ -223,8 +223,11 @@ fn set_registry_security(setting: Setting, enabled: bool) -> Result<(), String> 
             let (key, _) = hklm
                 .create_subkey(r"SOFTWARE\Microsoft\Windows\CurrentVersion\Explorer")
                 .map_err(|e| format!("Could not open SmartScreen registry key: {e}"))?;
-            key.set_value("SmartScreenEnabled", &(if enabled { "Warn" } else { "Off" }))
-                .map_err(|e| format!("Could not update SmartScreen: {e}"))?;
+            key.set_value(
+                "SmartScreenEnabled",
+                &(if enabled { "Warn" } else { "Off" }),
+            )
+            .map_err(|e| format!("Could not update SmartScreen: {e}"))?;
         }
         Setting::Uac => {
             let (key, _) = hklm
@@ -281,35 +284,24 @@ fn set_registry_security(setting: Setting, enabled: bool) -> Result<(), String> 
 }
 
 fn set_defender(setting: Setting, enabled: bool) -> Result<(), String> {
-    let wmi = WMIConnection::with_namespace_path(r"ROOT\Microsoft\Windows\Defender")
-        .map_err(|error| error.to_string())?;
-    let tamper_locked_setting = matches!(
+    if matches!(
         setting,
         Setting::Realtime | Setting::Behavior | Setting::Ioav | Setting::Cloud
-    );
+    ) {
+        return Err(
+            "Core Microsoft Defender protection settings must be changed directly in Windows Security."
+                .into(),
+        );
+    }
+    let wmi = WMIConnection::with_namespace_path(r"ROOT\Microsoft\Windows\Defender")
+        .map_err(|error| error.to_string())?;
     let apply = || -> wmi::WMIResult<()> {
-        if tamper_locked_setting {
-            let status = wmi
-                .exec_query("SELECT * FROM MSFT_MpComputerStatus")?
-                .next()
-                .transpose()?;
-            let tamper = status
-                .as_ref()
-                .and_then(|status| status.get_property("IsTamperProtected").ok());
-            if tamper != Some(Variant::Bool(false)) {
-                return Ok(());
-            }
-        }
         let class = wmi.get_object("MSFT_MpPreference")?;
         let input = class
             .get_method("Set")?
             .ok_or(wmi::WMIError::NullPointerResult)?
             .spawn_instance()?;
         let (property, value) = match setting {
-            Setting::Realtime => ("DisableRealtimeMonitoring", Variant::Bool(!enabled)),
-            Setting::Behavior => ("DisableBehaviorMonitoring", Variant::Bool(!enabled)),
-            Setting::Ioav => ("DisableIOAVProtection", Variant::Bool(!enabled)),
-            Setting::Cloud => ("MAPSReporting", Variant::UI1(if enabled { 2 } else { 0 })),
             Setting::Pua => ("PUAProtection", Variant::UI1(if enabled { 1 } else { 0 })),
             Setting::NetProtection => (
                 "EnableNetworkProtection",
@@ -334,10 +326,6 @@ fn set_defender(setting: Setting, enabled: bool) -> Result<(), String> {
     };
     apply().map_err(|error| format!("Windows Defender rejected the change. {error}"))?;
     let (class, field) = match setting {
-        Setting::Realtime => ("MSFT_MpComputerStatus", "RealTimeProtectionEnabled"),
-        Setting::Behavior => ("MSFT_MpComputerStatus", "BehaviorMonitorEnabled"),
-        Setting::Ioav => ("MSFT_MpComputerStatus", "IoavProtectionEnabled"),
-        Setting::Cloud => ("MSFT_MpPreference", "MAPSReporting"),
         Setting::Pua => ("MSFT_MpPreference", "PUAProtection"),
         Setting::NetProtection => ("MSFT_MpPreference", "EnableNetworkProtection"),
         Setting::ControlledFolder => ("MSFT_MpPreference", "EnableControlledFolderAccess"),
@@ -431,7 +419,9 @@ pub struct PagefileDriveUpdate {
     pub max_mb: u32,
 }
 
-pub fn parse_paging_files_entries(entries: &[String]) -> (bool, HashMap<String, (String, u32, u32)>) {
+pub fn parse_paging_files_entries(
+    entries: &[String],
+) -> (bool, HashMap<String, (String, u32, u32)>) {
     let mut automatic = false;
     let mut map = HashMap::new();
     for raw in entries {
@@ -473,7 +463,8 @@ pub fn read_pagefile_config() -> Result<PagefileConfig, String> {
 
     let mut live_usage: HashMap<String, (u32, u32)> = HashMap::new();
     if let Ok(wmi) = WMIConnection::new() {
-        if let Ok(rows) = wmi.exec_query("SELECT AutomaticManagedPagefile FROM Win32_ComputerSystem")
+        if let Ok(rows) =
+            wmi.exec_query("SELECT AutomaticManagedPagefile FROM Win32_ComputerSystem")
             && let Some(Ok(row)) = rows.into_iter().next()
             && let Ok(Variant::Bool(flag)) = row.get_property("AutomaticManagedPagefile")
         {
@@ -559,19 +550,26 @@ pub fn set_pagefile_config(
     if automatic {
         reg_entries.push(r"?:\pagefile.sys".to_owned());
     } else {
-        let valid_drives: HashMap<String, u64> = sysinfo::Disks::new_with_refreshed_list()
+        let valid_drives: HashMap<String, (u64, u64)> = sysinfo::Disks::new_with_refreshed_list()
             .list()
             .iter()
             .filter_map(|d| {
                 let m = d.mount_point().to_string_lossy();
                 let b = m.as_bytes();
-                (b.len() >= 2 && b[0].is_ascii_alphabetic() && b[1] == b':')
-                    .then(|| (m[..2].to_ascii_uppercase(), d.total_space() / (1024 * 1024)))
+                (b.len() >= 2 && b[0].is_ascii_alphabetic() && b[1] == b':').then(|| {
+                    (
+                        m[..2].to_ascii_uppercase(),
+                        (
+                            d.total_space() / (1024 * 1024),
+                            d.available_space() / (1024 * 1024),
+                        ),
+                    )
+                })
             })
             .collect();
         for item in &drives {
             let drv = item.drive.trim().to_ascii_uppercase();
-            let Some(&total_mb) = valid_drives.get(&drv) else {
+            let Some(&(total_mb, avail_mb)) = valid_drives.get(&drv) else {
                 return Err(format!("Drive '{drv}' is not a mounted local drive."));
             };
             match item.mode.as_str() {
@@ -588,9 +586,13 @@ pub fn set_pagefile_config(
                             item.max_mb, item.initial_mb
                         ));
                     }
-                    if u64::from(item.max_mb) > total_mb {
+                    let cur_pf_mb = std::fs::metadata(format!(r"{drv}\pagefile.sys"))
+                        .map(|m| m.len() / (1024 * 1024))
+                        .unwrap_or(0);
+                    let headroom_mb = avail_mb.saturating_add(cur_pf_mb);
+                    if u64::from(item.max_mb) > total_mb || u64::from(item.max_mb) > headroom_mb {
                         return Err(format!(
-                            "{drv}: Maximum size ({} MB) exceeds drive capacity ({total_mb} MB).",
+                            "{drv}: Maximum size ({} MB) exceeds available free space ({headroom_mb} MB incl. current pagefile).",
                             item.max_mb
                         ));
                     }
@@ -674,8 +676,11 @@ fn same_boot_session(saved: u64, current: u64) -> bool {
 }
 
 fn pending_reboot_store_path() -> Option<PathBuf> {
-    std::env::var_os("LOCALAPPDATA")
-        .map(|d| PathBuf::from(d).join("com.corewatch.rust.dashboard").join("pending-reboot.json"))
+    std::env::var_os("LOCALAPPDATA").map(|d| {
+        PathBuf::from(d)
+            .join("com.corewatch.rust.dashboard")
+            .join("pending-reboot.json")
+    })
 }
 
 fn reboot_tracker() -> &'static Mutex<PersistedRebootState> {
@@ -696,19 +701,21 @@ fn reboot_tracker() -> &'static Mutex<PersistedRebootState> {
 
 pub fn record_pending_reboot(category: impl Into<String>, detail: impl Into<String>) {
     let boot = current_boot_epoch_secs();
+    let category = category.into();
+    let detail = detail.into();
     let mut guard = reboot_tracker().lock().unwrap_or_else(|e| e.into_inner());
+    let mut changed = false;
     if !same_boot_session(guard.boot_epoch_secs, boot) {
         guard.boot_epoch_secs = boot;
         guard.reasons.clear();
+        changed = true;
     }
-    guard.reasons.insert(category.into(), detail.into());
-    if let Some(path) = pending_reboot_store_path() {
-        if let Some(parent) = path.parent() {
-            let _ = fs::create_dir_all(parent);
-        }
-        if let Ok(json) = serde_json::to_string_pretty(&*guard) {
-            let _ = fs::write(path, json);
-        }
+    if guard.reasons.get(&category) != Some(&detail) {
+        guard.reasons.insert(category, detail);
+        changed = true;
+    }
+    if changed && let Some(path) = pending_reboot_store_path() {
+        crate::secrets::write_json_atomic(&path, &*guard);
     }
 }
 

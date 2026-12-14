@@ -58,46 +58,11 @@ fn extract_run_exe(value: &str) -> &str {
     }
 }
 
-/// Fast, zero-subprocess check whether the elevated logon Scheduled Task exists.
+/// Fast, zero-subprocess check whether a legacy elevated logon Scheduled Task exists (v2.0–v2.2).
 pub fn has_startup_task() -> bool {
     RegKey::predef(HKEY_LOCAL_MACHINE)
         .open_subkey(TASK_CACHE_TREE)
         .is_ok()
-}
-
-fn create_startup_task(exe: &Path) -> Result<(), String> {
-    use std::os::windows::process::CommandExt;
-    let command = launch_command_for(exe);
-    let output = std::process::Command::new("schtasks.exe")
-        .args([
-            "/Create",
-            "/TN",
-            STARTUP_TASK_NAME,
-            "/TR",
-            &command,
-            "/SC",
-            "ONLOGON",
-            "/RL",
-            "HIGHEST",
-            "/F",
-        ])
-        .creation_flags(CREATE_NO_WINDOW)
-        .output()
-        .map_err(|error| format!("Could not invoke Task Scheduler: {error}"))?;
-    if !output.status.success() {
-        let stderr = String::from_utf8_lossy(&output.stderr).trim().to_owned();
-        let detail = if stderr.is_empty() {
-            String::from_utf8_lossy(&output.stdout).trim().to_owned()
-        } else {
-            stderr
-        };
-        return Err(if detail.is_empty() {
-            "Windows Task Scheduler could not create the elevated logon task.".into()
-        } else {
-            detail
-        });
-    }
-    Ok(())
 }
 
 fn delete_startup_task() -> Result<(), String> {
@@ -113,13 +78,13 @@ fn delete_startup_task() -> Result<(), String> {
     if !output.status.success() && has_startup_task() {
         if !native::elevated() {
             return Err(
-                "Administrator access is required to remove the elevated logon task. Restart as Administrator first."
+                "Administrator access is required to remove the legacy logon task. Restart as Administrator first."
                     .into(),
             );
         }
         let stderr = String::from_utf8_lossy(&output.stderr).trim().to_owned();
         return Err(if stderr.is_empty() {
-            "Windows Task Scheduler could not remove the elevated logon task.".into()
+            "Windows Task Scheduler could not remove the legacy logon task.".into()
         } else {
             stderr
         });
@@ -171,25 +136,20 @@ pub fn startup() -> Result<Startup, String> {
     }
 }
 
-pub fn set_startup_with_mode(exe: &Path, enabled: bool, run_as_admin: bool) -> Result<(), String> {
+pub fn set_startup_with_mode(exe: &Path, enabled: bool, _run_as_admin: bool) -> Result<(), String> {
     let user = RegKey::predef(HKEY_CURRENT_USER);
     let (run, _) = user.create_subkey(RUN).map_err(|error| error.to_string())?;
+    // Clean up any legacy elevated Scheduled Task from v2.0-v2.2 if present (best-effort when non-elevated).
+    if has_startup_task() && native::elevated() {
+        let _ = delete_startup_task();
+    }
     if !enabled {
         ignore_missing(run.delete_value(STARTUP_NAME)).map_err(|error| error.to_string())?;
         delete_startup_task()?;
         return Ok(());
     }
-    if run_as_admin && native::elevated() {
-        // Elevated session: register zero-UAC-prompt logon task and remove HKCU Run to prevent double launch.
-        create_startup_task(exe)?;
-        ignore_missing(run.delete_value(STARTUP_NAME)).map_err(|error| error.to_string())?;
-        return Ok(());
-    }
-    // Standard User mode (or Admin mode selected before elevating): write HKCU Run entry.
-    // If switching from Admin -> Standard User while elevated, clean up any prior elevated task first.
-    if !run_as_admin {
-        delete_startup_task()?;
-    }
+    // Always use standard per-user HKCU Run startup (never hidden schtasks.exe /RL HIGHEST).
+    // When "Start as Administrator" is enabled, RustCoreWatch requests standard UAC elevation on launch.
     if let Ok((approved, _)) = user.create_subkey(APPROVED) {
         ignore_missing(approved.delete_value(STARTUP_NAME)).map_err(|error| error.to_string())?;
     }
@@ -217,11 +177,15 @@ pub fn tray(app: &AppHandle) -> tauri::Result<()> {
     let mode_normal = MenuItem::with_id(app, "mode:normal", "Normal", true, None::<&str>)?;
     let mode_work = MenuItem::with_id(app, "mode:work", "Work / Focus", true, None::<&str>)?;
     let mode_gaming = MenuItem::with_id(app, "mode:gaming", "Gaming", true, None::<&str>)?;
-    let mode_stream =
-        MenuItem::with_id(app, "mode:streaming", "Streaming / Present", true, None::<&str>)?;
+    let mode_stream = MenuItem::with_id(
+        app,
+        "mode:streaming",
+        "Streaming / Present",
+        true,
+        None::<&str>,
+    )?;
     let mode_night = MenuItem::with_id(app, "mode:night", "Night", true, None::<&str>)?;
-    let mode_revert =
-        MenuItem::with_id(app, "mode:revert", "Revert Baseline", true, None::<&str>)?;
+    let mode_revert = MenuItem::with_id(app, "mode:revert", "Revert Baseline", true, None::<&str>)?;
     let sep = PredefinedMenuItem::separator(app)?;
     let modes_sub = Submenu::with_items(
         app,
@@ -237,10 +201,51 @@ pub fn tray(app: &AppHandle) -> tauri::Result<()> {
             &mode_revert,
         ],
     )?;
-    let rgb_blackout = MenuItem::with_id(app, "rgb:blackout", "RGB Stealth Blackout", true, None::<&str>)?;
+    let hud_toggle = MenuItem::with_id(app, "hud:toggle", "Toggle Micro-HUD", true, None::<&str>)?;
+    let hud_setup = MenuItem::with_id(
+        app,
+        "hud:setup",
+        "Configure Micro-HUD...",
+        true,
+        None::<&str>,
+    )?;
+    let hud_unlock = MenuItem::with_id(
+        app,
+        "hud:unlock",
+        "Unlock Click-Through",
+        true,
+        None::<&str>,
+    )?;
+    let hud_sub = Submenu::with_items(
+        app,
+        "Micro-HUD",
+        true,
+        &[&hud_toggle, &hud_setup, &hud_unlock],
+    )?;
+    let rgb_blackout = MenuItem::with_id(
+        app,
+        "rgb:blackout",
+        "RGB Stealth Blackout",
+        true,
+        None::<&str>,
+    )?;
     let settings = MenuItem::with_id(app, "settings", "Settings...", true, None::<&str>)?;
+    let sep_exit = PredefinedMenuItem::separator(app)?;
+    let restart = MenuItem::with_id(app, "restart", "Restart RustCoreWatch", true, None::<&str>)?;
     let exit = MenuItem::with_id(app, "quit", "Exit", true, None::<&str>)?;
-    let menu = Menu::with_items(app, &[&open, &modes_sub, &rgb_blackout, &settings, &exit])?;
+    let menu = Menu::with_items(
+        app,
+        &[
+            &open,
+            &modes_sub,
+            &hud_sub,
+            &rgb_blackout,
+            &settings,
+            &sep_exit,
+            &restart,
+            &exit,
+        ],
+    )?;
     let mut tray = TrayIconBuilder::with_id("corewatch")
         .menu(&menu)
         .tooltip("RustCoreWatch")
@@ -294,11 +299,41 @@ pub fn tray(app: &AppHandle) -> tauri::Result<()> {
             }
             match id {
                 "restore" => restore(app),
+                "hud:toggle" => {
+                    let dash = app
+                        .state::<std::sync::Arc<crate::Dashboard>>()
+                        .inner()
+                        .clone();
+                    crate::hud_win32::init(dash);
+                    let _ = crate::hud_win32::toggle();
+                    let _ = app.emit_to("main", "hud-state-changed", crate::hud_win32::status());
+                }
+                "hud:setup" => {
+                    restore(app);
+                    let _ = app.emit_to("main", "open-hud-setup", ());
+                }
+                "hud:unlock" => {
+                    let dash = app
+                        .state::<std::sync::Arc<crate::Dashboard>>()
+                        .inner()
+                        .clone();
+                    crate::hud_win32::init(dash);
+                    let _ = crate::hud_win32::set_click_through(false);
+                    let _ = app.emit_to("main", "hud-state-changed", crate::hud_win32::status());
+                }
                 "settings" => {
                     restore(app);
                     let _ = app.emit_to("main", "open-settings", ());
                 }
-                "quit" => app.exit(0),
+                "restart" => {
+                    let handle = app.clone();
+                    std::thread::spawn(move || {
+                        if crate::dashboard_actions::relaunch().is_ok() {
+                            handle.exit(0);
+                        }
+                    });
+                }
+                "quit" => crate::initiate_app_exit(app),
                 _ => (),
             }
         })
@@ -323,11 +358,32 @@ pub fn tray(app: &AppHandle) -> tauri::Result<()> {
 
 fn restore(app: &AppHandle) {
     if let Some(window) = app.get_webview_window("main") {
+        crate::webview_mem::resume(&window);
+        let dash = app.state::<std::sync::Arc<crate::Dashboard>>();
+        let first_show = !dash
+            .window_shown_once
+            .swap(true, std::sync::atomic::Ordering::AcqRel);
+        let initial_bounds = first_show
+            .then(|| {
+                app.state::<std::sync::Arc<crate::preferences::Store>>()
+                    .state()
+                    .settings
+                    .window_bounds
+            })
+            .flatten();
+        if let Some(bounds) = initial_bounds {
+            crate::apply_main_window_bounds(&window, &dash, bounds);
+        }
+        let was_minimized = window.is_minimized().unwrap_or(false);
         let _ = window.show();
-        let _ = window.unminimize();
+        if was_minimized {
+            let _ = window.unminimize();
+        }
+        if initial_bounds.is_some_and(|b| b.maximized) {
+            let _ = window.maximize();
+        }
         let _ = window.set_focus();
-        app.state::<std::sync::Arc<crate::Dashboard>>()
-            .minimize(false, false);
+        dash.minimize(false, false);
     }
 }
 
@@ -626,9 +682,10 @@ pub fn release_status() -> Result<ReleaseStatus, String> {
             let n = a.name.to_ascii_lowercase();
             n.contains("rustcorewatch") && n.ends_with("-setup.exe")
         });
-        let sums = rel.assets.iter().find(|a| {
-            a.name.to_ascii_lowercase().contains("sha256sums")
-        });
+        let sums = rel
+            .assets
+            .iter()
+            .find(|a| a.name.to_ascii_lowercase().contains("sha256sums"));
         (
             Some(rel.tag_name),
             setup.map(|a| a.name.clone()),
@@ -678,7 +735,10 @@ pub fn download_and_install_update() -> Result<String, String> {
     use sha2::{Digest, Sha256};
     let rel = release_status()?;
     if !rel.update_available {
-        return Ok(format!("RustCoreWatch v{} is already up to date.", rel.current));
+        return Ok(format!(
+            "RustCoreWatch v{} is already up to date.",
+            rel.current
+        ));
     }
     let installer_url = rel
         .installer_url
@@ -686,38 +746,67 @@ pub fn download_and_install_update() -> Result<String, String> {
     let installer_name = rel
         .installer_name
         .ok_or("Installer filename missing from release metadata.")?;
-    if !installer_url.starts_with("https://github.com/jonathan820612/CoreWatch-Host-Engine/releases/download/") {
+    if !installer_url
+        .starts_with("https://github.com/jonathan820612/CoreWatch-Host-Engine/releases/download/")
+    {
         return Err("Refused update URL outside official GitHub repository.".into());
     }
-    let update_dir = std::env::temp_dir().join("RustCoreWatch-Update");
-    std::fs::create_dir_all(&update_dir).map_err(|e| e.to_string())?;
-    if Path::new(&installer_name).file_name().and_then(|name| name.to_str()) != Some(installer_name.as_str())
-        || !installer_name.starts_with("RustCoreWatch-") || !installer_name.ends_with("-Setup.exe")
+    let update_root = std::env::temp_dir().join("RustCoreWatch-Update");
+    if let Ok(entries) = std::fs::read_dir(&update_root) {
+        for entry in entries.flatten() {
+            let _ = std::fs::remove_dir_all(entry.path());
+        }
+    }
+    std::fs::create_dir_all(&update_root).map_err(|e| e.to_string())?;
+    if Path::new(&installer_name)
+        .file_name()
+        .and_then(|name| name.to_str())
+        != Some(installer_name.as_str())
+        || !installer_name.starts_with("RustCoreWatch-")
+        || !installer_name.ends_with("-Setup.exe")
     {
         return Err("Unexpected update installer filename.".into());
     }
-    let update_dir = update_dir.join(format!("{}-{}", std::process::id(),
-        std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default().as_nanos()));
+    let update_dir = update_root.join(format!(
+        "{}-{}",
+        std::process::id(),
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap_or_default()
+            .as_nanos()
+    ));
     std::fs::create_dir(&update_dir).map_err(|e| e.to_string())?;
     let dest = update_dir.join(&installer_name);
 
-    let dl = dashboard_runtimes::curl(&installer_url, "104857600")?
+    let dl = match dashboard_runtimes::curl(&installer_url, "104857600")?
         .args(["--max-time", "120", "-o"])
         .arg(&dest)
         .output()
-        .map_err(|e| format!("Download failed: {e}"))?;
+    {
+        Ok(out) => out,
+        Err(e) => {
+            let _ = std::fs::remove_dir_all(&update_dir);
+            return Err(format!("Download failed: {e}"));
+        }
+    };
     if !dl.status.success() || !dest.is_file() {
+        let _ = std::fs::remove_dir_all(&update_dir);
         return Err("Failed downloading RustCoreWatch update installer.".into());
     }
 
     // Cryptographic SHA-256 verification when SHA256SUMS.txt is published
     if let Some(sums_url) = rel.checksums_url
-        && sums_url.starts_with("https://github.com/jonathan820612/CoreWatch-Host-Engine/releases/download/")
+        && sums_url.starts_with(
+            "https://github.com/jonathan820612/CoreWatch-Host-Engine/releases/download/",
+        )
     {
         let sums_out = dashboard_runtimes::curl(&sums_url, "65536")?
             .args(["--max-time", "20"])
             .output()
-            .map_err(|e| format!("Checksum fetch failed: {e}"))?;
+            .map_err(|e| {
+                let _ = std::fs::remove_dir_all(&update_dir);
+                format!("Checksum fetch failed: {e}")
+            })?;
         if sums_out.status.success() {
             let sums_txt = String::from_utf8_lossy(&sums_out.stdout);
             if let Some(expected) = parse_sha256_manifest(&sums_txt, &installer_name) {
@@ -726,7 +815,7 @@ pub fn download_and_install_update() -> Result<String, String> {
                 hasher.update(&bytes);
                 let actual = format!("{:x}", hasher.finalize());
                 if actual != expected {
-                    let _ = std::fs::remove_file(&dest);
+                    let _ = std::fs::remove_dir_all(&update_dir);
                     return Err(format!(
                         "SHA-256 verification FAILED (expected {expected}, got {actual}). Update aborted for safety."
                     ));
@@ -736,14 +825,25 @@ pub fn download_and_install_update() -> Result<String, String> {
     }
 
     use std::os::windows::fs::OpenOptionsExt;
-    let installer = std::fs::OpenOptions::new().read(true).share_mode(1)
-        .open(&dest).map_err(|error| error.to_string())?;
-    crate::publisher::verify_installer(&dest, &installer)?;
+    let installer = std::fs::OpenOptions::new()
+        .read(true)
+        .share_mode(1)
+        .open(&dest)
+        .map_err(|error| error.to_string())?;
+    if let Err(err) = crate::publisher::verify_installer(&dest, &installer) {
+        drop(installer);
+        let _ = std::fs::remove_dir_all(&update_dir);
+        return Err(err);
+    }
 
-    std::process::Command::new(&dest)
+    if let Err(e) = std::process::Command::new(&dest)
         .args(["/CLOSEAPPLICATIONS", "/RESTARTAPPLICATIONS"])
         .spawn()
-        .map_err(|e| format!("Could not launch verified installer: {e}"))?;
+    {
+        drop(installer);
+        let _ = std::fs::remove_dir_all(&update_dir);
+        return Err(format!("Could not launch verified installer: {e}"));
+    }
     Ok(format!(
         "Publisher signature verified. Launched {installer_name} — follow the installer to finish updating."
     ))
@@ -802,11 +902,20 @@ mod tests {
 
     #[test]
     fn semver_orders_betas_and_stable_releases_accurately() {
-        assert_eq!(compare_semver("v1.0.0-beta.2", "1.0.0-beta.1"), Ordering::Greater);
+        assert_eq!(
+            compare_semver("v1.0.0-beta.2", "1.0.0-beta.1"),
+            Ordering::Greater
+        );
         assert_eq!(compare_semver("1.0.0", "1.0.0-beta.9"), Ordering::Greater);
         assert_eq!(compare_semver("v1.0.0-beta.1", "v0.9.3"), Ordering::Greater);
-        assert_eq!(compare_semver("v1.0.0-beta.10", "v1.0.0-beta.2"), Ordering::Greater);
-        assert_eq!(compare_semver("v1.0.0-beta.1", "1.0.0-beta.1"), Ordering::Equal);
+        assert_eq!(
+            compare_semver("v1.0.0-beta.10", "v1.0.0-beta.2"),
+            Ordering::Greater
+        );
+        assert_eq!(
+            compare_semver("v1.0.0-beta.1", "1.0.0-beta.1"),
+            Ordering::Equal
+        );
     }
 
     #[test]

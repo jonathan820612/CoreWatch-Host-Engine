@@ -117,7 +117,13 @@ fn inspect_git_repo(repo_dir: &Path) -> (usize, usize, usize, String) {
         .output()
         .ok()
         .filter(|o| o.status.success())
-        .map(|o| String::from_utf8_lossy(&o.stdout).trim().chars().take(80).collect())
+        .map(|o| {
+            String::from_utf8_lossy(&o.stdout)
+                .trim()
+                .chars()
+                .take(80)
+                .collect()
+        })
         .unwrap_or_default();
     (dirty, ahead, behind, last_commit)
 }

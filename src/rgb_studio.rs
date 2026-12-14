@@ -111,10 +111,26 @@ impl RgbColor {
 
     pub fn from_temperature(celsius: f64) -> Self {
         // Smooth thermal curve: <=40C Ice Blue -> 55C Emerald -> 70C Amber -> >=86C Crimson Red
-        let cool = Self { r: 0, g: 180, b: 255 };
-        let mild = Self { r: 16, g: 220, b: 145 };
-        let warm = Self { r: 255, g: 165, b: 0 };
-        let hot = Self { r: 255, g: 30, b: 30 };
+        let cool = Self {
+            r: 0,
+            g: 180,
+            b: 255,
+        };
+        let mild = Self {
+            r: 16,
+            g: 220,
+            b: 145,
+        };
+        let warm = Self {
+            r: 255,
+            g: 165,
+            b: 0,
+        };
+        let hot = Self {
+            r: 255,
+            g: 30,
+            b: 30,
+        };
         if celsius <= 40.0 {
             cool
         } else if celsius <= 56.0 {
@@ -198,6 +214,10 @@ pub struct RgbDeviceInfo {
     pub preview_hex: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub lamp_array_id: Option<String>,
+    #[serde(default)]
+    pub state_badge: String,
+    #[serde(default)]
+    pub state_detail: String,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -291,6 +311,8 @@ pub struct RgbStateSnapshot {
     pub engine_running: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub diagnostic_json: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub wake_status: Option<String>,
     pub message: String,
 }
 
@@ -343,6 +365,9 @@ pub enum RgbAction {
     },
     LaunchOpenrgb,
     OpenDynamicLightingSettings,
+    RetryDevice {
+        device_id: String,
+    },
 }
 
 pub fn builtin_presets() -> Vec<RgbPreset> {
@@ -355,6 +380,16 @@ pub fn builtin_presets() -> Vec<RgbPreset> {
             secondary_hex: "#c026d3".into(),
             brightness: 90,
             speed: 45,
+            builtin: true,
+        },
+        RgbPreset {
+            id: "gaming-crimson".into(),
+            name: "Gaming Crimson".into(),
+            effect: RgbEffect::DualPulse,
+            primary_hex: "#ef4444".into(),
+            secondary_hex: "#b91c1c".into(),
+            brightness: 95,
+            speed: 55,
             builtin: true,
         },
         RgbPreset {
@@ -665,6 +700,8 @@ fn parse_controller_data(index: u32, protocol: u32, data: &[u8]) -> Result<RgbDe
         zones,
         preview_hex: first_color.unwrap_or(RgbColor::BLACK).to_hex(),
         lamp_array_id: None,
+        state_badge: "Ready".into(),
+        state_detail: String::new(),
     })
 }
 
@@ -837,18 +874,17 @@ fn scan_win11_lamp_arrays() -> (Vec<RgbDeviceInfo>, HashMap<String, LampArray>, 
             );
         }
     };
-    let collection = match DeviceInformation::FindAllAsyncAqsFilter(&selector)
-        .and_then(|op| op.join())
-    {
-        Ok(c) => c,
-        Err(e) => {
-            return (
-                Vec::new(),
-                HashMap::new(),
-                format!("Dynamic Lighting scan unavailable ({e})."),
-            );
-        }
-    };
+    let collection =
+        match DeviceInformation::FindAllAsyncAqsFilter(&selector).and_then(|op| op.join()) {
+            Ok(c) => c,
+            Err(e) => {
+                return (
+                    Vec::new(),
+                    HashMap::new(),
+                    format!("Dynamic Lighting scan unavailable ({e})."),
+                );
+            }
+        };
     let count = collection.Size().unwrap_or(0);
     let mut devices = Vec::new();
     let mut handles = HashMap::new();
@@ -866,9 +902,7 @@ fn scan_win11_lamp_arrays() -> (Vec<RgbDeviceInfo>, HashMap<String, LampArray>, 
             .unwrap_or_else(|_| format!("Dynamic Lighting Device #{}", idx + 1));
         if let Ok(lamp) = LampArray::FromIdAsync(&dev_id).and_then(|op| op.join()) {
             let led_count = lamp.LampCount().unwrap_or(1).max(0) as usize;
-            let kind = lamp
-                .LampArrayKind()
-                .unwrap_or(LampArrayKind::Undefined);
+            let kind = lamp.LampArrayKind().unwrap_or(LampArrayKind::Undefined);
             let available = lamp.IsAvailable().unwrap_or(true);
             if !available {
                 unavailable_count += 1;
@@ -910,6 +944,16 @@ fn scan_win11_lamp_arrays() -> (Vec<RgbDeviceInfo>, HashMap<String, LampArray>, 
                 }],
                 preview_hex: "#3182ce".into(),
                 lamp_array_id: Some(id_str),
+                state_badge: if available {
+                    "Ready".into()
+                } else {
+                    "Retry needed".into()
+                },
+                state_detail: if available {
+                    String::new()
+                } else {
+                    "Blocked by Windows 11 Dynamic Lighting background priority.".into()
+                },
             });
         }
     }
@@ -1086,10 +1130,43 @@ struct RgbInner {
     smoothed_cpu_temp: Option<f64>,
     smoothed_gpu_temp: Option<f64>,
     last_pushed_frame: Option<(RgbEffect, RgbColor, u8)>,
+    last_slow_bus_push: Option<Instant>,
     alert_flash_until: Option<Instant>,
     diagnostic_json: Option<String>,
+    device_errors: HashMap<String, String>,
+    competing_apps: Vec<String>,
+    wake_recovering_until: Option<Instant>,
+    wake_status: Option<(Instant, String)>,
     message: String,
     phase: f32,
+}
+
+fn detect_competing_rgb_apps() -> Vec<String> {
+    use sysinfo::{ProcessRefreshKind, ProcessesToUpdate, System};
+    let mut sys = System::new();
+    sys.refresh_processes_specifics(ProcessesToUpdate::All, true, ProcessRefreshKind::nothing());
+    let targets = [
+        ("lightingservice.exe", "ASUS Aura LightingService"),
+        ("armourycrate.exe", "ASUS Armoury Crate"),
+        ("asus_framework.exe", "ASUS Framework"),
+        ("ledkeeper2.exe", "MSI Mystic Light (LEDKeeper2)"),
+        ("msi_center_service.exe", "MSI Center"),
+        ("gcc.exe", "Gigabyte Control Center"),
+        ("rgb_fusion.exe", "Gigabyte RGB Fusion"),
+        ("icue.exe", "Corsair iCUE"),
+        ("signalrgb.exe", "SignalRGB"),
+        ("openrgb.exe", "OpenRGB"),
+    ];
+    let mut found = Vec::new();
+    for proc_info in sys.processes().values() {
+        let name = proc_info.name().to_string_lossy().to_ascii_lowercase();
+        for (exe, label) in targets {
+            if name == exe && !found.iter().any(|x| x == label) {
+                found.push(label.to_owned());
+            }
+        }
+    }
+    found
 }
 
 fn filter_duplicate_win11_lamps(
@@ -1155,11 +1232,13 @@ fn scan_all_native_hardware() -> HardwareScanBundle {
         let (nvapi, nvapi_status) = h_nvapi
             .join()
             .unwrap_or_else(|_| (Vec::new(), "NVIDIA NVAPI scan failed.".into()));
-        let smbus = h_smbus.join().unwrap_or_else(|_| crate::rgb_smbus::SmbusScanResult {
-            controllers: Vec::new(),
-            status: "PawnIO SMBus scan failed.".into(),
-            needs_admin: false,
-        });
+        let smbus = h_smbus
+            .join()
+            .unwrap_or_else(|_| crate::rgb_smbus::SmbusScanResult {
+                controllers: Vec::new(),
+                status: "PawnIO SMBus scan failed.".into(),
+                needs_admin: false,
+            });
         let (mut wdevs, mut whandles, mut wstatus) = h_win11.join().unwrap_or_else(|_| {
             (
                 Vec::new(),
@@ -1228,12 +1307,11 @@ impl RgbEngine {
             .and_then(|p| fs::read_to_string(p).ok())
             .and_then(|raw| serde_json::from_str::<RgbConfig>(&raw).ok())
             .unwrap_or_default();
-        let initial_color = RgbColor::from_hex(&config.primary_hex)
-            .unwrap_or(RgbColor {
-                r: 49,
-                g: 130,
-                b: 206,
-            });
+        let initial_color = RgbColor::from_hex(&config.primary_hex).unwrap_or(RgbColor {
+            r: 49,
+            g: 130,
+            b: 206,
+        });
         let initial_msg = if smoke_test {
             "Standalone Rust RGB engine ready (smoke test mode).".into()
         } else if sync_scan {
@@ -1286,8 +1364,13 @@ impl RgbEngine {
                 smoothed_cpu_temp: None,
                 smoothed_gpu_temp: None,
                 last_pushed_frame: None,
+                last_slow_bus_push: None,
                 alert_flash_until: None,
                 diagnostic_json: None,
+                device_errors: HashMap::new(),
+                competing_apps: Vec::new(),
+                wake_recovering_until: None,
+                wake_status: None,
                 message: initial_msg,
                 phase: 0.0,
             }),
@@ -1393,10 +1476,19 @@ impl RgbEngine {
             .chain(guard.direct_nvapi.iter().map(|d| d.id.clone()))
             .chain(guard.direct_smbus.iter().map(|d| d.id().to_owned()))
             .chain(guard.win11_devices.iter().map(|d| d.id.clone()))
-            .chain(guard.openrgb_devices.iter().map(|d| format!("openrgb:{}", d.index)))
+            .chain(
+                guard
+                    .openrgb_devices
+                    .iter()
+                    .map(|d| format!("openrgb:{}", d.index)),
+            )
             .collect();
         guard.device_previews.retain(|k, _| active_ids.contains(k));
         guard.device_modes.retain(|k, _| active_ids.contains(k));
+        guard.device_errors.retain(|k, _| active_ids.contains(k));
+        if guard.device_errors.is_empty() {
+            guard.competing_apps.clear();
+        }
         if restore_saved_effect && guard.config.restore_on_launch && total > 0 {
             guard.live_color = compute_master_color(&guard);
             push_frame_locked(&mut guard, true);
@@ -1421,6 +1513,38 @@ impl RgbEngine {
         guard.direct_smbus.clear();
         guard.openrgb_client = None;
         guard.openrgb_devices.clear();
+    }
+
+    pub fn on_power_resume(self: &Arc<Self>) {
+        if self.smoke_test || self.stop.load(Ordering::Acquire) {
+            return;
+        }
+        {
+            let mut guard = self.lock_inner();
+            guard.wake_recovering_until = Some(Instant::now() + Duration::from_secs(6));
+            guard.wake_status = Some((
+                Instant::now(),
+                "Waiting after wake — re-enumerating RGB controllers…".into(),
+            ));
+            guard.device_errors.clear();
+            guard.last_pushed_frame = None;
+        }
+        for _ in 0..10 {
+            if self.stop.load(Ordering::Acquire) {
+                return;
+            }
+            thread::sleep(Duration::from_millis(250));
+        }
+        if self.stop.load(Ordering::Acquire) {
+            return;
+        }
+        self.perform_rescan(true);
+        let mut guard = self.lock_inner();
+        guard.wake_recovering_until = None;
+        guard.wake_status = Some((
+            Instant::now(),
+            "Recovered after wake — lighting restored.".into(),
+        ));
     }
 
     pub fn update_telemetry(&self, cpu_temp: Option<f64>, gpu_temp: Option<f64>) {
@@ -1489,6 +1613,38 @@ impl RgbEngine {
         }
         devices.extend(guard.win11_devices.clone());
         devices.extend(guard.openrgb_devices.clone());
+        let wake_active = guard
+            .wake_recovering_until
+            .is_some_and(|until| Instant::now() < until);
+        for dev in &mut devices {
+            if wake_active {
+                dev.state_badge = "Waiting after wake".into();
+                dev.state_detail =
+                    "Re-enumerating USB/I2C/SMBus controllers after sleep/wake…".into();
+            } else if let Some(err) = guard.device_errors.get(&dev.id) {
+                if !guard.competing_apps.is_empty() {
+                    dev.state_badge = "In use by another app".into();
+                    dev.state_detail = format!(
+                        "Device write failed ({err}). Competing RGB software detected: {}. Close conflicting app and click Retry.",
+                        guard.competing_apps.join(", ")
+                    );
+                } else if err.to_ascii_lowercase().contains("unsupported") {
+                    dev.state_badge = "Unsupported revision".into();
+                    dev.state_detail = err.clone();
+                } else {
+                    dev.state_badge = "Retry needed".into();
+                    dev.state_detail = format!("Device write error: {err}");
+                }
+            } else if dev.state_badge.is_empty() {
+                dev.state_badge = "Ready".into();
+                dev.state_detail = "Direct hardware lighting control active".into();
+            }
+        }
+        let wake_status = guard
+            .wake_status
+            .as_ref()
+            .filter(|(at, _)| wake_active || at.elapsed() <= Duration::from_secs(15))
+            .map(|(_, s)| s.clone());
         let mut presets = builtin_presets();
         presets.extend(guard.config.custom_presets.clone());
         let has_devices = !devices.is_empty();
@@ -1520,6 +1676,7 @@ impl RgbEngine {
             },
             engine_running: has_devices && guard.config.effect.is_animated(),
             diagnostic_json: guard.diagnostic_json.clone(),
+            wake_status,
             message: guard.message.clone(),
         }
     }
@@ -1655,7 +1812,10 @@ impl RgbEngine {
                 if !self.smoke_test {
                     push_frame_locked(&mut guard, true);
                 }
-                guard.message = format!("Synced RGB lighting to Theme Studio accent {}.", accent.to_hex());
+                guard.message = format!(
+                    "Synced RGB lighting to Theme Studio accent {}.",
+                    accent.to_hex()
+                );
                 self.wake.notify_all();
                 Ok(self.snapshot_locked(&guard))
             }
@@ -1683,7 +1843,8 @@ impl RgbEngine {
                     guard.device_previews.insert(device_id, scaled.to_hex());
                     guard.message = format!("Updated {dev_name} to {}.", scaled.to_hex());
                     Ok(self.snapshot_locked(&guard))
-                } else if let Some(pos) = guard.direct_nvapi.iter().position(|d| d.id == device_id) {
+                } else if let Some(pos) = guard.direct_nvapi.iter().position(|d| d.id == device_id)
+                {
                     let dev_name = guard.direct_nvapi[pos].name.clone();
                     if !self.smoke_test {
                         guard.direct_nvapi[pos].set_all_direct(&[scaled])?;
@@ -1691,7 +1852,9 @@ impl RgbEngine {
                     guard.device_previews.insert(device_id, scaled.to_hex());
                     guard.message = format!("Updated {dev_name} to {}.", scaled.to_hex());
                     Ok(self.snapshot_locked(&guard))
-                } else if let Some(pos) = guard.direct_smbus.iter().position(|d| d.id() == device_id) {
+                } else if let Some(pos) =
+                    guard.direct_smbus.iter().position(|d| d.id() == device_id)
+                {
                     let dev_name = guard.direct_smbus[pos].name().to_owned();
                     if !self.smoke_test {
                         guard.direct_smbus[pos].apply_effect(
@@ -1704,7 +1867,9 @@ impl RgbEngine {
                     guard.device_previews.insert(device_id, scaled.to_hex());
                     guard.message = format!("Updated {dev_name} to {}.", scaled.to_hex());
                     Ok(self.snapshot_locked(&guard))
-                } else if let Some(pos) = guard.openrgb_devices.iter().position(|d| d.id == device_id) {
+                } else if let Some(pos) =
+                    guard.openrgb_devices.iter().position(|d| d.id == device_id)
+                {
                     let dev_index = guard.openrgb_devices[pos].index;
                     let led_count = guard.openrgb_devices[pos].led_count.max(1);
                     let zone_led_count = zone_index
@@ -1769,13 +1934,8 @@ impl RgbEngine {
                 if let Some(pos) = guard.direct_hid.iter().position(|d| d.id() == device_id) {
                     let dev_name = guard.direct_hid[pos].name().to_owned();
                     if !self.smoke_test {
-                        guard.direct_hid[pos].set_hardware_mode(
-                            mode_index,
-                            primary,
-                            secondary,
-                            brightness,
-                            speed,
-                        )?;
+                        guard.direct_hid[pos]
+                            .set_hardware_mode(mode_index, primary, secondary, brightness, speed)?;
                     }
                     guard.device_modes.insert(device_id, mode_index);
                     guard.message = format!("Updated hardware mode on {dev_name}.");
@@ -1797,13 +1957,8 @@ impl RgbEngine {
                 if let Some(pos) = guard.direct_smbus.iter().position(|d| d.id() == device_id) {
                     let dev_name = guard.direct_smbus[pos].name().to_owned();
                     if !self.smoke_test {
-                        guard.direct_smbus[pos].set_hardware_mode(
-                            mode_index,
-                            primary,
-                            secondary,
-                            brightness,
-                            speed,
-                        )?;
+                        guard.direct_smbus[pos]
+                            .set_hardware_mode(mode_index, primary, secondary, brightness, speed)?;
                     }
                     guard.device_modes.insert(device_id, mode_index);
                     guard.message = format!("Updated RAM hardware mode on {dev_name}.");
@@ -1871,9 +2026,8 @@ impl RgbEngine {
                     "win11LampArray": guard.win11_status,
                     "hardwareReadbacks": list,
                 });
-                guard.diagnostic_json = Some(
-                    serde_json::to_string_pretty(&report).unwrap_or_else(|e| e.to_string()),
-                );
+                guard.diagnostic_json =
+                    Some(serde_json::to_string_pretty(&report).unwrap_or_else(|e| e.to_string()));
                 guard.message = format!(
                     "Hardware diagnostics captured ({} device readback(s)).",
                     list.len()
@@ -1892,7 +2046,8 @@ impl RgbEngine {
                 if !self.smoke_test {
                     push_frame_locked(&mut guard, true);
                 }
-                guard.message = "Stealth Blackout applied — all connected RGB LEDs turned off.".into();
+                guard.message =
+                    "Stealth Blackout applied — all connected RGB LEDs turned off.".into();
                 self.wake.notify_all();
                 Ok(self.snapshot_locked(&guard))
             }
@@ -1909,10 +2064,7 @@ impl RgbEngine {
                     .collect::<String>()
                     .trim_matches('-')
                     .to_owned();
-                let id = format!(
-                    "custom-{}",
-                    if slug.is_empty() { "preset" } else { &slug }
-                );
+                let id = format!("custom-{}", if slug.is_empty() { "preset" } else { &slug });
                 let preset = RgbPreset {
                     id: id.clone(),
                     name: clean.to_owned(),
@@ -1923,11 +2075,7 @@ impl RgbEngine {
                     speed: guard.config.speed,
                     builtin: false,
                 };
-                if let Some(existing) = guard
-                    .config
-                    .custom_presets
-                    .iter_mut()
-                    .find(|p| p.id == id)
+                if let Some(existing) = guard.config.custom_presets.iter_mut().find(|p| p.id == id)
                 {
                     *existing = preset;
                 } else {
@@ -1941,12 +2089,21 @@ impl RgbEngine {
                 let mut guard = self.lock_inner();
                 let mut all = builtin_presets();
                 all.extend(guard.config.custom_presets.clone());
+                let lookup_id = if id == "stealth-blackout" {
+                    "blackout"
+                } else {
+                    id.as_str()
+                };
                 let preset = all
                     .into_iter()
-                    .find(|p| p.id == id)
+                    .find(|p| p.id == lookup_id)
                     .ok_or("Selected RGB preset was not found.")?;
                 guard.config.effect = preset.effect;
                 self.sync_thermal_flag(preset.effect);
+                if preset.effect == RgbEffect::Blackout {
+                    guard.config.pinned_devices.clear();
+                    guard.alert_flash_until = None;
+                }
                 if preset.effect != RgbEffect::ThemeSync {
                     guard.config.primary_hex = preset.primary_hex.clone();
                 } else {
@@ -2037,10 +2194,35 @@ impl RgbEngine {
             }
             RgbAction::OpenDynamicLightingSettings => {
                 if !self.smoke_test {
-                    dashboard_actions::shell_open("ms-settings:personalization-lighting", None, false)?;
+                    dashboard_actions::shell_open(
+                        "ms-settings:personalization-lighting",
+                        None,
+                        false,
+                    )?;
                 }
                 let mut guard = self.lock_inner();
                 guard.message = "Opened Windows 11 Dynamic Lighting settings.".into();
+                Ok(self.snapshot_locked(&guard))
+            }
+            RgbAction::RetryDevice { device_id } => {
+                let apps = if self.smoke_test {
+                    Vec::new()
+                } else {
+                    detect_competing_rgb_apps()
+                };
+                {
+                    let mut guard = self.lock_inner();
+                    guard.device_errors.remove(&device_id);
+                    guard.competing_apps = apps;
+                    guard.last_pushed_frame = None;
+                }
+                self.perform_rescan(true);
+                let mut guard = self.lock_inner();
+                if let Some(err) = guard.device_errors.get(&device_id).cloned() {
+                    guard.message = format!("Retry finished with warning: {err}");
+                } else {
+                    guard.message = "RGB controller re-scanned and refreshed.".into();
+                }
                 Ok(self.snapshot_locked(&guard))
             }
         }
@@ -2052,12 +2234,12 @@ impl RgbEngine {
             loop {
                 let mut guard = engine.lock_inner();
                 while !engine.stop.load(Ordering::Acquire)
-                    && ((!guard.config.effect.is_animated()
-                        && guard.alert_flash_until.is_none())
+                    && ((!guard.config.effect.is_animated() && guard.alert_flash_until.is_none())
                         || (guard.direct_hid.is_empty()
                             && guard.direct_nvapi.is_empty()
                             && guard.direct_smbus.is_empty()
-                            && (guard.openrgb_client.is_none() || guard.openrgb_devices.is_empty())
+                            && (guard.openrgb_client.is_none()
+                                || guard.openrgb_devices.is_empty())
                             && guard.win11_devices.is_empty()))
                 {
                     guard = engine.wake.wait(guard).unwrap_or_else(|e| e.into_inner());
@@ -2095,7 +2277,9 @@ impl RgbEngine {
                     });
                 }
                 let flash_remaining_ms = match guard.alert_flash_until {
-                    Some(until) if now < until => Some(until.saturating_duration_since(now).as_millis()),
+                    Some(until) if now < until => {
+                        Some(until.saturating_duration_since(now).as_millis())
+                    }
                     Some(_) => {
                         guard.alert_flash_until = None;
                         guard.last_pushed_frame = None;
@@ -2107,9 +2291,17 @@ impl RgbEngine {
                 if let Some(rem_ms) = flash_remaining_ms {
                     let pulse_on = (rem_ms / 220).is_multiple_of(2);
                     guard.live_color = if pulse_on {
-                        RgbColor { r: 255, g: 40, b: 30 }
+                        RgbColor {
+                            r: 255,
+                            g: 40,
+                            b: 30,
+                        }
                     } else {
-                        RgbColor { r: 255, g: 145, b: 0 }
+                        RgbColor {
+                            r: 255,
+                            g: 145,
+                            b: 0,
+                        }
                     };
                 } else {
                     guard.live_color = compute_master_color(&guard);
@@ -2181,11 +2373,17 @@ fn compute_master_color(guard: &RgbInner) -> RgbColor {
             RgbColor::from_hsv(hue, 1.0, (brightness as f32) / 100.0)
         }
         RgbEffect::ThermalCpu => {
-            let temp = guard.smoothed_cpu_temp.or(guard.live_cpu_temp).unwrap_or(42.0);
+            let temp = guard
+                .smoothed_cpu_temp
+                .or(guard.live_cpu_temp)
+                .unwrap_or(42.0);
             RgbColor::from_temperature(temp).scale(brightness)
         }
         RgbEffect::ThermalGpu => {
-            let temp = guard.smoothed_gpu_temp.or(guard.live_gpu_temp).unwrap_or(42.0);
+            let temp = guard
+                .smoothed_gpu_temp
+                .or(guard.live_gpu_temp)
+                .unwrap_or(42.0);
             RgbColor::from_temperature(temp).scale(brightness)
         }
     }
@@ -2223,11 +2421,21 @@ fn compute_unscaled_color_and_brightness(guard: &RgbInner) -> (RgbColor, u8) {
             (RgbColor::from_hsv(hue, 1.0, 1.0), brightness)
         }
         RgbEffect::ThermalCpu => (
-            RgbColor::from_temperature(guard.smoothed_cpu_temp.or(guard.live_cpu_temp).unwrap_or(42.0)),
+            RgbColor::from_temperature(
+                guard
+                    .smoothed_cpu_temp
+                    .or(guard.live_cpu_temp)
+                    .unwrap_or(42.0),
+            ),
             brightness,
         ),
         RgbEffect::ThermalGpu => (
-            RgbColor::from_temperature(guard.smoothed_gpu_temp.or(guard.live_gpu_temp).unwrap_or(42.0)),
+            RgbColor::from_temperature(
+                guard
+                    .smoothed_gpu_temp
+                    .or(guard.live_gpu_temp)
+                    .unwrap_or(42.0),
+            ),
             brightness,
         ),
     }
@@ -2262,45 +2470,83 @@ fn push_frame_locked(guard: &mut RgbInner, enter_direct_mode: bool) {
         if pinned.iter().any(|p| p == dev.id()) {
             continue;
         }
-        if let Err(err) =
-            dev.apply_effect(effect, unscaled_color, brightness, eff_brightness, phase)
-        {
-            hid_err = Some(format!("{}: {err}", dev.name()));
+        let dev_id = dev.id().to_owned();
+        let dev_name = dev.name().to_owned();
+        match dev.apply_effect(effect, unscaled_color, brightness, eff_brightness, phase) {
+            Ok(()) => {
+                guard.device_errors.remove(&dev_id);
+            }
+            Err(err) => {
+                guard.device_errors.insert(dev_id.clone(), err.clone());
+                hid_err = Some(format!("{dev_name}: {err}"));
+            }
         }
-        updated_ids.push(dev.id().to_owned());
+        updated_ids.push(dev_id);
     }
     if let Some(err) = hid_err {
         guard.direct_hid_status = format!("Direct USB HID warning: {err}");
+        if guard.competing_apps.is_empty() {
+            guard.competing_apps = detect_competing_rgb_apps();
+        }
     }
 
-    // 2. Native NVIDIA NVAPI I2C GPU (ASUS TUF / ROG ENE Aura GPUs)
-    let mut nvapi_err: Option<String> = None;
-    for dev in &mut guard.direct_nvapi {
-        if pinned.iter().any(|p| p == &dev.id) {
-            continue;
+    // 2. Native NVIDIA NVAPI I2C GPU & 3. PawnIO SMBus DRAM (paced to <= ~14 Hz during Rainbow animations)
+    let slow_bus_due = enter_direct_mode
+        || effect != RgbEffect::Rainbow
+        || guard
+            .last_slow_bus_push
+            .is_none_or(|t| t.elapsed() >= Duration::from_millis(70));
+    if slow_bus_due {
+        let mut nvapi_err: Option<String> = None;
+        for dev in &mut guard.direct_nvapi {
+            if pinned.iter().any(|p| p == &dev.id) {
+                continue;
+            }
+            let dev_id = dev.id.clone();
+            let dev_name = dev.name.clone();
+            match dev.apply_effect(effect, master, eff_brightness, phase) {
+                Ok(()) => {
+                    guard.device_errors.remove(&dev_id);
+                }
+                Err(err) => {
+                    guard.device_errors.insert(dev_id.clone(), err.clone());
+                    nvapi_err = Some(format!("{dev_name}: {err}"));
+                }
+            }
+            updated_ids.push(dev_id);
         }
-        if let Err(err) = dev.apply_effect(effect, master, eff_brightness, phase) {
-            nvapi_err = Some(format!("{}: {err}", dev.name));
+        if let Some(err) = nvapi_err {
+            guard.direct_nvapi_status = format!("NVIDIA NVAPI warning: {err}");
+            if guard.competing_apps.is_empty() {
+                guard.competing_apps = detect_competing_rgb_apps();
+            }
         }
-        updated_ids.push(dev.id.clone());
-    }
-    if let Some(err) = nvapi_err {
-        guard.direct_nvapi_status = format!("NVIDIA NVAPI warning: {err}");
-    }
 
-    // 3. Native PawnIO SMBus DRAM (Corsair Vengeance Pro / Dominator / G.Skill ENE)
-    let mut smbus_err: Option<String> = None;
-    for dev in &mut guard.direct_smbus {
-        if pinned.iter().any(|p| p == dev.id()) {
-            continue;
+        let mut smbus_err: Option<String> = None;
+        for dev in &mut guard.direct_smbus {
+            if pinned.iter().any(|p| p == dev.id()) {
+                continue;
+            }
+            let dev_id = dev.id().to_owned();
+            let dev_name = dev.name().to_owned();
+            match dev.apply_effect(effect, master, eff_brightness, phase) {
+                Ok(()) => {
+                    guard.device_errors.remove(&dev_id);
+                }
+                Err(err) => {
+                    guard.device_errors.insert(dev_id.clone(), err.clone());
+                    smbus_err = Some(format!("{dev_name}: {err}"));
+                }
+            }
+            updated_ids.push(dev_id);
         }
-        if let Err(err) = dev.apply_effect(effect, master, eff_brightness, phase) {
-            smbus_err = Some(format!("{}: {err}", dev.name()));
+        if let Some(err) = smbus_err {
+            guard.direct_smbus_status = format!("PawnIO SMBus warning: {err}");
+            if guard.competing_apps.is_empty() {
+                guard.competing_apps = detect_competing_rgb_apps();
+            }
         }
-        updated_ids.push(dev.id().to_owned());
-    }
-    if let Some(err) = smbus_err {
-        guard.direct_smbus_status = format!("PawnIO SMBus warning: {err}");
+        guard.last_slow_bus_push = Some(Instant::now());
     }
     for id in updated_ids {
         guard.device_previews.insert(id, hex.clone());
@@ -2323,7 +2569,9 @@ fn push_frame_locked(guard: &mut RgbInner, enter_direct_mode: bool) {
                 let colors: Vec<RgbColor> = if effect == RgbEffect::Rainbow && *led_count > 1 {
                     (0..*led_count)
                         .map(|i| {
-                            let hue = (phase * 60.0 + (i as f32) * (360.0 / (*led_count as f32).max(8.0))) % 360.0;
+                            let hue = (phase * 60.0
+                                + (i as f32) * (360.0 / (*led_count as f32).max(8.0)))
+                                % 360.0;
                             RgbColor::from_hsv(hue, 1.0, (brightness as f32) / 100.0)
                         })
                         .collect()
@@ -2361,7 +2609,13 @@ fn push_frame_locked(guard: &mut RgbInner, enter_direct_mode: bool) {
     let mut win11_err: Option<String> = None;
     for (idx, lamp_id, led_count) in lamp_targets {
         let res = if effect == RgbEffect::Rainbow && led_count > 1 && enabled {
-            push_win11_lamp_rainbow(&mut guard.win11_handles, &lamp_id, led_count, phase, brightness)
+            push_win11_lamp_rainbow(
+                &mut guard.win11_handles,
+                &lamp_id,
+                led_count,
+                phase,
+                brightness,
+            )
         } else {
             push_win11_lamp_color(&mut guard.win11_handles, &lamp_id, master, enabled)
         };
@@ -2505,7 +2759,44 @@ mod tests {
         let c = RgbColor::from_hex("#3182ce").unwrap();
         assert_eq!(c.to_hex(), "#3182ce");
         let half = c.scale(50);
-        assert_eq!(half, RgbColor { r: 25, g: 65, b: 103 });
+        assert_eq!(
+            half,
+            RgbColor {
+                r: 25,
+                g: 65,
+                b: 103
+            }
+        );
         assert!(RgbColor::from_hex("not-hex").is_none());
+    }
+
+    #[test]
+    fn blackout_and_gaming_crimson_presets_apply_cleanly() {
+        let eng = RgbEngine::open(None, true);
+        let snap = eng
+            .execute(RgbAction::ApplyPreset {
+                id: "gaming-crimson".into(),
+            })
+            .unwrap();
+        assert_eq!(snap.config.effect, RgbEffect::DualPulse);
+        assert_eq!(snap.config.brightness, 95);
+
+        let snap = eng
+            .execute(RgbAction::SetDevicePinned {
+                device_id: "hid:test".into(),
+                pinned: true,
+            })
+            .unwrap();
+        assert!(snap.config.pinned_devices.contains(&"hid:test".to_owned()));
+
+        let snap = eng
+            .execute(RgbAction::ApplyPreset {
+                id: "stealth-blackout".into(),
+            })
+            .unwrap();
+        assert_eq!(snap.config.effect, RgbEffect::Blackout);
+        assert_eq!(snap.config.brightness, 0);
+        assert_eq!(snap.live_color_hex, "#000000");
+        assert!(snap.config.pinned_devices.is_empty());
     }
 }

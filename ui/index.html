@@ -8,32 +8,13 @@
     <link rel="stylesheet" href="style.css">
     <link rel="stylesheet" href="dashboard.css">
     <link rel="stylesheet" href="dashboard-preferences.css">
-    <link rel="stylesheet" href="tasks.css">
-    <link rel="stylesheet" href="disk-map.css">
-    <link rel="stylesheet" href="diagnostics.css">
-    <link rel="stylesheet" href="modules-hub.css">
-    <link rel="stylesheet" href="rgb-studio.css">
-    <link rel="stylesheet" href="thermal-lab.css">
-    <link rel="stylesheet" href="gamepad-lab.css">
-    <link rel="stylesheet" href="setup-wizard.css">
     <script src="dashboard.js" defer></script>
-    <script src="network.js" defer></script>
     <script src="dashboard-network.js" defer></script>
     <script src="dashboard-controls.js" defer></script>
     <script src="dashboard-layout.js" defer></script>
     <script src="dashboard-theme.js" defer></script>
-    <script src="setup-wizard.js" defer></script>
     <script src="dashboard-preferences.js" defer></script>
     <script src="app-settings.js" defer></script>
-    <script src="tasks.js" defer></script>
-    <script src="disk-map.js" defer></script>
-    <script src="diagnostics.js" defer></script>
-    <script src="disk-partitioner.js" defer></script>
-    <script src="modules-hub.js" defer></script>
-    <script src="modules-extra.js" defer></script>
-    <script src="rgb-studio.js" defer></script>
-    <script src="thermal-lab.js" defer></script>
-    <script src="gamepad-lab.js" defer></script>
 </head>
 <body>
     <div id="cwWallpaperLayer" aria-hidden="true"></div>
@@ -42,17 +23,19 @@
         <div class="header-left-group" data-tauri-drag-region>
             <button id="corewatch-project" class="icon-square-frame" type="button" aria-label="Open RustCoreWatch on GitHub" title="Open CoreWatch on GitHub (https://github.com/jonathan820612/CoreWatch-Host-Engine)"><img src="icon-64.png" class="header-corner-brand" alt="" draggable="false"></button>
             <span class="header-brand-title" data-tauri-drag-region>RUSTCOREWATCH</span>
-            <small id="header-version" class="rust-version" data-tauri-drag-region>v2.1.0</small>
-            <button id="cmd-palette-toggle" class="tab-btn nav-cmdk-btn" type="button" title="Quick Command Palette (Ctrl+K)" aria-label="Quick Command Palette">⌘ <span class="nav-btn-label">Ctrl+K</span></button>
+            <button id="header-version" class="rust-version rust-version-btn" type="button" title="Click to check for RustCoreWatch updates" aria-label="RustCoreWatch version — click to check for updates">v2.4.0-beta.1</button>
+            <button id="cmd-palette-toggle" class="tab-btn nav-cmdk-btn header-icon-btn" type="button" title="Quick Command Palette (Ctrl+K)" aria-label="Quick Command Palette">⌘<span class="nav-btn-label"> Ctrl+K</span></button>
+            <button id="lock-window" class="tab-btn nav-lock-btn header-icon-btn" type="button" aria-label="Cycle window lock mode" aria-pressed="false" title="Window Unlocked — Click to lock position"><span id="lock-window-icon">🔓</span></button>
+            <button id="pin" class="tab-btn nav-pin-btn header-icon-btn" type="button" aria-label="Keep CoreWatch on top" aria-pressed="false" title="Keep CoreWatch on top">📌</button>
         </div>
         <nav class="modular-tabs" aria-label="RustCoreWatch views">
-            <button id="tabDashboard" class="tab-btn active" type="button" aria-controls="viewDashboardGrid" aria-pressed="true">📟 Dashboard</button>
-            <button id="tabNetwork" class="tab-btn" type="button" aria-controls="viewNetworkManagerPanel" aria-pressed="false">📡 Network</button>
-            <button id="tabTasksPorts" class="tab-btn" type="button" aria-controls="viewTasksPortsPanel" aria-pressed="false">🧭 Tasks &amp; Ports</button>
-            <button id="tabUltimaDiagX" class="tab-btn" type="button" aria-controls="viewUltimaDiagXPanel" aria-pressed="false">🩺 UltimaDiagX</button>
+            <button id="tabDashboard" class="tab-btn active" type="button" aria-controls="viewDashboardGrid" aria-pressed="true" title="Dashboard">📟 <span class="nav-label-full">Dashboard</span><span class="nav-label-short" aria-hidden="true">Dash</span></button>
+            <button id="tabNetwork" class="tab-btn" type="button" aria-controls="viewNetworkManagerPanel" aria-pressed="false" title="Network Manager">📡 <span class="nav-label-full">Network</span><span class="nav-label-short" aria-hidden="true">Net</span></button>
+            <button id="tabTasksPorts" class="tab-btn" type="button" aria-controls="viewTasksPortsPanel" aria-pressed="false" title="Tasks &amp; Ports">🧭 <span class="nav-label-full">Tasks &amp; Ports</span><span class="nav-label-short" aria-hidden="true">Tasks</span></button>
+            <button id="tabUltimaDiagX" class="tab-btn" type="button" aria-controls="viewUltimaDiagXPanel" aria-pressed="false" title="UltimaDiagX Diagnostics">🩺 <span class="nav-label-full">UltimaDiagX</span><span class="nav-label-short" aria-hidden="true">DiagX</span></button>
             <div class="nav-dropdown" id="navDevDropdown">
                 <button id="tabDevMenu" class="tab-btn nav-dropdown-trigger" type="button" aria-haspopup="true" aria-expanded="false" title="Developer &amp; Infrastructure Tools">
-                    <span id="lblDevMenuText">💻 Dev &amp; Work</span> <span class="nav-caret">▾</span>
+                    <span id="lblDevMenuText"><span class="nav-label-full">💻 Dev &amp; Work</span><span class="nav-label-short" aria-hidden="true">💻 Dev</span></span> <span class="nav-caret">▾</span>
                 </button>
                 <div class="nav-dropdown-menu" id="navDevMenu" role="menu">
                     <button id="tabGitHubManager" class="nav-menu-item" type="button" role="menuitem"><span class="nav-mi-icon">🐙</span><span class="nav-mi-body"><strong>GitHub Manager</strong><small>Local Git repos, VS Code/Terminal launcher, clone &amp; releases</small></span></button>
@@ -65,38 +48,43 @@
             </div>
             <div class="nav-dropdown" id="navOpsDropdown">
                 <button id="tabOpsMenu" class="tab-btn nav-dropdown-trigger" type="button" aria-haspopup="true" aria-expanded="false" title="Protection, Updates, Backups, Power &amp; Security">
-                    <span id="lblOpsMenuText">🛡️ Ops &amp; Guard</span> <span class="nav-caret">▾</span>
+                    <span id="lblOpsMenuText"><span class="nav-label-full">🛡️ Ops &amp; Guard</span><span class="nav-label-short" aria-hidden="true">🛡️ Ops</span></span> <span class="nav-caret">▾</span>
                 </button>
                 <div class="nav-dropdown-menu" id="navOpsMenu" role="menu">
                     <button id="tabSmartAlerts" class="nav-menu-item" type="button" role="menuitem"><span class="nav-mi-icon">🔔</span><span class="nav-mi-body"><strong>Smart Alerts &amp; Watchdog</strong><small>Thermal, RAM, storage &amp; network rules + toasts</small></span></button>
-                    <button id="tabUpdateCenter" class="nav-menu-item" type="button" role="menuitem"><span class="nav-mi-icon">🔄</span><span class="nav-mi-body"><strong>Unified Update Center</strong><small>WinGet upgrades, pin/ignore, PowerShell &amp; CoreWatch</small></span></button>
+                    <button id="tabUpdateCenter" class="nav-menu-item" type="button" role="menuitem" hidden><span class="nav-mi-icon">🔄</span><span class="nav-mi-body"><strong>Unified Update Center</strong><small>WinGet upgrades, pin/ignore, PowerShell &amp; CoreWatch</small></span></button>
                     <button id="tabSnapshots" class="nav-menu-item" type="button" role="menuitem"><span class="nav-mi-icon">📸</span><span class="nav-mi-body"><strong>System Snapshots &amp; Diff</strong><small>Restore Points + Before/After system state diff</small></span></button>
                     <button id="tabBackupSync" class="nav-menu-item" type="button" role="menuitem"><span class="nav-mi-icon">💾</span><span class="nav-mi-body"><strong>Backup &amp; Folder Sync</strong><small>Robocopy incremental/mirror sync with dry-run</small></span></button>
                     <button id="tabBatteryPeripherals" class="nav-menu-item" type="button" role="menuitem"><span class="nav-mi-icon">🔋</span><span class="nav-mi-body"><strong>Battery &amp; Peripherals</strong><small>Battery health, wear, reports &amp; Bluetooth power</small></span></button>
+                    <button id="tabPhoneLink" class="nav-menu-item" type="button" role="menuitem"><span class="nav-mi-icon">📱</span><span class="nav-mi-body"><strong>Phone Link (Android Hub)</strong><small>Screen mirror (scrcpy), wireless ADB, battery, screenshots &amp; file send</small></span></button>
                     <button id="tabSecurityRepair" class="nav-menu-item" type="button" role="menuitem"><span class="nav-mi-icon">🛡️</span><span class="nav-mi-body"><strong>Security &amp; Repair</strong><small>Secure Boot, HVCI, BitLocker, hosts &amp; SFC/DISM</small></span></button>
                 </div>
             </div>
             <div class="nav-dropdown" id="navGamingDropdown">
                 <button id="tabGamingMenu" class="tab-btn nav-dropdown-trigger" type="button" aria-haspopup="true" aria-expanded="false" title="Gaming, Controllers, Wireless Peripherals &amp; RGB">
-                    <span id="lblGamingMenuText">🎮 Gaming</span> <span class="nav-caret">▾</span>
+                    <span id="lblGamingMenuText"><span class="nav-label-full">🎮 Gaming</span><span class="nav-label-short" aria-hidden="true">🎮 Game</span></span> <span class="nav-caret">▾</span>
                 </button>
                 <div class="nav-dropdown-menu" id="navGamingMenu" role="menu">
-                    <button id="tabGamepadLab" class="nav-menu-item" type="button" role="menuitem"><span class="nav-mi-icon">🎮</span><span class="nav-mi-body"><strong>Gamepad &amp; Controller Lab</strong><small>Live stick drift, circularity, trigger travel, chatter, Hz &amp; rumble diagnostics</small></span></button>
-                    <button id="tabGamingDevices" class="nav-menu-item" type="button" role="menuitem"><span class="nav-mi-icon">🎧</span><span class="nav-mi-body"><strong>Gaming &amp; Wireless Devices</strong><small>Wired/wireless controllers, earbuds, headsets, paired phones &amp; audio switch</small></span></button>
+                    <button id="tabGameBlackbox" class="nav-menu-item" type="button" role="menuitem"><span class="nav-mi-icon">📊</span><span class="nav-mi-body"><strong>Gaming Capture &amp; Compare</strong><small>90s frame-time capture, stutter causes &amp; A/B compare</small></span></button>
+                    <button id="tabGameProfiles" class="nav-menu-item" type="button" role="menuitem"><span class="nav-mi-icon">🎮</span><span class="nav-mi-body"><strong>Game Profiles</strong><small>Auto P-Core/CCD0 routing, EcoQoS background control &amp; Proof Mode</small></span></button>
+                    <button id="tabSteamProfile" class="nav-menu-item" type="button" role="menuitem"><span class="nav-mi-icon">🎲</span><span class="nav-mi-body"><strong>Steam Profile &amp; Library</strong><small>Account metrics, owned vs. installed games, 1-click install &amp; Game Roulette</small></span></button>
+                    <button id="tabGamepadLab" class="nav-menu-item" type="button" role="menuitem"><span class="nav-mi-icon">🕹️</span><span class="nav-mi-body"><strong>Input &amp; HID Lab</strong><small>Gamepad, ANSI keyboard, mouse, generic HID, virtual devices &amp; latency benches</small></span></button>
+                    <button id="tabGamingDevices" class="nav-menu-item" type="button" role="menuitem"><span class="nav-mi-icon">📡</span><span class="nav-mi-body"><strong>Bluetooth Devices</strong><small>Paired Bluetooth devices, nearby pairing, radio adapters &amp; audio output</small></span></button>
                     <button id="tabRgbStudio" class="nav-menu-item" type="button" role="menuitem"><span class="nav-mi-icon">🌈</span><span class="nav-mi-body"><strong>RGB Lighting Studio</strong><small>Standalone Native USB HID, GPU NVAPI, RAM SMBus &amp; Thermal Reactive</small></span></button>
                 </div>
             </div>
             <div class="nav-dropdown" id="navSystemDropdown">
                 <button id="tabSystemMenu" class="tab-btn nav-dropdown-trigger" type="button" aria-haspopup="true" aria-expanded="false" title="System &amp; Administration Tools">
-                    <span id="lblSystemMenuText">🧰 System</span> <span class="nav-caret">▾</span>
+                    <span id="lblSystemMenuText"><span class="nav-label-full">🧰 System</span><span class="nav-label-short" aria-hidden="true">🧰 Sys</span></span> <span class="nav-caret">▾</span>
                 </button>
                 <div class="nav-dropdown-menu" id="navSystemMenu" role="menu">
                     <button id="tabProfiles" class="nav-menu-item" type="button" role="menuitem"><span class="nav-mi-icon">⚡</span><span class="nav-mi-body"><strong>System Profiles &amp; Modes</strong><small>Normal, Work, Gaming, Streaming, Night &amp; custom</small></span></button>
                     <button id="tabStartup" class="nav-menu-item" type="button" role="menuitem"><span class="nav-mi-icon">🚀</span><span class="nav-mi-body"><strong>Startup Apps</strong><small>Windows boot registry &amp; Startup folder entries</small></span></button>
                     <button id="tabSharing" class="nav-menu-item" type="button" role="menuitem"><span class="nav-mi-icon">📂</span><span class="nav-mi-body"><strong>Sharing Center</strong><small>Windows SMB folder shares &amp; network permissions</small></span></button>
-                    <button id="tabInstalledApps" class="nav-menu-item" type="button" role="menuitem"><span class="nav-mi-icon">📦</span><span class="nav-mi-body"><strong>App Manager</strong><small>Installed apps, package managers (WinGet / Choco / Scoop) &amp; catalog</small></span></button>
+                    <button id="tabInstalledApps" class="nav-menu-item" type="button" role="menuitem"><span class="nav-mi-icon">📦</span><span class="nav-mi-body"><strong>App Center</strong><small>Installed apps, updates &amp; Install Center</small></span></button>
                     <button id="tabAppStore" class="nav-menu-item" type="button" role="menuitem" hidden><span class="nav-mi-icon">⬇️</span><span class="nav-mi-body"><strong>App Installer</strong><small>Package managers &amp; catalog</small></span></button>
                     <button id="tabDiskMap" class="nav-menu-item" type="button" role="menuitem" aria-controls="viewDiskMapPanel"><span class="nav-mi-icon">🗺️</span><span class="nav-mi-body"><strong>Disk Map (Visual Treemap)</strong><small>Fast visual storage treemap, largest files &amp; extensions</small></span></button>
+                    <button id="tabWriteWatch" class="nav-menu-item" type="button" role="menuitem" aria-controls="viewWriteWatchPanel"><span class="nav-mi-icon">✍️</span><span class="nav-mi-body"><strong>WriteWatch (SSD Wear Monitor)</strong><small>Live per-app SSD writes, GB/day burn rates &amp; hot-file watcher</small></span></button>
                     <button id="tabDevices" class="nav-menu-item" type="button" role="menuitem"><span class="nav-mi-icon">🧩</span><span class="nav-mi-body"><strong>Devices &amp; Drivers</strong><small>Signed hardware drivers, driver age &amp; error inspector</small></span></button>
                     <button id="tabOrganizer" class="nav-menu-item" type="button" role="menuitem"><span class="nav-mi-icon">🗂️</span><span class="nav-mi-body"><strong>File Organizer</strong><small>Automated rule-based file sorting with dry-run &amp; undo</small></span></button>
                     <button id="tabThermalLab" class="nav-menu-item" type="button" role="menuitem"><span class="nav-mi-icon">🌡️</span><span class="nav-mi-body"><strong>Thermal &amp; Cooling Lab</strong><small>System temps, AIO/pump, motherboard fan PWM/curve control &amp; bearing health</small></span></button>
@@ -115,27 +103,36 @@
             </button>
         </div>
         <div class="header-right-group">
-            <span id="status" role="status">Starting telemetry…</span>
-            <div class="nav-dropdown nav-mode-dropdown" id="navModePillDropdown">
+            <button id="status" type="button" role="status" title="Left-click: Cycle Telemetry (Live → Paused → Off) · Right-click: Choose mode directly">Starting telemetry…</button>
+            <button id="btnHeaderAntiCheatSafe" class="tab-btn nav-anticheat-pill" type="button" hidden title="Anti-Cheat Safe Mode active">🛡️<span class="nav-btn-label"> AC Safe</span></button>
+            <button id="btnHeaderAlertsBell" class="tab-btn nav-alert-btn" type="button" aria-label="Smart Alerts &amp; Watchdog Rules" title="Smart Alerts &amp; Watchdog Rules">🔔<span id="lblHeaderAlertsCount" class="nav-alert-count" hidden>0</span></button>
+            <span class="header-sep" aria-hidden="true"></span>
+            <span id="headerQuickSlot" class="header-quick-slot"><div class="nav-dropdown nav-mode-dropdown" id="navModePillDropdown">
                 <button id="btnHeaderModePill" class="tab-btn nav-mode-pill" type="button" aria-haspopup="true" aria-expanded="false" title="Switch Active System Profile / Mode">
                     <span id="lblHeaderModeText">🖥️ Normal</span> <span class="nav-caret">▾</span>
                 </button>
                 <div class="nav-dropdown-menu nav-mode-menu" id="navModePillMenu" role="menu"></div>
-            </div>
-            <button id="btnHeaderAlertsBell" class="tab-btn nav-alert-btn" type="button" aria-label="Smart Alerts &amp; Watchdog Rules" title="Smart Alerts &amp; Watchdog Rules">🔔<span id="lblHeaderAlertsCount" class="nav-alert-count" hidden>0</span></button>
-            <button id="btnHeaderHud" class="tab-btn nav-util-btn" type="button" aria-label="Toggle Transparent Micro-HUD Overlay" aria-pressed="false" title="Toggle Always-On-Top Micro-HUD Overlay (right-click to unlock click-through)">🖥️<span class="nav-btn-label"> HUD</span></button>
-            <button id="btnStreamerMode" class="tab-btn nav-util-btn streamer-mode-btn" type="button" aria-label="Toggle Streamer Mode (censor sensitive info)" aria-pressed="false" title="Streamer Mode: censor IPs, MAC, Hostname, SSID, SSH &amp; Homelab details">🎥<span class="nav-btn-label"> Streamer</span></button>
-            <button id="dock-toggle" class="tab-btn" type="button" aria-label="Toggle Telemetry Dock" aria-controls="dashboard-dock" aria-expanded="false" title="Telemetry dock" hidden>◫ <span id="dock-count"></span></button>
-            <button id="popout-active-tab" class="tab-btn nav-util-btn" type="button" aria-label="Pop out the current tab" title="Pop out the current tab" hidden>↗<span class="nav-btn-label"> Pop out</span></button>
-            <button id="layout-toggle" class="tab-btn nav-util-btn" type="button" aria-label="Dashboard layout" aria-controls="layout-panel" aria-expanded="false" title="Dashboard layout">✏️<span class="nav-btn-label"> Layout</span></button>
-            <button id="appearance-toggle" class="tab-btn" type="button" aria-label="Appearance" aria-controls="appearance-panel" aria-expanded="false" title="Theme &amp; Appearance Studio">🎨</button>
-            <button id="refresh" class="tab-btn" type="button" aria-label="Refresh telemetry" title="Refresh telemetry">↻</button>
-            <button id="lock-window" class="tab-btn nav-lock-btn" type="button" aria-label="Cycle window lock mode" title="Window Unlocked — Click to lock position">🔓</button>
-            <button id="pin" class="tab-btn nav-pin-btn" type="button" aria-label="Keep CoreWatch on top" aria-pressed="false" title="Keep CoreWatch on top">📌</button>
-            <button id="header-kofi-btn" class="tab-btn nav-kofi-btn" type="button" aria-label="Support RustCoreWatch on Ko-fi" title="Support RustCoreWatch on Ko-fi (ko-fi.com/rustcorewatch)"><svg class="kofi-icon-svg" viewBox="0 0 24 24" width="14" height="14" aria-hidden="true"><path fill="currentColor" d="M3.5 6.5h12.2c.6 0 1 .4 1 1v1.1h1.1c2 0 3.7 1.5 3.7 3.5s-1.7 3.5-3.7 3.5h-1.2c-.4 2.1-2.2 3.7-4.5 3.7H7.9C5.5 19.3 3.5 17.3 3.5 14.9V6.5zm13.2 4v3.2h1.1c.9 0 1.7-.7 1.7-1.6s-.8-1.6-1.7-1.6h-1.1z"/><path fill="#ff5e5b" d="M10.1 15.8c-.2 0-.4-.1-.5-.2l-2.3-2.2c-.8-.7-.8-2 0-2.7.7-.7 1.9-.7 2.6 0l.2.2.2-.2c.7-.7 1.9-.7 2.6 0 .8.7.8 2 0 2.7l-2.3 2.2c-.1.1-.3.2-.5.2z"/></svg></button>
+            </div><button id="btnHeaderHud" class="tab-btn nav-util-btn" type="button" aria-label="Toggle Transparent Micro-HUD Overlay" aria-pressed="false" title="Left-click: Toggle Always-On-Top Micro-HUD · Right-click: Configure HUD, FPS &amp; Metrics">🖥️<span class="nav-btn-label"> HUD</span></button><button id="btnStreamerMode" class="tab-btn nav-util-btn streamer-mode-btn" type="button" aria-label="Toggle Streamer Mode (censor sensitive info)" aria-pressed="false" title="Streamer Mode: censor IPs, MAC, Hostname, SSID, SSH &amp; Homelab details">🎥<span class="nav-overflow-label"> Streamer</span></button><button id="dock-toggle" class="tab-btn" type="button" aria-label="Toggle Telemetry Dock" aria-controls="dashboard-dock" aria-expanded="false" title="Telemetry dock" hidden>◫ <span id="dock-count"></span></button><button id="popout-active-tab" class="tab-btn nav-util-btn" type="button" aria-label="Pop out the current tab" title="Pop out the current tab" hidden>↗<span class="nav-overflow-label"> Pop out</span></button><button id="refresh" class="tab-btn" type="button" aria-label="Refresh telemetry" title="Refresh telemetry">↻<span class="nav-overflow-label"> Refresh</span></button></span>
             <button id="preferences-toggle" class="tab-btn nav-settings-btn" type="button" aria-label="Settings" aria-controls="preferences-panel" aria-expanded="false" title="Application Settings (Ctrl+,)">⚙️</button>
+            <div class="nav-dropdown nav-more-dropdown" id="navHeaderMoreDropdown">
+                <button id="btnHeaderMore" class="tab-btn nav-more-btn" type="button" aria-haspopup="true" aria-expanded="false" aria-label="Customize &amp; window tools" title="Quick Controls, Layout, Theme Studio &amp; Support">⋯</button>
+                <div class="nav-dropdown-menu nav-more-menu" id="navHeaderMoreMenu" role="menu">
+                    <div id="navHeaderMoreOverflowWrap" class="nav-more-overflow-wrap" hidden>
+                        <div class="nav-more-overflow-title">Quick Controls</div>
+                        <div id="navHeaderMoreOverflow" class="nav-more-overflow"></div>
+                        <div class="nav-menu-sep" role="separator"></div>
+                    </div>
+                    <button id="layout-toggle" class="nav-menu-item" type="button" role="menuitem" aria-label="Dashboard layout" aria-controls="layout-panel" aria-expanded="false" title="Edit Dashboard cards, order &amp; sizing"><span class="nav-mi-icon">✏️</span><span class="nav-mi-body"><strong>Dashboard Layout</strong><small>Reorder cards, Half / Quarter / Wide &amp; metrics</small></span></button>
+                    <button id="appearance-toggle" class="nav-menu-item" type="button" role="menuitem" aria-label="Appearance" aria-controls="appearance-panel" aria-expanded="false" title="Theme &amp; Appearance Studio"><span class="nav-mi-icon">🎨</span><span class="nav-mi-body"><strong>Theme &amp; Appearance Studio</strong><small>Color presets, wallpaper &amp; card translucency</small></span></button>
+                    <button id="btnCopyDiagSummary" class="nav-menu-item" type="button" role="menuitem" title="Copy redacted hardware, backend &amp; alert summary for bug reports"><span class="nav-mi-icon">📋</span><span class="nav-mi-body"><strong>Copy Diagnostic Summary</strong><small>Redacted bug-report brief (masks user, host &amp; IPs)</small></span></button>
+                    <div class="nav-menu-sep" role="separator"></div>
+                    <button id="header-kofi-btn" class="nav-menu-item nav-kofi-menu-item" type="button" role="menuitem" aria-label="Support RustCoreWatch on Ko-fi" title="Support RustCoreWatch on Ko-fi (ko-fi.com/rustcorewatch)"><span class="nav-mi-icon"><svg class="kofi-icon-svg" viewBox="0 0 24 24" width="15" height="15" aria-hidden="true"><path fill="currentColor" d="M3.5 6.5h12.2c.6 0 1 .4 1 1v1.1h1.1c2 0 3.7 1.5 3.7 3.5s-1.7 3.5-3.7 3.5h-1.2c-.4 2.1-2.2 3.7-4.5 3.7H7.9C5.5 19.3 3.5 17.3 3.5 14.9V6.5zm13.2 4v3.2h1.1c.9 0 1.7-.7 1.7-1.6s-.8-1.6-1.7-1.6h-1.1z"/><path fill="#ff5e5b" d="M10.1 15.8c-.2 0-.4-.1-.5-.2l-2.3-2.2c-.8-.7-.8-2 0-2.7.7-.7 1.9-.7 2.6 0l.2.2.2-.2c.7-.7 1.9-.7 2.6 0 .8.7.8 2 0 2.7l-2.3 2.2c-.1.1-.3.2-.5.2z"/></svg></span><span class="nav-mi-body"><strong>Support on Ko-fi</strong><small>ko-fi.com/rustcorewatch</small></span></button>
+                </div>
+            </div>
+            <span class="header-sep" aria-hidden="true"></span>
             <button id="minimize" class="tab-btn window-control" type="button" aria-label="Minimize">−</button>
             <button id="maximize" class="tab-btn window-control" type="button" aria-label="Maximize or restore">□</button>
+            <button id="fullscreen" class="tab-btn window-control" type="button" aria-label="Toggle Full Screen (F11)" aria-pressed="false" title="Full Screen (F11)">⛶</button>
             <button id="exit" class="exit-system-btn" type="button" aria-label="Exit CoreWatch">⏻<span class="nav-btn-label"> EXIT</span></button>
         </div>
     </header>
@@ -151,18 +148,25 @@
             <button id="popout-pin" class="tab-btn nav-pin-btn" type="button" aria-label="Keep pop-out on top" aria-pressed="false" title="Keep pop-out on top">📌</button>
             <button id="popout-minimize" class="tab-btn window-control" type="button" aria-label="Minimize" title="Minimize window">−</button>
             <button id="popout-maximize" class="tab-btn window-control" type="button" aria-label="Maximize or restore" title="Maximize window">□</button>
+            <button id="popout-fullscreen" class="tab-btn window-control" type="button" aria-label="Toggle Full Screen (F11)" aria-pressed="false" title="Full Screen (F11)">⛶</button>
             <button id="popout-close" class="exit-system-btn popout-close-btn" type="button" aria-label="Close pop-out" title="Close pop-out and return to dashboard">✕</button>
         </div>
     </header>
     <div id="dashboard-attention-bar" class="dashboard-attention-bar" role="region" aria-label="Items needing attention" hidden>
-        <span class="attention-bar-title">⚠ Needs Attention</span>
+        <span id="attention-bar-title" class="attention-bar-title">⚠ Needs Attention</span>
         <div id="dashboard-attention-items" class="attention-bar-items"></div>
+        <div class="attention-quick-actions" aria-label="On-demand health checks">
+            <button id="btnAttSlowdownCheck" type="button" class="attention-pill attention-action-pill" title="Diagnose CPU, RAM, startup, thermal throttling &amp; 24h spikes">🐢 Why is my PC slow?</button>
+            <button id="btnAttNetCheck" type="button" class="attention-pill attention-action-pill" title="Run ordered 4-stage Adapter → Gateway → DNS → Internet check">🌐 Connection</button>
+            <button id="btnAttDiskCheck" type="button" class="attention-pill attention-action-pill" title="Inspect storage offenders, OneDrive stubs &amp; recoverable space">💾 Storage</button>
+            <button id="btnAttConfigDoctor" type="button" class="attention-pill attention-action-pill" title="On-demand check for RAM XMP/EXPO, 60 Hz monitor reset, GPU PCIe width, Resizable BAR &amp; power plan">⚙️ Config Doctor</button>
+        </div>
     </div>
     <div id="viewDashboardGrid" class="dashboard-grid">
         
         <!-- HARDWARE METRICS CONTAINER -->
         <div class="dashboard-card" data-card-id="hardware" data-card-title="⚡ Hardware Metrics">
-            <h2>⚡ HARDWARE METRICS</h2>
+            <h2 data-abbr="⚡ HARDWARE METRICS|⚡ HARDWARE|⚡ HW">⚡ HARDWARE METRICS</h2>
             
             <!-- CPU Row Group -->
             <div class="metric-row" data-metric-key="hw-cpu">
@@ -192,7 +196,12 @@
                     <div id="barGpuLoad" class="track-fill dashboard-live-fill"></div>
                 </div>
                 <div class="hardware-metric-footer-row" style="margin-top: 4px;">
-                    <div class="driver-tag tight-tag" id="lblGpuDriver">Driver Version</div>
+                    <div class="gpu-driver-group">
+                        <div class="driver-tag tight-tag" id="lblGpuDriver">Driver Version</div>
+                        <button id="btnGpuDriverCheck" class="gpu-driver-check-btn" type="button" title="Check for newer Display Adapter driver">↻ Check</button>
+                        <span id="lblGpuDriverStatus" class="gpu-driver-status" hidden></span>
+                        <button id="btnGpuDriverInstall" class="gpu-driver-check-btn is-update" type="button" hidden>⬇ Install</button>
+                    </div>
                     <div class="cache-badge-deck" style="gap: 4px;">
                         <span class="hardware-stat-tag text-power" id="lblGpuPower">—</span>
                         <span class="hardware-stat-tag therm-cool" id="badgeGpuTemp"><span id="lblGpuTemp">—</span> <span id="lblGpuTempUnit">°C</span></span>
@@ -249,7 +258,7 @@
 
         <!-- SYSTEM IDENTITY FRAME -->
         <div class="dashboard-card" data-card-id="identity" data-card-title="👤 System Identity">
-            <h2>👤 SYSTEM IDENTITY</h2>
+            <h2 data-abbr="👤 SYSTEM IDENTITY|👤 SYS. IDENTITY|👤 IDENTITY|👤 ID">👤 SYSTEM IDENTITY</h2>
             <div class="metric-group" data-metric-key="id-host">
                 <div class="data-field"><span>🖥️</span> Host: <button id="lblHostName" class="value-action clickable-value" data-sensitive="true" type="button" title="Click to copy hostname">—</button></div>
                 <div class="data-field"><span>🌐</span> Domain/WG: <button id="lblWorkgroup" class="value-action clickable-value" data-sensitive="true" type="button" title="Click to copy domain or workgroup">—</button></div>
@@ -288,7 +297,7 @@
 
         <!-- SYSTEM INFRASTRUCTURE NODE -->
         <div class="dashboard-card" data-card-id="infra" data-card-title="🛠️ System Infrastructure">
-            <h2>🛠️ SYSTEM INFRASTRUCTURE</h2>
+            <h2 data-abbr="🛠️ SYSTEM INFRASTRUCTURE|🛠️ SYS. INFRASTRUCTURE|🛠️ INFRASTRUCTURE|🛠️ INFRA.">🛠️ SYSTEM INFRASTRUCTURE</h2>
             <div class="metric-group" data-metric-key="infra-board">
                 <div class="data-field-split"><span>📟 Motherboard:</span> <strong id="lblMotherboard">—</strong></div>
                 <div class="data-field-split"><span>🧬 BIOS Version:</span> <strong id="lblBiosVersion">—</strong></div>
@@ -331,9 +340,10 @@
         </div>
         <!-- NETWORK PROFILE SYSTEM -->
         <div class="dashboard-card wide-sub-console" data-card-id="network" data-card-title="📡 Network Profile System">
-            <h2>📡 NETWORK PROFILE SYSTEM</h2>
+            <h2 data-abbr="📡 NETWORK PROFILE SYSTEM|📡 NETWORK PROFILE|📡 NETWORK|📡 NET">📡 NETWORK PROFILE SYSTEM</h2>
             <!-- Section 1: Addressing & Connectivity Text Telemetry (8 cells: 2x4 wide / 4x2 medium) -->
-            <div class="network-matrix-grid">
+            <div class="net-subsection-header is-collapsible" style="margin-top: 2px; padding-top: 2px; border-top: none;" data-subsec="net-addressing"><span>🌐 Addressing &amp; Connectivity</span></div>
+            <div class="network-matrix-grid" data-subsec-body="net-addressing">
                 <div class="net-node"><span>🏠</span> Int IPv4: <button id="lblIntIPv4" class="value-action clickable-value" data-sensitive="true" type="button" title="Copy internal IPv4">—</button></div>
                 <div class="net-node"><span>🔏</span> Subnet Mask: <strong id="lblSubnetMask" data-sensitive="true">—</strong></div>
                 <div class="net-node"><span>🚪</span> Gateway: <button id="lblGateway" class="value-action clickable-value" data-sensitive="true" type="button" title="Copy gateway">—</button></div>
@@ -345,8 +355,8 @@
             </div>
 
             <!-- Section 2: Interactive Network Controls & Diagnostics (6 cells: 2x3 wide / 3x2 medium) -->
-            <div class="net-subsection-header"><span>⚙️ Network Controls &amp; Diagnostics</span></div>
-            <div class="network-matrix-grid">
+            <div class="net-subsection-header is-collapsible" data-subsec="net-controls"><span>⚙️ Network Controls &amp; Diagnostics</span></div>
+            <div class="network-matrix-grid" data-subsec-body="net-controls">
                 <div class="net-node"><span>⚙️</span> IP Assignment: <button id="lblNetAssignment" class="toggle-pill-btn state-purple" type="button" title="Open Adapters &amp; IP">—</button></div>
                 <div class="net-node"><span>🛡️</span> Profile Status: <button id="lblNetworkStatus" class="diag-pill diag-neutral clickable-pill" type="button" disabled>—</button></div>
                 <div class="net-node"><span>📣</span> Discovery: <button id="lblDiscovery" class="diag-pill diag-neutral clickable-pill" type="button" aria-label="Network Discovery" disabled>—</button></div>
@@ -356,8 +366,8 @@
             </div>
 
             <!-- Section 3: Network Drivers & Adapters Sub-Section -->
-            <div class="net-subsection-header" data-metric-key="net-drivers"><span>🔌 Network Drivers &amp; Adapters</span></div>
-            <div class="net-drivers-section" data-metric-key="net-drivers">
+            <div class="net-subsection-header is-collapsible" data-metric-key="net-drivers" data-subsec="net-drivers"><span>🔌 Network Drivers &amp; Adapters</span></div>
+            <div class="net-drivers-section" data-metric-key="net-drivers" data-subsec-body="net-drivers">
                 <div class="net-node multi-driver-row">
                     <span class="driver-inline-group"><span>🌐</span> Ethernet: <strong id="lblEthernet">—</strong></span>
                     <span class="driver-inline-group"><span>📶</span> Wi-Fi: <strong id="lblWifi">—</strong></span>
@@ -369,7 +379,8 @@
                     </div>
                 </div>
             </div>
-            <div class="speedtest-wrapper-deck" data-metric-key="net-speedtest">
+            <div class="net-subsection-header is-collapsible" data-subsec="net-throughput"><span>📊 Connection Test &amp; Live Bandwidth</span></div>
+            <div class="speedtest-wrapper-deck" data-metric-key="net-speedtest" data-subsec-body="net-throughput">
                 <div id="speed-metrics-empty" class="speed-metrics-empty">Check latency, jitter, packet loss &amp; throughput</div>
                 <div id="speed-metrics-panel" class="speed-metrics-panel" hidden>
                     <div class="speed-data-node">Latency: <strong id="net-latency">—</strong> ms</div>
@@ -383,7 +394,7 @@
             </div>
 
             <!-- Bandwidth Pipeline Activity -->
-            <div class="net-activity-container" data-metric-key="net-bandwidth">
+            <div class="net-activity-container" data-metric-key="net-bandwidth" data-subsec-body="net-throughput">
                 <div class="activity-metadata">
                     <span>📊 Transmit/Receive Data Mesh Pipeline Activity</span>
                     <div class="activity-values">
@@ -403,10 +414,10 @@
 
         <!-- WINDOWS SECURITY & PROTECTION -->
         <div class="dashboard-card wide-sub-console" data-card-id="security" data-card-title="🛡️ Windows Security">
-            <h2>🛡️ WINDOWS SECURITY</h2>
+            <h2 data-abbr="🛡️ WINDOWS SECURITY|🛡️ WIN. SECURITY|🛡️ SECURITY|🛡️ SEC">🛡️ WINDOWS SECURITY</h2>
             <!-- Section 1: Windows Defender & Threat Protection -->
-            <div class="net-subsection-header" style="margin-top: 2px; padding-top: 2px; border-top: none;" data-metric-key="sec-defender"><span>🛡️ Windows Defender &amp; Threat Protection</span></div>
-            <div class="network-matrix-grid" data-metric-key="sec-defender">
+            <div class="net-subsection-header is-collapsible" style="margin-top: 2px; padding-top: 2px; border-top: none;" data-metric-key="sec-defender" data-subsec="sec-defender"><span>🛡️ Windows Defender &amp; Threat Protection</span></div>
+            <div class="network-matrix-grid" data-metric-key="sec-defender" data-subsec-body="sec-defender">
                 <div class="net-node"><span>🛡️</span> T. Protection: <button id="lblTamperProtection" class="diag-pill diag-neutral clickable-pill" type="button" aria-label="Tamper Protection policy" disabled>—</button></div>
                 <div class="net-node"><span>👁️</span> Realtime Protection: <button id="lblRealtime" class="diag-pill diag-neutral clickable-pill" type="button" aria-label="Real-time Protection" disabled>—</button></div>
                 <div class="net-node"><span>🧠</span> Behavior Mon: <button id="lblBehaviorMonitor" class="diag-pill diag-neutral clickable-pill" type="button" aria-label="Behavior Monitoring" disabled>—</button></div>
@@ -418,8 +429,8 @@
             </div>
 
             <!-- Section 2: Windows Platform & System Security -->
-            <div class="net-subsection-header" data-metric-key="sec-platform"><span>🔐 Windows Platform &amp; System Security</span></div>
-            <div class="network-matrix-grid" data-metric-key="sec-platform">
+            <div class="net-subsection-header is-collapsible" data-metric-key="sec-platform" data-subsec="sec-platform"><span>🔐 Windows Platform &amp; System Security</span></div>
+            <div class="network-matrix-grid" data-metric-key="sec-platform" data-subsec-body="sec-platform">
                 <div class="net-node"><span>🧱</span> Firewall: <button id="lblFirewall" class="diag-pill diag-neutral clickable-pill" type="button" aria-label="Windows Firewall" disabled>—</button></div>
                 <div class="net-node"><span>🔍</span> SmartScreen: <button id="lblSmartScreen" class="diag-pill diag-neutral clickable-pill" type="button" aria-label="Windows SmartScreen" disabled>—</button></div>
                 <div class="net-node"><span>🔑</span> UAC: <button id="lblUac" class="diag-pill diag-neutral clickable-pill" type="button" aria-label="User Account Control" disabled>—</button></div>
@@ -429,31 +440,43 @@
                 <div class="net-node"><span>🔒</span> Secure Boot: <span id="lblSecSecureBoot" class="diag-pill diag-neutral">—</span></div>
                 <div class="net-node"><span>📟</span> TPM: <span id="lblTpmStatus" class="diag-pill diag-neutral">—</span></div>
             </div>
+
+            <!-- Section 3: Windows Security Exclusions & History -->
+            <div class="net-subsection-header is-collapsible" data-metric-key="sec-defender" data-subsec="sec-tools"><span>🧰 Windows Security Exclusions &amp; History</span></div>
+            <div class="panel-actions" data-metric-key="sec-defender" data-subsec-body="sec-tools">
+                <button id="btnSecOpenExclusions" class="console-clear-btn" type="button" data-abbr="🛡️ Defender Exclusions…|🛡️ Exclusions…|🛡️ Excl." title="Open Windows Security → Virus &amp; threat protection Exclusions (official Windows UI)">🛡️ Defender Exclusions…</button>
+                <button id="btnSecOpenRansomware" class="console-clear-btn" type="button" data-abbr="📁 Folder Guard Exclusions…|📁 Folder Guard…|📁 Guard" title="Open Windows Security → Controlled Folder Access / Allowed Apps">📁 Folder Guard Exclusions…</button>
+                <button id="btnSecOpenHistory" class="console-clear-btn" type="button" data-abbr="📜 Protection History…|📜 History…|📜 Hist." title="Open Windows Security → Protection History">📜 Protection History…</button>
+                <button id="btnSecCopyAppPath" class="console-clear-btn" type="button" data-abbr="📋 Copy App Folder Path|📋 Copy Path|📋 Path" title="Copy RustCoreWatch's install folder path so you can paste it into Windows Security">📋 Copy App Folder Path</button>
+            </div>
         </div>
 
         <!-- LOG CONSOLE NODE -->
         <div class="dashboard-card wide-sub-console log-console-card" data-card-id="console" data-card-title="📑 Log Profile Console">
             <div class="console-header-row">
-                <h2>📑 LOG PROFILE CONSOLE</h2>
+                <h2 data-abbr="📑 LOG PROFILE CONSOLE|📑 LOG P. CONSOLE|📑 LOG P.C.|📑 L.P.C">📑 LOG PROFILE CONSOLE</h2>
                 <div class="mod-toolbar">
-                    <button id="console-live-toggle" type="button" class="console-clear-btn console-live-btn" aria-pressed="false" title="Toggle Live System Console Mode: stream Windows Event Logs, process launches/exits, service changes &amp; volume mounts"><span class="console-live-dot" aria-hidden="true"></span><span id="console-live-label">Live System: OFF</span></button>
-                    <button id="console-sources-btn" type="button" class="console-clear-btn" title="Import &amp; live-tail external log files, Windows Event Log channels, or HTTP/HTTPS log URLs">📎 Sources<span id="console-sources-count"></span></button>
+                    <button id="console-live-toggle" type="button" class="console-clear-btn console-live-btn" aria-pressed="false" title="Toggle Live System Console Mode: stream Windows Event Logs, process launches/exits, service changes &amp; volume mounts"><span class="console-live-dot" aria-hidden="true"></span><span id="console-live-label" data-abbr="Live System: OFF|Live: OFF|Live|OFF">Live System: OFF</span></button>
+                    <button id="console-options-btn" type="button" class="console-clear-btn console-options-btn" aria-haspopup="true" aria-expanded="false" title="Log filter, External Sources, Copy &amp; Clear actions">⚙ <span id="console-options-label">Options</span> ▾</button>
+                    <button id="console-sources-btn" type="button" class="console-clear-btn" title="Import &amp; live-tail external log files, Windows Event Log channels, or HTTP/HTTPS log URLs"><span class="cw-abbr-text" data-abbr="📎 Sources|📎 Src|📎">📎 Sources</span><span id="console-sources-count"></span></button>
                     <button id="console-filter-all" type="button" class="filter-pill active" data-log-filter="all">All</button>
-                    <button id="console-filter-system" type="button" class="filter-pill" data-log-filter="system">System</button>
-                    <button id="console-filter-external" type="button" class="filter-pill" data-log-filter="external">Sources</button>
-                    <button id="console-filter-errors" type="button" class="filter-pill" data-log-filter="errors">Errors</button>
-                    <button id="copy-logs" type="button" class="console-clear-btn">Copy Logs</button>
-                    <button id="clear-logs" type="button" class="console-clear-btn">Clear Logs</button>
+                    <button id="console-filter-system" type="button" class="filter-pill" data-log-filter="system" data-abbr="System|Sys|S">System</button>
+                    <button id="console-filter-external" type="button" class="filter-pill" data-log-filter="external" data-abbr="Sources|Src|Ext">Sources</button>
+                    <button id="console-filter-errors" type="button" class="filter-pill" data-log-filter="errors" data-abbr="Errors|Err|!">Errors</button>
+                    <button id="copy-logs" type="button" class="console-clear-btn" data-abbr="Copy Logs|Copy|📋">Copy Logs</button>
+                    <button id="clear-logs" type="button" class="console-clear-btn" data-abbr="Clear Logs|Clear|✕">Clear Logs</button>
                 </div>
             </div>
             <div id="console-box" class="console-box"></div>
         </div>
     </div>
+    <div id="tabViewHost"></div>
+    <template id="tpl-viewNetworkManagerPanel">
     <section id="viewNetworkManagerPanel" class="tab-view-panel sharing-panel" hidden aria-labelledby="netManagerTitle">
         <div class="console-header-row">
-            <h2 id="netManagerTitle">📡 NETWORK MANAGER &amp; DIAGNOSTICS</h2>
-            <div style="display: flex; gap: 6px; flex-wrap: wrap;">
-                <button type="button" class="console-clear-btn" id="flush-dns">Flush DNS Cache</button>
+            <h2 id="netManagerTitle" data-abbr="📡 NETWORK MANAGER &amp; DIAGNOSTICS|📡 NETWORK MANAGER|📡 NETWORK|📡 NET">📡 NETWORK MANAGER &amp; DIAGNOSTICS</h2>
+            <div style="display: flex; gap: 6px; flex-wrap: nowrap;">
+                <button type="button" class="console-clear-btn" id="flush-dns" data-abbr="Flush DNS Cache|Flush DNS|Flush">Flush DNS Cache</button>
                 <button type="button" class="console-clear-btn btn-accent-action" id="refresh-network">Refresh</button>
             </div>
         </div>
@@ -477,6 +500,56 @@
 
         <!-- SUB-VIEW B: ACTIVE NETWORK DIAGNOSTICS TOOLKIT -->
         <div id="netSubDiagnostics" class="organizer-scroll-area" hidden>
+            <!-- Ordered 4-Stage Connection Check (Adapter -> Gateway -> DNS -> Internet) -->
+            <div class="organizer-section" id="netOrderedCheckBox">
+                <div class="organizer-section-header">
+                    <h3>🧭 Ordered 4-Stage Connection Check</h3>
+                    <div class="panel-actions">
+                        <span id="netOrderedStamp" class="diagx-stamp-text">Adapter → Gateway → DNS → Internet</span>
+                        <button type="button" id="btnNetOrderedCheck" class="console-clear-btn btn-accent-action">▶ Run 4-Stage Check</button>
+                    </div>
+                </div>
+                <div id="netOrderedStages" class="net-pipeline">
+                    <div class="net-stage-card"><span class="net-stage-name">1. Adapter</span><strong class="net-stage-head">Ready</strong><small>Link &amp; IPv4 route</small></div>
+                    <div class="net-stage-card"><span class="net-stage-name">2. Gateway</span><strong class="net-stage-head">Ready</strong><small>Local router RTT / jitter</small></div>
+                    <div class="net-stage-card"><span class="net-stage-name">3. DNS</span><strong class="net-stage-head">Ready</strong><small>Hostname resolution</small></div>
+                    <div class="net-stage-card"><span class="net-stage-name">4. Internet</span><strong class="net-stage-head">Ready</strong><small>Upstream ICMP &amp; HTTPS</small></div>
+                </div>
+                <div id="netOrderedVerdict" class="net-verdict-banner" hidden>
+                    <div>
+                        <strong id="netOrderedVerdictTitle"></strong>
+                        <p id="netOrderedVerdictDetail" class="dashboard-hint"></p>
+                    </div>
+                    <button type="button" id="btnNetOrderedFlushDns" class="console-clear-btn" hidden>🧹 Flush DNS</button>
+                </div>
+            </div>
+
+            <!-- Opt-In Intermittent Dropout Recorder -->
+            <div class="organizer-section" id="netDropoutBox">
+                <div class="organizer-section-header">
+                    <h3>📉 Intermittent Dropout Recorder <span class="diag-pill diag-neutral" id="netDropoutStatePill">Disarmed · 0 idle cost</span></h3>
+                    <div class="panel-actions">
+                        <select id="selNetDropoutWindow" class="tab-sort-select" aria-label="Dropout recording window">
+                            <option value="5">5 min window</option>
+                            <option value="15" selected>15 min window</option>
+                            <option value="30">30 min window</option>
+                            <option value="60">60 min window</option>
+                        </select>
+                        <button type="button" id="btnNetDropoutToggle" class="console-clear-btn btn-accent-action">● Arm Recorder</button>
+                        <button type="button" id="btnNetDropoutExport" class="console-clear-btn" disabled>📋 Copy Redacted ISP Report</button>
+                    </div>
+                </div>
+                <div id="netDropoutMetrics" class="net-stat-strip">
+                    <span class="diag-pill diag-neutral">Uptime: —</span>
+                    <span class="diag-pill diag-neutral">Dropouts: 0</span>
+                    <span class="diag-pill diag-neutral">Avg RTT: —</span>
+                    <span class="diag-pill diag-neutral">P95 RTT: —</span>
+                    <span class="diag-pill diag-neutral">Jitter: —</span>
+                </div>
+                <div id="netDropoutStrip" class="net-dropout-strip" aria-label="Live dropout timeline"></div>
+                <div id="netDropoutEvents" class="net-dropout-events"></div>
+            </div>
+
             <!-- Unified Target & Quick Presets Bar -->
             <div class="organizer-section">
                 <div class="organizer-section-header">
@@ -570,10 +643,12 @@
             </div>
         </div>
     </section>
+    </template>
+    <template id="tpl-viewTasksPortsPanel">
     <section id="viewTasksPortsPanel" class="tab-view-panel tasks-panel" hidden aria-labelledby="tasks-title">
         <header class="tasks-header">
             <h2 id="tasks-title">🧭 Tasks, Windows Services &amp; Open Ports Inspector</h2>
-            <div class="panel-actions"><span id="tasks-stamp">Snapshot: —</span><button id="tasks-live" type="button" class="console-clear-btn" aria-pressed="false">Live: OFF</button><button id="tasks-refresh" type="button" class="console-clear-btn btn-accent-action">Refresh Snapshot</button></div>
+            <div class="panel-actions"><button id="tasks-slowdown-btn" type="button" class="console-clear-btn" title="Run on-demand Why is my PC slow? diagnostic">🐢 Slowdown Check</button><span id="tasks-stamp">Snapshot: —</span><button id="tasks-live" type="button" class="console-clear-btn" aria-pressed="false">Live: OFF</button><button id="tasks-refresh" type="button" class="console-clear-btn btn-accent-action">Refresh Snapshot</button></div>
         </header>
         <p class="tasks-intro">Inspect local process resources, stopped automatic services, and TCP or UDP sockets by owning process.</p>
         <div id="tasks-summary" class="tasks-summary"></div>
@@ -588,15 +663,17 @@
         <p id="tasks-status" class="sharing-status" role="status">Loading local snapshot…</p>
         <div class="tasks-scroll" tabindex="0" aria-label="Task inspector results"><table class="tasks-table"><thead id="tasks-columns"></thead><tbody id="tasks-rows"></tbody></table></div>
     </section>
+    </template>
+    <template id="tpl-viewUltimaDiagXPanel">
     <section id="viewUltimaDiagXPanel" class="tab-view-panel tasks-panel diag-panel" hidden aria-labelledby="diag-title">
-        <header class="tasks-header">
-            <h2 id="diag-title">🩺 UltimaDiagX · System Diagnostics &amp; Crash Analysis</h2>
-            <div class="panel-actions">
-                <button type="button" id="diag-open-ev" class="console-clear-btn" title="Open Windows Event Viewer">Event Viewer</button>
-                <button type="button" id="diag-open-rel" class="console-clear-btn" title="Open Windows Reliability Monitor">Reliability Mon</button>
-                <button type="button" id="diag-live" class="console-clear-btn" aria-pressed="false">Live Watch: OFF</button>
-                <button type="button" id="diag-export" class="console-clear-btn" disabled>Export Report</button>
-                <button type="button" id="diag-refresh" class="console-clear-btn btn-accent-action">Run Scan</button>
+        <header class="tasks-header console-header-row">
+            <h2 id="diag-title" data-abbr="🩺 UltimaDiagX · System Diagnostics &amp; Crash Analysis|🩺 UltimaDiagX · Diagnostics|🩺 UltimaDiagX|🩺 DiagX">🩺 UltimaDiagX · System Diagnostics &amp; Crash Analysis</h2>
+            <div class="panel-actions diag-header-actions">
+                <button type="button" id="diag-open-ev" class="console-clear-btn" title="Open Windows Event Viewer" data-abbr="Event Viewer|EvtVwr|EV">Event Viewer</button>
+                <button type="button" id="diag-open-rel" class="console-clear-btn" title="Open Windows Reliability Monitor" data-abbr="Reliability Mon|Reliability|Rel">Reliability Mon</button>
+                <button type="button" id="diag-live" class="console-clear-btn console-live-btn" aria-pressed="false" title="Toggle Live Watch: auto-refresh Windows Event Logs every 5 seconds"><span class="console-live-dot" aria-hidden="true"></span><span id="diag-live-label" data-abbr="Live Watch: OFF|Live: OFF|OFF">Live Watch: OFF</span></button>
+                <button type="button" id="diag-export" class="console-clear-btn" disabled title="Left-click: Export full report · Right-click header: Export redacted report" data-abbr="Export Report|Export|Exp">Export Report</button>
+                <button type="button" id="diag-refresh" class="console-clear-btn btn-accent-action" data-abbr="Run Scan|Scan">Run Scan</button>
             </div>
         </header>
         <div class="diag-controls">
@@ -618,6 +695,7 @@
                 <div id="diag-histogram" class="diag-histogram" aria-label="Event density timeline"></div>
             </div>
         </div>
+        <section id="diag-crash-brief" class="diag-crash-brief" hidden aria-label="Why did my PC restart crash brief"></section>
         <div id="diag-matrix" class="diag-matrix" aria-label="8-Subsystem Health Matrix"></div>
         <div id="diag-findings" class="diag-findings" hidden aria-label="Automated root-cause findings"></div>
         <div class="diag-tools">
@@ -649,12 +727,16 @@
             </article>
         </div>
     </section>
+    </template>
+    <template id="tpl-viewDiskMapPanel">
     <section id="viewDiskMapPanel" class="tab-view-panel tasks-panel" hidden aria-labelledby="disk-map-title">
         <header class="tasks-header">
             <h2 id="disk-map-title">🗺️ Disk Map &amp; Storage Inspector</h2>
-            <div class="panel-actions"><button id="disk-map-refresh" class="console-clear-btn" type="button">Refresh Drives</button><button id="disk-map-scan" class="console-clear-btn btn-accent-action" type="button">Scan Now</button><button id="disk-map-cancel" class="console-clear-btn" type="button" hidden>Cancel Scan</button></div>
+            <div class="panel-actions"><button id="disk-map-slowdown-btn" class="console-clear-btn" type="button" title="Run on-demand Why is my PC slow? check">🐢 Slowdown Check</button><button id="disk-map-refresh" class="console-clear-btn" type="button">Refresh Drives</button><button id="disk-map-scan" class="console-clear-btn btn-accent-action" type="button">Scan Now</button><button id="disk-map-cancel" class="console-clear-btn" type="button" hidden>Cancel Scan</button></div>
         </header>
         <div id="disk-map-drives-strip" class="disk-map-drives-strip" aria-label="Quick drive selector"></div>
+        <div id="disk-map-health-banner" class="disk-map-health-banner" hidden></div>
+        <div id="disk-map-known-folders" class="disk-map-drives-strip" aria-label="Windows Known Folders (OneDrive redirection &amp; local footprint)"></div>
         <div class="disk-map-controls">
             <label>Volume <select id="disk-map-drive" class="tab-sort-select"></select></label>
             <label>Scan path <input id="disk-map-path" class="tab-search-input" type="text" spellcheck="false"></label>
@@ -662,11 +744,25 @@
             <label>Filter <input id="disk-map-filter" class="tab-search-input" type="search" placeholder="Name, path, or extension"></label>
         </div>
         <div id="disk-map-stats" class="tasks-summary"></div>
+        <div id="disk-map-insights" class="disk-map-insights" hidden>
+            <div class="disk-map-insights-head">
+                <div class="disk-map-insights-kpis">
+                    <strong>🔥 Largest Local Offenders &amp; Cleanup</strong>
+                    <span id="disk-map-recoverable-pill" class="diag-pill diag-ok">Recoverable: 0 B</span>
+                    <span id="disk-map-cloud-pill" class="diag-pill diag-neutral" hidden>☁️ Cloud-only: 0 B</span>
+                </div>
+                <div class="panel-actions">
+                    <button id="disk-map-preview-recycle" class="console-clear-btn btn-accent-action" type="button" disabled>🗑 Safe Recycle Preview…</button>
+                </div>
+            </div>
+            <div id="disk-map-offenders" class="disk-map-offenders-list"></div>
+        </div>
         <div class="disk-map-navigation">
             <div class="panel-actions" aria-label="Disk Map view">
                 <button class="filter-pill active" type="button" data-disk-mode="entries">Directory Tree</button>
                 <button class="filter-pill" type="button" data-disk-mode="largest">Largest Files</button>
                 <button class="filter-pill" type="button" data-disk-mode="extensions">Extensions</button>
+                <button class="filter-pill" type="button" data-disk-mode="find" title="Instant filename search across the scanned volume tree">🔎 Fast File Finder</button>
                 <button id="disk-map-ext-chip" class="filter-pill active" type="button" hidden title="Clear active extension filter"></button>
             </div>
             <div id="disk-map-breadcrumbs" class="disk-map-breadcrumbs" aria-label="Path breadcrumbs"></div>
@@ -687,14 +783,98 @@
             <div id="disk-map-tooltip" class="disk-map-tooltip" hidden></div>
         </div>
         <div class="tasks-scroll" tabindex="0" aria-label="Disk Map results" id="disk-map-table" hidden>
-            <table class="tasks-table"><thead id="disk-map-thead"><tr><th data-sort="name">Item / Path</th><th data-sort="bytes">Size ▼</th><th data-sort="pct">%</th><th data-sort="info">Files / Info</th><th data-sort="modified">Modified</th><th>Actions</th></tr></thead><tbody id="disk-map-rows"></tbody></table>
+            <table class="tasks-table"><thead id="disk-map-thead"><tr><th data-sort="name">Item / Path</th><th data-sort="bytes">Local Size ▼</th><th data-sort="pct">%</th><th data-sort="info">Files / Cloud Status</th><th data-sort="modified">Modified</th><th>Actions</th></tr></thead><tbody id="disk-map-rows"></tbody></table>
+        </div>
+        <dialog id="disk-map-recycle-dialog" class="dashboard-dialog" aria-labelledby="disk-map-recycle-title">
+            <form method="dialog" class="disk-map-recycle-form">
+                <h2 id="disk-map-recycle-title">🗑 Safe Recycle Preview</h2>
+                <p id="disk-map-recycle-summary" class="dashboard-hint">Review recoverable temp files, crash dumps, caches, and installer archives. Selected items move safely to the Windows Recycle Bin; protected OS paths are blocked.</p>
+                <div id="disk-map-recycle-list" class="disk-map-recycle-list"></div>
+                <div class="network-actions">
+                    <button id="disk-map-recycle-cancel" type="button" class="console-clear-btn">Cancel</button>
+                    <button id="disk-map-recycle-confirm" type="button" class="console-clear-btn btn-danger">Move Selected to Recycle Bin</button>
+                </div>
+            </form>
+        </dialog>
+    </section>
+    </template>
+    <template id="tpl-viewWriteWatchPanel">
+    <section id="viewWriteWatchPanel" class="tab-view-panel tasks-panel" hidden aria-labelledby="ww-title">
+        <header class="tasks-header console-header-row">
+            <h2 id="ww-title" data-abbr="✍️ WriteWatch · Live SSD Write &amp; Wear Monitor|✍️ WriteWatch · SSD Monitor|✍️ WriteWatch">✍️ WriteWatch · Live SSD Write &amp; Wear Monitor</h2>
+            <div class="panel-actions">
+                <button id="ww-live-btn" type="button" class="console-clear-btn console-live-btn is-on" aria-pressed="true"><span class="console-live-dot" aria-hidden="true"></span><span id="ww-live-label">Live Monitor: ON</span></button>
+                <button id="ww-reset-btn" type="button" class="console-clear-btn">Reset Session</button>
+                <button id="ww-report-btn" type="button" class="console-clear-btn btn-accent-action">📋 Copy Report</button>
+            </div>
+        </header>
+        <div id="ww-drives-strip" class="ww-drives-strip" aria-label="SSD SMART health &amp; wear status"></div>
+        <div class="ww-overview-row">
+            <div class="ww-kpi-card"><span>Live Write Rate</span><strong id="ww-kpi-rate">0 B/s</strong></div>
+            <div class="ww-kpi-card"><span>Session Written</span><strong id="ww-kpi-session">0 B</strong></div>
+            <div class="ww-kpi-card"><span>Projected Daily Burn</span><strong id="ww-kpi-daily">0.0 GB</strong></div>
+            <div class="ww-kpi-card"><span>Flagged Writers</span><strong id="ww-kpi-flagged">0 (0 const)</strong></div>
+            <div class="ww-spark-card">
+                <div class="ww-spark-head"><span>Write Rate History</span><span id="ww-spark-peak">Sampling…</span></div>
+                <svg id="ww-spark-svg" class="ww-spark-svg" viewBox="0 0 240 30" preserveAspectRatio="none" aria-hidden="true">
+                    <polygon id="ww-spark-area" fill="rgba(56, 178, 172, 0.22)" points=""></polygon>
+                    <polyline id="ww-spark-line" fill="none" stroke="#38b2ac" stroke-width="1.6" points=""></polyline>
+                </svg>
+            </div>
+        </div>
+        <div class="ww-toolbar">
+            <div class="panel-actions" aria-label="Filter processes by write severity">
+                <button type="button" class="filter-pill active" data-ww-filter="all" aria-pressed="true">All Active</button>
+                <button type="button" class="filter-pill" data-ww-filter="flagged" aria-pressed="false">⚠ Flagged</button>
+                <button type="button" class="filter-pill" data-ww-filter="constant" aria-pressed="false">🔁 Constant Writers</button>
+                <button type="button" class="filter-pill" data-ww-filter="critical" aria-pressed="false">🔥 Heavy Burn</button>
+            </div>
+            <input id="ww-search" class="tab-search-input" type="search" aria-label="Filter processes or hot paths" placeholder="Filter app name, PID, path, or hot file…">
+        </div>
+        <p id="ww-status" class="sharing-status" role="status">Starting WriteWatch IO profiler…</p>
+        <div class="ww-split">
+            <div class="ww-pane">
+                <div class="ww-pane-head">
+                    <h3>📊 Process Write Activity (All I/O)</h3>
+                    <span class="dashboard-hint">System-wide per-process write counters (all drives/pipes — use Hot-File Watcher for per-drive paths)</span>
+                </div>
+                <div class="ww-table-scroll">
+                    <table class="tasks-table">
+                        <thead><tr><th>Process / Path</th><th>Live Write</th><th>Write IOPS</th><th>Session Written</th><th>Est. GB/Day</th><th>Verdict</th><th>Actions</th></tr></thead>
+                        <tbody id="ww-proc-rows"></tbody>
+                    </table>
+                </div>
+            </div>
+            <div class="ww-pane">
+                <div class="ww-pane-head">
+                    <h3>📁 Opt-In Live Hot-File Watcher</h3>
+                </div>
+                <div class="ww-watcher-controls">
+                    <select id="ww-watch-scope" class="tab-sort-select" aria-label="Directory watcher scope">
+                        <option value="noisy">AppData, ProgramData &amp; Temp</option>
+                        <option value="drive">Specific Drive (e.g. C:\)</option>
+                        <option value="folder">Custom Folder Path</option>
+                    </select>
+                    <input id="ww-watch-path" class="tab-search-input" type="text" placeholder="e.g. C:\ or C:\Users\..." hidden>
+                    <button id="ww-watch-toggle" type="button" class="console-clear-btn btn-accent-action">● Arm File Watcher</button>
+                </div>
+                <p id="ww-watcher-meta" class="dashboard-hint" style="padding: 4px 9px; margin: 0;">Idle (0 overhead) — Arm watcher to pinpoint exact files being written right now.</p>
+                <div class="ww-table-scroll">
+                    <table class="tasks-table">
+                        <thead><tr><th>Modified File Path</th><th>Hits</th><th>Delta Est.</th><th>Actions</th></tr></thead>
+                        <tbody id="ww-hot-rows"></tbody>
+                    </table>
+                </div>
+            </div>
         </div>
     </section>
+    </template>
 
     <!-- NEWLY TRANSLATED NATIVE RUST MODULE PANELS -->
+    <template id="tpl-viewProfilesPanel">
     <section id="viewProfilesPanel" class="tab-view-panel mod-panel" hidden>
         <div class="mod-head">
-            <h2>⚡ SYSTEM PROFILES &amp; AUTOMATION SCENES</h2>
+            <h2 data-abbr="⚡ SYSTEM PROFILES &amp; AUTOMATION SCENES|⚡ PROFILES &amp; SCENES|⚡ PROFILES">⚡ SYSTEM PROFILES &amp; AUTOMATION SCENES</h2>
             <div class="mod-toolbar">
                 <label class="settings-check"><input id="scenes-auto-toggle" type="checkbox" checked> Auto-Trigger by Process</label>
                 <button id="profiles-awake-btn" class="console-clear-btn" type="button">☕ Keep Awake: OFF</button>
@@ -702,6 +882,7 @@
             </div>
         </div>
         <p id="profiles-status" class="mod-status" role="status">Unified Scenes orchestrate Power Plan, Thermal Lab Fan Curves, RGB Lighting, Micro-HUD &amp; Smart Alerts in one click — or automatically when games/apps launch.</p>
+        <div class="mod-card-sub" style="padding: 0 2px;">🔋 <strong>Power &amp; Trigger Guardrails:</strong> On laptop battery, High Performance caps cleanly to Balanced and Keep Awake preserves system sleep; manual Scene switches won't be overridden while the app is open.</div>
         <div class="mod-scroll">
             <h3 class="mod-subhead">🎬 UNIFIED AUTOMATION SCENES (PROFILE ↔ THERMAL ↔ RGB ↔ MICRO-HUD)</h3>
             <div id="scenes-grid" class="mod-grid"></div>
@@ -710,9 +891,9 @@
                 <form id="scenes-add-form" class="mod-form">
                     <label>Scene Name<input name="name" class="tab-search-input" placeholder="e.g. Render Studio" required></label>
                     <label>Icon<input name="icon" class="tab-search-input" value="🎬" maxlength="4"></label>
-                    <label>System Profile<select name="systemProfile" class="tab-sort-select"><option value="">No Change</option><option value="normal">Normal</option><option value="gaming">Gaming</option><option value="work">Work</option><option value="quiet">Quiet</option></select></label>
+                    <label>System Profile<select name="systemProfile" class="tab-sort-select"><option value="">No Change</option><option value="normal">Normal</option><option value="work">Work / Focus</option><option value="gaming">Gaming</option><option value="streaming">Streaming / Present</option><option value="night">Night</option></select></label>
                     <label>Thermal Preset<select name="thermalPreset" class="tab-sort-select"><option value="">No Change</option><option value="auto">Auto (BIOS)</option><option value="silent">Silent</option><option value="balanced">Balanced</option><option value="performance">Performance</option><option value="max">Max 100%</option></select></label>
-                    <label>RGB Preset<select name="rgbPreset" class="tab-sort-select"><option value="">No Change</option><option value="theme-sync">Theme Sync</option><option value="gaming-crimson">Gaming Crimson</option><option value="thermal-cpu">Thermal CPU</option><option value="stealth-blackout">Stealth Blackout</option></select></label>
+                    <label>RGB Preset<select name="rgbPreset" class="tab-sort-select"><option value="">No Change</option><option value="theme-sync">Theme Accent Sync</option><option value="corewatch-cyber">CoreWatch Cyber</option><option value="gaming-crimson">Gaming Crimson</option><option value="thermal-cpu">Thermal CPU Guard</option><option value="thermal-gpu">Thermal GPU Guard</option><option value="rainbow-wave">Rainbow Wave</option><option value="warm-desk">Warm Desk Amber</option><option value="emerald-pulse">Emerald Breathe</option><option value="blackout">Stealth Blackout</option></select></label>
                     <label>Micro-HUD<select name="hudVisible" class="tab-sort-select"><option value="">No Change</option><option value="true">Show HUD</option><option value="false">Hide HUD</option></select></label>
                     <label>Auto-Trigger Exes (comma)<input name="triggers" class="tab-search-input" placeholder="blender.exe, obs64.exe"></label>
                     <button class="console-clear-btn btn-accent-action" type="submit">+ Save Scene</button>
@@ -735,12 +916,15 @@
             </details>
         </div>
     </section>
+    </template>
 
+    <template id="tpl-viewStartupPanel">
     <section id="viewStartupPanel" class="tab-view-panel mod-panel" hidden>
         <div class="mod-head">
-            <h2>🚀 STARTUP APPS MANAGER</h2>
+            <h2 data-abbr="🚀 STARTUP APPS MANAGER|🚀 STARTUP APPS|🚀 STARTUP">🚀 STARTUP APPS MANAGER</h2>
             <div class="mod-toolbar">
                 <input id="startup-search" class="tab-search-input" aria-label="Filter startup entries" placeholder="Filter startup entries… (/)">
+                <button id="startup-slowdown-btn" class="console-clear-btn" type="button" title="Run on-demand Why is my PC slow? check">🐢 Slowdown Check</button>
                 <button id="startup-refresh-btn" class="console-clear-btn" type="button">↻ Refresh</button>
             </div>
         </div>
@@ -766,10 +950,12 @@
             </div>
         </div>
     </section>
+    </template>
 
+    <template id="tpl-viewSmartAlertsPanel">
     <section id="viewSmartAlertsPanel" class="tab-view-panel mod-panel" hidden>
         <div class="mod-head">
-            <h2>🔔 SMART ALERTS &amp; WATCHDOG RULES</h2>
+            <h2 data-abbr="🔔 SMART ALERTS &amp; WATCHDOG RULES|🔔 SMART ALERTS|🔔 ALERTS">🔔 SMART ALERTS &amp; WATCHDOG RULES</h2>
             <div class="mod-toolbar">
                 <button id="alerts-mute-btn" class="console-clear-btn" type="button" aria-pressed="false">🔇 Mute All</button>
                 <button id="alerts-test-btn" class="console-clear-btn btn-accent-action" type="button">🔔 Test Toast</button>
@@ -801,10 +987,12 @@
             </div>
         </div>
     </section>
+    </template>
 
+    <template id="tpl-viewBatteryPanel">
     <section id="viewBatteryPanel" class="tab-view-panel mod-panel" hidden>
         <div class="mod-head">
-            <h2>🔋 BATTERY HEALTH &amp; WIRELESS PERIPHERALS</h2>
+            <h2 data-abbr="🔋 BATTERY HEALTH &amp; WIRELESS PERIPHERALS|🔋 BATTERY &amp; WIRELESS|🔋 BATTERY">🔋 BATTERY HEALTH &amp; WIRELESS PERIPHERALS</h2>
             <div class="mod-toolbar">
                 <button id="battery-refresh-btn" class="console-clear-btn" type="button">↻ Refresh</button>
                 <button id="battery-report-btn" class="console-clear-btn btn-accent-action" type="button">📄 Battery Report</button>
@@ -820,10 +1008,12 @@
             <div id="battery-peripherals" class="mod-grid"></div>
         </div>
     </section>
+    </template>
 
+    <template id="tpl-viewSnapshotsPanel">
     <section id="viewSnapshotsPanel" class="tab-view-panel mod-panel" hidden>
         <div class="mod-head">
-            <h2>📸 SYSTEM SNAPSHOTS &amp; &ldquo;WHAT CHANGED?&rdquo; DIFF</h2>
+            <h2 data-abbr="📸 SYSTEM SNAPSHOTS &amp; &ldquo;WHAT CHANGED?&rdquo; DIFF|📸 SYSTEM SNAPSHOTS|📸 SNAPSHOTS">📸 SYSTEM SNAPSHOTS &amp; &ldquo;WHAT CHANGED?&rdquo; DIFF</h2>
             <div class="mod-toolbar">
                 <input id="snap-label-input" class="tab-search-input" placeholder="Snapshot label (e.g. Before GPU Driver)">
                 <label class="settings-check"><input id="snap-restore-point" type="checkbox"> + Restore Point</label>
@@ -846,12 +1036,41 @@
                 <summary>📄 Raw Diff Text (Exportable Markdown)</summary>
                 <pre id="snap-diff-output" class="mod-pre" style="margin-top:6px;">Select two snapshots (or a snapshot vs. Current Live System) and click Compare Diff.</pre>
             </details>
+            <div class="mod-card" style="margin-top:10px;">
+                <div class="mod-card-head">
+                    <strong>🕒 System Change Timeline (&ldquo;What Changed?&rdquo;)</strong>
+                    <div class="panel-actions">
+                        <label style="display:flex;align-items:center;gap:4px;">Window
+                            <select id="snap-timeline-days" class="tab-sort-select">
+                                <option value="7">Last 7 days</option>
+                                <option value="30" selected>Last 30 days</option>
+                                <option value="90">Last 90 days</option>
+                            </select>
+                        </label>
+                        <button id="snap-timeline-refresh" class="console-clear-btn btn-accent-action" type="button">↻ Load Timeline</button>
+                        <button id="snap-timeline-copy" class="console-clear-btn" type="button">📋 Copy Redacted</button>
+                    </div>
+                </div>
+                <div id="snap-timeline-filters" class="mod-filter-bar" style="margin:6px 0;">
+                    <button type="button" class="mod-filter-pill active" data-tl-cat="all">All</button>
+                    <button type="button" class="mod-filter-pill" data-tl-cat="update">Windows Updates</button>
+                    <button type="button" class="mod-filter-pill" data-tl-cat="driver">Drivers</button>
+                    <button type="button" class="mod-filter-pill" data-tl-cat="app">Apps</button>
+                    <button type="button" class="mod-filter-pill" data-tl-cat="snapshot">Snapshot Diffs</button>
+                    <button type="button" class="mod-filter-pill" data-tl-cat="crash">Crashes</button>
+                    <button type="button" class="mod-filter-pill" data-tl-cat="capture">Perf Captures</button>
+                </div>
+                <p id="snap-timeline-summary" class="mod-card-sub">Correlates Windows Updates, drivers, app installs, snapshot diffs, UltimaDiagX crashes &amp; Gaming Captures.</p>
+                <div id="snap-timeline-list" class="mod-grid" style="margin-top:6px;max-height:340px;overflow-y:auto;"></div>
+            </div>
         </div>
     </section>
+    </template>
 
+    <template id="tpl-viewSshCertsPanel">
     <section id="viewSshCertsPanel" class="tab-view-panel mod-panel" hidden>
         <div class="mod-head">
-            <h2>🔐 SSH HOST LAUNCHER &amp; CERTIFICATE INSPECTOR</h2>
+            <h2 data-abbr="🔐 SSH HOST LAUNCHER &amp; CERTIFICATE INSPECTOR|🔐 SSH &amp; CERTIFICATES|🔐 SSH">🔐 SSH HOST LAUNCHER &amp; CERTIFICATE INSPECTOR</h2>
             <div class="mod-toolbar">
                 <button id="ssh-keygen-btn" class="console-clear-btn btn-accent-action" type="button">🔑 Generate ED25519 Key</button>
                 <button id="ssh-refresh-btn" class="console-clear-btn" type="button">↻ Refresh</button>
@@ -899,15 +1118,18 @@
             </div>
         </div>
     </section>
+    </template>
 
+    <template id="tpl-viewBackupSyncPanel">
     <section id="viewBackupSyncPanel" class="tab-view-panel mod-panel" hidden>
         <div class="mod-head">
-            <h2>💾 BACKUP &amp; FOLDER SYNC (ROBOCOPY)</h2>
+            <h2 data-abbr="💾 BACKUP &amp; FOLDER SYNC (ROBOCOPY)|💾 BACKUP &amp; SYNC|💾 BACKUP">💾 BACKUP &amp; FOLDER SYNC (ROBOCOPY)</h2>
             <div class="mod-toolbar">
                 <button id="backup-clear-history" class="console-clear-btn" type="button">Clear Run Log</button>
             </div>
         </div>
         <p id="backup-status" class="mod-status" role="status">Native Windows Robocopy incremental &amp; mirror backup jobs with dry-run previews.</p>
+        <div class="mod-card-sub" style="padding: 0 2px;">🛡️ <strong>Mirror (/MIR) Guardrails:</strong> Automatically aborts if the source folder is empty/unmounted, blocks nested source/destination overlap, and blocks protected Windows targets. Run <strong>Dry-Run</strong> before first sync.</div>
         <div class="mod-scroll">
             <details class="dashboard-option-group mod-collapsible">
                 <summary>+ Create Backup Job</summary>
@@ -916,6 +1138,7 @@
                     <label>Source Folder<span class="panel-actions"><input name="source" id="backup-src-input" class="tab-search-input flex-fill" placeholder="C:\Users\Me\Documents" required><button id="backup-browse-src" class="console-clear-btn" type="button" aria-label="Browse source folder">…</button></span></label>
                     <label>Destination Folder<span class="panel-actions"><input name="destination" id="backup-dst-input" class="tab-search-input flex-fill" placeholder="E:\Backups\Documents" required><button id="backup-browse-dst" class="console-clear-btn" type="button" aria-label="Browse destination folder">…</button></span></label>
                     <label>Mode<select name="mode" class="tab-sort-select"><option value="incremental">Incremental (/E)</option><option value="mirror">Mirror (/MIR)</option></select></label>
+                    <label style="display:flex;align-items:center;gap:6px;"><input type="checkbox" name="versioning" id="backup-versioning-input" checked><span>Keep deleted/overwritten Mirror files in <code>_CoreWatch_Previous</code></span></label>
                     <label>Exclude Dirs (comma)<input name="excludes" id="backup-excludes-input" class="tab-search-input" value="node_modules, .git, target"></label>
                     <div class="mod-filter-bar" style="align-self:end;">
                         <button type="button" class="mod-filter-pill" data-backup-excl="dev">Dev Preset</button>
@@ -929,10 +1152,12 @@
             <pre id="backup-history-log" class="mod-pre"></pre>
         </div>
     </section>
+    </template>
 
+    <template id="tpl-viewSecurityRepairPanel">
     <section id="viewSecurityRepairPanel" class="tab-view-panel mod-panel" hidden>
         <div class="mod-head">
-            <h2>🛡️ SECURITY POSTURE &amp; REPAIR TOOLKIT</h2>
+            <h2 data-abbr="🛡️ SECURITY POSTURE &amp; REPAIR TOOLKIT|🛡️ SECURITY &amp; REPAIR|🛡️ SECURITY">🛡️ SECURITY POSTURE &amp; REPAIR TOOLKIT</h2>
             <div class="mod-toolbar">
                 <button id="security-refresh-btn" class="console-clear-btn" type="button">↻ Re-Audit</button>
             </div>
@@ -940,6 +1165,7 @@
         <p id="security-status" class="mod-status" role="status">Ready.</p>
         <div id="security-kpi" class="mod-kpi-strip"></div>
         <div class="mod-scroll">
+            <div id="security-anticheat-card" class="mod-card" style="margin-bottom:10px;"></div>
             <div id="security-checks-grid" class="mod-grid"></div>
             <div class="mod-toolbar">
                 <button class="console-clear-btn" type="button" data-repair-kind="flush_dns">Flush DNS</button>
@@ -951,6 +1177,9 @@
                 <button class="console-clear-btn btn-accent-action" type="button" data-repair-kind="dism_restore_health">DISM RestoreHealth</button>
                 <button class="console-clear-btn" type="button" data-repair-kind="safe_temp_cleanup">🧹 Clean %TEMP%</button>
                 <button class="console-clear-btn" type="button" data-repair-kind="open_defender">Windows Security</button>
+                <button class="console-clear-btn" type="button" data-repair-kind="open_defender_exclusions">🛡️ Defender Exclusions…</button>
+                <button class="console-clear-btn" type="button" data-repair-kind="open_ransomware_protection">📁 Folder Guard Exclusions…</button>
+                <button class="console-clear-btn" type="button" data-repair-kind="open_protection_history">📜 Protection History…</button>
                 <button class="console-clear-btn" type="button" data-repair-kind="open_hosts_folder">Open Hosts Folder</button>
                 <button class="console-clear-btn" type="button" data-repair-kind="open_hosts_notepad">📝 Edit Hosts</button>
             </div>
@@ -958,10 +1187,12 @@
             <pre id="security-audit-pre" class="mod-pre"></pre>
         </div>
     </section>
+    </template>
 
+    <template id="tpl-viewDockerPanel">
     <section id="viewDockerPanel" class="tab-view-panel mod-panel" hidden>
         <div class="mod-head">
-            <h2>🐳 DOCKER / CONTAINERS &amp; LOCAL DEV SERVICES</h2>
+            <h2 data-abbr="🐳 DOCKER / CONTAINERS &amp; LOCAL DEV SERVICES|🐳 DOCKER &amp; SERVICES|🐳 DOCKER">🐳 DOCKER / CONTAINERS &amp; LOCAL DEV SERVICES</h2>
             <div class="mod-toolbar">
                 <button id="docker-refresh-btn" class="console-clear-btn" type="button">↻ Refresh</button>
                 <button id="docker-prune-btn" class="console-clear-btn btn-danger" type="button">🧹 Prune Unused</button>
@@ -981,27 +1212,33 @@
             <div id="docker-dev-services" class="mod-grid"></div>
         </div>
     </section>
+    </template>
 
+    <template id="tpl-viewInstalledAppsPanel">
     <section id="viewInstalledAppsPanel" class="tab-view-panel mod-panel" hidden>
         <div class="mod-head">
-            <h2>📦 APP MANAGER</h2>
+            <h2 data-abbr="📦 APP CENTER|📦 APPS">📦 APP CENTER</h2>
             <div class="mod-toolbar">
                 <div id="appmgr-managers-strip" class="panel-actions" aria-label="Detected package managers"></div>
+                <button id="updates-scan-btn" class="console-clear-btn btn-accent-action" type="button">🔍 Scan Updates</button>
+                <button id="updates-winupdate-btn" class="console-clear-btn" type="button">🪟 Windows Update</button>
+                <button id="appcenter-log-toggle" class="console-clear-btn" type="button" title="Toggle App Center install &amp; update activity log">📋 Log</button>
                 <button id="apps-refresh-btn" class="console-clear-btn" type="button">↻ Refresh All</button>
             </div>
         </div>
-        <div class="mod-filter-bar" role="tablist" aria-label="App Manager sections">
+        <div class="mod-filter-bar" role="tablist" aria-label="App Center sections">
             <button type="button" class="mod-filter-pill active" role="tab" aria-selected="true" data-appmgr-pane="installed">📦 Installed Apps</button>
-            <button type="button" class="mod-filter-pill" role="tab" aria-selected="false" data-appmgr-pane="packages">⬇️ Package Managers</button>
-            <button type="button" class="mod-filter-pill" role="tab" aria-selected="false" data-appmgr-pane="catalog">⭐ Curated Catalog</button>
+            <button type="button" class="mod-filter-pill" role="tab" aria-selected="false" data-appmgr-pane="updates">🔄 Updates <span id="appcenter-updates-badge" class="diag-pill diag-warn" hidden>0</span></button>
+            <button type="button" class="mod-filter-pill" role="tab" aria-selected="false" data-appmgr-pane="install">⬇️ Install Center</button>
         </div>
 
-        <!-- Pane 1: Installed Apps Inventory (Windows + Scoop + Chocolatey) -->
+        <!-- Pane 1: Installed Apps Inventory (Windows + Scoop + Chocolatey + Update Flags) -->
         <div id="appmgr-pane-installed" class="appmgr-pane">
             <div class="mod-toolbar" style="margin-bottom: 6px;">
                 <input id="apps-search" class="tab-search-input flex-fill" aria-label="Search installed apps" placeholder="Search installed apps, publishers, or sources… (/)">
                 <div id="apps-filter-bar" class="mod-filter-bar" style="margin: 0;" role="group" aria-label="Filter application type">
                     <button type="button" class="mod-filter-pill active" data-apps-filter="all">All</button>
+                    <button type="button" class="mod-filter-pill" data-apps-filter="updates" id="apps-filter-updates">⬆ Needs Update</button>
                     <button type="button" class="mod-filter-pill" data-apps-filter="user">User</button>
                     <button type="button" class="mod-filter-pill" data-apps-filter="pkg">Pkg Mgr</button>
                     <button type="button" class="mod-filter-pill" data-apps-filter="system">System</button>
@@ -1017,9 +1254,26 @@
             </div>
         </div>
 
-        <!-- Pane 2: Package Managers Search & Direct Install -->
-        <div id="appmgr-pane-packages" class="appmgr-pane" hidden>
-            <p id="appstore-status" class="mod-status" role="status">Search and install packages via WinGet, Chocolatey, or Scoop — newly installed apps appear automatically in Installed Apps.</p>
+        <!-- Pane 2: Available Updates (WinGet + PowerShell 7 + CoreWatch) -->
+        <div id="appmgr-pane-updates" class="appmgr-pane" hidden>
+            <p id="updates-status" class="mod-status" role="status">Click Scan Updates to check WinGet, PowerShell 7, and CoreWatch releases.</p>
+            <div id="updates-kpi" class="mod-kpi-strip"></div>
+            <div class="mod-toolbar">
+                <input id="updates-search" class="tab-search-input flex-fill" aria-label="Filter updates" placeholder="Filter upgrades by package or ID… (/)">
+                <label class="settings-check"><input id="updates-hide-pinned" type="checkbox"> Hide Pinned</label>
+                <button id="updates-upgrade-selected" class="console-clear-btn btn-accent-action" type="button" disabled>⬆️ Upgrade Selected (0)</button>
+            </div>
+            <div class="mod-scroll">
+                <div id="updates-summary-cards" class="mod-grid"></div>
+                <div class="mod-table-wrap">
+                    <table class="mod-table"><thead><tr><th style="width:28px;"><input id="updates-select-all" type="checkbox" aria-label="Select all upgrades"></th><th>Package</th><th>WinGet ID</th><th>Installed</th><th>Available</th><th>Actions</th></tr></thead><tbody id="updates-rows"></tbody></table>
+                </div>
+            </div>
+        </div>
+
+        <!-- Pane 3: Install Center (Package Managers Search + Curated Catalog) -->
+        <div id="appmgr-pane-install" class="appmgr-pane" hidden>
+            <p id="appstore-status" class="mod-status" role="status">Search and install packages via WinGet, Chocolatey, or Scoop, or pick from the Curated Catalog below.</p>
             <form id="appstore-search-form" class="mod-toolbar" style="margin-bottom: 8px;">
                 <select id="appstore-mgr-select" class="tab-sort-select" aria-label="Select package manager">
                     <option value="winget">WinGet</option>
@@ -1030,56 +1284,46 @@
                 <button class="console-clear-btn btn-accent-action" type="submit">🔍 Search</button>
             </form>
             <div class="mod-scroll">
-                <div id="appstore-search-wrap" class="mod-table-wrap" hidden>
+                <div id="appstore-search-wrap" class="mod-table-wrap" style="margin-bottom: 12px;" hidden>
                     <table class="mod-table"><thead><tr><th>Package</th><th>Package ID</th><th>Version</th><th>Source</th><th>Action</th></tr></thead><tbody id="appstore-search-rows"></tbody></table>
                 </div>
-                <pre id="appstore-log-pre" class="mod-pre"></pre>
+                <div class="appcenter-catalog-section">
+                    <div class="mod-card-head" style="margin-bottom: 6px;">
+                        <strong>⭐ Curated Catalog (WinGet)</strong>
+                    </div>
+                    <div class="mod-toolbar" style="margin-bottom: 8px;">
+                        <input id="appstore-local-filter" class="tab-search-input flex-fill" aria-label="Filter curated apps" placeholder="Filter curated catalog… (/)">
+                        <select id="appstore-cat-filter" class="tab-sort-select" aria-label="Filter app category"><option value="">All Categories</option></select>
+                        <button id="appstore-essentials-btn" class="console-clear-btn" type="button">⭐ Essentials</button>
+                        <button id="appstore-clear-sel-btn" class="console-clear-btn" type="button">Clear</button>
+                        <button id="appstore-install-btn" class="console-clear-btn btn-accent-action" type="button" disabled>⬇️ Install Selected (0)</button>
+                    </div>
+                    <div id="appstore-catalog-grid" class="mod-grid"></div>
+                </div>
             </div>
         </div>
 
-        <!-- Pane 3: Curated Batch Catalog (WinGet) -->
-        <div id="appmgr-pane-catalog" class="appmgr-pane" hidden>
-            <div class="mod-toolbar" style="margin-bottom: 8px;">
-                <input id="appstore-local-filter" class="tab-search-input flex-fill" aria-label="Filter curated apps" placeholder="Filter curated catalog… (/)">
-                <select id="appstore-cat-filter" class="tab-sort-select" aria-label="Filter app category"><option value="">All Categories</option></select>
-                <button id="appstore-essentials-btn" class="console-clear-btn" type="button">⭐ Essentials</button>
-                <button id="appstore-clear-sel-btn" class="console-clear-btn" type="button">Clear</button>
-                <button id="appstore-install-btn" class="console-clear-btn btn-accent-action" type="button" disabled>⬇️ Install Selected (0)</button>
+        <!-- Shared App Center Activity Log Drawer -->
+        <div id="appcenter-log-drawer" class="appcenter-log-drawer" hidden>
+            <div class="appcenter-log-head">
+                <div class="panel-actions">
+                    <strong>📋 App Center Activity Log</strong>
+                    <span id="appcenter-log-badge" class="diag-pill diag-neutral">Idle</span>
+                </div>
+                <div class="panel-actions">
+                    <button id="appcenter-log-clear" class="console-clear-btn" type="button">Clear</button>
+                    <button id="appcenter-log-hide" class="console-clear-btn" type="button">Hide</button>
+                </div>
             </div>
-            <div class="mod-scroll">
-                <div id="appstore-catalog-grid" class="mod-grid"></div>
-            </div>
+            <pre id="appcenter-log-pre" class="mod-pre appcenter-log-pre"></pre>
         </div>
     </section>
+    </template>
 
-    <section id="viewUpdateCenterPanel" class="tab-view-panel mod-panel" hidden>
-        <div class="mod-head">
-            <h2>🔄 UNIFIED UPDATE CENTER</h2>
-            <div class="mod-toolbar">
-                <button id="updates-scan-btn" class="console-clear-btn btn-accent-action" type="button">🔍 Scan Updates</button>
-                <button id="updates-upgrade-selected" class="console-clear-btn btn-accent-action" type="button" disabled>⬆️ Upgrade Selected (0)</button>
-                <button id="updates-goto-apps" class="console-clear-btn" type="button" title="Jump to Installed Apps inventory">📦 Installed Apps</button>
-                <button id="updates-goto-store" class="console-clear-btn" type="button" title="Jump to App Installer (WinGet)">⬇️ App Installer</button>
-                <button id="updates-winupdate-btn" class="console-clear-btn" type="button">🪟 Windows Update</button>
-            </div>
-        </div>
-        <p id="updates-status" class="mod-status" role="status">Click Scan Updates to check WinGet, PowerShell 7, and CoreWatch releases.</p>
-        <div id="updates-kpi" class="mod-kpi-strip"></div>
-        <div class="mod-toolbar">
-            <input id="updates-search" class="tab-search-input flex-fill" aria-label="Filter updates" placeholder="Filter upgrades by package or ID… (/)">
-            <label class="settings-check"><input id="updates-hide-pinned" type="checkbox"> Hide Pinned</label>
-        </div>
-        <div class="mod-scroll">
-            <div id="updates-summary-cards" class="mod-grid"></div>
-            <div class="mod-table-wrap">
-                <table class="mod-table"><thead><tr><th style="width:28px;"><input id="updates-select-all" type="checkbox" aria-label="Select all upgrades"></th><th>Package</th><th>WinGet ID</th><th>Installed</th><th>Available</th><th>Actions</th></tr></thead><tbody id="updates-rows"></tbody></table>
-            </div>
-        </div>
-    </section>
-
+    <template id="tpl-viewHomelabPanel">
     <section id="viewHomelabPanel" class="tab-view-panel mod-panel" hidden>
         <div class="mod-head">
-            <h2>🌐 HOMELAB &amp; REMOTE FLEET MONITOR</h2>
+            <h2 data-abbr="🌐 HOMELAB &amp; REMOTE FLEET MONITOR|🌐 HOMELAB &amp; FLEET|🌐 HOMELAB">🌐 HOMELAB &amp; REMOTE FLEET MONITOR</h2>
             <div class="mod-toolbar">
                 <button id="homelab-probe-all" class="console-clear-btn btn-accent-action" type="button">📡 Probe All</button>
                 <button id="homelab-copy-agent" class="console-clear-btn" type="button" title="Copy corewatch-agent.exe startup command for remote PCs/servers">🛰️ Copy Agent Cmd</button>
@@ -1104,7 +1348,9 @@
             <div id="homelab-grid" class="mod-grid"></div>
         </div>
     </section>
+    </template>
 
+    <template id="tpl-viewWslManagerPanel">
     <section id="viewWslManagerPanel" class="tab-view-panel mod-panel" hidden>
         <div class="mod-head">
             <h2>🐧 WSL MANAGER</h2>
@@ -1143,7 +1389,9 @@
             <pre id="wsl-online-pre" class="mod-pre"></pre>
         </div>
     </section>
+    </template>
 
+    <template id="tpl-viewSharingPanel">
     <section id="viewSharingPanel" class="tab-view-panel mod-panel" hidden>
         <div class="mod-head">
             <h2>📂 SMB SHARING CENTER</h2>
@@ -1169,10 +1417,12 @@
             </div>
         </div>
     </section>
+    </template>
 
+    <template id="tpl-viewSystemDevicesPanel">
     <section id="viewSystemDevicesPanel" class="tab-view-panel mod-panel" hidden>
         <div class="mod-head">
-            <h2>🧩 DEVICES &amp; DRIVERS INSPECTOR</h2>
+            <h2 data-abbr="🧩 DEVICES &amp; DRIVERS INSPECTOR|🧩 DEVICES &amp; DRIVERS|🧩 DEVICES">🧩 DEVICES &amp; DRIVERS INSPECTOR</h2>
             <div class="mod-toolbar">
                 <input id="devices-search" class="tab-search-input" aria-label="Search devices" placeholder="Search device, class, or vendor… (/)">
                 <select id="devices-class-filter" class="tab-sort-select" aria-label="Filter by device class"><option value="">All Device Classes</option></select>
@@ -1203,7 +1453,9 @@
             <div id="devices-show-all-wrap" class="mod-show-more-bar" hidden></div>
         </div>
     </section>
+    </template>
 
+    <template id="tpl-viewFileOrganizerPanel">
     <section id="viewFileOrganizerPanel" class="tab-view-panel mod-panel" hidden>
         <div class="mod-head">
             <h2>🗂️ FILE ORGANIZER</h2>
@@ -1238,9 +1490,11 @@
             </div>
         </div>
     </section>
+    </template>
 
     <!-- App Installer is now unified inside #viewInstalledAppsPanel (App Manager) -->
 
+    <template id="tpl-viewGitHubPanel">
     <section id="viewGitHubPanel" class="tab-view-panel mod-panel" hidden>
         <div class="mod-head">
             <h2>🐙 GITHUB MANAGER</h2>
@@ -1262,7 +1516,9 @@
             <pre id="github-output-pre" class="mod-pre"></pre>
         </div>
     </section>
+    </template>
 
+    <template id="tpl-viewJiraPanel">
     <section id="viewJiraPanel" class="tab-view-panel mod-panel" hidden>
         <div class="mod-head">
             <h2>📋 JIRA MANAGER</h2>
@@ -1292,8 +1548,10 @@
             <div id="jira-detail-panel" class="jira-detail-card" hidden></div>
         </div>
     </section>
+    </template>
 
     <!-- RUSTCOREWATCH EXCLUSIVE: STANDALONE NATIVE RGB STUDIO -->
+    <template id="tpl-viewRgbStudioPanel">
     <section id="viewRgbStudioPanel" class="tab-view-panel mod-panel" hidden>
         <div class="mod-head">
             <h2>🌈 RGB LIGHTING STUDIO <span class="rgb-exclusive-badge">STANDALONE NATIVE ENGINE</span></h2>
@@ -1320,6 +1578,7 @@
                 </div>
                 <span id="rgb-backend-summary" class="mod-card-sub">No external RGB software required.</span>
             </div>
+            <div class="mod-card-sub">🛡️ <strong>SMBus &amp; Flash Guardrail:</strong> Probing checks SMBIOS memory type first (skipping laptops &amp; plain non-RGB JEDEC DIMMs), never writes SPD EEPROM (<code>0x50–0x57</code>) or JC-42.4 temp sensors, skips workstation/compute GPUs, paces SMBus/NVAPI Rainbows at ≤ 14 Hz, and skips redundant Razer VARSTORE flash writes.</div>
 
             <div class="rgb-studio-layout">
                 <div class="rgb-deck-card">
@@ -1407,13 +1666,16 @@
             </details>
         </div>
     </section>
+    </template>
 
     <!-- THERMAL & COOLING LAB (System Temps, AIO/Pump, Fan Control & Bearing Health) -->
+    <template id="tpl-viewThermalLabPanel">
     <section id="viewThermalLabPanel" class="tab-view-panel sharing-panel thermal-panel" hidden aria-labelledby="thermalLabTitle">
         <div class="console-header-row">
-            <h2 id="thermalLabTitle">🌡️ THERMAL &amp; COOLING LAB</h2>
+            <h2 id="thermalLabTitle" data-abbr="🌡️ THERMAL &amp; COOLING LAB|🌡️ THERMAL LAB|🌡️ THERMAL">🌡️ THERMAL &amp; COOLING LAB</h2>
             <div class="panel-actions">
                 <span id="thermal-overall-pill" class="diag-pill diag-ok">Cooling Health: 100% · Healthy</span>
+                <button id="thermal-slowdown-btn" type="button" class="console-clear-btn" title="Run on-demand Why is my PC slow? check">🐢 Slowdown Check</button>
                 <button id="thermal-run-check" type="button" class="console-clear-btn btn-accent-action">🩺 Run Fan &amp; Pump Health Check</button>
                 <button id="thermal-reset-auto" type="button" class="console-clear-btn">↩ Reset All Auto</button>
                 <button id="thermal-refresh" type="button" class="console-clear-btn">↻ Refresh</button>
@@ -1460,6 +1722,7 @@
                     <span id="thermal-fans-count">0 detected</span>
                 </div>
             </div>
+            <div id="thermal-safety-note" class="thermal-banner">🛡️ <strong>Hardware Safety Guardrails:</strong> Minimum duty floors are locked on critical headers (<strong>AIO Pump ≥ 35%</strong> · <strong>CPU Fan ≥ 20%</strong> · <strong>GPU Fan ≥ 30%</strong>). Emergency overheat failsafe forces non-Auto channels to <strong>100%</strong> at <strong>≥ 90°C CPU / ≥ 86°C GPU / ≥ 50°C Coolant</strong> (clearing 5°C cooler), and clean exit restores Auto defaults.</div>
             <div id="thermal-fans-grid" class="thermal-fans-grid"></div>
         </div>
         <div>
@@ -1474,182 +1737,409 @@
         </div>
         <div id="thermal-powers-strip" class="panel-actions" hidden></div>
     </section>
+    </template>
 
     <!-- V2.0 PLUGINS & EXTENSION SDK PANEL -->
+    <template id="tpl-viewGamepadLabPanel">
     <section id="viewGamepadLabPanel" class="tab-view-panel mod-panel" hidden aria-labelledby="gamepadLabTitle">
         <div class="mod-head">
-            <h2 id="gamepadLabTitle">🎮 GAMEPAD &amp; CONTROLLER DIAGNOSTICS LAB</h2>
+            <h2 id="gamepadLabTitle" data-abbr="🕹️ INPUT &amp; HID DIAGNOSTICS LAB|🕹️ INPUT &amp; HID LAB|🕹️ INPUT LAB">🕹️ INPUT &amp; HID DIAGNOSTICS LAB</h2>
             <div class="mod-toolbar">
-                <select id="gp-slot-select" class="tab-sort-select" aria-label="Controller slot">
-                    <option value="0">Slot 1 (Primary)</option>
-                    <option value="1">Slot 2</option>
-                    <option value="2">Slot 3</option>
-                    <option value="3">Slot 4</option>
-                </select>
-                <button id="gp-reset-btn" class="console-clear-btn" type="button">↺ Reset Trails</button>
-                <button id="gp-rescan-btn" class="console-clear-btn" type="button">↻ Rescan HID</button>
-                <button id="gp-open-joycpl" class="console-clear-btn btn-accent-action" type="button">🎯 Windows Calibration (joy.cpl)</button>
-                <button id="gp-open-bt" class="console-clear-btn" type="button">📡 Bluetooth</button>
-                <button id="gp-restart-bt" class="console-clear-btn" type="button" title="Restart Windows Bluetooth Support Service (Admin)">🔄 Restart BT Service</button>
+                <span id="il-capture-badge" class="diag-pill task-proto-tcp" title="Foreground-only Raw Input capture automatically pauses when unfocused">XInput + W3C Live</span>
+                <button id="gp-reset-btn" class="console-clear-btn" type="button" data-abbr="↺ Reset Trails|↺ Trails|↺">↺ Reset Trails</button>
+                <button id="gp-rescan-btn" class="console-clear-btn" type="button" data-abbr="↻ Rescan HID|↻ HID|↻">↻ Rescan HID</button>
+                <button id="gp-open-joycpl" class="console-clear-btn btn-accent-action" type="button" data-abbr="🎯 Windows Calibration (joy.cpl)|🎯 Calibration (joy.cpl)|🎯 joy.cpl">🎯 Windows Calibration (joy.cpl)</button>
+                <button id="gp-open-bt" class="console-clear-btn" type="button" data-abbr="📡 Bluetooth|📡 BT">📡 Bluetooth</button>
+                <button id="gp-restart-bt" class="console-clear-btn" type="button" data-abbr="🔄 Restart BT Service|🔄 BT Svc|🔄 BT" title="Restart Windows Bluetooth Support Service (Admin)">🔄 Restart BT Service</button>
             </div>
         </div>
-        <p id="gp-status" class="mod-status" role="status">Press any button or move a stick on your wired/wireless controller to begin live diagnostics.</p>
-        <div id="gp-kpi" class="mod-kpi-strip"></div>
-        <div class="mod-scroll">
-            <div class="mod-card">
-                <div class="mod-card-head">
-                    <strong id="gp-active-name">No Controller Active</strong>
-                    <label style="display:inline-flex;align-items:center;gap:6px;font-size:11px;color:var(--cw-text-secondary);">
-                        Test Deadzone <input id="gp-dz-slider" type="range" min="0" max="25" value="5" style="width:90px;"> <strong id="gp-dz-val">5%</strong>
-                    </label>
+        <div class="mod-filter-bar" role="tablist" aria-label="Input & HID Lab device modes">
+            <button type="button" class="mod-filter-pill active" role="tab" aria-selected="true" data-input-pane="gamepad">🎮 Gamepad</button>
+            <button type="button" class="mod-filter-pill" role="tab" aria-selected="false" data-input-pane="keyboard">⌨️ Keyboard (ANSI)</button>
+            <button type="button" class="mod-filter-pill" role="tab" aria-selected="false" data-input-pane="mouse">🖱️ Mouse</button>
+            <button type="button" class="mod-filter-pill" role="tab" aria-selected="false" data-input-pane="hid">🕹️ HID / Joystick</button>
+            <button type="button" class="mod-filter-pill" role="tab" aria-selected="false" data-input-pane="latency">⏱️ Latency &amp; Tests</button>
+        </div>
+        <p id="gp-status" class="mod-status" role="status">Press any button or move a stick on your wired/wireless controller, keyboard, mouse, or HID device to begin live diagnostics.</p>
+
+        <!-- Sub-Pane 1: Gamepad & Controller Diagnostics (Virtual SVG + XInput/W3C + ViGEmBus) -->
+        <div id="input-pane-gamepad" class="il-pane">
+            <div id="gp-kpi" class="mod-kpi-strip"></div>
+            <div class="mod-scroll">
+                <div class="mod-card" data-il-collapse="gp-active">
+                    <div class="mod-card-head">
+                        <strong id="gp-active-name">No Controller Active</strong>
+                        <div class="il-head-actions">
+                            <select id="gp-slot-select" class="tab-sort-select" aria-label="Inspect Player Slot" title="Select which Player (1–4) to inspect and test">
+                                <option value="0">Player 1 (Primary)</option>
+                                <option value="1">Player 2</option>
+                                <option value="2">Player 3</option>
+                                <option value="3">Player 4</option>
+                            </select>
+                            <label style="display:inline-flex;align-items:center;gap:6px;font-size:11px;color:var(--cw-text-secondary);">
+                                Test Deadzone <input id="gp-dz-slider" type="range" min="0" max="25" value="5" style="width:90px;"> <strong id="gp-dz-val">5%</strong>
+                            </label>
+                        </div>
+                    </div>
+                    <div id="gp-active-sub" class="mod-card-sub">Supports Xbox (XInput), DualSense, DualShock 4, Switch Pro, 8BitDo, HOTAS &amp; HID Joysticks.</div>
+                    <div id="gp-player-roster" class="gp-player-roster"></div>
+                    <div id="gp-hid-list" class="panel-actions" style="margin-top:2px;"></div>
                 </div>
-                <div id="gp-active-sub" class="mod-card-sub">Supports Xbox (XInput), DualSense, DualShock 4, Switch Pro, 8BitDo, HOTAS &amp; HID Joysticks.</div>
-                <div id="gp-hid-list" class="panel-actions" style="margin-top:4px;"></div>
-            </div>
-            <div class="gp-sticks-row">
-                <div class="gp-stick-card">
-                    <strong>🕹️ Left Analog Stick (Drift &amp; Circularity)</strong>
-                    <div class="gp-stick-body">
-                        <canvas id="gp-canvas-l" class="gp-stick-canvas" width="156" height="156"></canvas>
-                        <div class="gp-stick-stats">
-                            <span id="gp-l-xy">X: 0.000  Y: 0.000</span>
-                            <strong id="gp-l-mag">Offset: 0.0%</strong>
-                            <span id="gp-l-circ">Circularity Err: Rotate 360°</span>
+
+                <div class="gp-hero-grid">
+                    <div class="mod-card" data-il-collapse="gp-visualizer">
+                        <div class="mod-card-head">
+                            <strong>🎮 Virtual Controller Visualizer</strong>
+                            <div class="il-head-actions">
+                                <select id="gp-shell-select" class="tab-sort-select" aria-label="Controller shell legend">
+                                    <option value="auto" selected>✨ Auto-Detect</option>
+                                    <option value="xbox">Xbox (A / B / X / Y)</option>
+                                    <option value="ps5">PlayStation 5 — DualSense (Touchpad + Mic)</option>
+                                    <option value="ps4">PlayStation 4 — DualShock 4 (Touchpad)</option>
+                                    <option value="ps3">PlayStation 3 — DualShock 3 / SIXAXIS</option>
+                                    <option value="ps2">PlayStation 2 — DualShock 2</option>
+                                    <option value="ps1">PlayStation 1 — Original / Classic</option>
+                                    <option value="switch">Nintendo Switch (B / A / Y / X)</option>
+                                </select>
+                            </div>
+                        </div>
+                        <div id="il-gamepad-svg-host" class="il-svg-host"></div>
+                    </div>
+
+                    <div class="mod-card" data-il-collapse="gp-sticks">
+                        <div class="mod-card-head">
+                            <strong>🕹️ Analog Sticks (Drift &amp; Circularity)</strong>
+                        </div>
+                        <div class="gp-sticks-row">
+                            <div class="gp-stick-card">
+                                <strong>Left Stick</strong>
+                                <div class="gp-stick-body">
+                                    <canvas id="gp-canvas-l" class="gp-stick-canvas" width="156" height="156"></canvas>
+                                    <div class="gp-stick-stats">
+                                        <span id="gp-l-xy">X: 0.000  Y: 0.000</span>
+                                        <strong id="gp-l-mag">Offset: 0.0%</strong>
+                                        <span id="gp-l-circ">Circularity Err: Rotate 360°</span>
+                                    </div>
+                                </div>
+                            </div>
+                            <div class="gp-stick-card">
+                                <strong>Right Stick</strong>
+                                <div class="gp-stick-body">
+                                    <canvas id="gp-canvas-r" class="gp-stick-canvas" width="156" height="156"></canvas>
+                                    <div class="gp-stick-stats">
+                                        <span id="gp-r-xy">X: 0.000  Y: 0.000</span>
+                                        <strong id="gp-r-mag">Offset: 0.0%</strong>
+                                        <span id="gp-r-circ">Circularity Err: Rotate 360°</span>
+                                    </div>
+                                </div>
+                            </div>
                         </div>
                     </div>
                 </div>
-                <div class="gp-stick-card">
-                    <strong>🕹️ Right Analog Stick (Drift &amp; Circularity)</strong>
-                    <div class="gp-stick-body">
-                        <canvas id="gp-canvas-r" class="gp-stick-canvas" width="156" height="156"></canvas>
-                        <div class="gp-stick-stats">
-                            <span id="gp-r-xy">X: 0.000  Y: 0.000</span>
-                            <strong id="gp-r-mag">Offset: 0.0%</strong>
-                            <span id="gp-r-circ">Circularity Err: Rotate 360°</span>
+
+                <div class="mod-card" data-il-collapse="gp-io-rumble">
+                    <div class="mod-card-head">
+                        <strong>🎛️ Triggers, Live Button Matrix &amp; Rumble Test</strong>
+                    </div>
+                    <div class="gp-trigger-row">
+                        <div>
+                            <div class="mod-card-head"><span class="mod-card-sub">Left Trigger (LT / L2)</span><strong id="gp-lt-val" class="mod-card-sub">0%</strong></div>
+                            <div class="gp-trigger-bar-wrap"><div id="gp-lt-fill" class="gp-trigger-bar-fill"></div></div>
+                        </div>
+                        <div>
+                            <div class="mod-card-head"><span class="mod-card-sub">Right Trigger (RT / R2)</span><strong id="gp-rt-val" class="mod-card-sub">0%</strong></div>
+                            <div class="gp-trigger-bar-wrap"><div id="gp-rt-fill" class="gp-trigger-bar-fill"></div></div>
+                        </div>
+                    </div>
+                    <div id="gp-buttons-grid" class="gp-buttons-grid"></div>
+                    <div class="gp-io-divider">
+                        <div class="gp-io-subhead">
+                            <strong>📳 XInput Dual-Motor Vibration / Rumble Test</strong>
+                            <span class="mod-card-sub">🛡️ Auto-Stop: Motors cut off after <strong>3s max</strong> &amp; on exit.</span>
+                        </div>
+                        <div class="gp-rumble-row">
+                            <label>Left Heavy <input id="gp-rumble-l-pct" type="range" min="10" max="100" value="80"></label>
+                            <label>Right Light <input id="gp-rumble-r-pct" type="range" min="10" max="100" value="80"></label>
+                            <button id="gp-rumble-left" class="console-clear-btn" type="button">Pulse Left</button>
+                            <button id="gp-rumble-right" class="console-clear-btn" type="button">Pulse Right</button>
+                            <button id="gp-rumble-both" class="console-clear-btn btn-accent-action" type="button">📳 Pulse Both</button>
+                            <button id="gp-rumble-stop" class="console-clear-btn btn-danger" type="button">Stop Rumble</button>
                         </div>
                     </div>
                 </div>
-            </div>
-            <div class="mod-card">
-                <strong>🎚️ Analog Trigger Travel Check (LT / RT)</strong>
-                <div class="gp-trigger-row">
-                    <div>
-                        <div class="mod-card-head"><span class="mod-card-sub">Left Trigger (LT / L2)</span><strong id="gp-lt-val" class="mod-card-sub">0%</strong></div>
-                        <div class="gp-trigger-bar-wrap"><div id="gp-lt-fill" class="gp-trigger-bar-fill"></div></div>
-                    </div>
-                    <div>
-                        <div class="mod-card-head"><span class="mod-card-sub">Right Trigger (RT / R2)</span><strong id="gp-rt-val" class="mod-card-sub">0%</strong></div>
-                        <div class="gp-trigger-bar-wrap"><div id="gp-rt-fill" class="gp-trigger-bar-fill"></div></div>
-                    </div>
-                </div>
-            </div>
-            <div class="mod-card">
-                <strong>🔘 Live Button Matrix &amp; Switch Chatter Detector</strong>
-                <div id="gp-buttons-grid" class="gp-buttons-grid"></div>
-            </div>
-            <div class="mod-card">
-                <strong>📳 XInput Dual-Motor Vibration / Rumble Test</strong>
-                <div class="gp-rumble-row">
-                    <label>Left Heavy <input id="gp-rumble-l-pct" type="range" min="10" max="100" value="80"></label>
-                    <label>Right Light <input id="gp-rumble-r-pct" type="range" min="10" max="100" value="80"></label>
-                    <button id="gp-rumble-left" class="console-clear-btn" type="button">Pulse Left</button>
-                    <button id="gp-rumble-right" class="console-clear-btn" type="button">Pulse Right</button>
-                    <button id="gp-rumble-both" class="console-clear-btn btn-accent-action" type="button">📳 Pulse Both</button>
-                    <button id="gp-rumble-stop" class="console-clear-btn btn-danger" type="button">Stop Rumble</button>
-                </div>
-            </div>
-            <div class="mod-card">
-                <strong>🩺 Automated Controller Diagnostics</strong>
-                <pre id="gp-diag-findings" class="mod-pre"></pre>
-            </div>
-            <div class="mod-card">
-                <div class="mod-card-head">
-                    <strong>🛠️ Software Calibration, Drift/Trigger Repair &amp; Virtual Controller Bridge</strong>
-                    <span id="gp-vigem-badge" class="diag-pill diag-neutral">Checking ViGEmBus…</span>
-                </div>
-                <div class="mod-card-sub">Fix weak triggers (e.g. 58% max → 100%), resting stick drift, and switch chatter via native Windows DirectInput Calibration or the optional 250 Hz ViGEmBus Virtual Xbox 360 Bridge.</div>
-                <div class="panel-actions">
-                    <button id="gp-cal-autofill" class="console-clear-btn btn-accent-action" type="button">🎯 Auto-Fill from Measured Drift &amp; Peaks</button>
-                    <button id="gp-cal-reset-sliders" class="console-clear-btn" type="button">↺ Reset Sliders</button>
-                    <span id="gp-cal-centers" class="mod-card-sub">Resting bias: L(0.00, 0.00) · R(0.00, 0.00)</span>
-                </div>
-                <div class="gp-cal-grid">
-                    <label class="gp-cal-field">
-                        <span>Left Deadzone <strong id="gp-cal-ldz-val">6%</strong></span>
-                        <input id="gp-cal-ldz" type="range" min="0" max="45" value="6">
-                    </label>
-                    <label class="gp-cal-field">
-                        <span>Right Deadzone <strong id="gp-cal-rdz-val">6%</strong></span>
-                        <input id="gp-cal-rdz" type="range" min="0" max="45" value="6">
-                    </label>
-                    <label class="gp-cal-field">
-                        <span>LT Min / Max <strong id="gp-cal-lt-range-val">0% – 100%</strong></span>
-                        <div class="gp-dual-range">
-                            <input id="gp-cal-lt-min" type="range" min="0" max="50" value="0" aria-label="Left Trigger minimum percent">
-                            <input id="gp-cal-lt-max" type="range" min="20" max="100" value="100" aria-label="Left Trigger maximum percent">
+
+                <div class="mod-card" data-il-collapse="gp-calibration">
+                    <div class="mod-card-head">
+                        <strong>🛠️ Software Calibration, Drift/Trigger Repair &amp; Virtual Controller Bridge</strong>
+                        <div class="il-head-actions">
+                            <span id="gp-vigem-badge" class="diag-pill diag-neutral">Checking ViGEmBus…</span>
                         </div>
-                    </label>
-                    <label class="gp-cal-field">
-                        <span>RT Min / Max <strong id="gp-cal-rt-range-val">0% – 100%</strong></span>
-                        <div class="gp-dual-range">
-                            <input id="gp-cal-rt-min" type="range" min="0" max="50" value="0" aria-label="Right Trigger minimum percent">
-                            <input id="gp-cal-rt-max" type="range" min="20" max="100" value="100" aria-label="Right Trigger maximum percent">
-                        </div>
-                    </label>
-                    <label class="gp-cal-field">
-                        <span>Anti-Deadzone <strong id="gp-cal-adz-val">0%</strong></span>
-                        <input id="gp-cal-adz" type="range" min="0" max="30" value="0">
-                    </label>
-                    <label class="gp-cal-field">
-                        <span>Button Debounce <strong id="gp-cal-debounce-val">30 ms</strong></span>
-                        <input id="gp-cal-debounce" type="range" min="0" max="60" value="30">
-                    </label>
-                </div>
-                <div class="gp-preview-strip" aria-live="polite">
-                    <span id="gp-prev-lt" class="mod-kpi-chip">LT: <strong>0% → 0%</strong></span>
-                    <span id="gp-prev-rt" class="mod-kpi-chip">RT: <strong>0% → 0%</strong></span>
-                    <span id="gp-prev-ls" class="mod-kpi-chip">LS: <strong>0.0% → 0.0%</strong></span>
-                    <span id="gp-prev-rs" class="mod-kpi-chip">RS: <strong>0.0% → 0.0%</strong></span>
-                </div>
-                <div class="gp-bridge-box">
-                    <div id="gp-vigem-msg" class="mod-card-sub">System-wide virtual Xbox 360 bridge standby.</div>
+                    </div>
+                    <div class="mod-card-sub">Fix weak triggers (e.g. 58% max → 100%), resting stick drift, and switch chatter via native Windows DirectInput Calibration or the optional 250 Hz ViGEmBus Virtual Xbox 360 Bridge.</div>
                     <div class="panel-actions">
-                        <button id="gp-vigem-start" class="console-clear-btn btn-accent-action" type="button">▶ Start Virtual Bridge (250 Hz)</button>
-                        <button id="gp-vigem-update" class="console-clear-btn" type="button" disabled>↻ Apply Live</button>
-                        <button id="gp-vigem-stop" class="console-clear-btn btn-danger" type="button" disabled>■ Stop Bridge</button>
-                        <button id="gp-vigem-install" class="console-clear-btn" type="button" hidden>⬇ Install ViGEmBus Driver</button>
+                        <button id="gp-cal-autofill" class="console-clear-btn btn-accent-action" type="button">🎯 Auto-Fill from Measured Drift &amp; Peaks</button>
+                        <button id="gp-cal-reset-sliders" class="console-clear-btn" type="button">↺ Reset Sliders</button>
+                        <span id="gp-cal-centers" class="mod-card-sub">Resting bias: L(0.00, 0.00) · R(0.00, 0.00)</span>
+                    </div>
+                    <div class="gp-cal-grid">
+                        <label class="gp-cal-field">
+                            <span>Left Deadzone <strong id="gp-cal-ldz-val">6%</strong></span>
+                            <input id="gp-cal-ldz" type="range" min="0" max="45" value="6">
+                        </label>
+                        <label class="gp-cal-field">
+                            <span>Right Deadzone <strong id="gp-cal-rdz-val">6%</strong></span>
+                            <input id="gp-cal-rdz" type="range" min="0" max="45" value="6">
+                        </label>
+                        <label class="gp-cal-field">
+                            <span>LT Min / Max <strong id="gp-cal-lt-range-val">0% – 100%</strong></span>
+                            <div class="gp-dual-range">
+                                <input id="gp-cal-lt-min" type="range" min="0" max="50" value="0" aria-label="Left Trigger minimum percent">
+                                <input id="gp-cal-lt-max" type="range" min="20" max="100" value="100" aria-label="Left Trigger maximum percent">
+                            </div>
+                        </label>
+                        <label class="gp-cal-field">
+                            <span>RT Min / Max <strong id="gp-cal-rt-range-val">0% – 100%</strong></span>
+                            <div class="gp-dual-range">
+                                <input id="gp-cal-rt-min" type="range" min="0" max="50" value="0" aria-label="Right Trigger minimum percent">
+                                <input id="gp-cal-rt-max" type="range" min="20" max="100" value="100" aria-label="Right Trigger maximum percent">
+                            </div>
+                        </label>
+                        <label class="gp-cal-field">
+                            <span>Anti-Deadzone <strong id="gp-cal-adz-val">0%</strong></span>
+                            <input id="gp-cal-adz" type="range" min="0" max="30" value="0">
+                        </label>
+                        <label class="gp-cal-field">
+                            <span>Button Debounce <strong id="gp-cal-debounce-val">30 ms</strong></span>
+                            <input id="gp-cal-debounce" type="range" min="0" max="60" value="30">
+                        </label>
+                    </div>
+                    <div class="gp-preview-strip" aria-live="polite">
+                        <span id="gp-prev-lt" class="mod-kpi-chip">LT: <strong>0% → 0%</strong></span>
+                        <span id="gp-prev-rt" class="mod-kpi-chip">RT: <strong>0% → 0%</strong></span>
+                        <span id="gp-prev-ls" class="mod-kpi-chip">LS: <strong>0.0% → 0.0%</strong></span>
+                        <span id="gp-prev-rs" class="mod-kpi-chip">RS: <strong>0.0% → 0.0%</strong></span>
+                    </div>
+                    <div class="gp-bridge-box">
+                        <div id="gp-vigem-msg" class="mod-card-sub">System-wide virtual Xbox 360 bridge standby.</div>
+                        <div class="panel-actions">
+                            <button id="gp-vigem-start" class="console-clear-btn btn-accent-action" type="button">▶ Start Virtual Bridge (250 Hz)</button>
+                            <button id="gp-vigem-update" class="console-clear-btn" type="button" disabled>↻ Apply Live</button>
+                            <button id="gp-vigem-stop" class="console-clear-btn btn-danger" type="button" disabled>■ Stop Bridge</button>
+                            <button id="gp-vigem-install" class="console-clear-btn" type="button" hidden>⬇ Install ViGEmBus Driver</button>
+                        </div>
+                    </div>
+                    <div class="gp-tools-row">
+                        <select id="gp-cal-vidpid" class="tab-sort-select" aria-label="Target HID controller VID and PID">
+                            <option value="">Auto-detect HID Controller (Rescan HID)</option>
+                        </select>
+                        <button id="gp-win-cal-write" class="console-clear-btn" type="button" title="Write custom trigger range & stick centers to Windows DirectInput registry">💾 Write Windows Calibration</button>
+                        <button id="gp-win-cal-reset" class="console-clear-btn" type="button" title="Reset Windows DirectInput registry calibration to factory defaults">🧹 Reset Calibration</button>
+                        <button id="gp-usb-power-fix" class="console-clear-btn" type="button" title="Disable USB Selective Suspend on active power plan (Admin)">⚡ Disable USB Power Saving</button>
+                        <button id="gp-open-steam" class="console-clear-btn" type="button">🎮 Steam Controller</button>
+                        <button id="gp-open-xbox" class="console-clear-btn" type="button">❎ Xbox Accessories</button>
                     </div>
                 </div>
-                <div class="gp-tools-row">
-                    <select id="gp-cal-vidpid" class="tab-sort-select" aria-label="Target HID controller VID and PID">
-                        <option value="">Auto-detect HID Controller (Rescan HID)</option>
-                    </select>
-                    <button id="gp-win-cal-write" class="console-clear-btn" type="button" title="Write custom trigger range & stick centers to Windows DirectInput registry">💾 Write Windows Calibration</button>
-                    <button id="gp-win-cal-reset" class="console-clear-btn" type="button" title="Reset Windows DirectInput registry calibration to factory defaults">🧹 Reset Calibration</button>
-                    <button id="gp-usb-power-fix" class="console-clear-btn" type="button" title="Disable USB Selective Suspend on active power plan (Admin)">⚡ Disable USB Power Saving</button>
-                    <button id="gp-open-steam" class="console-clear-btn" type="button">🎮 Steam Controller</button>
-                    <button id="gp-open-xbox" class="console-clear-btn" type="button">❎ Xbox Accessories</button>
+
+                <div class="mod-card" data-il-collapse="gp-diagnostics">
+                    <div class="mod-card-head">
+                        <strong>🩺 Automated Controller Diagnostics</strong>
+                    </div>
+                    <pre id="gp-diag-findings" class="mod-pre"></pre>
+                </div>
+            </div>
+        </div>
+
+        <!-- Sub-Pane 2: Interactive ANSI Keyboard Visualizer & NKRO / Chatter Tester -->
+        <div id="input-pane-keyboard" class="il-pane" hidden>
+            <div id="il-kb-kpi" class="mod-kpi-strip"></div>
+            <div class="mod-scroll">
+                <div class="mod-card">
+                    <div class="mod-card-head">
+                        <strong>⌨️ Virtual ANSI Keyboard Tester (Foreground-Only Scan Codes)</strong>
+                        <div class="panel-actions">
+                            <select id="il-kb-layout" class="tab-sort-select" aria-label="ANSI keyboard layout">
+                                <option value="ansi104">ANSI 104 (Full-Size)</option>
+                                <option value="ansi87">ANSI 87 (TKL)</option>
+                                <option value="ansi65">ANSI 65% (68-Key)</option>
+                            </select>
+                            <label class="il-check"><input id="il-kb-sweep" type="checkbox" checked> Sweep Mode</label>
+                            <label class="il-check" title="Prevent Tab, Space, F1-F12 &amp; Arrow keys from scrolling or shifting focus while testing"><input id="il-kb-lock" type="checkbox" checked> Key Lock</label>
+                            <button id="il-kb-reset" class="console-clear-btn" type="button">↺ Reset Sweep</button>
+                        </div>
+                    </div>
+                    <div class="mod-card-sub">Tests simultaneous NKRO rollover, actuation hold timing, and &lt; 35 ms switch bounce/chatter while CoreWatch is focused (never logged or saved to disk).</div>
+                    <div id="il-kb-board" class="ikb-board layout-ansi104"></div>
+                </div>
+                <div class="mod-card">
+                    <strong>⚡ Live Key Scan Events, Hold Duration &amp; Bounce Stream</strong>
+                    <div id="il-kb-log" class="panel-actions il-key-stream">Press keys on your ANSI keyboard to inspect scan timing, hold duration, NKRO rollover &amp; switch chatter.</div>
+                </div>
+            </div>
+        </div>
+
+        <!-- Sub-Pane 3: Virtual Mouse, Sensor Trail, Polling Scope & DPI/CPI Ruler -->
+        <div id="input-pane-mouse" class="il-pane" hidden>
+            <div id="il-mouse-kpi" class="mod-kpi-strip"></div>
+            <div class="mod-scroll">
+                <div class="il-two-col">
+                    <div class="mod-card" data-il-collapse="mouse-viz">
+                        <div class="mod-card-head">
+                            <strong>🖱️ Interactive Virtual Mouse</strong>
+                            <div class="il-head-actions">
+                                <button id="il-mouse-reset" class="console-clear-btn" type="button">↺ Reset Stats</button>
+                            </div>
+                        </div>
+                        <div id="il-mouse-svg-host" class="il-svg-host"></div>
+                    </div>
+                    <div class="mod-card" data-il-collapse="mouse-trail">
+                        <div class="mod-card-head">
+                            <strong>📐 Raw Motion Trail &amp; Angle-Snapping Check</strong>
+                            <div class="il-head-actions">
+                                <button id="il-mouse-clear-trail" class="console-clear-btn" type="button">🧹 Clear Trail</button>
+                            </div>
+                        </div>
+                        <div class="mod-card-sub">Draw slow diagonals or smooth circles to inspect sensor jitter or firmware angle-snapping.</div>
+                        <canvas id="il-mouse-trail" class="il-trail-canvas" width="380" height="200"></canvas>
+                    </div>
+                </div>
+                <div class="il-two-col">
+                    <div class="mod-card" data-il-collapse="mouse-chatter">
+                        <div class="mod-card-head">
+                            <strong>⏱️ Switch Double-Click &amp; Bounce Detector (&lt; 40 ms)</strong>
+                        </div>
+                        <div id="il-mouse-chatter" class="il-chatter-list"></div>
+                    </div>
+                    <div class="mod-card" data-il-collapse="mouse-dpi">
+                        <div class="mod-card-head">
+                            <strong>📏 DPI / CPI Ruler Calibration Bench</strong>
+                        </div>
+                        <div class="mod-card-sub">Click <strong>Start Measure</strong>, then slide your mouse straight by your physical ruler distance to verify true sensor DPI.</div>
+                        <div class="il-dpi-controls">
+                            <label>Target DPI <input id="il-dpi-target" type="number" min="50" max="50000" value="800" class="tab-search-input" style="width:90px;"></label>
+                            <label>Distance <input id="il-dpi-dist" type="number" min="1" max="100" step="0.5" value="10" class="tab-search-input" style="width:70px;"></label>
+                            <select id="il-dpi-unit" class="tab-sort-select" aria-label="Ruler distance unit">
+                                <option value="cm">cm</option>
+                                <option value="in">inches</option>
+                            </select>
+                            <button id="il-dpi-start" class="console-clear-btn btn-accent-action" type="button">▶ Start / Zero Measure</button>
+                            <button id="il-dpi-stop" class="console-clear-btn btn-danger" type="button" disabled>■ Stop</button>
+                        </div>
+                        <div class="gp-preview-strip">
+                            <span class="mod-kpi-chip">Measured: <strong id="il-dpi-measured">—</strong></span>
+                            <span class="mod-kpi-chip">Deviation: <strong id="il-dpi-dev">—</strong></span>
+                        </div>
+                        <div id="il-dpi-counts" class="mod-card-sub" style="margin-top:4px;">Ready to measure.</div>
+                    </div>
+                </div>
+                <div class="mod-card" data-il-collapse="mouse-poll">
+                    <div class="mod-card-head">
+                        <strong>📈 Hardware Mouse Polling Interval Scope (125 – 8000 Hz)</strong>
+                    </div>
+                    <canvas id="il-mouse-poll-canvas" class="il-poll-canvas" width="760" height="150"></canvas>
+                </div>
+            </div>
+        </div>
+
+        <!-- Sub-Pane 4: Generic HID / Joystick / HOTAS / Racing Wheel Visualizer -->
+        <div id="input-pane-hid" class="il-pane" hidden>
+            <div id="il-hid-kpi" class="mod-kpi-strip"></div>
+            <div class="mod-scroll">
+                <div class="mod-card">
+                    <div class="mod-card-head">
+                        <strong>🕹️ Generic HID Descriptor Visualizer (Joysticks, HOTAS, Wheels &amp; Pads)</strong>
+                        <div class="panel-actions">
+                            <select id="il-hid-select" class="tab-sort-select" aria-label="Active HID device"></select>
+                            <button id="il-hid-rescan" class="console-clear-btn" type="button">↻ Rescan</button>
+                            <button id="il-hid-reset" class="console-clear-btn" type="button">↺ Reset HID Stats</button>
+                        </div>
+                    </div>
+                    <div id="il-hid-enum" class="panel-actions" style="margin-top:4px;"></div>
+                </div>
+                <div class="il-two-col">
+                    <div class="mod-card">
+                        <strong>🎯 Primary X / Y Axis Crosshair</strong>
+                        <div class="gp-stick-body">
+                            <canvas id="il-hid-xy-canvas" class="gp-stick-canvas" width="156" height="156"></canvas>
+                            <div class="gp-stick-stats">
+                                <strong id="il-hid-xy-label">X: 0.00  Y: 0.00</strong>
+                                <span class="mod-card-sub">Parsed natively via Win32 <code>HidP_*</code></span>
+                            </div>
+                        </div>
+                    </div>
+                    <div class="mod-card">
+                        <strong>🧭 POV Hat Switch Compass</strong>
+                        <div class="gp-stick-body">
+                            <div id="il-hid-hat-svg" class="il-hat-host"></div>
+                            <strong id="il-hid-hat-label" class="mod-card-sub">No POV Hat reported</strong>
+                        </div>
+                    </div>
+                </div>
+                <div class="mod-card">
+                    <strong>🎚️ Discovered Analog Axes</strong>
+                    <div id="il-hid-axes" class="il-hid-axes"></div>
+                </div>
+                <div class="mod-card">
+                    <strong>🔘 HID Button Matrix</strong>
+                    <div id="il-hid-buttons" class="gp-buttons-grid"></div>
+                </div>
+                <div class="mod-card">
+                    <strong>🔍 Live Raw HID Report Inspector (Changed Bytes Highlighted)</strong>
+                    <div id="il-hid-hex" class="il-hex-wrap">Waiting for raw HID packets…</div>
+                </div>
+            </div>
+        </div>
+
+        <!-- Sub-Pane 5: Hardware Polling / Jitter Scope, OS-to-Frame Latency & Reaction Bench -->
+        <div id="input-pane-latency" class="il-pane" hidden>
+            <div id="il-lat-kpi" class="mod-kpi-strip"></div>
+            <div class="mod-scroll">
+                <div class="mod-card">
+                    <div class="mod-card-head">
+                        <strong>⏱️ Hardware Polling Rate, Jitter &amp; OS-to-Frame Pipeline Scope</strong>
+                        <select id="il-lat-source" class="tab-sort-select" aria-label="Polling scope input source">
+                            <option value="mouse">Mouse (Raw QPC)</option>
+                            <option value="keyboard">Keyboard (Raw QPC)</option>
+                            <option value="hid">Active HID Device (Raw QPC)</option>
+                        </select>
+                    </div>
+                    <div class="mod-card-sub">Measures microsecond Windows Raw Input arrival intervals (<code>QueryPerformanceCounter</code>) plus OS event delivery → WebView compositor paint time. <em>Note: physical switch-to-USB wire delay requires external hardware test fixtures.</em></div>
+                    <canvas id="il-lat-poll-canvas" class="il-poll-canvas" width="760" height="170"></canvas>
+                </div>
+                <div class="mod-card">
+                    <div class="mod-card-head">
+                        <strong>🎯 5-Trial Human Reaction Time Bench (Mouse · Keyboard · Gamepad)</strong>
+                        <div class="panel-actions">
+                            <label class="il-check"><input id="il-rt-sound" type="checkbox"> Sound Cue</label>
+                            <button id="il-rt-reset" class="console-clear-btn" type="button">↺ Reset Trials</button>
+                        </div>
+                    </div>
+                    <div id="il-rt-pad" class="il-rt-pad is-idle" role="button" tabindex="0" aria-label="Reaction time test target"></div>
+                    <div id="il-rt-trials" class="panel-actions" style="margin-top:8px;"></div>
+                    <div id="il-rt-stats" class="mod-kpi-strip" style="margin-top:8px;"></div>
                 </div>
             </div>
         </div>
     </section>
+    </template>
 
+    <template id="tpl-viewGamingDevicesPanel">
     <section id="viewGamingDevicesPanel" class="tab-view-panel mod-panel" hidden aria-labelledby="gamingDevicesTitle">
         <div class="mod-head">
-            <h2 id="gamingDevicesTitle">🎧 GAMING &amp; WIRELESS DEVICE MANAGER</h2>
+            <h2 id="gamingDevicesTitle" data-abbr="📡 BLUETOOTH DEVICES|📡 BLUETOOTH">📡 BLUETOOTH DEVICES</h2>
             <div class="mod-toolbar">
-                <input id="gd-search" class="tab-search-input" aria-label="Filter gaming and wireless devices" placeholder="Filter controllers, earbuds, phones…">
-                <button id="gd-refresh-btn" class="console-clear-btn btn-accent-action" type="button">↻ Rescan Devices</button>
-                <button id="gd-add-bt" class="console-clear-btn btn-accent-action" type="button" title="Launch Windows Bluetooth Device Pairing Wizard">➕ Add Bluetooth Device</button>
-                <button id="gd-scan-hw" class="console-clear-btn" type="button" title="Scan for Plug-and-Play Bluetooth / USB hardware changes (Admin)">🔍 Scan Hardware</button>
-                <button id="gd-open-bt" class="console-clear-btn" type="button">📡 Bluetooth</button>
-                <button id="gd-open-sound" class="console-clear-btn" type="button">🔊 Sound</button>
-                <button id="gd-open-phonelink" class="console-clear-btn" type="button">📱 Phone Link</button>
-                <button id="gd-restart-bt" class="console-clear-btn" type="button" title="Restart Bluetooth Support Service (Admin)">🔄 Restart BT</button>
-                <button id="gd-open-devmgmt" class="console-clear-btn" type="button">devmgmt.msc</button>
+                <input id="gd-search" class="tab-search-input" aria-label="Filter Bluetooth and connected devices" placeholder="Filter Bluetooth devices, controllers, earbuds, phones…">
+                <button id="gd-refresh-btn" class="console-clear-btn btn-accent-action" type="button" data-abbr="↻ Rescan Devices|↻ Rescan|↻">↻ Rescan Devices</button>
+                <button id="gd-scan-nearby" class="console-clear-btn btn-accent-action" type="button" data-abbr="🔍 Scan Nearby to Pair|🔍 Scan Nearby|🔍 Pair" title="Scan for nearby discoverable Bluetooth devices and pair directly">🔍 Scan Nearby to Pair</button>
+                <button id="gd-add-bt" class="console-clear-btn" type="button" data-abbr="➕ Windows Pair Settings|➕ Win Pair|➕" title="Open Windows Bluetooth Pairing Settings">➕ Windows Pair Settings</button>
+                <button id="gd-scan-hw" class="console-clear-btn" type="button" data-abbr="🔍 Scan Hardware|🔍 Scan|🔍" title="Scan for Plug-and-Play Bluetooth / USB hardware changes (Admin)">🔍 Scan Hardware</button>
+                <button id="gd-open-bt" class="console-clear-btn" type="button" data-abbr="📡 Bluetooth|📡 BT">📡 Bluetooth</button>
+                <button id="gd-open-sound" class="console-clear-btn" type="button" data-abbr="🔊 Sound|🔊">🔊 Sound</button>
+                <button id="gd-open-phonelink" class="console-clear-btn" type="button" data-abbr="📱 Phone Link|📱 Phone|📱">📱 Phone Link</button>
+                <button id="gd-restart-bt" class="console-clear-btn" type="button" data-abbr="🔄 Restart BT|🔄 BT" title="Restart Bluetooth Support Service (Admin)">🔄 Restart BT</button>
+                <button id="gd-open-devmgmt" class="console-clear-btn" type="button" data-abbr="devmgmt.msc|DevMgmt">devmgmt.msc</button>
             </div>
         </div>
-        <p id="gd-status" class="mod-status" role="status">Click Rescan Devices to discover controllers, wireless earbuds, headsets, phones &amp; gaming peripherals.</p>
+        <p id="gd-status" class="mod-status" role="status">Click Rescan Devices to discover paired Bluetooth devices, radio adapters, controllers, earbuds &amp; audio endpoints.</p>
         <div id="gd-kpi" class="mod-kpi-strip"></div>
         <div class="mod-filter-bar" role="group" aria-label="Filter device category">
             <button type="button" class="mod-filter-pill active" data-gd-filter="all">All</button>
@@ -1660,6 +2150,17 @@
             <button type="button" class="mod-filter-pill" data-gd-filter="bluetooth">📡 Bluetooth</button>
         </div>
         <div class="mod-scroll">
+            <div id="gd-nearby-card" class="mod-card" style="margin-bottom:10px;" hidden>
+                <div class="mod-card-head">
+                    <strong>🔍 Nearby Discoverable Bluetooth Devices</strong>
+                    <div class="panel-actions">
+                        <span id="gd-nearby-count" class="diag-pill diag-neutral">0 found</span>
+                        <button id="gd-nearby-close" class="console-clear-btn" type="button">Hide</button>
+                    </div>
+                </div>
+                <div class="mod-card-sub">Put your controller, earbuds, or peripheral in pairing mode (e.g. hold Share + PS on DualShock 4) and click Pair.</div>
+                <div id="gd-nearby-grid" class="mod-grid" style="margin-top:6px;"></div>
+            </div>
             <div id="gd-bt-adapters-card" class="mod-card" style="margin-bottom:10px;">
                 <div class="mod-card-head">
                     <strong>📡 Bluetooth Adapters &amp; USB Dongles</strong>
@@ -1671,10 +2172,12 @@
             <div id="gd-devices-grid" class="mod-grid"></div>
         </div>
     </section>
+    </template>
 
+    <template id="tpl-viewPluginsPanel">
     <section id="viewPluginsPanel" class="tab-view-panel mod-panel" hidden aria-labelledby="pluginsTitle">
         <div class="mod-head">
-            <h2 id="pluginsTitle">🧩 PLUGINS &amp; EXTENSION SDK</h2>
+            <h2 id="pluginsTitle" data-abbr="🧩 PLUGINS &amp; EXTENSION SDK|🧩 PLUGINS &amp; SDK|🧩 PLUGINS">🧩 PLUGINS &amp; EXTENSION SDK</h2>
             <div class="mod-toolbar">
                 <button id="plugins-create-starter" class="console-clear-btn btn-accent-action" type="button">✨ Create PS1 Starter</button>
                 <button id="plugins-create-rust-starter" class="console-clear-btn btn-accent-action" type="button">🦀 Create Rust (.rs) Starter</button>
@@ -1683,10 +2186,309 @@
             </div>
         </div>
         <p id="plugins-status" class="mod-status" role="status">Drop community plugins with a plugin.json manifest into your Plugins folder, or click Create Starter Plugin to test the v2.0 SDK immediately.</p>
+        <div class="mod-card-sub" style="padding: 0 2px;">🛡️ <strong>SDK Guardrail:</strong> Disabled plugins cannot run, external absolute/UNC paths are blocked, <code>rustc</code> compiles time out at 60s, and timeouts terminate full child process trees. Only install trusted plugins when elevated.</div>
         <div class="mod-scroll">
             <div id="plugins-grid" class="mod-grid"></div>
         </div>
     </section>
+    </template>
+
+    <template id="tpl-viewGameBlackboxPanel">
+    <section id="viewGameBlackboxPanel" class="tab-view-panel mod-panel" hidden aria-labelledby="gameBlackboxTitle">
+        <div class="mod-head">
+            <h2 id="gameBlackboxTitle" data-abbr="📊 GAMING CAPTURE &amp; COMPARE|📊 CAPTURE &amp; COMPARE|📊 CAPTURE">📊 GAMING CAPTURE &amp; COMPARE</h2>
+            <div class="mod-toolbar">
+                <label class="settings-check" title="Automatically capture a 90s snapshot on severe stutters, long frame hitches, or thermal throttling"><input id="gbb-autostamp-toggle" type="checkbox" checked> Auto-Stamp Hitches</label>
+                <button id="gbb-arm-btn" class="console-clear-btn btn-accent-action" type="button" data-abbr="⏺ Start Capture|⏺ Capture|⏺">⏺ Start 90s Capture</button>
+                <button id="gbb-stamp-btn" class="console-clear-btn" type="button" data-abbr="📌 Save Last 90s|📌 Save|📌" title="Save trailing 90s telemetry into an analyzed snapshot (Ctrl+Shift+F9)">📌 Save Last 90s</button>
+                <button id="gbb-refresh-btn" class="console-clear-btn" type="button" data-abbr="↻ Refresh|↻">↻ Refresh</button>
+            </div>
+        </div>
+        <p id="gbb-status" class="mod-status" role="status">Zero idle overhead while stopped. Start Capture before playing, then Save Last 90s (or press Ctrl+Shift+F9) right after any stutter or frame drop.</p>
+        <div id="gbb-kpi" class="gbb-kpi-row"></div>
+        <div class="gbb-stamp-bar">
+            <input id="gbb-label-input" class="tab-search-input" type="text" placeholder="Optional session label (e.g. Valorant Stutter #1)…">
+            <input id="gbb-fix-tag-input" class="tab-search-input" type="text" placeholder="Optional change tag (e.g. 120 FPS Cap, Closed Chrome, High Fan Curve)…">
+            <button id="gbb-open-profiles-btn" class="console-clear-btn" type="button" title="Pair performance captures with Per-Game Performance Profiles">🎮 Game Profiles</button>
+        </div>
+        <div class="mod-scroll">
+            <div class="gbb-split">
+                <div class="gbb-col">
+                    <div class="gbb-pane">
+                        <div class="gbb-pane-head">
+                            <h3 id="gbb-chart-title">📈 Frame-Time &amp; Telemetry Buffer (Last 90s)</h3>
+                            <div class="gbb-legend">
+                                <span class="gbb-dot frame">Frame ms</span>
+                                <span class="gbb-dot cpu">CPU %</span>
+                                <span class="gbb-dot hitch">Stutter / Throttle</span>
+                            </div>
+                        </div>
+                        <div class="gbb-pane-body">
+                            <div id="gbb-chart-wrap" class="gbb-chart-wrap"></div>
+                        </div>
+                    </div>
+                    <div class="gbb-pane">
+                        <div class="gbb-pane-head">
+                            <h3>🕵️ Ranked Root-Cause Suspects</h3>
+                        </div>
+                        <div class="gbb-pane-body">
+                            <div id="gbb-suspects" class="gbb-suspect-list"></div>
+                        </div>
+                    </div>
+                </div>
+                <div class="gbb-col">
+                    <div class="gbb-pane">
+                        <div class="gbb-pane-head">
+                            <h3>⚖️ Before / After "Did My Fix Help?" Verifier</h3>
+                        </div>
+                        <div class="gbb-pane-body">
+                            <div id="gbb-verify-host"></div>
+                        </div>
+                    </div>
+                    <div class="gbb-pane">
+                        <div class="gbb-pane-head">
+                            <h3>📼 Stamped Incident Captures</h3>
+                            <span id="gbb-incidents-count" class="mod-card-sub">0 saved</span>
+                        </div>
+                        <div class="gbb-pane-body">
+                            <div id="gbb-incidents" class="gbb-incident-list"></div>
+                        </div>
+                    </div>
+                </div>
+            </div>
+        </div>
+    </section>
+    </template>
+
+    <template id="tpl-viewGameProfilesPanel">
+    <section id="viewGameProfilesPanel" class="tab-view-panel mod-panel" hidden aria-labelledby="gameProfilesTitle">
+        <div class="mod-head">
+            <h2 id="gameProfilesTitle" data-abbr="🎮 PER-GAME PERFORMANCE PROFILES|🎮 GAME PROFILES|🎮 GAMES">🎮 PER-GAME PERFORMANCE &amp; TELEMETRY PROFILES</h2>
+            <div class="mod-toolbar">
+                <label class="settings-check" title="Automatically apply matching profile when a game executable starts and revert on exit"><input id="gp2-autowatch-toggle" type="checkbox" checked> Auto-Watch Games</label>
+                <button id="gp2-revert-btn" class="console-clear-btn btn-danger" type="button" data-abbr="↩ Revert Active|↩ Revert" hidden>↩ Revert Active</button>
+                <button id="gp2-open-blackbox-btn" class="console-clear-btn" type="button" data-abbr="📊 Capture &amp; Compare|📊 Capture">📊 Capture &amp; Compare</button>
+                <button id="gp2-refresh-btn" class="console-clear-btn" type="button" data-abbr="↻ Refresh|↻">↻ Refresh</button>
+            </div>
+        </div>
+        <p id="gp2-status" class="mod-status" role="status">Vendor-agnostic, zero-hook, anti-cheat-safe per-game profiles with Hybrid P/E-Core &amp; Dual-CCD X3D routing, EcoQoS background control, 100% exit auto-revert, and Capture Proof Mode.</p>
+        <div id="gp2-kpi-row" class="gp2-kpi-row"></div>
+        <div class="mod-scroll">
+            <details id="gp2-editor-details" class="dashboard-option-group mod-collapsible">
+                <summary>+ Create / Edit Per-Game Profile</summary>
+                <form id="gp2-editor-form" class="mod-form gp2-form-wrap">
+                    <label>Game Title<input id="gp2-f-name" class="tab-search-input" placeholder="e.g. Battlefield 2042" required></label>
+                    <label>Executable (.exe)<input id="gp2-f-exe" class="tab-search-input" placeholder="e.g. bf2042.exe" required></label>
+                    <label>Core Routing
+                        <select id="gp2-f-routing" class="tab-sort-select">
+                            <option value="optimal_game">Optimal (P-Cores / CCD0)</option>
+                            <option value="none">All Cores</option>
+                        </select>
+                    </label>
+                    <label>Process Priority
+                        <select id="gp2-f-prio" class="tab-sort-select">
+                            <option value="above_normal">Above Normal (Safe)</option>
+                            <option value="high">High</option>
+                            <option value="normal">Normal</option>
+                        </select>
+                    </label>
+                    <label>Power Plan
+                        <select id="gp2-f-power" class="tab-sort-select">
+                            <option value="gaming">High Performance</option>
+                            <option value="balanced">Balanced</option>
+                            <option value="">No Change</option>
+                        </select>
+                    </label>
+                    <label>Cooling Curve
+                        <select id="gp2-f-thermal" class="tab-sort-select">
+                            <option value="performance">Performance</option>
+                            <option value="balanced">Balanced</option>
+                            <option value="max">Max 100%</option>
+                            <option value="">No Change</option>
+                        </select>
+                    </label>
+                    <label>RGB Preset
+                        <select id="gp2-f-rgb" class="tab-sort-select">
+                            <option value="">No Change</option>
+                            <option value="gaming-crimson">Gaming Crimson</option>
+                            <option value="corewatch-cyber">CoreWatch Cyber</option>
+                            <option value="thermal-gpu">Thermal GPU Guard</option>
+                            <option value="blackout">Stealth Blackout</option>
+                        </select>
+                    </label>
+                    <label>Micro-HUD Layout
+                        <select id="gp2-f-hud" class="tab-sort-select">
+                            <option value="">No Change</option>
+                            <option value="compact">Compact Strip</option>
+                            <option value="horizontal">Horizontal Bar</option>
+                            <option value="vertical">Vertical Stack</option>
+                        </select>
+                    </label>
+                    <div class="gp2-form-footer">
+                        <div class="gp2-checks">
+                            <label class="settings-check"><input id="gp2-f-noise" type="checkbox" checked> EcoQoS browsers / Discord</label>
+                            <label class="settings-check"><input id="gp2-f-night" type="checkbox" checked> Pause Night Light</label>
+                            <label class="settings-check"><input id="gp2-f-blackbox" type="checkbox" checked> Auto-Start 90s Capture</label>
+                        </div>
+                        <div class="panel-actions">
+                            <button id="gp2-fill-baseline-btn" type="button" class="console-clear-btn" title="Set all OS/Hardware tweaks to No Change while keeping 90s Performance Capture enabled">📏 Measurement-Only Preset</button>
+                            <button id="gp2-cancel-btn" type="button" class="console-clear-btn">Cancel</button>
+                            <button id="gp2-save-btn" type="submit" class="console-clear-btn btn-accent-action">💾 Save Profile</button>
+                        </div>
+                    </div>
+                </form>
+            </details>
+            <div id="gp2-receipts-card" class="gp2-receipts-card" hidden>
+                <div class="gp2-receipts-head">
+                    <strong id="gp2-receipts-title">📋 Active Session Receipts</strong>
+                    <span class="mod-card-sub">Shows exact settings applied or restored cleanly</span>
+                </div>
+                <div id="gp2-receipts-list" class="gp2-receipts-list"></div>
+            </div>
+            <h3 class="mod-subhead">🎮 CONFIGURED PER-GAME PROFILES</h3>
+            <div id="gp2-profiles-list" class="gp2-grid"></div>
+        </div>
+    </section>
+    </template>
+
+    <template id="tpl-viewSteamProfilePanel">
+    <section id="viewSteamProfilePanel" class="tab-view-panel mod-panel" hidden aria-labelledby="steamProfileTitle">
+        <div class="mod-head">
+            <h2 id="steamProfileTitle" data-abbr="🎲 STEAM PROFILE &amp; LIBRARY|🎲 STEAM PROFILE|🎲 STEAM">🎲 STEAM PROFILE &amp; LIBRARY</h2>
+            <div class="mod-toolbar">
+                <span class="diag-pill diag-ok" title="Active gaming platform">Steam</span>
+                <span class="diag-pill diag-neutral" title="Planned future platform integrations">Epic · GOG Planned</span>
+                <form id="sp-search-form" class="panel-actions" style="margin:0;">
+                    <input id="sp-search-input" class="tab-search-input" aria-label="Search SteamID64, vanity name, or profile URL" placeholder="SteamID64, vanity ID, or profile URL…">
+                    <button class="console-clear-btn btn-accent-action" type="submit">🔍 Lookup</button>
+                </form>
+                <button id="sp-refresh-btn" class="console-clear-btn" type="button" title="Refresh local Steam manifests &amp; profile">↻ Refresh</button>
+                <button id="sp-apikey-toggle" class="console-clear-btn" type="button" title="Configure optional Steam Web API key (encrypted via Windows DPAPI)">🔑 API Key</button>
+            </div>
+        </div>
+
+        <div id="sp-apikey-card" class="mod-card" style="margin-bottom:8px;" hidden>
+            <div class="mod-card-head">
+                <strong>🔑 Steam Web API Key (Encrypted via Windows DPAPI)</strong>
+                <span id="sp-apikey-badge" class="diag-pill diag-neutral">Not Set</span>
+            </div>
+            <div class="mod-card-sub">Steam requires a free Steam Web API key (takes ~30 seconds) to fetch your complete owned library (installed + not installed) and playtime for Game Roulette.</div>
+            <form id="sp-apikey-form" class="mod-toolbar" style="margin-top:6px;">
+                <input id="sp-apikey-input" type="password" class="tab-search-input flex-fill" autocomplete="off" placeholder="Paste 32-character Steam Web API key…">
+                <button class="console-clear-btn btn-accent-action" type="submit">Save Key</button>
+                <button id="sp-apikey-get" class="console-clear-btn" type="button" title="Open steamcommunity.com/dev/apikey to copy your free key">🌐 Get Free Steam API Key</button>
+                <button id="sp-apikey-clear" class="console-clear-btn btn-danger" type="button">Clear Key</button>
+            </form>
+        </div>
+
+        <div id="sp-accounts-strip" class="panel-actions" style="margin-bottom:6px;flex-wrap:wrap;" aria-label="Local and bookmarked Steam accounts"></div>
+        <p id="sp-status" class="mod-status" role="status">Loading local Steam library &amp; profile…</p>
+        <div id="sp-kpi" class="mod-kpi-strip"></div>
+
+        <div class="mod-scroll">
+            <div id="sp-profile-card" class="mod-card sp-profile-card" hidden></div>
+
+            <div id="sp-roulette-card" class="mod-card sp-roulette-card">
+                <div class="mod-card-head">
+                    <strong>🎲 Game Roulette — Pick Something to Play!</strong>
+                    <div class="mod-filter-bar" style="margin:0;" role="group" aria-label="Game Roulette pool">
+                        <button type="button" class="mod-filter-pill active" data-sp-roulette-pool="all">All Owned</button>
+                        <button type="button" class="mod-filter-pill" data-sp-roulette-pool="installed">Installed</button>
+                        <button type="button" class="mod-filter-pill" data-sp-roulette-pool="not_installed">Not Installed</button>
+                        <button type="button" class="mod-filter-pill" data-sp-roulette-pool="unplayed">Unplayed (0h)</button>
+                    </div>
+                </div>
+                <div id="sp-roulette-stage" class="sp-roulette-stage">
+                    <div class="sp-roulette-empty">
+                        <span>Click <strong>Spin Game Roulette</strong> to randomly pick a game from your Steam library — then launch or install it right away!</span>
+                        <button id="sp-roulette-spin" class="console-clear-btn btn-accent-action" type="button">🎲 Spin Game Roulette</button>
+                    </div>
+                </div>
+            </div>
+
+            <div class="mod-card">
+                <div class="mod-toolbar" style="margin-bottom:8px;">
+                    <input id="sp-lib-search" class="tab-search-input flex-fill" aria-label="Filter Steam games" placeholder="Filter Steam games by title or AppID… (/)">
+                    <select id="sp-lib-sort" class="tab-sort-select" aria-label="Sort Steam games">
+                        <option value="playtime">Sort: Most Played</option>
+                        <option value="recent">Sort: Recent (2 Weeks)</option>
+                        <option value="size">Sort: Disk Size</option>
+                        <option value="installed">Sort: Installed First</option>
+                        <option value="name">Sort: Name (A–Z)</option>
+                    </select>
+                </div>
+                <div class="mod-filter-bar" style="margin-bottom:8px;" role="group" aria-label="Filter Steam library">
+                    <button type="button" class="mod-filter-pill active" data-sp-filter="all">All</button>
+                    <button type="button" class="mod-filter-pill" data-sp-filter="installed">✅ Installed</button>
+                    <button type="button" class="mod-filter-pill" data-sp-filter="not_installed">⬇️ Not Installed</button>
+                    <button type="button" class="mod-filter-pill" data-sp-filter="unplayed">🆕 Unplayed (0h)</button>
+                    <button type="button" class="mod-filter-pill" data-sp-filter="recent">🔥 Recently Played</button>
+                    <button type="button" class="mod-filter-pill" data-sp-filter="updates">⬆ Needs Update</button>
+                </div>
+                <div class="mod-table-wrap">
+                    <table class="mod-table" id="sp-lib-table">
+                        <thead><tr><th>Game</th><th>Status</th><th>Disk Size</th><th>Playtime</th><th>Actions</th></tr></thead>
+                        <tbody id="sp-lib-rows"></tbody>
+                    </table>
+                </div>
+                <div id="sp-show-more-wrap" class="mod-show-more-bar" hidden></div>
+            </div>
+        </div>
+    </section>
+    </template>
+
+    <template id="tpl-viewPhoneLinkPanel">
+    <section id="viewPhoneLinkPanel" class="tab-view-panel mod-panel" hidden aria-labelledby="phoneLinkTitle">
+        <div class="mod-head">
+            <h2 id="phoneLinkTitle" data-abbr="📱 PHONE LINK (ANDROID HUB)|📱 PHONE LINK">📱 PHONE LINK (ANDROID HUB)</h2>
+            <div class="mod-toolbar">
+                <div class="panel-actions" aria-label="Phone Link dependencies">
+                    <button id="pl-adb-pill" class="diag-pill diag-neutral appmgr-pill-btn" type="button">ADB: …</button>
+                    <button id="pl-scrcpy-pill" class="diag-pill diag-neutral appmgr-pill-btn" type="button">scrcpy: …</button>
+                </div>
+                <button id="pl-refresh-btn" class="console-clear-btn btn-accent-action" type="button">↻ Rescan</button>
+                <button id="pl-wireless-toggle" class="console-clear-btn" type="button">📶 Wireless ADB</button>
+                <button id="pl-winphone-btn" class="console-clear-btn" type="button" title="Open Microsoft Phone Link (for iPhone or SMS fallback)">🪟 Windows Phone Link</button>
+            </div>
+        </div>
+
+        <div id="pl-wireless-card" class="mod-card" style="margin-bottom:8px;" hidden>
+            <div class="mod-card-head">
+                <strong>📶 Wireless Debugging (Android 11+ Pair &amp; Connect)</strong>
+                <span class="mod-card-sub">Settings → Developer Options → Wireless Debugging</span>
+            </div>
+            <div class="pl-wireless-forms">
+                <form id="pl-pair-form" class="mod-toolbar">
+                    <input id="pl-pair-addr" class="tab-search-input" placeholder="Pair IP:Port (e.g. 192.168.1.50:37123)" required>
+                    <input id="pl-pair-code" class="tab-search-input" style="max-width:130px;" placeholder="6-digit code" required>
+                    <button class="console-clear-btn btn-accent-action" type="submit">🔗 Pair</button>
+                </form>
+                <form id="pl-connect-form" class="mod-toolbar">
+                    <input id="pl-connect-addr" class="tab-search-input" placeholder="Connect IP:Port (e.g. 192.168.1.50:5555)" required>
+                    <button class="console-clear-btn btn-accent-action" type="submit">⚡ Connect</button>
+                </form>
+            </div>
+        </div>
+
+        <div class="mod-toolbar" style="margin-bottom:6px;">
+            <span class="mod-card-sub">Mirror Options:</span>
+            <label class="settings-check"><input id="pl-opt-awake" type="checkbox" checked> Stay Awake</label>
+            <label class="settings-check"><input id="pl-opt-screenoff" type="checkbox"> Turn Phone Screen Off</label>
+            <label class="mod-card-sub" style="display:inline-flex;align-items:center;gap:6px;">Max FPS
+                <select id="pl-opt-fps" class="tab-sort-select">
+                    <option value="60" selected>60 FPS</option>
+                    <option value="120">120 FPS</option>
+                    <option value="0">Unlimited</option>
+                </select>
+            </label>
+        </div>
+
+        <p id="pl-status" class="mod-status" role="status">Scanning ADB devices…</p>
+        <div class="mod-scroll">
+            <div id="pl-devices-grid" class="mod-grid"></div>
+        </div>
+    </section>
+    </template>
 
     <!-- FLOATING CUSTOM DISK PARTITIONER (Pauses Telemetry While Open) -->
     <section id="diskPartitionerModal" class="dashboard-panel" popover="manual" aria-labelledby="dpModalTitle" role="dialog">
@@ -1707,7 +2509,7 @@
         </div>
         <footer class="dashboard-panel-footer dp-footer">
             <span id="dpStatusText" class="dashboard-hint" role="status">Ready.</span>
-            <span class="dashboard-hint">🔒 System, Boot, C:, EFI &amp; Recovery partitions are protected.</span>
+            <span class="dashboard-hint">🔒 System, Boot, C:, Pagefile, Profile, EFI &amp; Recovery partitions are protected; Format &amp; Delete require typed tokens.</span>
         </footer>
     </section>
 
@@ -1800,6 +2602,14 @@
             <button type="button" class="console-clear-btn btn-accent-action panel-dismiss" aria-label="Close layout">Done</button>
         </header>
         <div class="dashboard-panel-body">
+            <fieldset class="dashboard-option-group"><legend>Saved Layout Profiles</legend>
+                <div class="layout-profile-save-row">
+                    <input id="layout-profile-name" type="text" maxlength="48" placeholder="Profile name (e.g. Daily, Streaming)…" aria-label="Layout profile name">
+                    <button id="layout-profile-save" type="button" class="console-clear-btn btn-accent-action">💾 Save Current</button>
+                </div>
+                <p class="dashboard-hint">Saves card order, sizes, heights, dock/hidden state, global font size, per-card fonts &amp; opacity.</p>
+                <ul id="layout-profile-list" class="layout-profile-list" aria-label="Saved layout profiles"></ul>
+            </fieldset>
             <fieldset class="dashboard-option-group"><legend>Layout Presets</legend><div id="layout-presets" class="grid-presets"></div></fieldset>
             <fieldset class="dashboard-option-group"><legend>Telemetry Frames</legend><ol id="layout-cards" class="layout-card-list" aria-label="Card order, width, and placement"></ol></fieldset>
             <fieldset class="dashboard-option-group"><legend>Sections Inside Frames</legend><div id="layout-metrics" class="layout-metric-list"></div></fieldset>
@@ -1903,6 +2713,7 @@
                     <label class="cw-font-card"><input type="radio" name="cwFontSize" value="large"><span class="cw-font-sample cw-font-sample-lg">Aa</span><strong>Large</strong><small>112%</small></label>
                     <label class="cw-font-card"><input type="radio" name="cwFontSize" value="xlarge"><span class="cw-font-sample cw-font-sample-xl">Aa</span><strong>Extra Large</strong><small>124%</small></label>
                 </div>
+                <p class="dashboard-hint">Sets the default text scale across the app. You can also customize font size, typeface, spacing, and surface style for any individual Dashboard card by right-clicking its title bar or clicking <strong>Aa</strong> in the Layout drawer.</p>
             </fieldset>
             <fieldset class="dashboard-option-group"><legend>About</legend>
                 <div id="settings-version">RustCoreWatch</div>
@@ -1916,6 +2727,7 @@
                 <div class="panel-actions"><button class="console-clear-btn" id="settings-check-update" type="button">Check for Updates</button><button class="console-clear-btn" id="settings-open-releases" type="button">Release Notes</button><button class="console-clear-btn" id="settings-data-folder" type="button">Open Data Folder</button><button class="console-clear-btn settings-kofi-btn" id="settings-open-kofi" type="button" title="Support RustCoreWatch on Ko-fi (https://ko-fi.com/rustcorewatch)"><svg class="kofi-icon-svg" viewBox="0 0 24 24" width="13" height="13" aria-hidden="true"><path fill="currentColor" d="M3.5 6.5h12.2c.6 0 1 .4 1 1v1.1h1.1c2 0 3.7 1.5 3.7 3.5s-1.7 3.5-3.7 3.5h-1.2c-.4 2.1-2.2 3.7-4.5 3.7H7.9C5.5 19.3 3.5 17.3 3.5 14.9V6.5zm13.2 4v3.2h1.1c.9 0 1.7-.7 1.7-1.6s-.8-1.6-1.7-1.6h-1.1z"/><path fill="#ff5e5b" d="M10.1 15.8c-.2 0-.4-.1-.5-.2l-2.3-2.2c-.8-.7-.8-2 0-2.7.7-.7 1.9-.7 2.6 0l.2.2.2-.2c.7-.7 1.9-.7 2.6 0 .8.7.8 2 0 2.7l-2.3 2.2c-.1.1-.3.2-.5.2z"/></svg> Support on Ko-fi</button></div>
             </fieldset>
             <div class="panel-actions">
+                <button id="settings-open-hud-setup" type="button" class="console-clear-btn btn-accent-action">🖥️ Configure Micro-HUD…</button>
                 <button id="settings-open-wizard" type="button" class="console-clear-btn btn-accent-action">✨ Re-run Setup Wizard…</button>
                 <button id="import-dashboard-settings" type="button" class="console-clear-btn">Import from Legacy PowerShell Edition…</button>
             </div>
@@ -2230,6 +3042,224 @@
         <div class="display-layout-actions" style="margin-top: 8px;">
             <span class="dashboard-hint">Linked sources persist automatically and live-tail new lines every 2.5s.</span>
             <button id="console-sources-done" class="console-clear-btn btn-accent-action" type="button">Done</button>
+        </div>
+    </dialog>
+    <dialog id="hudSetupDialog" class="hud-setup-dialog" aria-labelledby="hudSetupTitle">
+        <header class="hud-setup-head">
+            <div>
+                <h2 id="hudSetupTitle">🖥️ MICRO-HUD SETUP &amp; METRICS</h2>
+                <p>Choose which live sensors appear on your Always-On-Top overlay — including the HUD-only FPS counter (timers &amp; ETW suspend to 0% idle overhead when hidden).</p>
+            </div>
+            <button id="hudSetupCloseBtn" type="button" class="console-clear-btn" aria-label="Close HUD Setup">✕</button>
+        </header>
+        <div class="hud-setup-body">
+            <div>
+                <div class="hud-setup-sec-title">Live Preview</div>
+                <div class="hud-setup-preview-stage">
+                    <div id="hudSetupPreview" class="hud-preview-box"></div>
+                </div>
+            </div>
+            <div>
+                <div class="hud-setup-sec-title">Quick Presets</div>
+                <div id="hudSetupPresets" class="hud-setup-presets"></div>
+            </div>
+            <div class="hud-setup-cols">
+                <div>
+                    <div class="hud-setup-sec-title">Visible Metrics &amp; Order</div>
+                    <div id="hudSetupMetrics" class="hud-metric-list"></div>
+                </div>
+                <div class="hud-opts-card">
+                    <div class="hud-opt-group">
+                        <div class="hud-opt-label"><span>Layout Style</span></div>
+                        <div class="hud-seg-row">
+                            <button type="button" class="hud-seg-btn" data-hud-layout="horizontal">Horizontal</button>
+                            <button type="button" class="hud-seg-btn" data-hud-layout="vertical">Vertical</button>
+                            <button type="button" class="hud-seg-btn" data-hud-layout="compact">Compact Bar</button>
+                        </div>
+                    </div>
+                    <div class="hud-opt-group">
+                        <div class="hud-opt-label"><span>HUD Scale</span></div>
+                        <div class="hud-seg-row">
+                            <button type="button" class="hud-seg-btn" data-hud-scale="small">Small</button>
+                            <button type="button" class="hud-seg-btn" data-hud-scale="normal">Normal</button>
+                            <button type="button" class="hud-seg-btn" data-hud-scale="large">Large</button>
+                        </div>
+                    </div>
+                    <div class="hud-opt-group">
+                        <div class="hud-opt-label"><span>Screen Anchor</span></div>
+                        <div class="hud-seg-row">
+                            <button type="button" class="hud-seg-btn" data-hud-pos="top-left">↖ Top-Left</button>
+                            <button type="button" class="hud-seg-btn" data-hud-pos="top-right">↗ Top-Right</button>
+                            <button type="button" class="hud-seg-btn" data-hud-pos="bottom-left">↙ Bot-Left</button>
+                            <button type="button" class="hud-seg-btn" data-hud-pos="bottom-right">↘ Bot-Right</button>
+                            <button type="button" class="hud-seg-btn" data-hud-pos="custom">✋ Dragged</button>
+                        </div>
+                    </div>
+                    <div class="hud-opt-group">
+                        <div class="hud-opt-label"><span>Opacity</span><strong id="hudSetupOpacityVal">92%</strong></div>
+                        <input id="hudSetupOpacity" type="range" min="45" max="100" step="1" value="92">
+                    </div>
+                    <div class="hud-opt-group">
+                        <div class="hud-opt-label"><span>Refresh Rate</span></div>
+                        <div class="hud-seg-row">
+                            <button type="button" class="hud-seg-btn" data-hud-refresh="500">Fast (500ms)</button>
+                            <button type="button" class="hud-seg-btn" data-hud-refresh="1000">Balanced (1s)</button>
+                        </div>
+                    </div>
+                    <label class="hud-check-row"><input id="hudSetupShowHeader" type="checkbox" checked> Show HUD header &amp; quick buttons</label>
+                    <label class="hud-check-row"><input id="hudSetupClickThrough" type="checkbox"> Click-through lock (Ghost mode)</label>
+                    <div class="hud-opt-group">
+                        <label class="hud-check-row"><input id="hudSetupSyncAccent" type="checkbox" checked> Sync border color with App Theme</label>
+                        <div class="hud-opt-label"><span>Custom Border Accent</span><input id="hudSetupAccent" type="color" value="#388bc6"></div>
+                    </div>
+                    <div id="hudSetupFpsNote" class="hud-fps-note"></div>
+                </div>
+            </div>
+        </div>
+        <footer class="hud-setup-foot">
+            <div class="hud-setup-foot-group">
+                <button id="hudSetupToggleBtn" type="button" class="console-clear-btn btn-accent-action">🖥️ Show Micro-HUD</button>
+                <button id="hudSetupUnlockBtn" type="button" class="console-clear-btn" hidden>🔓 Unlock Click-Through</button>
+                <button id="hudSetupResetBtn" type="button" class="console-clear-btn">↺ Reset</button>
+            </div>
+            <button id="hudSetupDoneBtn" type="button" class="console-clear-btn btn-accent-action">Done</button>
+        </footer>
+    </dialog>
+    <dialog id="card-style-dialog" class="dashboard-dialog card-style-dialog" aria-labelledby="card-style-title">
+        <div class="card-style-head">
+            <h3 id="card-style-title">Card Font &amp; Style</h3>
+            <p id="card-style-subtitle" class="dashboard-hint">Customize font, scale, line spacing, and surface styling for this card only.</p>
+        </div>
+        <div class="card-style-grid">
+            <label class="card-style-field">
+                <span>Font Size</span>
+                <select id="card-style-scale">
+                    <option value="">Inherit Global</option>
+                    <option value="1.3">XL — 130%</option>
+                    <option value="1.15">L — 115%</option>
+                    <option value="1">Normal — 100%</option>
+                    <option value="0.85">S — 85%</option>
+                    <option value="0.7">XS — 70%</option>
+                </select>
+            </label>
+            <label class="card-style-field">
+                <span>Local Font</span>
+                <select id="card-style-family">
+                    <option value="">Default (Theme Font)</option>
+                </select>
+            </label>
+            <label class="card-style-field">
+                <span>Typeface / Style</span>
+                <select id="card-style-font">
+                    <option value="">Inherit Default</option>
+                    <option value="mono">Monospace (Code / Tabular)</option>
+                    <option value="condensed">Condensed</option>
+                    <option value="bold">Bold High-Contrast</option>
+                    <option value="italic">Italic</option>
+                </select>
+            </label>
+            <label class="card-style-field">
+                <span>Spacing / Density</span>
+                <select id="card-style-density">
+                    <option value="">Default Spacing</option>
+                    <option value="compact">Compact (Tight Line Spacing)</option>
+                    <option value="roomy">Roomy (Extra Breathing Room)</option>
+                </select>
+            </label>
+            <label class="card-style-field">
+                <span>Surface &amp; Border Style</span>
+                <select id="card-style-surface">
+                    <option value="">Default Theme Card</option>
+                    <option value="accent">Accent Border &amp; Glow</option>
+                    <option value="minimal">Minimal / Flat</option>
+                    <option value="solid">Solid High-Contrast</option>
+                </select>
+            </label>
+            <label class="card-style-field">
+                <span>Header Bar</span>
+                <select id="card-style-header">
+                    <option value="">Standard Header</option>
+                    <option value="compact">Compact Header Bar</option>
+                </select>
+            </label>
+        </div>
+        <div id="card-style-preview" class="dashboard-card card-style-preview" aria-label="Live preview">
+            <div class="card-header-bar">
+                <h2>⚡ PREVIEW CARD</h2>
+            </div>
+            <div class="data-field-split"><span>🖥️ Processor Load</span><strong>42.8% · 4.65 GHz</strong></div>
+            <div class="data-field-split"><span>📟 Memory Usage</span><strong>18.4 / 32.0 GiB</strong></div>
+        </div>
+        <div class="panel-actions card-style-actions">
+            <button id="card-style-reset" class="console-clear-btn" type="button">Reset Card</button>
+            <button id="card-style-apply-all" class="console-clear-btn" type="button">Apply to All Cards</button>
+            <button id="card-style-reset-all" class="console-clear-btn" type="button">Reset All</button>
+            <button id="card-style-done" class="console-clear-btn btn-accent-action" type="button">Done</button>
+        </div>
+    </dialog>
+    <dialog id="cwSlowdownModal" class="dashboard-dialog slowdown-dialog" aria-labelledby="cwSlowdownTitle">
+        <div class="slowdown-head">
+            <div class="slowdown-title-wrap">
+                <h2 id="cwSlowdownTitle">🩺 Why Is My PC Slow? — On-Demand Diagnostic</h2>
+                <p id="sd-summary" class="dashboard-hint">Analyzing live telemetry, active processes, startup load, 24h Historian spikes &amp; thermal throttling…</p>
+            </div>
+            <div class="panel-actions">
+                <span id="sd-score" class="diag-pill diag-neutral">—</span>
+                <button id="sd-close-x" type="button" class="console-clear-btn" aria-label="Close">✕</button>
+            </div>
+        </div>
+        <div id="sd-verdict-banner" class="slowdown-verdict">Running diagnostic…</div>
+        <div id="sd-kpis" class="slowdown-kpi-grid"></div>
+        <div id="sd-diffs-wrap" class="slowdown-section" hidden>
+            <h3>⚖️ Before vs. After Verification</h3>
+            <div id="sd-diffs" class="slowdown-diff-grid"></div>
+        </div>
+        <div id="sd-findings-wrap" class="slowdown-section">
+            <h3>🔍 Findings &amp; Recommended Next Steps</h3>
+            <div id="sd-findings" class="slowdown-findings"></div>
+        </div>
+        <div class="slowdown-two-col">
+            <div class="slowdown-section">
+                <h3>🔥 Top CPU &amp; RAM Consumers</h3>
+                <div id="sd-processes" class="slowdown-mini-list"></div>
+            </div>
+            <div class="slowdown-section">
+                <h3>🚀 Enabled Startup &amp; 24h Historian Trend</h3>
+                <p id="sd-historian" class="dashboard-hint" style="margin-bottom:6px;"></p>
+                <div id="sd-startup" class="slowdown-mini-list"></div>
+            </div>
+        </div>
+        <div class="display-layout-actions" style="margin-top:10px;">
+            <div class="display-layout-actions-left">
+                <button id="sd-recheck-btn" type="button" class="console-clear-btn btn-accent-action">↻ Re-check (Before / After)</button>
+                <button id="sd-copy-btn" type="button" class="console-clear-btn">📋 Copy Redacted Brief</button>
+                <button id="sd-net-btn" type="button" class="console-clear-btn">🌐 Connection Check</button>
+                <button id="sd-disk-btn" type="button" class="console-clear-btn">💾 Storage Check</button>
+            </div>
+            <div class="display-layout-actions-right">
+                <button id="sd-close-btn" type="button" class="console-clear-btn">Close</button>
+            </div>
+        </div>
+    </dialog>
+    <dialog id="cwConfigDoctorModal" class="dashboard-dialog slowdown-dialog" aria-labelledby="cwConfigDoctorTitle">
+        <div class="slowdown-head">
+            <div class="slowdown-title-wrap">
+                <h2 id="cwConfigDoctorTitle">⚙️ Config Doctor — On-Demand Hardware &amp; Setup Audit</h2>
+                <p id="cd-summary" class="dashboard-hint">Checking RAM XMP/EXPO, display refresh rate, GPU PCIe link &amp; Resizable BAR, and power plan…</p>
+            </div>
+            <div class="panel-actions">
+                <span id="cd-badge" class="diag-pill diag-neutral">—</span>
+                <button id="cd-close-x" type="button" class="console-clear-btn" aria-label="Close">✕</button>
+            </div>
+        </div>
+        <div id="cd-findings" class="slowdown-findings" style="margin-top:8px;"></div>
+        <div class="display-layout-actions" style="margin-top:10px;">
+            <div class="display-layout-actions-left">
+                <button id="cd-rescan-btn" type="button" class="console-clear-btn btn-accent-action">↻ Re-Scan</button>
+            </div>
+            <div class="display-layout-actions-right">
+                <button id="cd-close-btn" type="button" class="console-clear-btn">Close</button>
+            </div>
         </div>
     </dialog>
     <div id="cwToastStack" class="cw-toast-stack" aria-live="polite" aria-atomic="false"></div>

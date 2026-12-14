@@ -1,0 +1,140 @@
+/* Steam Profile & Library + Game Roulette */
+.sp-profile-card {
+    margin-bottom: 10px;
+}
+.sp-profile-hero {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    flex-wrap: wrap;
+}
+.sp-profile-left {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    min-width: 0;
+}
+.sp-avatar {
+    width: 56px;
+    height: 56px;
+    border-radius: 8px;
+    object-fit: cover;
+    border: 1px solid var(--cw-border-strong);
+    background: var(--cw-bg-app);
+    flex-shrink: 0;
+}
+.sp-avatar-fallback {
+    width: 56px;
+    height: 56px;
+    border-radius: 8px;
+    border: 1px solid var(--cw-border-strong);
+    background: rgba(56, 189, 248, 0.14);
+    color: var(--cw-text-primary);
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    font-weight: 700;
+    font-size: calc(18px * var(--cw-font-scale, 1));
+    flex-shrink: 0;
+}
+.sp-profile-meta {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    min-width: 0;
+}
+.sp-profile-name-row {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    flex-wrap: wrap;
+}
+.sp-profile-name {
+    font-size: calc(14px * var(--cw-font-scale, 1));
+    color: var(--cw-text-primary);
+}
+
+.sp-roulette-card {
+    margin-bottom: 10px;
+}
+.sp-roulette-stage {
+    margin-top: 8px;
+    padding: 10px 12px;
+    border-radius: 6px;
+    border: 1px solid var(--cw-border-strong);
+    background: var(--cw-bg-app);
+}
+.sp-roulette-stage.is-spinning {
+    border-color: var(--cw-accent);
+    box-shadow: 0 0 12px rgba(56, 189, 248, 0.22);
+}
+.sp-roulette-empty {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    flex-wrap: wrap;
+    font-size: calc(11.5px * var(--cw-font-scale, 1));
+    color: var(--cw-text-secondary);
+}
+.sp-roulette-result {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    flex-wrap: wrap;
+}
+.sp-roulette-info {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    min-width: 0;
+    flex: 1 1 260px;
+}
+.sp-roulette-thumb {
+    width: 120px;
+    height: 56px;
+    border-radius: 5px;
+    object-fit: cover;
+    border: 1px solid var(--cw-border-strong);
+    background: rgba(148, 163, 184, 0.08);
+    flex-shrink: 0;
+}
+.sp-roulette-text {
+    display: flex;
+    flex-direction: column;
+    gap: 3px;
+    min-width: 0;
+}
+.sp-roulette-title {
+    font-size: calc(13px * var(--cw-font-scale, 1));
+    color: var(--cw-text-primary);
+    font-weight: 700;
+}
+
+.sp-game-cell {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    min-width: 0;
+}
+.sp-game-thumb {
+    width: 64px;
+    height: 30px;
+    border-radius: 3px;
+    object-fit: cover;
+    border: 1px solid var(--cw-border);
+    background: var(--cw-bg-app);
+    flex-shrink: 0;
+}
+.sp-game-title-wrap {
+    display: flex;
+    flex-direction: column;
+    gap: 1px;
+    min-width: 0;
+}
+.sp-game-title {
+    font-weight: 600;
+    color: var(--cw-text-primary);
+}

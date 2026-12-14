@@ -357,7 +357,8 @@ function show(id, value) {
         if (value === "Action failed. See log.") statusErrorUntil = Date.now() + 6000;
         const text = String(value || "");
         element.classList.toggle("is-live", text === "Live telemetry");
-        element.classList.toggle("is-paused", text.startsWith("Paused"));
+        element.classList.toggle("is-paused", text.startsWith("Paused") || text === "Telemetry paused");
+        element.classList.toggle("is-off", text === "Telemetry off");
         element.classList.toggle("is-error", /error|failed/i.test(text));
     }
     const missing = value == null || value === "";
@@ -502,6 +503,29 @@ function element(tag, className, text) {
     node.className = className;
     if (text != null) node.textContent = text;
     return node;
+}
+
+function actionButton(label, action, submit = false) {
+    const button = element("button", "console-clear-btn", label);
+    button.type = submit ? "submit" : "button";
+    if (action) button.addEventListener("click", action);
+    return button;
+}
+
+function ipv4Prefix(mask) {
+    if (!mask) return null;
+    return mask.split(".").reduce((length, octet) => length + Number(octet).toString(2).replaceAll("0", "").length, 0);
+}
+
+function formatLink(bps) {
+    if (!(bps > 0)) return null;
+    return bps >= 1e9 ? Number((bps / 1e9).toFixed(2)) + " Gbps" : Math.round(bps / 1e6) + " Mbps";
+}
+
+function adapterBadge(info, detailed = false) {
+    const [label, theme] = !info.enabled ? [detailed ? "Disabled" : "OFF", "off"]
+        : info.online ? [detailed ? "Connected" : "ON", "on"] : ["D/C", "dc"];
+    return element("span", "adapter-status-badge status-" + theme, label);
 }
 
 function updateText(node, value) {
@@ -677,6 +701,104 @@ function renderAdapters(adapters, elevated) {
 
 let temperatureUnit = "C";
 let latestTemperature = {};
+const btnGpuDriverCheck = byId("btnGpuDriverCheck");
+const lblGpuDriverStatus = byId("lblGpuDriverStatus");
+const btnGpuDriverInstall = byId("btnGpuDriverInstall");
+let gpuDriverPendingUrl = "";
+let gpuDriverPendingVersion = "";
+
+btnGpuDriverInstall?.addEventListener("click", async () => {
+    if (!gpuDriverPendingUrl) return;
+    const isExe = /\.exe(\?|$)/i.test(gpuDriverPendingUrl);
+    btnGpuDriverInstall.disabled = true;
+    const prevText = btnGpuDriverInstall.textContent;
+    btnGpuDriverInstall.textContent = isExe ? "⏳ Downloading…" : "Opening…";
+    try {
+        const msg = await invoke("install_gpu_driver", {
+            url: gpuDriverPendingUrl,
+            version: gpuDriverPendingVersion || "latest"
+        });
+        showToast(msg, "ok", 4500);
+    } catch (err) {
+        showToast(String(err), "crit", 4500);
+    } finally {
+        btnGpuDriverInstall.disabled = false;
+        btnGpuDriverInstall.textContent = prevText;
+    }
+});
+
+btnGpuDriverCheck?.addEventListener("click", async () => {
+    const gpuName = byId("lblGpuModel")?.textContent?.trim() || "";
+    const driverVersion = byId("lblGpuDriver")?.textContent?.trim() || "";
+    if (!gpuName || gpuName === "Display Adapter") {
+        showToast("Display adapter telemetry is not ready yet.", "info");
+        return;
+    }
+    btnGpuDriverCheck.disabled = true;
+    btnGpuDriverCheck.textContent = "Checking…";
+    try {
+        const res = await invoke("check_gpu_driver_update", { gpuName, driverVersion });
+        btnGpuDriverCheck.dataset.checkedFor = `${gpuName}|${driverVersion}`;
+        const dateNote = res.releaseDate ? ` · Released ${res.releaseDate}` : "";
+        btnGpuDriverCheck.title = `${res.statusText}${dateNote}`;
+        if (res.updateAvailable && res.latestVersion) {
+            gpuDriverPendingUrl = res.downloadUrl || "";
+            gpuDriverPendingVersion = res.latestVersion;
+            if (lblGpuDriverStatus) {
+                lblGpuDriverStatus.hidden = true;
+                lblGpuDriverStatus.textContent = "";
+            }
+            if (btnGpuDriverInstall) {
+                btnGpuDriverInstall.hidden = false;
+                btnGpuDriverInstall.textContent = `⬇ Update ${res.latestVersion} (Install)`;
+                btnGpuDriverInstall.title = `${res.statusText}${dateNote} · Click to download & install`;
+            }
+            showToast(res.statusText, "warn", 4200);
+        } else if (res.latestVersion) {
+            gpuDriverPendingUrl = "";
+            gpuDriverPendingVersion = "";
+            if (btnGpuDriverInstall) btnGpuDriverInstall.hidden = true;
+            if (lblGpuDriverStatus) {
+                lblGpuDriverStatus.hidden = false;
+                lblGpuDriverStatus.className = "gpu-driver-status is-ok";
+                lblGpuDriverStatus.textContent = `✓ Up to date (${res.installedDisplay})`;
+                lblGpuDriverStatus.title = `${res.statusText}${dateNote}`;
+            }
+            showToast(res.statusText, "ok", 3000);
+        } else {
+            gpuDriverPendingUrl = res.downloadUrl || "";
+            gpuDriverPendingVersion = "";
+            if (lblGpuDriverStatus) {
+                lblGpuDriverStatus.hidden = false;
+                lblGpuDriverStatus.className = "gpu-driver-status";
+                lblGpuDriverStatus.textContent = `Installed ${res.installedDisplay}`;
+            }
+            if (btnGpuDriverInstall) {
+                btnGpuDriverInstall.hidden = !gpuDriverPendingUrl;
+                btnGpuDriverInstall.textContent = "🌐 Driver Page";
+                btnGpuDriverInstall.title = res.statusText;
+            }
+            showToast(res.statusText, "info", 3500);
+        }
+    } catch (err) {
+        if (lblGpuDriverStatus) {
+            lblGpuDriverStatus.hidden = false;
+            lblGpuDriverStatus.className = "gpu-driver-status is-err";
+            lblGpuDriverStatus.textContent = "Check failed";
+        }
+        showToast(String(err), "crit");
+    } finally {
+        btnGpuDriverCheck.disabled = false;
+        btnGpuDriverCheck.textContent = "↻ Check";
+    }
+});
+
+function formatTempDisplay(celsius) {
+    const c = Number(celsius);
+    if (!Number.isFinite(c)) return "—";
+    const val = temperatureUnit === "F" ? c * 9 / 5 + 32 : c;
+    return `${val.toFixed(1)} °${temperatureUnit}`;
+}
 
 function renderTemperatures() {
     for (const [reading, metric, unit, badge] of [
@@ -738,6 +860,7 @@ function renderDetails(details, isSmoke = false) {
     latestCrash = details.last_crash;
     crashReadout = fields.lastCrash;
     renderCrash();
+    latestGateway = fields.gateway;
     networkView?.setGateway(fields.gateway);
     dashboardNetwork?.update(details, isSmoke);
     dashboardControls?.update(details);
@@ -760,6 +883,12 @@ function renderDetails(details, isSmoke = false) {
     );
     show("lblGpuModel", fields.gpuName);
     show("lblGpuDriver", fields.gpuDriver);
+    if (btnGpuDriverCheck && fields.gpuName && fields.gpuDriver && btnGpuDriverCheck.dataset.checkedFor && btnGpuDriverCheck.dataset.checkedFor !== `${fields.gpuName}|${fields.gpuDriver}`) {
+        gpuDriverPendingUrl = "";
+        gpuDriverPendingVersion = "";
+        if (lblGpuDriverStatus) lblGpuDriverStatus.hidden = true;
+        if (btnGpuDriverInstall) btnGpuDriverInstall.hidden = true;
+    }
     show("lblGpuLoad", fields.gpuLoad == null ? null : fields.gpuLoad + "%");
     bar("barGpuLoad", Number(fields.gpuLoad), true);
     if (fields.gpuLoad != null && Number.isFinite(Number(fields.gpuLoad))) {
@@ -801,9 +930,14 @@ function renderDetails(details, isSmoke = false) {
 
 let lastAttentionSig = "";
 let lastAttentionCount = 0;
+let lastRenderedDetails = null;
+const isQuickHealthPresetActive = () => Boolean(document.querySelector('[data-layout-preset="quickhealth"]')?.classList.contains("active"));
 function renderAttentionBar(details) {
+    if (details) lastRenderedDetails = details;
+    else details = lastRenderedDetails;
     const barEl = byId("dashboard-attention-bar");
     const itemsEl = byId("dashboard-attention-items");
+    const titleEl = byId("attention-bar-title");
     if (!barEl || !itemsEl || !details) return;
     const fields = details.fields || {};
     const items = [];
@@ -866,21 +1000,29 @@ function renderAttentionBar(details) {
         }
     }
     lastAttentionCount = items.length;
-    const sig = items.map((i) => `${i.sev}:${i.label}`).join("|");
+    const qhActive = isQuickHealthPresetActive();
+    const sig = (qhActive ? "QH|" : "") + (items.map((i) => `${i.sev}:${i.label}`).join("|") || "NOMINAL");
     if (sig !== lastAttentionSig) {
         lastAttentionSig = sig;
         const hasCrit = items.some((i) => i.sev === "crit");
         barEl.classList.toggle("is-crit", hasCrit);
-        itemsEl.replaceChildren(...items.map((item) => {
-            const btn = element("button", `attention-pill sev-${item.sev}`, item.label);
-            btn.type = "button";
-            btn.title = item.tip;
-            btn.addEventListener("click", item.run);
-            return btn;
-        }));
+        barEl.classList.toggle("is-quick-health", qhActive && !items.length);
+        if (titleEl) {
+            titleEl.textContent = items.length ? "⚠ Needs Attention" : "🩺 Quick Health";
+        }
+        const renderNodes = items.length
+            ? items.map((item) => {
+                const btn = element("button", `attention-pill sev-${item.sev}`, item.label);
+                btn.type = "button";
+                btn.title = item.tip;
+                btn.addEventListener("click", item.run);
+                return btn;
+            })
+            : [element("span", "attention-pill", "✅ Core Systems Nominal")];
+        itemsEl.replaceChildren(...renderNodes);
     }
     const onDash = !byId("viewDashboardGrid")?.hidden;
-    barEl.hidden = !onDash || items.length === 0;
+    barEl.hidden = !onDash || (items.length === 0 && !qhActive);
 }
 
 function tint(id, style) {
@@ -897,6 +1039,10 @@ function badge(id, caption, enabled, title, theme) {
     if (title) byId(id).title = title;
 }
 
+function consoleMaxRows() {
+    return document.documentElement.dataset.lowMemory === "on" ? 80 : 400;
+}
+
 function log(message) {
     const box = byId("console-box");
     if (!box) return;
@@ -907,7 +1053,8 @@ function log(message) {
         : /saved|updated|connected|finished|copied|applied|restored|flushed|synced/i.test(text) ? "log-ok" : "";
     const line = element("div", cls, "[" + new Date().toLocaleTimeString() + "] " + text);
     box.append(line);
-    if (box.childElementCount > 400) box.firstElementChild.remove();
+    const limit = consoleMaxRows();
+    while (box.childElementCount > limit) box.firstElementChild.remove();
     if (stick) box.scrollTop = box.scrollHeight;
 }
 
@@ -930,7 +1077,8 @@ function appendLiveSystemLog(entry) {
         document.createTextNode(String(entry.message || ""))
     );
     box.append(row);
-    if (box.childElementCount > 400) box.firstElementChild.remove();
+    const limit = consoleMaxRows();
+    while (box.childElementCount > limit) box.firstElementChild.remove();
     if (stick) box.scrollTop = box.scrollHeight;
 }
 
@@ -940,6 +1088,47 @@ let dashboardControls;
 let rgbStudio;
 let thermalLab;
 let invokeDashboard;
+let latestGateway = null;
+
+// Lazy asset loader for secondary tab CSS/JS modules (keeps Dashboard startup lean).
+const loadedStyles = new Map();
+const loadedScripts = new Map();
+function ensureStyle(href) {
+    if (loadedStyles.has(href)) return loadedStyles.get(href);
+    if (document.querySelector(`link[rel="stylesheet"][href="${href}"]`)) {
+        const p = Promise.resolve();
+        loadedStyles.set(href, p);
+        return p;
+    }
+    const p = new Promise((resolve) => {
+        const link = document.createElement("link");
+        link.rel = "stylesheet";
+        link.href = href;
+        link.onload = () => resolve();
+        link.onerror = () => resolve();
+        document.head.append(link);
+    });
+    loadedStyles.set(href, p);
+    return p;
+}
+function ensureScript(src) {
+    if (loadedScripts.has(src)) return loadedScripts.get(src);
+    if (document.querySelector(`script[src="${src}"]`)) {
+        const p = Promise.resolve();
+        loadedScripts.set(src, p);
+        return p;
+    }
+    const p = new Promise((resolve, reject) => {
+        const script = document.createElement("script");
+        script.src = src;
+        script.onload = () => resolve();
+        script.onerror = () => reject(new Error(`Failed to load ${src}`));
+        document.head.append(script);
+    });
+    loadedScripts.set(src, p);
+    return p;
+}
+window.cwAssets = { ensureStyle, ensureScript };
 
 async function dashboardCommand(name, args, success) {
     try {
@@ -1038,8 +1227,8 @@ function openInlineDropdown(anchor, itemsOrLoader, options = {}) {
     window.dispatchEvent(new CustomEvent("cw-close-overlays", {
         detail: {
             source: "inline-dropdown",
-            except: contextTarget?.closest("[popover]:popover-open")?.id,
-            keepNavigation: Boolean(contextTarget?.closest(".nav-dropdown"))
+            except: (contextTarget ?? anchor)?.closest("[popover]:popover-open")?.id,
+            keepNavigation: Boolean((contextTarget ?? anchor)?.closest(".nav-dropdown"))
         }
     }));
 
@@ -1236,9 +1425,35 @@ function openAppContextMenu(event) {
         items.push({ id: "select-all", name: "Select all", run: () => { editor.focus(); editor.select(); } });
     }
     if (target.closest("#console-box")) {
-        items.push({ id: "copy-logs", name: "Copy displayed logs", run: () => byId("copy-logs").click() });
+        items.push({ id: "copy-logs", name: "📋 Copy Displayed Logs", run: () => byId("copy-logs").click() });
     }
-    items.push({ id: "refresh", name: "Refresh telemetry", run: () => byId("refresh").click() });
+    const app = window.cwApp;
+    const activeView = app?.getCurrentView?.() || "dashboard";
+    const isPopout = Boolean(app?.isPopout?.());
+    const streamerOn = document.documentElement.dataset.streamerMode === "on";
+    if (isPopout) {
+        items.push(
+            { id: "popout-return-ctx", name: "↩ Return to Dashboard", run: () => byId("popout-return")?.click() },
+            { id: "refresh", name: "↻ Refresh", run: () => app?.refreshCurrentTab?.() || byId("refresh")?.click() }
+        );
+    } else if (activeView !== "dashboard") {
+        items.push(
+            { id: "popout-active-ctx", name: "↗ Pop Out This Tab", run: () => app?.popoutTab?.(activeView) },
+            { id: "refresh", name: "↻ Refresh Tab", run: () => app?.refreshCurrentTab?.() || byId("refresh")?.click() },
+            { id: "go-dashboard-ctx", name: "🏠 Back to Dashboard", run: () => app?.selectView?.("dashboard") },
+            { id: "streamer-ctx", name: streamerOn ? "🎥 Streamer Mode: Turn Off" : "🎥 Streamer Mode: Turn On", run: () => byId("btnStreamerMode")?.click() },
+            { id: "cmdk-ctx", name: "⌘ Command Palette (Ctrl+K)", run: () => app?.openCommandPalette?.() }
+        );
+    } else {
+        items.push(
+            { id: "refresh", name: "↻ Refresh Telemetry", run: () => byId("refresh")?.click() },
+            { id: "edit-layout-ctx", name: "✏️ Edit Dashboard Layout", run: () => byId("layout-toggle")?.click() },
+            { id: "theme-ctx", name: "🎨 Theme & Appearance", run: () => byId("appearance-toggle")?.click() },
+            { id: "streamer-ctx", name: streamerOn ? "🎥 Streamer Mode: Turn Off" : "🎥 Streamer Mode: Turn On", run: () => byId("btnStreamerMode")?.click() },
+            { id: "hud-ctx", name: "🖥️ Toggle Micro-HUD", run: () => byId("btnHeaderHud")?.click() },
+            { id: "cmdk-ctx", name: "⌘ Command Palette (Ctrl+K)", run: () => app?.openCommandPalette?.() }
+        );
+    }
 
     const rect = target.getBoundingClientRect();
     const point = event.type === "contextmenu" && (event.clientX || event.clientY)
@@ -1347,15 +1562,324 @@ async function start() {
     }
 
     byId("corewatch-project").addEventListener("click", () => dashboardCommand("settings_action", { action: { kind: "open_project" } }));
-    byId("header-kofi-btn")?.addEventListener("click", () => dashboardCommand("settings_action", { action: { kind: "open_kofi" } }));
+    byId("header-kofi-btn")?.addEventListener("click", () => {
+        closeDropdowns();
+        void dashboardCommand("settings_action", { action: { kind: "open_kofi" } });
+    });
     initMetricVisualizers();
-    networkView = createNetworkView(invoke);
     dashboardNetwork = createDashboardNetwork(invoke, { autoDns: !panels.kind });
     dashboardControls = createDashboardControls();
-    const tasks = createTasksView(invoke);
-    const diskMap = createDiskMap(invoke);
-    const diagnostics = createDiagnosticsView(invoke);
-    const diskPartitioner = createDiskPartitioner(invoke);
+
+    // Lazy <template> tab-panel mount/unmount manager: keeps live DOM to Dashboard + at most 1 active tab.
+    const tabViewHost = byId("tabViewHost");
+    const detachedPanels = new Map();
+    function extractPanelNode(panelId) {
+        const live = byId(panelId);
+        if (live) return live;
+        if (detachedPanels.has(panelId)) return detachedPanels.get(panelId);
+        const tpl = byId("tpl-" + panelId);
+        if (!tpl?.content) return null;
+        const node = tpl.content.cloneNode(true).firstElementChild;
+        tpl.remove();
+        if (node) detachedPanels.set(panelId, node);
+        return node;
+    }
+    let onPanelMounted = null;
+    function mountPanel(panelId) {
+        if (!panelId || panelId === "viewDashboardGrid") return byId("viewDashboardGrid");
+        let node = byId(panelId);
+        if (!node) {
+            node = extractPanelNode(panelId);
+            if (node && tabViewHost) {
+                detachedPanels.delete(panelId);
+                tabViewHost.append(node);
+            }
+        }
+        if (node) {
+            node.hidden = false;
+            onPanelMounted?.(node);
+        }
+        return node;
+    }
+    function unmountPanel(panelId) {
+        if (!panelId || panelId === "viewDashboardGrid") return;
+        const node = byId(panelId);
+        if (!node) return;
+        node.hidden = true;
+        node.remove();
+        detachedPanels.set(panelId, node);
+    }
+    function withPanelsMounted(panelIds, fn) {
+        const tempMounted = [];
+        for (const pid of panelIds) {
+            if (!byId(pid)) {
+                const node = extractPanelNode(pid);
+                if (node && tabViewHost) {
+                    detachedPanels.delete(pid);
+                    node.hidden = true;
+                    tabViewHost.append(node);
+                    tempMounted.push(pid);
+                }
+            }
+        }
+        try {
+            return fn();
+        } finally {
+            for (const pid of tempMounted) unmountPanel(pid);
+        }
+    }
+
+    // Lazy controllers — scripts, stylesheets & DOM bindings load on first open of each module.
+    const MODULES_HUB_PANELS = [
+        "viewProfilesPanel", "viewStartupPanel", "viewSmartAlertsPanel", "viewBatteryPanel",
+        "viewSnapshotsPanel", "viewSshCertsPanel", "viewBackupSyncPanel", "viewSecurityRepairPanel",
+        "viewDockerPanel", "viewInstalledAppsPanel", "viewHomelabPanel",
+        "viewPluginsPanel"
+    ];
+    const EXTRA_MODULES_PANELS = [
+        "viewWslManagerPanel", "viewSharingPanel", "viewSystemDevicesPanel", "viewFileOrganizerPanel",
+        "viewInstalledAppsPanel", "viewGitHubPanel", "viewJiraPanel"
+    ];
+    const MODULES_HUB_VIEWS = new Set([
+        "profiles", "startup", "alerts", "battery", "snapshots", "sshcerts",
+        "backupsync", "security", "docker", "apps", "updates", "homelab", "plugins"
+    ]);
+    const EXTRA_MODULES_VIEWS = new Set([
+        "wsl", "sharing", "devices", "organizer", "appstore", "github", "jira"
+    ]);
+    let tasks = null;
+    let diskMap = null;
+    let writeWatch = null;
+    let diagnostics = null;
+    let diskPartitionerCtrl = null;
+    let modulesHub = null;
+    let extraModules = null;
+    let gamepadLab = null;
+    let gameBlackbox = null;
+    let gameProfiles = null;
+    let steamProfile = null;
+    let phoneLink = null;
+    const inflightLoaders = new Map();
+    function loadOnce(key, factory) {
+        if (!inflightLoaders.has(key)) {
+            inflightLoaders.set(key, Promise.resolve().then(factory).catch((err) => {
+                inflightLoaders.delete(key);
+                throw err;
+            }));
+        }
+        return inflightLoaders.get(key);
+    }
+    const ensureNetworkView = () => networkView ? Promise.resolve(networkView) : loadOnce("network", async () => {
+        await Promise.all([ensureStyle("style-modules.css"), ensureScript("network.js")]);
+        withPanelsMounted(["viewNetworkManagerPanel"], () => { networkView = createNetworkView(invoke); });
+        if (latestGateway) networkView.setGateway(latestGateway);
+        return networkView;
+    });
+    const ensureTasksView = () => tasks ? Promise.resolve(tasks) : loadOnce("tasks", async () => {
+        await Promise.all([ensureStyle("style-modules.css"), ensureStyle("tasks.css"), ensureScript("tasks.js")]);
+        withPanelsMounted(["viewTasksPortsPanel"], () => { tasks = createTasksView(invoke); });
+        return tasks;
+    });
+    const ensureDiskMap = () => diskMap ? Promise.resolve(diskMap) : loadOnce("diskmap", async () => {
+        await Promise.all([ensureStyle("style-modules.css"), ensureStyle("tasks.css"), ensureStyle("disk-map.css"), ensureScript("disk-map.js")]);
+        withPanelsMounted(["viewDiskMapPanel"], () => { diskMap = createDiskMap(invoke); });
+        return diskMap;
+    });
+    const ensureWriteWatch = () => writeWatch ? Promise.resolve(writeWatch) : loadOnce("writewatch", async () => {
+        await Promise.all([ensureStyle("style-modules.css"), ensureStyle("tasks.css"), ensureStyle("write-watch.css"), ensureScript("write-watch.js")]);
+        withPanelsMounted(["viewWriteWatchPanel"], () => { writeWatch = createWriteWatch(invoke); });
+        return writeWatch;
+    });
+    const ensureDiagnostics = () => diagnostics ? Promise.resolve(diagnostics) : loadOnce("diagx", async () => {
+        await Promise.all([ensureStyle("style-modules.css"), ensureStyle("tasks.css"), ensureStyle("diagnostics.css"), ensureScript("diagnostics.js")]);
+        withPanelsMounted(["viewUltimaDiagXPanel"], () => { diagnostics = createDiagnosticsView(invoke); });
+        return diagnostics;
+    });
+    const ensureDiskPartitioner = () => diskPartitionerCtrl ? Promise.resolve(diskPartitionerCtrl) : loadOnce("diskpart", async () => {
+        await ensureScript("disk-partitioner.js");
+        diskPartitionerCtrl = createDiskPartitioner(invoke);
+        return diskPartitionerCtrl;
+    });
+    const diskPartitioner = {
+        open: async () => (await ensureDiskPartitioner()).open(),
+        close: async () => diskPartitionerCtrl?.close(),
+        isBusy: () => Boolean(diskPartitionerCtrl?.isBusy?.())
+    };
+    byId("btnOpenDiskPartitioner")?.addEventListener("click", () => void diskPartitioner.open());
+    const ensureRgbStudio = () => rgbStudio ? Promise.resolve(rgbStudio) : loadOnce("rgbstudio", async () => {
+        await Promise.all([ensureStyle("style-modules.css"), ensureStyle("modules-hub.css"), ensureStyle("rgb-studio.css"), ensureScript("rgb-studio.js")]);
+        withPanelsMounted(["viewRgbStudioPanel"], () => { rgbStudio = createRgbStudio(invoke); });
+        rgbStudio?.setTemperatureUnit?.(temperatureUnit);
+        rgbStudio?.setEnabled?.(!hiddenModules.includes("rgbstudio"));
+        return rgbStudio;
+    });
+    const ensureThermalLab = () => thermalLab ? Promise.resolve(thermalLab) : loadOnce("thermal", async () => {
+        await Promise.all([ensureStyle("style-modules.css"), ensureStyle("thermal-lab.css"), ensureScript("thermal-lab.js")]);
+        withPanelsMounted(["viewThermalLabPanel"], () => { thermalLab = createThermalLab(invoke); });
+        thermalLab?.setTemperatureUnit?.(temperatureUnit);
+        return thermalLab;
+    });
+    const ensureGamepadLab = () => gamepadLab ? Promise.resolve(gamepadLab) : loadOnce("gamepad", async () => {
+        await Promise.all([ensureStyle("style-modules.css"), ensureStyle("modules-hub.css"), ensureStyle("gamepad-lab.css"), ensureScript("input-lab.js"), ensureScript("gamepad-lab.js")]);
+        withPanelsMounted(["viewGamepadLabPanel", "viewGamingDevicesPanel"], () => {
+            gamepadLab = typeof createGamepadLab === "function" ? createGamepadLab(invoke) : null;
+        });
+        return gamepadLab;
+    });
+    const ensureGameBlackbox = () => gameBlackbox ? Promise.resolve(gameBlackbox) : loadOnce("gameblackbox", async () => {
+        await Promise.all([ensureStyle("style-modules.css"), ensureStyle("modules-hub.css"), ensureStyle("game-blackbox.css"), ensureScript("game-blackbox.js")]);
+        withPanelsMounted(["viewGameBlackboxPanel"], () => {
+            gameBlackbox = typeof createGameBlackbox === "function"
+                ? createGameBlackbox(invoke, { openView: (v) => void selectView(v) })
+                : null;
+        });
+        return gameBlackbox;
+    });
+    const ensureGameProfiles = () => gameProfiles ? Promise.resolve(gameProfiles) : loadOnce("gameprofiles", async () => {
+        await Promise.all([ensureStyle("style-modules.css"), ensureStyle("modules-hub.css"), ensureStyle("game-profiles.css"), ensureScript("game-profiles.js")]);
+        withPanelsMounted(["viewGameProfilesPanel"], () => {
+            gameProfiles = typeof createGameProfiles === "function"
+                ? createGameProfiles(invoke, { openView: (v) => void selectView(v) })
+                : null;
+        });
+        return gameProfiles;
+    });
+    const ensureSteamProfile = () => steamProfile ? Promise.resolve(steamProfile) : loadOnce("steamprofile", async () => {
+        await Promise.all([ensureStyle("style-modules.css"), ensureStyle("modules-hub.css"), ensureStyle("steam-profile.css"), ensureScript("steam-profile.js")]);
+        withPanelsMounted(["viewSteamProfilePanel"], () => {
+            steamProfile = typeof createSteamProfile === "function"
+                ? createSteamProfile(invoke, { openView: (v) => void selectView(v) })
+                : null;
+        });
+        return steamProfile;
+    });
+    const ensurePhoneLink = () => phoneLink ? Promise.resolve(phoneLink) : loadOnce("phonelink", async () => {
+        await Promise.all([ensureStyle("style-modules.css"), ensureStyle("modules-hub.css"), ensureStyle("phone-link.css"), ensureScript("phone-link.js")]);
+        withPanelsMounted(["viewPhoneLinkPanel"], () => {
+            phoneLink = typeof createPhoneLink === "function" ? createPhoneLink(invoke) : null;
+        });
+        return phoneLink;
+    });
+    const ensureModulesHub = () => modulesHub ? Promise.resolve(modulesHub) : loadOnce("moduleshub", async () => {
+        await Promise.all([ensureStyle("style-modules.css"), ensureStyle("modules-hub.css"), ensureScript("modules-hub.js")]);
+        withPanelsMounted(MODULES_HUB_PANELS, () => { modulesHub = createModulesHub(invoke, { closeDropdowns }); });
+        return modulesHub;
+    });
+    const ensureExtraModules = () => extraModules ? Promise.resolve(extraModules) : loadOnce("extramodules", async () => {
+        await Promise.all([ensureStyle("style-modules.css"), ensureStyle("modules-hub.css"), ensureScript("modules-extra.js")]);
+        withPanelsMounted(EXTRA_MODULES_PANELS, () => { extraModules = createExtraModules(invoke); });
+        return extraModules;
+    });
+
+    // Lightweight header-bar bindings (Mode Pill, Alert Bell, '/' search shortcut) so modules-hub.js stays lazy on boot.
+    let lastAlertBellCount = 0;
+    function updateHeaderAlertBell(count) {
+        lastAlertBellCount = count;
+        if (modulesHub?.updateAlertBell) {
+            modulesHub.updateAlertBell(count);
+            return;
+        }
+        const badgeEl = byId("lblHeaderAlertsCount");
+        const bellBtn = byId("btnHeaderAlertsBell");
+        if (bellBtn) bellBtn.classList.toggle("has-alerts", count > 0);
+        if (!badgeEl) return;
+        badgeEl.textContent = String(count);
+        badgeEl.hidden = !count;
+        badgeEl.style.display = count ? "inline-flex" : "none";
+    }
+    async function refreshHeaderModePill() {
+        if (modulesHub?.refreshHeaderMode) {
+            await modulesHub.refreshHeaderMode();
+            return;
+        }
+        try {
+            const data = await invoke("profiles_state");
+            if (!data?.profiles?.length) return;
+            const active = data.profiles.find((p) => p.id === data.activeId) || data.profiles[0];
+            const pillBtn = byId("btnHeaderModePill");
+            if (pillBtn) {
+                pillBtn.classList.toggle("is-awake", Boolean(data.keepAwakeActive));
+                pillBtn.title = active
+                    ? `Active Mode: ${active.name}${data.keepAwakeActive ? " · ☕ Keep Awake ON" : ""}`
+                    : "System Profile & Mode";
+            }
+            if (active) {
+                const shortName = active.name.length > 14 ? active.name.split(" ")[0] : active.name;
+                show("lblHeaderModeText", `${active.icon} ${shortName}${data.keepAwakeActive ? " ☕" : ""}`);
+            }
+            const menu = byId("navModePillMenu");
+            if (!menu) return;
+            menu.replaceChildren();
+            for (const p of data.profiles) {
+                const btn = document.createElement("button");
+                btn.type = "button";
+                btn.className = "nav-menu-item" + (p.id === data.activeId ? " active" : "");
+                btn.setAttribute("role", "menuitem");
+                const body = element("span", "nav-mi-body");
+                body.append(element("strong", "", p.name), element("small", "", p.description));
+                btn.append(element("span", "nav-mi-icon", p.icon), body);
+                btn.addEventListener("click", () => {
+                    closeDropdowns();
+                    void invoke("profiles_action", { action: { kind: "activate", id: p.id } })
+                        .then(([, msg]) => { showToast(msg || `Mode: ${p.name}`, "ok"); void refreshHeaderModePill(); })
+                        .catch((err) => showToast(String(err), "crit"));
+                });
+                menu.append(btn);
+            }
+            if (data.hasBaseline) {
+                const rev = document.createElement("button");
+                rev.type = "button";
+                rev.className = "nav-menu-item";
+                rev.setAttribute("role", "menuitem");
+                rev.append(element("span", "nav-mi-icon", "↩️"), element("span", "nav-mi-body", "Revert to Baseline"));
+                rev.addEventListener("click", () => {
+                    closeDropdowns();
+                    void invoke("profiles_action", { action: { kind: "revert_baseline" } })
+                        .then(([, msg]) => { showToast(msg || "Reverted to baseline", "ok"); void refreshHeaderModePill(); })
+                        .catch((err) => showToast(String(err), "crit"));
+                });
+                menu.append(rev);
+            }
+            const mgr = document.createElement("button");
+            mgr.type = "button";
+            mgr.className = "nav-menu-item";
+            mgr.setAttribute("role", "menuitem");
+            mgr.style.borderTop = "1px solid var(--cw-border)";
+            mgr.append(element("span", "nav-mi-icon", "⚙️"), element("span", "nav-mi-body", "Manage Profiles…"));
+            mgr.addEventListener("click", () => {
+                closeDropdowns();
+                void selectView("profiles");
+            });
+            menu.append(mgr);
+        } catch { /* ignore when profiles module is disabled */ }
+    }
+    let lastAntiCheatActive = false;
+    let lastAntiCheatSummary = "Anti-Cheat Safe Mode ready.";
+    async function refreshAntiCheatGuardrail() {
+        try {
+            const st = await invoke("anticheat_status");
+            if (!st) return;
+            const pill = byId("btnHeaderAntiCheatSafe");
+            lastAntiCheatSummary = st.summary || lastAntiCheatSummary;
+            if (pill) {
+                pill.hidden = !st.active;
+                pill.title = lastAntiCheatSummary;
+            }
+            if (st.active && !lastAntiCheatActive) {
+                const extras = [];
+                if (st.pausedInputLab) extras.push("Raw Input paused");
+                if (st.pausedVigem) extras.push("ViGEmBus paused");
+                const extraNote = extras.length ? ` (${extras.join(", ")})` : "";
+                showToast(`🛡️ Anti-Cheat Safe Mode active (${st.detected || "Anti-Cheat"})${extraNote}`, "ok");
+            } else if (st.pausedInputLab || st.pausedVigem) {
+                showToast(lastAntiCheatSummary, "ok");
+            }
+            lastAntiCheatActive = Boolean(st.active);
+        } catch { /* ignore when command unavailable */ }
+    }
+    byId("btnHeaderAntiCheatSafe")?.addEventListener("click", () => {
+        showToast(lastAntiCheatSummary, "ok");
+    });
     let currentView = "dashboard";
     let hiddenModules = [];
     const views = [
@@ -1370,7 +1894,7 @@ async function start() {
         ["sshcerts", "tabSshCerts", "viewSshCertsPanel", "sshcerts", "tabDevMenu"],
         ["homelab", "tabHomelab", "viewHomelabPanel", "homelab", "tabDevMenu"],
         ["alerts", "tabSmartAlerts", "viewSmartAlertsPanel", "alerts", "tabOpsMenu"],
-        ["updates", "tabUpdateCenter", "viewUpdateCenterPanel", "updates", "tabOpsMenu"],
+        ["updates", "tabInstalledApps", "viewInstalledAppsPanel", "apps", "tabSystemMenu"],
         ["snapshots", "tabSnapshots", "viewSnapshotsPanel", "snapshots", "tabOpsMenu"],
         ["backupsync", "tabBackupSync", "viewBackupSyncPanel", "backupsync", "tabOpsMenu"],
         ["battery", "tabBatteryPeripherals", "viewBatteryPanel", "battery", "tabOpsMenu"],
@@ -1381,11 +1905,16 @@ async function start() {
         ["apps", "tabInstalledApps", "viewInstalledAppsPanel", "apps", "tabSystemMenu"],
         ["appstore", "tabInstalledApps", "viewInstalledAppsPanel", "apps", "tabSystemMenu"],
         ["diskmap", "tabDiskMap", "viewDiskMapPanel", "diskmap", "tabSystemMenu"],
+        ["writewatch", "tabWriteWatch", "viewWriteWatchPanel", "writewatch", "tabSystemMenu"],
         ["devices", "tabDevices", "viewSystemDevicesPanel", "devices", "tabSystemMenu"],
         ["organizer", "tabOrganizer", "viewFileOrganizerPanel", "organizer", "tabSystemMenu"],
         ["gamepad", "tabGamepadLab", "viewGamepadLabPanel", "gamepad", "tabGamingMenu"],
         ["gamingdevices", "tabGamingDevices", "viewGamingDevicesPanel", "gamingdevices", "tabGamingMenu"],
         ["rgbstudio", "tabRgbStudio", "viewRgbStudioPanel", "rgbstudio", "tabGamingMenu"],
+        ["gameblackbox", "tabGameBlackbox", "viewGameBlackboxPanel", "gameblackbox", "tabGamingMenu"],
+        ["gameprofiles", "tabGameProfiles", "viewGameProfilesPanel", "gameprofiles", "tabGamingMenu"],
+        ["steamprofile", "tabSteamProfile", "viewSteamProfilePanel", "steamprofile", "tabGamingMenu"],
+        ["phonelink", "tabPhoneLink", "viewPhoneLinkPanel", "phonelink", "tabOpsMenu"],
         ["thermal", "tabThermalLab", "viewThermalLabPanel", "thermal", "tabSystemMenu"],
         ["plugins", "tabPlugins", "viewPluginsPanel", "plugins", "tabSystemMenu"]
     ];
@@ -1395,12 +1924,14 @@ async function start() {
         ["tabOpsMenu", "navOpsMenu"],
         ["tabGamingMenu", "navGamingMenu"],
         ["tabSystemMenu", "navSystemMenu"],
-        ["btnHeaderModePill", "navModePillMenu"]
+        ["btnHeaderModePill", "navModePillMenu"],
+        ["btnHeaderMore", "navHeaderMoreMenu"]
     ];
-    function closeDropdowns() {
+    function closeDropdowns(keepContaining = null) {
         for (const [triggerId, menuId] of dropdownPairs) {
             const trigger = byId(triggerId);
             const menu = byId(menuId);
+            if (keepContaining && menu && menu !== keepContaining && menu.contains(keepContaining)) continue;
             menu?.classList.remove("open", "align-left");
             trigger?.closest(".nav-dropdown")?.classList.remove("open");
             trigger?.setAttribute("aria-expanded", "false");
@@ -1413,7 +1944,7 @@ async function start() {
             const menu = byId(menuId);
             if (!menu) return;
             const willOpen = !menu.classList.contains("open");
-            closeDropdowns();
+            closeDropdowns(menu);
             if (willOpen) {
                 window.dispatchEvent(new CustomEvent("cw-close-overlays", { detail: { source: "dropdown" } }));
                 menu.classList.add("open");
@@ -1421,14 +1952,16 @@ async function start() {
                 trigger?.setAttribute("aria-expanded", "true");
                 menu.classList.remove("align-left");
                 menu.style.transform = "";
-                const rect = menu.getBoundingClientRect();
-                if (rect.left < 8) menu.classList.add("align-left");
-                const afterLeft = menu.getBoundingClientRect();
-                if (afterLeft.right > window.innerWidth - 8) {
-                    menu.classList.remove("align-left");
-                    const afterRight = menu.getBoundingClientRect();
-                    if (afterRight.left < 8) {
-                        menu.style.transform = `translateX(${Math.round(8 - afterRight.left)}px)`;
+                if (getComputedStyle(menu).position !== "static") {
+                    const rect = menu.getBoundingClientRect();
+                    if (rect.left < 8) menu.classList.add("align-left");
+                    const afterLeft = menu.getBoundingClientRect();
+                    if (afterLeft.right > window.innerWidth - 8) {
+                        menu.classList.remove("align-left");
+                        const afterRight = menu.getBoundingClientRect();
+                        if (afterRight.left < 8) {
+                            menu.style.transform = `translateX(${Math.round(8 - afterRight.left)}px)`;
+                        }
                     }
                 }
             }
@@ -1446,6 +1979,7 @@ async function start() {
         }
     });
 
+    let scheduleHeaderFit = () => {};
     const headerDeck = document.querySelector(".app-header-deck");
     if (headerDeck) {
         let lastHeaderBottom = 0;
@@ -1459,6 +1993,9 @@ async function start() {
         let clockSyncRaf = 0;
         let isCentered = false;
         let lastStagePadRight = "";
+        let lastFitWidth = 0;
+        let lastDensity = "";
+        let fittingHeader = false;
         const setStagePadRight = (stageEl, value) => {
             if (!stageEl || value === lastStagePadRight) return;
             lastStagePadRight = value;
@@ -1466,6 +2003,79 @@ async function start() {
         };
         const sameHeaderRow = (a, b) =>
             a.height > 0 && b.height > 0 && a.top < b.bottom - 4 && a.bottom > b.top + 4;
+        const quickSlot = byId("headerQuickSlot");
+        const overflowSlot = byId("navHeaderMoreOverflow");
+        const overflowWrap = byId("navHeaderMoreOverflowWrap");
+        const quickControls = ["navModePillDropdown", "btnHeaderHud", "btnStreamerMode", "dock-toggle", "popout-active-tab", "refresh"]
+            .map((id) => byId(id))
+            .filter(Boolean);
+        let quickOverflowed = null;
+        const setQuickOverflow = (overflow) => {
+            if (!quickSlot || !overflowSlot || !overflowWrap || quickOverflowed === overflow) return;
+            quickOverflowed = overflow;
+            const target = overflow ? overflowSlot : quickSlot;
+            for (const el of quickControls) target.append(el);
+            overflowWrap.hidden = !overflow;
+            window.cwSyncMoreActiveDot?.();
+        };
+        const row1ClockFitsCentered = (clockEl, leftEl, rightEl) => {
+            if (!clockEl || !leftEl || !rightEl) return true;
+            const deckRect = headerDeck.getBoundingClientRect();
+            const leftRect = leftEl.getBoundingClientRect();
+            const rightRect = rightEl.getBoundingClientRect();
+            const clockW = Math.max(clockEl.offsetWidth, clockEl.scrollWidth);
+            const centerX = deckRect.left + deckRect.width * 0.5;
+            const halfW = clockW * 0.5 + 8;
+            return clockW > 0 && (centerX - halfW) >= leftRect.right && (centerX + halfW) <= rightRect.left;
+        };
+        const fitHeaderDensity = (force = false) => {
+            if (fittingHeader) return;
+            const deckWidth = Math.floor(headerDeck.clientWidth);
+            if (deckWidth <= 0) return;
+            if (!force && lastDensity && Math.abs(deckWidth - lastFitWidth) < 4) return;
+            fittingHeader = true;
+            try {
+                lastFitWidth = deckWidth;
+                const clockEl = byId("headerClockMarquee");
+                const stageEl = headerDeck.querySelector(".header-center-stage");
+                const leftEl = headerDeck.querySelector(".header-left-group");
+                const tabsEl = headerDeck.querySelector(".modular-tabs");
+                const rightEl = headerDeck.querySelector(".header-right-group");
+                if (clockEl) {
+                    clockEl.classList.remove("is-true-center", "is-true-center-top");
+                }
+                setStagePadRight(stageEl, "");
+                const candidates = [
+                    { mode: "full", overflow: false, needCenteredClock: true },
+                    { mode: "compact", overflow: false, needCenteredClock: true },
+                    { mode: "abbreviated", overflow: true, needCenteredClock: true },
+                    { mode: "minimal", overflow: true, needCenteredClock: false }
+                ];
+                let chosen = candidates[candidates.length - 1];
+                for (const spec of candidates) {
+                    headerDeck.dataset.headerDensity = spec.mode;
+                    setQuickOverflow(spec.overflow);
+                    const leftRect = leftEl?.getBoundingClientRect();
+                    const rightRect = rightEl?.getBoundingClientRect();
+                    const row1Wrapped = leftRect && rightRect && !sameHeaderRow(leftRect, rightRect);
+                    const clockClipped = clockEl && stageEl && clockEl.scrollWidth > stageEl.clientWidth + 1;
+                    const tabsWrapped = spec.mode !== "minimal" && tabsEl && tabsEl.scrollWidth > tabsEl.clientWidth + 1;
+                    const rowOverflow = headerDeck.scrollWidth > headerDeck.clientWidth + 1;
+                    const clockOk = !spec.needCenteredClock || row1ClockFitsCentered(clockEl, leftEl, rightEl);
+                    if (!row1Wrapped && !clockClipped && !tabsWrapped && !rowOverflow && clockOk) {
+                        chosen = spec;
+                        break;
+                    }
+                }
+                if (headerDeck.dataset.headerDensity !== chosen.mode) {
+                    headerDeck.dataset.headerDensity = chosen.mode;
+                }
+                setQuickOverflow(chosen.overflow);
+                lastDensity = chosen.mode;
+            } finally {
+                fittingHeader = false;
+            }
+        };
         const syncClockCenter = () => {
             clockSyncRaf = 0;
             const clockEl = byId("headerClockMarquee");
@@ -1530,14 +2140,37 @@ async function start() {
         const scheduleClockSync = () => {
             if (!clockSyncRaf) clockSyncRaf = requestAnimationFrame(syncClockCenter);
         };
+        let headerFitRaf = 0;
+        let pendingForceFit = false;
+        scheduleHeaderFit = (force = false) => {
+            if (force) pendingForceFit = true;
+            if (headerFitRaf) return;
+            headerFitRaf = requestAnimationFrame(() => {
+                headerFitRaf = 0;
+                const shouldForce = pendingForceFit;
+                pendingForceFit = false;
+                fitHeaderDensity(shouldForce);
+                syncHeaderHeight();
+                syncClockCenter();
+            });
+        };
+        fitHeaderDensity(true);
         syncHeaderHeight();
         syncClockCenter();
-        window.addEventListener("resize", scheduleClockSync);
+        window.addEventListener("resize", () => scheduleHeaderFit(false));
         if (typeof ResizeObserver !== "undefined") {
-            new ResizeObserver(() => {
-                syncHeaderHeight();
-                scheduleClockSync();
-            }).observe(headerDeck);
+            new ResizeObserver(() => scheduleHeaderFit(false)).observe(headerDeck);
+        }
+        if (typeof MutationObserver !== "undefined") {
+            new MutationObserver((mutations) => {
+                if (fittingHeader) return;
+                const relevant = mutations.some((m) =>
+                    m.target !== overflowWrap && m.attributeName === "hidden"
+                );
+                if (relevant) scheduleHeaderFit(true);
+            }).observe(headerDeck, { attributes: true, attributeFilter: ["hidden"], subtree: true });
+            new MutationObserver(() => scheduleHeaderFit(true))
+                .observe(document.documentElement, { attributes: true, attributeFilter: ["data-font-size", "style"] });
         }
     }
 
@@ -1546,11 +2179,6 @@ async function start() {
         if (dialog?.open) dialog.close("cancel");
     });
 
-    const modulesHub = createModulesHub(invoke, { closeDropdowns });
-    const extraModules = createExtraModules(invoke);
-    rgbStudio = createRgbStudio(invoke);
-    const gamepadLab = typeof createGamepadLab === "function" ? createGamepadLab(invoke) : null;
-    thermalLab = createThermalLab(invoke);
     let liveConsoleActive = false;
     let liveConsoleTimer = null;
     let liveConsoleBusy = false;
@@ -1591,6 +2219,7 @@ async function start() {
         const activeCount = externalLogSources.filter((s) => s.enabled).length;
         const countEl = byId("console-sources-count");
         if (countEl) countEl.textContent = activeCount ? ` (${activeCount})` : "";
+        window.cwApp?.syncAdaptiveLabels?.(true);
         if (!liveConsoleActive && activeCount > 0 && !document.hidden && (currentView === "dashboard" || panels.card === "console")) {
             externalLogTimer = setInterval(() => {
                 if (!liveConsoleActive && !document.hidden && (currentView === "dashboard" || panels.card === "console")) {
@@ -1622,7 +2251,13 @@ async function start() {
             btn.classList.toggle("is-on", next);
             btn.setAttribute("aria-pressed", String(next));
         }
-        if (lbl) lbl.textContent = next ? "Live System: ON" : "Live System: OFF";
+        if (lbl) {
+            lbl.dataset.abbr = next
+                ? "Live System: ON|Live: ON|Live|ON"
+                : "Live System: OFF|Live: OFF|Live|OFF";
+            lbl.textContent = next ? "Live System: ON" : "Live System: OFF";
+            window.cwApp?.syncAdaptiveLabels?.(true);
+        }
         clearInterval(liveConsoleTimer);
         liveConsoleTimer = null;
         if (next) {
@@ -1676,28 +2311,79 @@ async function start() {
     }, panels);
 
     const dropdownDefaults = {
-        tabDevMenu: ["lblDevMenuText", "💻 Dev & Work"],
-        tabOpsMenu: ["lblOpsMenuText", "🛡️ Ops & Guard"],
-        tabGamingMenu: ["lblGamingMenuText", "🎮 Gaming"],
-        tabSystemMenu: ["lblSystemMenuText", "🧰 System"]
+        tabDevMenu: ["lblDevMenuText", "💻 Dev & Work", "💻 Dev"],
+        tabOpsMenu: ["lblOpsMenuText", "🛡️ Ops & Guard", "🛡️ Ops"],
+        tabGamingMenu: ["lblGamingMenuText", "🎮 Gaming", "🎮 Game"],
+        tabSystemMenu: ["lblSystemMenuText", "🧰 System", "🧰 Sys"]
     };
     const shortMenuNames = {
         github: "🐙 GitHub", jira: "📋 Jira", wsl: "🐧 WSL", docker: "🐳 Docker", sshcerts: "🔐 SSH", homelab: "🌐 Homelab",
-        alerts: "🔔 Alerts", updates: "🔄 Updates", snapshots: "📸 Snapshots", backupsync: "💾 Backup", battery: "🔋 Battery", security: "🛡️ Security",
-        gamepad: "🎮 Gamepad Lab", gamingdevices: "🎧 Gaming Devices", rgbstudio: "🌈 RGB Studio",
-        profiles: "⚡ Profiles", startup: "🚀 Startup", sharing: "📂 Sharing", apps: "📦 Apps", appstore: "⬇️ Installer",
-        diskmap: "🗺️ Disk Map", devices: "🧩 Devices", organizer: "🗂️ Organizer", thermal: "🌡️ Thermal Lab", plugins: "🧩 Plugins"
+        alerts: "🔔 Alerts", updates: "📦 App Center", snapshots: "📸 Snapshots", backupsync: "💾 Backup", battery: "🔋 Battery", phonelink: "📱 Phone Link", security: "🛡️ Security",
+        gamepad: "🕹️ Input Lab", gamingdevices: "📡 Bluetooth Devices", rgbstudio: "🌈 RGB Studio", gameblackbox: "📊 Capture & Compare", gameprofiles: "🎮 Game Profiles", steamprofile: "🎲 Steam Profile",
+        profiles: "⚡ Profiles", startup: "🚀 Startup", sharing: "📂 Sharing", apps: "📦 App Center", appstore: "⬇️ Installer",
+        diskmap: "🗺️ Disk Map", writewatch: "✍️ WriteWatch", devices: "🧩 Devices", organizer: "🗂️ Organizer", thermal: "🌡️ Thermal Lab", plugins: "🧩 Plugins"
     };
 
+    const STREAMER_SENSITIVE_VIEWS = new Set([
+        "network", "tasks", "diagx",
+        "github", "jira", "wsl", "docker", "sshcerts", "homelab",
+        "snapshots", "backupsync", "security",
+        "gamingdevices",
+        "startup", "sharing", "diskmap", "writewatch", "organizer", "plugins"
+    ]);
+    function viewLabel(name) {
+        const entry = views.find(([id]) => id === name);
+        const btn = entry ? byId(entry[1]) : null;
+        return btn?.querySelector("strong")?.textContent?.trim()
+            || shortMenuNames[name]
+            || btn?.textContent?.trim()
+            || name;
+    }
+    function needsStreamerConfirm(name) {
+        return !panels.kind
+            && !smokeModeActive
+            && document.documentElement.dataset.streamerMode === "on"
+            && STREAMER_SENSITIVE_VIEWS.has(name);
+    }
+    async function confirmStreamerSensitiveTab(name, forPopout = false) {
+        if (!needsStreamerConfirm(name)) return true;
+        closeDropdowns();
+        const label = viewLabel(name);
+        const actionWord = forPopout ? "Pop Out Tab" : "Open Tab";
+        return confirmDashboardAction(
+            "Streamer mode active",
+            `"${label}" displays uncensored sensitive system or network information (such as IPs, MACs, hostnames, or local paths) that could be visible on stream.\n\nDo you want to ${forPopout ? "pop out" : "open"} this tab anyway?`,
+            actionWord
+        );
+    }
+    // Tag sensitive tabs & their dropdown category triggers with lock markers for Streamer Mode
+    const sensitiveDropdowns = new Set();
+    for (const [view, button, , , parentDropdown] of views) {
+        if (STREAMER_SENSITIVE_VIEWS.has(view)) {
+            const btn = byId(button);
+            if (btn) btn.dataset.streamerSensitive = "true";
+            if (parentDropdown) sensitiveDropdowns.add(parentDropdown);
+        }
+    }
+    for (const triggerId of sensitiveDropdowns) {
+        const trig = byId(triggerId);
+        if (trig) trig.dataset.streamerSensitive = "true";
+    }
+
     let viewSeq = 0;
-    function popoutTab(name, subview) {
+    async function popoutTab(name, subview, skipStreamerCheck = false) {
         const view = views.find(([id]) => id === name);
         if (!view?.[3]) return;
+        const alreadyOpen = panels.targets.has("tab-" + name);
+        if (!skipStreamerCheck && !alreadyOpen && !(await confirmStreamerSensitiveTab(name, true))) return;
         const button = byId(view[1]);
         return panels.open("tab-" + name, button.querySelector("strong")?.textContent || button.textContent, subview);
     }
 
-    byId("popout-active-tab").addEventListener("click", () => void popoutTab(currentView));
+    byId("popout-active-tab").addEventListener("click", () => {
+        closeDropdowns();
+        void popoutTab(currentView);
+    });
 
     async function selectView(name, subview, inline = false) {
         if (!views.some(([view]) => view === name)) return;
@@ -1707,31 +2393,50 @@ async function start() {
             return;
         }
         if (!panels.kind && !inline && panels.targets.has("tab-" + name)) {
-            await popoutTab(name, subview);
+            await popoutTab(name, subview, true);
             return;
+        }
+        if (name !== currentView && needsStreamerConfirm(name)) {
+            if (!(await confirmStreamerSensitiveTab(name, false))) return;
         }
         const seq = ++viewSeq;
         const prevView = currentView;
+        const prevPanel = views.find(([view]) => view === prevView)?.[2];
+        const activePanel = views.find(([view]) => view === name)?.[2];
         closeDropdowns();
         if (prevView && prevView !== name) {
-            if (prevView === "diskmap") diskMap.leave?.();
-            if (prevView === "thermal") thermalLab.leave?.();
+            if (prevView === "network") networkView?.leave?.();
+            if (prevView === "diskmap") diskMap?.leave?.();
+            if (prevView === "writewatch") writeWatch?.leave?.();
+            if (prevView === "thermal") thermalLab?.leave?.();
             if (prevView === "gamepad") gamepadLab?.showGamepad(false);
-            modulesHub.leave?.(prevView);
-            extraModules.leave?.(prevView);
+            if (prevView === "gamingdevices") gamepadLab?.leaveGamingDevices?.();
+            if (prevView === "gameblackbox") gameBlackbox?.leave?.();
+            if (prevView === "gameprofiles") gameProfiles?.leave?.();
+            if (prevView === "steamprofile") steamProfile?.leave?.();
+            if (prevView === "phonelink") phoneLink?.leave?.();
+            modulesHub?.leave?.(prevView);
+            extraModules?.leave?.(prevView);
+            if (prevView === "tasks") tasks?.show(false);
+            if (prevView === "diagx") diagnostics?.show(false);
+            if (prevPanel && prevPanel !== activePanel && prevPanel !== "viewDashboardGrid") {
+                unmountPanel(prevPanel);
+            }
         }
         currentView = name;
         const attBar = byId("dashboard-attention-bar");
-        if (attBar) attBar.hidden = name !== "dashboard" || lastAttentionCount === 0;
+        if (attBar) attBar.hidden = name !== "dashboard" || (lastAttentionCount === 0 && !isQuickHealthPresetActive());
         byId("popout-active-tab").hidden = Boolean(panels.kind) || name === "dashboard";
         syncLiveConsoleTimer();
         preferences.viewChanged(name === "dashboard");
         const activeDropdowns = new Set();
-        const activePanel = views.find(([view]) => view === name)?.[2];
+        byId("viewDashboardGrid").hidden = activePanel !== "viewDashboardGrid";
+        if (activePanel && activePanel !== "viewDashboardGrid") {
+            mountPanel(activePanel);
+        }
         for (const [view, button, panel, , parentDropdown] of views) {
             const active = view === name;
             const panelActive = panel === activePanel;
-            byId(panel).hidden = !panelActive;
             const btn = byId(button);
             btn.classList.toggle("active", panelActive);
             if (btn.getAttribute("role") !== "menuitem") {
@@ -1739,37 +2444,252 @@ async function start() {
             }
             if (active && parentDropdown) activeDropdowns.add(parentDropdown);
         }
-        for (const [triggerId, [labelId, fallback]] of Object.entries(dropdownDefaults)) {
+        window.cwApp?.syncAdaptiveLabels?.(true);
+        for (const [triggerId, [labelId, fallbackFull, fallbackShort]] of Object.entries(dropdownDefaults)) {
             const active = activeDropdowns.has(triggerId);
             byId(triggerId)?.classList.toggle("active", active);
             const labelEl = byId(labelId);
-            if (labelEl) labelEl.textContent = active && shortMenuNames[name] ? shortMenuNames[name] : fallback;
-        }
-        try {
-            await Promise.all([tasks.show(name === "tasks"), diagnostics.show(name === "diagx", subview)]);
-            if (seq !== viewSeq) return;
-            if (name === "tasks" && subview?.pid != null) tasks.inspect(subview.pid);
-            if (name === "tasks" && ["service", "socket"].includes(subview?.pane)) {
-                document.querySelector(`[data-task-pane="${subview.pane}"]`)?.click();
+            if (labelEl) {
+                const activeFull = active && shortMenuNames[name] ? shortMenuNames[name] : fallbackFull;
+                const activeShort = active && shortMenuNames[name]
+                    ? shortMenuNames[name].replace(/^(\S+\s+\S+).*$/, "$1")
+                    : fallbackShort;
+                const fullSpan = labelEl.querySelector(".nav-label-full");
+                const shortSpan = labelEl.querySelector(".nav-label-short");
+                if (fullSpan && shortSpan) {
+                    fullSpan.textContent = activeFull;
+                    shortSpan.textContent = activeShort;
+                } else {
+                    labelEl.textContent = activeFull;
+                }
             }
-            if (name === "network") await networkView.select(subview ?? "adapters");
-            else if (name === "diskmap") await diskMap.show(subview);
-            else if (name === "rgbstudio") await rgbStudio.show(true);
-            else if (name === "thermal") await thermalLab.show();
-            else if (name === "gamepad") gamepadLab?.showGamepad(true);
-            else if (name === "gamingdevices") await gamepadLab?.loadGamingDevices();
-            else {
-                await modulesHub.show(name);
+        }
+        scheduleHeaderFit(true);
+        try {
+            if (name === "tasks") {
+                const t = await ensureTasksView();
                 if (seq !== viewSeq) return;
-                await extraModules.show(name);
+                await t.show(true);
+                if (seq !== viewSeq) return;
+                if (subview?.pid != null) t.inspect(subview.pid);
+                if (["service", "socket"].includes(subview?.pane)) {
+                    document.querySelector(`[data-task-pane="${subview.pane}"]`)?.click();
+                }
+            } else if (name === "diagx") {
+                const d = await ensureDiagnostics();
+                if (seq !== viewSeq) return;
+                await d.show(true, subview);
+            } else if (name === "network") {
+                const nv = await ensureNetworkView();
+                if (seq !== viewSeq) return;
+                await nv.select(subview ?? "adapters");
+            } else if (name === "diskmap") {
+                const dm = await ensureDiskMap();
+                if (seq !== viewSeq) return;
+                await dm.show(subview);
+            } else if (name === "writewatch") {
+                const ww = await ensureWriteWatch();
+                if (seq !== viewSeq) return;
+                await ww.show();
+            } else if (name === "rgbstudio") {
+                const rs = await ensureRgbStudio();
+                if (seq !== viewSeq) return;
+                await rs.show(true);
+            } else if (name === "thermal") {
+                const tl = await ensureThermalLab();
+                if (seq !== viewSeq) return;
+                await tl.show();
+            } else if (name === "gamepad") {
+                const gp = await ensureGamepadLab();
+                if (seq !== viewSeq) return;
+                gp?.showGamepad(true);
+            } else if (name === "gamingdevices") {
+                const gp = await ensureGamepadLab();
+                if (seq !== viewSeq) return;
+                await gp?.loadGamingDevices();
+            } else if (name === "gameblackbox") {
+                const bb = await ensureGameBlackbox();
+                if (seq !== viewSeq) return;
+                await bb?.show();
+            } else if (name === "gameprofiles") {
+                const gp2 = await ensureGameProfiles();
+                if (seq !== viewSeq) return;
+                await gp2?.show();
+            } else if (name === "steamprofile") {
+                const sp = await ensureSteamProfile();
+                if (seq !== viewSeq) return;
+                await sp?.show();
+            } else if (name === "phonelink") {
+                const pl = await ensurePhoneLink();
+                if (seq !== viewSeq) return;
+                await pl?.show();
+            } else if (name === "appstore") {
+                const [, em] = await Promise.all([ensureModulesHub(), ensureExtraModules()]);
+                if (seq !== viewSeq) return;
+                await em.show("appstore");
+            } else if (name === "apps" || name === "updates") {
+                const [mh] = await Promise.all([ensureModulesHub(), ensureExtraModules()]);
+                if (seq !== viewSeq) return;
+                await mh.show(name);
+            } else if (MODULES_HUB_VIEWS.has(name)) {
+                const mh = await ensureModulesHub();
+                if (seq !== viewSeq) return;
+                await mh.show(name);
+            } else if (EXTRA_MODULES_VIEWS.has(name)) {
+                const em = await ensureExtraModules();
+                if (seq !== viewSeq) return;
+                await em.show(name);
             }
         } catch (error) {
             log(`View switch (${name}): ${String(error)}`);
         }
     }
 
+    function refreshTabView(name) {
+        if (name === "dashboard") {
+            byId("refresh")?.click();
+            return;
+        }
+        const entry = views.find(([v]) => v === name);
+        const panel = entry ? byId(entry[2]) : null;
+        if (panel && !panel.hidden) {
+            const refreshBtn = panel.querySelector(
+                'button[id*="refresh"], button[id*="rescan"], button[id*="scan"]:not([id*="hw"])'
+            );
+            if (refreshBtn && !refreshBtn.disabled) {
+                refreshBtn.click();
+                return;
+            }
+        }
+        void selectView(name, undefined, true);
+    }
+
+    const adaptiveLastW = new WeakMap();
+    const adaptiveRows = new Set();
+    let adaptiveRaf = 0;
+    function fitAdaptiveRow(row, force = false) {
+        const width = Math.round(row.clientWidth);
+        if (width <= 0 || row.offsetParent === null) return;
+        if (!force && adaptiveLastW.get(row) === width) return;
+        adaptiveLastW.set(row, width);
+        const targets = [...row.querySelectorAll("[data-abbr]")];
+        if (!targets.length) return;
+        const tiersList = targets.map((el) => ({
+            el,
+            tiers: (el.dataset.abbr || "").split("|").map((s) => s.trim()).filter(Boolean)
+        }));
+        const maxTier = Math.max(0, ...tiersList.map((t) => t.tiers.length - 1));
+        const applyTier = (tier) => {
+            for (const { el, tiers } of tiersList) {
+                if (!tiers.length) continue;
+                const idx = Math.min(tier, tiers.length - 1);
+                const nextText = tiers[idx];
+                if (el.textContent !== nextText) el.textContent = nextText;
+                const tipHost = el.closest("button, h2") || el;
+                if (!tipHost.dataset.origTitle && tipHost.title) tipHost.dataset.origTitle = tipHost.title;
+                if (idx > 0) tipHost.title = tipHost.dataset.origTitle || tiers[0];
+                else if (tipHost.dataset.origTitle) tipHost.title = tipHost.dataset.origTitle;
+                else if (tipHost === el) tipHost.removeAttribute("title");
+            }
+        };
+        row.classList.remove("is-abbr-wrap");
+        row.classList.add("is-measuring-abbr");
+        let fits = false;
+        for (let t = 0; t <= maxTier; t++) {
+            applyTier(t);
+            if (row.scrollWidth <= row.clientWidth + 1) {
+                fits = true;
+                break;
+            }
+        }
+        row.classList.remove("is-measuring-abbr");
+        row.classList.toggle("is-abbr-wrap", !fits);
+    }
+    function syncAdaptiveLabels(force = false) {
+        if (adaptiveRaf) cancelAnimationFrame(adaptiveRaf);
+        adaptiveRaf = requestAnimationFrame(() => {
+            adaptiveRaf = 0;
+            for (const row of adaptiveRows) fitAdaptiveRow(row, force);
+        });
+    }
+    const adaptiveObserver = typeof ResizeObserver !== "undefined"
+        ? new ResizeObserver((entries) => {
+            for (const entry of entries) fitAdaptiveRow(entry.target, false);
+        })
+        : null;
+    function registerAdaptiveScope(root = document) {
+        for (const row of root.querySelectorAll(".console-header-row, .card-header-bar, .mod-head, .panel-actions")) {
+            if (adaptiveRows.has(row) || !row.querySelector("[data-abbr]")) continue;
+            adaptiveRows.add(row);
+            adaptiveObserver?.observe(row);
+        }
+    }
+    function initAdaptiveLabels() {
+        registerAdaptiveScope(document);
+        window.addEventListener("resize", () => syncAdaptiveLabels(false));
+        syncAdaptiveLabels(true);
+    }
+
+    const SUBSEC_KEY = "cw-collapsed-subsections-v1";
+    let collapsedSubsecs = new Set();
+    try {
+        const saved = JSON.parse(localStorage.getItem(SUBSEC_KEY) || "[]");
+        if (Array.isArray(saved)) collapsedSubsecs = new Set(saved);
+    } catch {}
+    const persistSubsecs = () => {
+        try { localStorage.setItem(SUBSEC_KEY, JSON.stringify([...collapsedSubsecs])); } catch {}
+    };
+    function initCollapsibleSubsections(root = document) {
+        for (const hdr of root.querySelectorAll(".net-subsection-header[data-subsec]")) {
+            if (hdr.dataset.subsecBound === "1") continue;
+            const id = hdr.dataset.subsec;
+            if (!id) continue;
+            const bodies = [...root.querySelectorAll(`[data-subsec-body="${CSS.escape(id)}"]`)];
+            if (!bodies.length) continue;
+            hdr.dataset.subsecBound = "1";
+            hdr.setAttribute("role", "button");
+            hdr.tabIndex = 0;
+            const applyState = (isCollapsed) => {
+                hdr.classList.toggle("is-collapsed", isCollapsed);
+                hdr.setAttribute("aria-expanded", String(!isCollapsed));
+                for (const body of bodies) body.classList.toggle("subsec-collapsed", isCollapsed);
+            };
+            applyState(collapsedSubsecs.has(id));
+            const toggleSubsec = () => {
+                const next = !hdr.classList.contains("is-collapsed");
+                if (next) collapsedSubsecs.add(id);
+                else collapsedSubsecs.delete(id);
+                applyState(next);
+                persistSubsecs();
+                if (!next) syncAdaptiveLabels(true);
+            };
+            hdr.addEventListener("click", toggleSubsec);
+            hdr.addEventListener("keydown", (ev) => {
+                if (ev.key === "Enter" || ev.key === " ") {
+                    ev.preventDefault();
+                    toggleSubsec();
+                }
+            });
+        }
+    }
+    onPanelMounted = (node) => {
+        registerAdaptiveScope(node);
+        initCollapsibleSubsections(node);
+    };
+    initAdaptiveLabels();
+    initCollapsibleSubsections(document);
+
     window.cwApp = {
         selectView,
+        popoutTab,
+        syncAdaptiveLabels,
+        scheduleHeaderFit: (force = true) => scheduleHeaderFit(force),
+        getCurrentView: () => currentView,
+        isPopout: () => Boolean(panels.kind),
+        refreshCurrentTab: () => refreshTabView(currentView),
+        openCommandPalette: () => byId("cmd-palette-toggle")?.click(),
+        openSlowdownCheck: (recheck = false) => openSlowdownCheck(recheck),
+        applyLayoutPreset: (name) => Boolean(document.querySelector(`[data-layout-preset="${String(name || "").toLowerCase()}"]`)?.click(), document.querySelector(`[data-layout-preset="${String(name || "").toLowerCase()}"]`)),
         showToast,
         openSetupWizard: () => preferences.openSetupWizard(0),
         inspectPid: async (pid) => {
@@ -1782,8 +2702,9 @@ async function start() {
         },
         syncRgbAccent: async (hex) => {
             if (hiddenModules.includes("rgbstudio")) return false;
-            if (rgbStudio?.syncThemeAccent) {
-                const ok = await rgbStudio.syncThemeAccent(hex);
+            const rs = await ensureRgbStudio();
+            if (rs?.syncThemeAccent) {
+                const ok = await rs.syncThemeAccent(hex);
                 showToast(ok ? `RGB synced to ${hex}` : "RGB accent sync failed", ok ? "ok" : "crit");
                 return ok;
             }
@@ -1791,22 +2712,340 @@ async function start() {
         }
     };
 
+    const boundTabButtons = new Set();
     for (const [view, button, , module] of views) {
         const tab = byId(button);
+        if (!tab || boundTabButtons.has(button)) continue;
+        boundTabButtons.add(button);
         tab.addEventListener("click", () => void selectView(view));
-        bindContextMenu(tab, tab.textContent.trim() + " actions", () => {
-            if (panels.targets.has("tab-" + view)) {
-                return [{ id: "focus-tab", name: "Focus pop-out", run: () => popoutTab(view) }];
+        bindContextMenu(tab, viewLabel(view) + " actions", () => {
+            const streamerOn = document.documentElement.dataset.streamerMode === "on";
+            if (!module) {
+                const items = [];
+                if (currentView !== "dashboard") {
+                    items.push({ id: "open-tab", name: "🏠 Open Dashboard", run: () => selectView("dashboard") });
+                }
+                items.push(
+                    { id: "refresh", name: "↻ Refresh Telemetry", run: () => byId("refresh")?.click() },
+                    { id: "edit-layout", name: "✏️ Edit Dashboard Layout", run: () => byId("layout-toggle")?.click() },
+                    { id: "theme-studio", name: "🎨 Theme & Appearance", run: () => byId("appearance-toggle")?.click() },
+                    { id: "streamer-toggle", name: streamerOn ? "🎥 Streamer Mode: Turn Off" : "🎥 Streamer Mode: Turn On", run: () => byId("btnStreamerMode")?.click() },
+                    { id: "hud-toggle", name: "🖥️ Toggle Micro-HUD", run: () => byId("btnHeaderHud")?.click() }
+                );
+                return items;
             }
-            const items = [{ id: "open-tab", name: "Open in dashboard", run: () => selectView(view) }];
-            if (module) items.push({ id: "popout-tab", name: "Pop out tab", run: () => popoutTab(view) });
-            else items.push({ id: "refresh", name: "Refresh telemetry", run: () => byId("refresh").click() });
+            const popped = panels.targets.has("tab-" + view);
+            const items = [];
+            if (popped) {
+                items.push(
+                    { id: "focus-tab", name: "🪟 Focus Pop-Out Window", run: () => popoutTab(view, undefined, true) },
+                    {
+                        id: "return-tab",
+                        name: "↩ Return Tab to Main Window",
+                        run: async () => {
+                            await panels.close("tab-" + view).catch(() => {});
+                            await selectView(view, undefined, true);
+                        }
+                    }
+                );
+            } else {
+                if (currentView !== view) {
+                    items.push({ id: "open-tab", name: "📂 Open in Main Window", run: () => selectView(view) });
+                }
+                items.push({ id: "popout-tab", name: "↗ Pop Out into Window", run: () => popoutTab(view) });
+            }
+            if (currentView === view) {
+                items.push({ id: "refresh-tab", name: "↻ Refresh Tab", run: () => refreshTabView(view) });
+                items.push({ id: "go-dashboard", name: "🏠 Back to Dashboard", run: () => selectView("dashboard") });
+            }
+            items.push({
+                id: "manage-modules",
+                name: "⚙️ Manage Modules in Settings…",
+                run: () => {
+                    byId("preferences-toggle")?.click();
+                    setTimeout(() => document.querySelector('[data-settings-tab="modules"]')?.click(), 30);
+                }
+            });
+            return items;
+        });
+    }
+    for (const [triggerId, menuId] of dropdownPairs.slice(0, 4)) {
+        const trigger = byId(triggerId);
+        if (!trigger) continue;
+        bindContextMenu(trigger, trigger.textContent.trim() + " actions", () => {
+            const activeInGroup = views.find(([v, , , , parent]) => parent === triggerId && v === currentView);
+            const items = [
+                { id: "open-menu", name: "▾ Open Category Menu", run: () => trigger.click() }
+            ];
+            if (activeInGroup) {
+                const v = activeInGroup[0];
+                const lbl = viewLabel(v);
+                items.push(
+                    { id: "popout-tab", name: `↗ Pop Out ${lbl}`, run: () => popoutTab(v) },
+                    { id: "refresh-tab", name: `↻ Refresh ${lbl}`, run: () => refreshTabView(v) },
+                    { id: "go-dashboard", name: "🏠 Back to Dashboard", run: () => selectView("dashboard") }
+                );
+            }
+            items.push({
+                id: "manage-modules",
+                name: "⚙️ Manage Modules in Settings…",
+                run: () => {
+                    byId("preferences-toggle")?.click();
+                    setTimeout(() => document.querySelector('[data-settings-tab="modules"]')?.click(), 30);
+                }
+            });
             return items;
         });
     }
     byId("btnHeaderAlertsBell")?.addEventListener("click", () => void selectView("alerts"));
     byId("lblLastCrash").addEventListener("click", () => { if (latestCrash) void selectView("diagx", latestCrash.key); });
     openStorageMap = (mount) => selectView("diskmap", mount);
+
+    // Quick Health 1-click drill-downs + Needs Attention Quick Checks + On-Demand Slowdown Check modal
+    window.addEventListener("cw-layout-changed", () => renderAttentionBar(null));
+    const slowdownModal = byId("cwSlowdownModal");
+    let slowdownBaseline = null;
+    let lastSlowdownReport = null;
+    let slowdownBusy = false;
+    function formatSlowdownBrief(rep) {
+        const lines = [
+            `# RustCoreWatch Slowdown Check — Score ${rep.score}/100 (${rep.verdict})`,
+            rep.summary,
+            `Live: CPU ${rep.baseline.cpuPct.toFixed(0)}% · RAM ${rep.baseline.ramPct.toFixed(0)}% · Startup Enabled ${rep.baseline.startupEnabled} · Throttle ${rep.baseline.throttleState} · Plan ${rep.baseline.powerPlan}`,
+            `24h Historian: ${rep.historianNote}`,
+            ""
+        ];
+        if (rep.diffs?.length) {
+            lines.push("## Before vs After");
+            for (const d of rep.diffs) lines.push(`- ${d.label}: ${d.before} -> ${d.after} (${d.delta})`);
+            lines.push("");
+        }
+        if (rep.findings?.length) {
+            lines.push("## Findings");
+            for (const f of rep.findings) lines.push(`- [${f.severity.toUpperCase()}] ${f.title}: ${f.detail}`);
+        }
+        const userMatch = (rep.startupEnabledNames || []).join(", ");
+        if (userMatch) lines.push("", `Startup Enabled (${rep.baseline.startupEnabled}): ${userMatch}`);
+        return lines.join("\n").replace(/\\Users\\[^\\\s]+/gi, "\\Users\\<USER>");
+    }
+    function renderSlowdownReport(rep) {
+        lastSlowdownReport = rep;
+        const scoreEl = byId("sd-score");
+        const verdictEl = byId("sd-verdict-banner");
+        const kpisEl = byId("sd-kpis");
+        const diffsWrap = byId("sd-diffs-wrap");
+        const diffsEl = byId("sd-diffs");
+        const findingsEl = byId("sd-findings");
+        const procsEl = byId("sd-processes");
+        const histEl = byId("sd-historian");
+        const startupEl = byId("sd-startup");
+        if (scoreEl) {
+            scoreEl.textContent = `Score: ${rep.score}/100`;
+            scoreEl.className = "diag-pill " + (rep.severity === "crit" ? "diag-crit" : rep.severity === "warn" ? "diag-warn" : "diag-ok");
+        }
+        if (verdictEl) {
+            verdictEl.textContent = rep.verdict;
+            verdictEl.className = "slowdown-verdict is-" + (rep.severity || "ok");
+        }
+        show("sd-summary", rep.summary);
+        if (kpisEl) {
+            const b = rep.baseline || {};
+            const kpis = [
+                ["CPU Load", `${(b.cpuPct ?? 0).toFixed(0)}%`],
+                ["RAM Usage", `${(b.ramPct ?? 0).toFixed(0)}%`],
+                ["Commit", b.commitPct != null ? `${b.commitPct.toFixed(0)}%` : "—"],
+                ["CPU Temp", b.cpuTempC != null ? formatTempDisplay(b.cpuTempC) : "—"],
+                ["Startup Enabled", String(b.startupEnabled ?? 0)],
+                ["Throttle", b.throttleState || "None"]
+            ];
+            kpisEl.replaceChildren(...kpis.map(([lbl, val]) => {
+                const box = element("div", "slowdown-kpi");
+                box.append(element("span", "", lbl), element("strong", "", val));
+                return box;
+            }));
+        }
+        if (diffsWrap && diffsEl) {
+            const diffs = rep.diffs || [];
+            diffsWrap.hidden = !diffs.length;
+            diffsEl.replaceChildren(...diffs.map((d) => {
+                const card = element("div", "slowdown-diff-card" + (d.improved ? " is-improved" : ""));
+                card.append(
+                    element("strong", "", `${d.label}: ${d.delta}`),
+                    element("span", "dashboard-hint", `${d.before} → ${d.after}`)
+                );
+                return card;
+            }));
+        }
+        if (findingsEl) {
+            const list = rep.findings || [];
+            findingsEl.replaceChildren(...(list.length ? list.map((f) => {
+                const row = element("div", `slowdown-finding sev-${f.severity}`);
+                const body = element("div", "");
+                body.append(element("strong", "", `[${f.category}] ${f.title}`), element("p", "dashboard-hint", f.detail));
+                const btn = actionButton(f.actionLabel || "Inspect →", () => {
+                    if (slowdownModal?.open) slowdownModal.close();
+                    if (f.drillView) void selectView(f.drillView, f.drillArg ?? undefined);
+                });
+                row.append(body, btn);
+                return row;
+            }) : [element("div", "dashboard-hint", "✅ No active CPU, memory, thermal, startup, storage, or network bottlenecks detected.")]));
+        }
+        if (procsEl) {
+            const rows = [];
+            for (const p of (rep.topCpu || []).slice(0, 3)) {
+                rows.push({ left: `🔥 ${p.name} (PID ${p.pid})`, right: `${p.cpuPct.toFixed(1)}% CPU · ${p.ramMb} MiB` });
+            }
+            for (const p of (rep.topRam || []).slice(0, 3)) {
+                if ((rep.topCpu || []).slice(0, 3).some((c) => c.pid === p.pid)) continue;
+                rows.push({ left: `📟 ${p.name} (PID ${p.pid})`, right: `${p.ramMb} MiB RAM` });
+            }
+            procsEl.replaceChildren(...(rows.length ? rows.map((r) => {
+                const div = element("div", "slowdown-mini-row");
+                div.append(element("span", "", r.left), element("strong", "", r.right));
+                return div;
+            }) : [element("div", "dashboard-hint", "No high resource consumers sampled.")]));
+        }
+        if (histEl) histEl.textContent = rep.historianNote || "Collecting 24h baseline…";
+        if (startupEl) {
+            const names = rep.startupEnabledNames || [];
+            startupEl.replaceChildren(...(names.length ? names.slice(0, 6).map((n) => {
+                const div = element("div", "slowdown-mini-row");
+                div.append(element("span", "", n), element("span", "dashboard-hint", "Enabled"));
+                return div;
+            }) : [element("div", "dashboard-hint", "No enabled startup entries found.")]));
+        }
+    }
+    async function openSlowdownCheck(recheck = false) {
+        if (!slowdownModal || slowdownBusy) return;
+        slowdownBusy = true;
+        if (!recheck) slowdownBaseline = null;
+        if (!slowdownModal.open) slowdownModal.showModal();
+        const verdictEl = byId("sd-verdict-banner");
+        const recheckBtn = byId("sd-recheck-btn");
+        if (verdictEl) verdictEl.textContent = recheck ? "Re-measuring to compute Before vs After diff…" : "Sampling live CPU, RAM, startup & throttling…";
+        if (recheckBtn) recheckBtn.disabled = true;
+        try {
+            const report = await invoke("slowdown_check", { baseline: recheck ? slowdownBaseline : null });
+            if (!recheck || !slowdownBaseline) slowdownBaseline = report.baseline;
+            renderSlowdownReport(report);
+        } catch (err) {
+            if (verdictEl) verdictEl.textContent = `Slowdown check failed: ${err}`;
+        } finally {
+            slowdownBusy = false;
+            if (recheckBtn) recheckBtn.disabled = false;
+        }
+    }
+    byId("sd-close-x")?.addEventListener("click", () => slowdownModal?.close());
+    byId("sd-close-btn")?.addEventListener("click", () => slowdownModal?.close());
+    byId("sd-recheck-btn")?.addEventListener("click", () => void openSlowdownCheck(true));
+    byId("sd-copy-btn")?.addEventListener("click", async () => {
+        if (!lastSlowdownReport) return;
+        try {
+            await navigator.clipboard.writeText(formatSlowdownBrief(lastSlowdownReport));
+            showToast("Copied redacted Slowdown Check brief", "ok", 2200);
+        } catch (err) {
+            showToast(String(err), "warn");
+        }
+    });
+    byId("sd-net-btn")?.addEventListener("click", () => {
+        if (slowdownModal?.open) slowdownModal.close();
+        if (!hiddenModules.includes("netmanager")) void selectView("network", "diagnostics").then(() => byId("btnNetOrderedCheck")?.click());
+    });
+    byId("sd-disk-btn")?.addEventListener("click", () => {
+        if (slowdownModal?.open) slowdownModal.close();
+        if (!hiddenModules.includes("diskmap")) void selectView("diskmap");
+    });
+    byId("btnAttSlowdownCheck")?.addEventListener("click", () => void openSlowdownCheck(false));
+    byId("btnAttNetCheck")?.addEventListener("click", () => {
+        if (!hiddenModules.includes("netmanager")) void selectView("network", "diagnostics").then(() => byId("btnNetOrderedCheck")?.click());
+    });
+    byId("btnAttDiskCheck")?.addEventListener("click", () => {
+        if (!hiddenModules.includes("diskmap")) void selectView("diskmap");
+    });
+    const configDoctorModal = byId("cwConfigDoctorModal");
+    let configDoctorBusy = false;
+    function renderConfigDoctor(rep) {
+        const badge = byId("cd-badge");
+        const box = byId("cd-findings");
+        if (badge) {
+            badge.textContent = rep.issueCount > 0 ? `${rep.issueCount} Issue${rep.issueCount === 1 ? "" : "s"}` : "Clean";
+            badge.className = "diag-pill " + (rep.issueCount > 0 ? "diag-warn" : "diag-ok");
+        }
+        show("cd-summary", rep.summary);
+        if (box) {
+            const list = rep.findings || [];
+            box.replaceChildren(...(list.length ? list.map((f) => {
+                const row = element("div", `slowdown-finding sev-${f.status}`);
+                const body = element("div", "");
+                const meta = `Current: ${f.current} · Expected: ${f.expected}`;
+                body.append(
+                    element("strong", "", `[${f.category.toUpperCase()}] ${f.title}`),
+                    element("p", "dashboard-hint", meta),
+                    element("p", "dashboard-hint", `${f.detail}${f.status === "ok" ? "" : " " + f.recommendation}`)
+                );
+                const pill = element("span", `diag-pill ${f.status === "ok" ? "diag-ok" : f.status === "warn" ? "diag-warn" : "diag-neutral"}`,
+                    f.status === "ok" ? "OK" : f.status === "warn" ? "Check" : "Info");
+                row.append(body, pill);
+                return row;
+            }) : [element("div", "dashboard-hint", "No checks returned.")]));
+        }
+    }
+    async function openConfigDoctor() {
+        if (!configDoctorModal || configDoctorBusy) return;
+        configDoctorBusy = true;
+        if (!configDoctorModal.open) configDoctorModal.showModal();
+        const badge = byId("cd-badge");
+        const rescanBtn = byId("cd-rescan-btn");
+        if (badge) { badge.textContent = "Scanning…"; badge.className = "diag-pill diag-neutral"; }
+        show("cd-summary", "Inspecting SMBIOS memory, display modes, NVML PCIe/BAR1 & power policy…");
+        if (rescanBtn) rescanBtn.disabled = true;
+        try {
+            const rep = await invoke("config_doctor_scan");
+            renderConfigDoctor(rep);
+        } catch (err) {
+            show("cd-summary", `Config Doctor failed: ${err}`);
+        } finally {
+            configDoctorBusy = false;
+            if (rescanBtn) rescanBtn.disabled = false;
+        }
+    }
+    byId("btnAttConfigDoctor")?.addEventListener("click", () => void openConfigDoctor());
+    async function copyRedactedDiagnosticSummary() {
+        closeDropdowns();
+        try {
+            const text = await invoke("build_diagnostic_summary");
+            await navigator.clipboard.writeText(text);
+            showToast("Copied redacted diagnostic summary to clipboard", "ok", 2600);
+        } catch (err) {
+            showToast(`Could not copy diagnostic summary: ${err}`, "crit", 3200);
+        }
+    }
+    byId("btnCopyDiagSummary")?.addEventListener("click", () => void copyRedactedDiagnosticSummary());
+    byId("cd-rescan-btn")?.addEventListener("click", () => void openConfigDoctor());
+    byId("cd-close-x")?.addEventListener("click", () => configDoctorModal?.close());
+    byId("cd-close-btn")?.addEventListener("click", () => configDoctorModal?.close());
+    configDoctorModal?.addEventListener("click", (ev) => {
+        if (ev.target === configDoctorModal) configDoctorModal.close();
+    });
+    byId("tabViewHost")?.addEventListener("click", (ev) => {
+        const btn = ev.target instanceof Element ? ev.target.closest("#tasks-slowdown-btn, #disk-map-slowdown-btn, #startup-slowdown-btn, #thermal-slowdown-btn") : null;
+        if (btn) void openSlowdownCheck(false);
+    });
+    for (const [id, view, sub, title] of [
+        ["lblCpuLoad", "tasks", undefined, "Click to inspect active CPU processes in Tasks & Ports"],
+        ["lblRamUsage", "tasks", undefined, "Click to inspect memory consumers in Tasks & Ports"],
+        ["lblGpuLoad", "thermal", undefined, "Click to open Thermal & Cooling Lab"],
+        ["badgeThrottleState", "slowdown", undefined, "Click to run on-demand Slowdown Check"]
+    ]) {
+        const el = byId(id);
+        if (!el) continue;
+        el.classList.add("cw-metric-drillable");
+        el.title = title;
+        el.addEventListener("click", () => {
+            if (view === "slowdown") void openSlowdownCheck(false);
+            else if (!hiddenModules.includes(view === "tasks" ? "tasksports" : view)) void selectView(view, sub);
+        });
+    }
 
     // Supercharged Quick Command Palette (Ctrl+K)
     const cmdModal = byId("cwCommandPaletteModal");
@@ -1817,7 +3056,7 @@ async function start() {
             await invoke("profiles_action", { action: { kind: "activate", id } });
             showToast(`Profile switched → ${label}`, "ok");
             log(`System profile activated: ${label}`);
-            void modulesHub.refreshHeaderMode?.();
+            void refreshHeaderModePill();
         } catch (err) {
             showToast(String(err), "crit");
         }
@@ -1832,7 +3071,14 @@ async function start() {
         })),
         // Sub-view deep links
         { cat: "View", label: "🔌 Network: Adapters & IP", hint: "IPv4, DNS presets & link status", hidden: () => hiddenModules.includes("netmanager"), run: () => void selectView("network", "adapters") },
-        { cat: "View", label: "🧪 Network: Active Diagnostics", hint: "Ping, Traceroute, Port Scan, DNS Lookup", hidden: () => hiddenModules.includes("netmanager"), run: () => void selectView("network", "diagnostics") },
+        { cat: "View", label: "🧪 Network: Active Diagnostics", hint: "Ordered 4-stage check, Dropout Recorder, Ping & DNS", hidden: () => hiddenModules.includes("netmanager"), run: () => void selectView("network", "diagnostics") },
+        { cat: "Check", label: "🐢 Why is my PC slow? (Slowdown Check)", hint: "Live telemetry, 24h Historian spikes, tasks, startup & throttling + Before/After diff", run: () => void openSlowdownCheck(false) },
+        { cat: "Check", label: "⚙️ Run Config Doctor (XMP / 60 Hz / ReBAR / PCIe)", hint: "On-demand silent misconfiguration check", run: () => void openConfigDoctor() },
+        { cat: "Action", label: "📋 Copy Redacted Diagnostic Summary", hint: "Copy anonymized version, privilege, backend & alert brief", run: () => void copyRedactedDiagnosticSummary() },
+        { cat: "Check", label: "🌐 Connection Health Check (4-Stage Pipeline)", hint: "Adapter → Gateway → DNS → Internet", hidden: () => hiddenModules.includes("netmanager"), run: () => void selectView("network", "diagnostics").then(() => byId("btnNetOrderedCheck")?.click()) },
+        { cat: "Check", label: "💾 Storage Health & Recoverable Space (Disk Map)", hint: "Largest local offenders, OneDrive cloud stubs & SMART status", hidden: () => hiddenModules.includes("diskmap"), run: () => void selectView("diskmap") },
+        { cat: "Action", label: "✍️ WriteWatch: Monitor Live SSD Writes", hint: "Find apps wearing SSDs, GB/day projections & hot files", hidden: () => hiddenModules.includes("writewatch"), run: () => void selectView("writewatch") },
+        { cat: "Layout", label: "🩺 Layout Preset: Quick Health (Compact)", hint: "Optional compact view: CPU, GPU, RAM, Storage, Network & Needs Attention", run: () => { void selectView("dashboard").then(() => document.querySelector('[data-layout-preset="quickhealth"]')?.click()); } },
         { cat: "View", label: "📶 Network: Wi-Fi, Routes & ARP", hint: "Radio telemetry, routing table & neighbors", hidden: () => hiddenModules.includes("netmanager"), run: () => void selectView("network", "wifiroutes") },
         { cat: "View", label: "⚙️ Tasks: Windows Services", hint: "Inspect & control Windows services", hidden: () => hiddenModules.includes("tasksports"), run: () => void selectView("tasks", { pane: "service" }) },
         { cat: "View", label: "🔌 Tasks: Active Sockets & Ports", hint: "TCP/UDP listeners & connections", hidden: () => hiddenModules.includes("tasksports"), run: () => void selectView("tasks", { pane: "socket" }) },
@@ -1842,21 +3088,27 @@ async function start() {
         { cat: "Mode", label: "🎮 Mode: Gaming", hint: "High performance + RGB sync", hidden: () => hiddenModules.includes("profiles"), run: () => void switchProfile("gaming", "Gaming") },
         { cat: "Mode", label: "🎥 Mode: Streaming", hint: "High performance + stay awake", hidden: () => hiddenModules.includes("profiles"), run: () => void switchProfile("streaming", "Streaming") },
         { cat: "Mode", label: "🌙 Mode: Night / Quiet", hint: "Power saver + Night Light", hidden: () => hiddenModules.includes("profiles"), run: () => void switchProfile("night", "Night") },
-        { cat: "Mode", label: "↩ Revert System Mode Baseline", hint: "Restore previous power & display state", hidden: () => hiddenModules.includes("profiles"), run: () => void invoke("profiles_action", { action: { kind: "revert_baseline" } }).then(() => { showToast("Reverted to baseline", "ok"); void modulesHub.refreshHeaderMode?.(); }).catch((e) => showToast(String(e), "crit")) },
+        { cat: "Mode", label: "↩ Revert System Mode Baseline", hint: "Restore previous power & display state", hidden: () => hiddenModules.includes("profiles"), run: () => void invoke("profiles_action", { action: { kind: "revert_baseline" } }).then(() => { showToast("Reverted to baseline", "ok"); void refreshHeaderModePill(); }).catch((e) => showToast(String(e), "crit")) },
         // RGB Actions
-        { cat: "Gaming", label: "🎮 Gamepad & Controller Diagnostics Lab", hint: "Test stick drift, circularity, triggers, chatter & rumble", hidden: () => hiddenModules.includes("gamepad"), run: () => void selectView("gamepad") },
-        { cat: "Gaming", label: "🎧 Gaming & Wireless Device Manager", hint: "Controllers, earbuds, headsets, phones & quick audio switch", hidden: () => hiddenModules.includes("gamingdevices"), run: () => void selectView("gamingdevices") },
-        { cat: "RGB", label: "⬛ RGB Stealth Blackout", hint: "Turn off all connected RGB LEDs", hidden: () => hiddenModules.includes("rgbstudio"), run: () => void rgbStudio.blackout().then((ok) => showToast(ok ? "RGB Stealth Blackout active" : "RGB blackout failed", ok ? "info" : "crit")) },
+        { cat: "Gaming", label: "🎮 Per-Game Performance Profiles (Game Profiles)", hint: "Hybrid P/E-Core & CCD0 routing, EcoQoS, cooling & Proof Mode", hidden: () => hiddenModules.includes("gameprofiles"), run: () => void selectView("gameprofiles") },
+        { cat: "Gaming", label: "🎲 Steam Profile & Game Roulette", hint: "Account metrics, owned vs. installed library, 1-click install & Game Roulette", hidden: () => hiddenModules.includes("steamprofile"), run: () => void selectView("steamprofile") },
+        { cat: "Ops", label: "📱 Phone Link (Android Hub)", hint: "Screen mirror (scrcpy), wireless ADB, battery, screenshots & file send", hidden: () => hiddenModules.includes("phonelink"), run: () => void selectView("phonelink") },
+        { cat: "Gaming", label: "📊 Gaming Capture & Compare", hint: "90s frame-time capture, stutter causes & A/B compare", hidden: () => hiddenModules.includes("gameblackbox"), run: () => void selectView("gameblackbox") },
+        { cat: "Gaming", label: "📌 Gaming Capture & Compare: Save Last 90s Snapshot (Ctrl+Shift+F9)", hint: "Freeze rolling telemetry & rank stutter causes immediately", hidden: () => hiddenModules.includes("gameblackbox"), run: () => void ensureGameBlackbox().then((bb) => bb?.stampHotkey?.()) },
+        { cat: "Gaming", label: "🕹️ Input & HID Diagnostics Lab", hint: "Test gamepads, ANSI keyboards, mice, generic HID, DPI, polling Hz & reaction time", hidden: () => hiddenModules.includes("gamepad"), run: () => void selectView("gamepad") },
+        { cat: "Gaming", label: "📡 Bluetooth Devices", hint: "Paired Bluetooth devices, nearby pairing, radio adapters & audio switch", hidden: () => hiddenModules.includes("gamingdevices"), run: () => void selectView("gamingdevices") },
+        { cat: "RGB", label: "⬛ RGB Stealth Blackout", hint: "Turn off all connected RGB LEDs", hidden: () => hiddenModules.includes("rgbstudio"), run: () => void ensureRgbStudio().then((rs) => rs.blackout()).then((ok) => showToast(ok ? "RGB Stealth Blackout active" : "RGB blackout failed", ok ? "info" : "crit")) },
         { cat: "RGB", label: "🎨 Sync RGB to Theme Accent", hint: "Match all RGB hardware to current UI accent", hidden: () => hiddenModules.includes("rgbstudio"), run: () => void window.cwApp.syncRgbAccent(getComputedStyle(document.documentElement).getPropertyValue("--cw-accent").trim() || "#3182ce") },
-        { cat: "RGB", label: "💙 RGB Preset: CoreWatch Cyber", hint: "Apply CoreWatch Cyber dual pulse", hidden: () => hiddenModules.includes("rgbstudio"), run: () => void rgbStudio.applyPreset?.("corewatch-cyber").then((ok) => showToast(ok ? "RGB: CoreWatch Cyber" : "RGB preset failed", ok ? "ok" : "crit")) },
-        { cat: "RGB", label: "💚 RGB Preset: Emerald Breathe", hint: "Apply Emerald Breathe lighting", hidden: () => hiddenModules.includes("rgbstudio"), run: () => void rgbStudio.applyPreset?.("emerald-pulse").then((ok) => showToast(ok ? "RGB: Emerald Breathe" : "RGB preset failed", ok ? "ok" : "crit")) },
-        { cat: "RGB", label: "🌡️ RGB Preset: Thermal GPU Guard", hint: "Color hardware by live GPU temperature", hidden: () => hiddenModules.includes("rgbstudio"), run: () => void rgbStudio.applyPreset?.("thermal-gpu").then((ok) => showToast(ok ? "RGB: Thermal GPU Guard" : "RGB preset failed", ok ? "ok" : "crit")) },
-        { cat: "RGB", label: "🌈 RGB Preset: Rainbow Wave", hint: "Smooth 15 Hz spectrum wave", hidden: () => hiddenModules.includes("rgbstudio"), run: () => void rgbStudio.applyPreset?.("rainbow-wave").then((ok) => showToast(ok ? "RGB: Rainbow Wave" : "RGB preset failed", ok ? "ok" : "crit")) },
+        { cat: "RGB", label: "💙 RGB Preset: CoreWatch Cyber", hint: "Apply CoreWatch Cyber dual pulse", hidden: () => hiddenModules.includes("rgbstudio"), run: () => void ensureRgbStudio().then((rs) => rs.applyPreset?.("corewatch-cyber")).then((ok) => showToast(ok ? "RGB: CoreWatch Cyber" : "RGB preset failed", ok ? "ok" : "crit")) },
+        { cat: "RGB", label: "💚 RGB Preset: Emerald Breathe", hint: "Apply Emerald Breathe lighting", hidden: () => hiddenModules.includes("rgbstudio"), run: () => void ensureRgbStudio().then((rs) => rs.applyPreset?.("emerald-pulse")).then((ok) => showToast(ok ? "RGB: Emerald Breathe" : "RGB preset failed", ok ? "ok" : "crit")) },
+        { cat: "RGB", label: "🌡️ RGB Preset: Thermal GPU Guard", hint: "Color hardware by live GPU temperature", hidden: () => hiddenModules.includes("rgbstudio"), run: () => void ensureRgbStudio().then((rs) => rs.applyPreset?.("thermal-gpu")).then((ok) => showToast(ok ? "RGB: Thermal GPU Guard" : "RGB preset failed", ok ? "ok" : "crit")) },
+        { cat: "RGB", label: "🌈 RGB Preset: Rainbow Wave", hint: "Smooth 15 Hz spectrum wave", hidden: () => hiddenModules.includes("rgbstudio"), run: () => void ensureRgbStudio().then((rs) => rs.applyPreset?.("rainbow-wave")).then((ok) => showToast(ok ? "RGB: Rainbow Wave" : "RGB preset failed", ok ? "ok" : "crit")) },
         // Actions & Tools
         { cat: "Scene", label: "🎮 Scene: Gaming Overdrive", hint: "High Power + Performance Cooling + Crimson RGB + Micro-HUD ON", run: () => void invoke("scenes_action", { action: { kind: "activate", id: "gaming-overdrive" } }).then(([, m]) => showToast(m, "ok")).catch((e) => showToast(String(e), "crit")) },
         { cat: "Scene", label: "🌙 Scene: Silent Night / Stealth", hint: "Quiet Power + Silent Cooling + RGB Blackout + Micro-HUD OFF", run: () => void invoke("scenes_action", { action: { kind: "activate", id: "silent-night" } }).then(([, m]) => showToast(m, "ok")).catch((e) => showToast(String(e), "crit")) },
         { cat: "Scene", label: "💼 Scene: Focus Workstation", hint: "Balanced Power + Balanced Cooling + Theme-Sync RGB", run: () => void invoke("scenes_action", { action: { kind: "activate", id: "focus-workstation" } }).then(([, m]) => showToast(m, "ok")).catch((e) => showToast(String(e), "crit")) },
         { cat: "Window", label: "🖥️ Toggle Transparent Micro-HUD", hint: "Always-on-top compact gaming/sensor overlay", run: () => byId("btnHeaderHud")?.click() },
+        { cat: "Window", label: "⚙️ Configure Micro-HUD (FPS, Metrics & Layout)", hint: "Customize HUD tiles, FPS counter, layout, scale & opacity", run: () => void openHudSetup() },
         { cat: "Window", label: "🔓 Unlock Micro-HUD Click-Through", hint: "Restore mouse interaction on Micro-HUD", run: () => void invoke("hud_action", { action: { kind: "set_click_through", enabled: false } }).then(() => showToast("Micro-HUD click-through unlocked", "info")).catch(() => {}) },
         { cat: "Action", label: "🧩 Open Plugins & Extension SDK", hint: "Manage community plugins & starter generator", hidden: () => hiddenModules.includes("plugins"), run: () => void selectView("plugins") },
         { cat: "Action", label: "🌡️ Thermal & Cooling Lab", hint: "All temps, AIO/pump, PWM curves & fan health", hidden: () => hiddenModules.includes("thermal"), run: () => void selectView("thermal") },
@@ -1868,7 +3120,7 @@ async function start() {
         { cat: "Action", label: "↻ Refresh Telemetry Now", hint: "Force immediate sensor & metric poll", run: () => byId("refresh").click() },
         { cat: "Action", label: "🌐 Test Network Mesh", hint: "Cloudflare Latency, Jitter & Speed test", run: () => { void selectView("dashboard").then(() => byId("test-network").click()); } },
         { cat: "Action", label: "📋 Copy System Logs", hint: "Copy console output to clipboard", run: () => byId("copy-logs").click() },
-        { cat: "Action", label: "🔄 Scan All Updates (WinGet + PS)", hint: "Open Unified Update Center and scan", hidden: () => hiddenModules.includes("updates"), run: () => void selectView("updates") },
+        { cat: "Action", label: "🔄 Scan All Updates (WinGet + PS)", hint: "Open App Center Updates and scan", hidden: () => hiddenModules.includes("apps"), run: () => void selectView("updates") },
         { cat: "Action", label: "🌐 Probe All Homelab Nodes", hint: "Check reachability across all hosts", hidden: () => hiddenModules.includes("homelab"), run: () => void selectView("homelab").then(() => byId("homelab-probe-all")?.click()) },
         // Window & Layout
         { cat: "Window", label: "✨ First-Launch Setup Wizard", hint: "Theme, Layout, Telemetry, Privilege Mode & Tabs", run: () => preferences.openSetupWizard(0) },
@@ -1877,6 +3129,7 @@ async function start() {
         { cat: "Window", label: "✏️ Customize Dashboard Layout", hint: "Cards, Dock, Opacity", run: () => { void selectView("dashboard").then(() => preferences.openPanel("layout")); } },
         { cat: "Window", label: "🔒 Cycle Window Lock Mode", hint: "Unlocked → Position → Position & Size", run: () => void preferences.cycleLockMode() },
         { cat: "Window", label: "📌 Toggle Always on Top", hint: "Pin or unpin CoreWatch above other windows", run: () => void preferences.togglePin() },
+        { cat: "Window", label: "⛶ Toggle Full Screen (F11)", hint: "Borderless fullscreen mode (F11 · Esc to exit)", run: () => void toggleWindowFullscreen() },
         { cat: "Window", label: "◫ Toggle Telemetry Dock", hint: "Open/close right-edge docked frames drawer", run: () => preferences.toggleDock() },
         // Font Sizes
         { cat: "Font", label: "Aa Font Size: Small (88%)", hint: "Compact high-density typography", run: () => preferences.setFontSize("small") },
@@ -1946,6 +3199,11 @@ async function start() {
         else if (ev.key === "Enter" && cmdVisible[cmdIndex]) { ev.preventDefault(); const chosen = cmdVisible[cmdIndex]; cmdModal.close(); chosen.run(); }
     });
     document.addEventListener("keydown", (ev) => {
+        if (ev.ctrlKey && ev.shiftKey && ev.key === "F9" && !hiddenModules.includes("gameblackbox")) {
+            ev.preventDefault();
+            void ensureGameBlackbox().then((bb) => bb?.stampHotkey?.());
+            return;
+        }
         if (ev.ctrlKey && ev.key.toLowerCase() === "k" && !byId("diskPartitionerModal")?.matches(":popover-open")) {
             const otherDialog = document.querySelector("dialog[open]");
             if (otherDialog && otherDialog !== cmdModal) return;
@@ -1953,7 +3211,23 @@ async function start() {
             openCommandPalette();
         }
     });
-    modulesHub.init();
+    void refreshHeaderModePill();
+    window.__TAURI__?.event?.listen("profiles-changed", () => void refreshHeaderModePill()).catch(() => {});
+    setTimeout(() => void refreshAntiCheatGuardrail(), 2000);
+    setInterval(() => void refreshAntiCheatGuardrail(), 6000);
+    document.addEventListener("keydown", (ev) => {
+        if (ev.key !== "/" || ev.ctrlKey || ev.metaKey || ev.altKey) return;
+        const activeEl = document.activeElement;
+        if (activeEl && (["INPUT", "TEXTAREA", "SELECT"].includes(activeEl.tagName) || activeEl.isContentEditable)) return;
+        if (document.querySelector("dialog[open], [popover]:popover-open")) return;
+        const activePanel = document.querySelector(".tab-view-panel:not([hidden])");
+        const search = activePanel?.querySelector('input[type="search"]');
+        if (search && search.getClientRects().length) {
+            ev.preventDefault();
+            search.focus();
+            search.select();
+        }
+    });
     byId("lblTopProcess").addEventListener("click", async () => {
         const process = latestTopProcess;
         if (!process) return;
@@ -2378,12 +3652,71 @@ async function start() {
     });
     const maxBtn = byId("maximize");
     const popoutMaxBtn = byId("popout-maximize");
+    const fsBtn = byId("fullscreen");
+    const popoutFsBtn = byId("popout-fullscreen");
+    let isWindowFullscreen = false;
+    const syncFullscreenUi = async (forced) => {
+        try {
+            const active = typeof forced === "boolean"
+                ? forced
+                : await invoke("window_is_fullscreen").catch(() =>
+                    nativeWindow.isFullscreen?.().catch(() => Boolean(document.fullscreenElement))
+                );
+            isWindowFullscreen = Boolean(active);
+            document.documentElement.dataset.fullscreen = isWindowFullscreen ? "on" : "off";
+            if (!panels.kind && isWindowFullscreen) {
+                document.documentElement.dataset.dashboardMaximized = "on";
+            }
+            for (const btn of [fsBtn, popoutFsBtn]) {
+                if (!btn) continue;
+                btn.setAttribute("aria-pressed", String(isWindowFullscreen));
+                btn.title = isWindowFullscreen ? "Exit Full Screen (F11 / Esc)" : "Full Screen (F11)";
+                updateText(btn, "⛶");
+            }
+        } catch { /* ignore */ }
+    };
+    const toggleWindowFullscreen = async (targetState) => {
+        try {
+            const nextState = await invoke(
+                "toggle_window_fullscreen",
+                targetState === undefined ? {} : { fullscreen: Boolean(targetState) }
+            ).catch(async () => {
+                const current = await nativeWindow.isFullscreen?.().catch(() => isWindowFullscreen);
+                const next = targetState === undefined ? !current : Boolean(targetState);
+                await nativeWindow.setFullscreen?.(next);
+                return next;
+            });
+            await syncFullscreenUi(Boolean(nextState));
+            await syncMaxGlyph();
+        } catch (error) {
+            showToast("Full Screen toggle failed: " + String(error), "warn");
+        }
+    };
+    fsBtn?.addEventListener("click", () => void toggleWindowFullscreen());
+    popoutFsBtn?.addEventListener("click", () => void toggleWindowFullscreen());
+    document.addEventListener("keydown", (event) => {
+        if (event.key === "F11" && !event.ctrlKey && !event.altKey && !event.metaKey) {
+            event.preventDefault();
+            if (!event.repeat) void toggleWindowFullscreen();
+            return;
+        }
+        if (
+            event.key === "Escape"
+            && isWindowFullscreen
+            && !event.defaultPrevented
+            && !event.repeat
+            && !document.querySelector("dialog[open], [popover]:popover-open, .nav-dropdown.open")
+        ) {
+            event.preventDefault();
+            void toggleWindowFullscreen(false);
+        }
+    });
     const syncMaxGlyph = async () => {
         if (!nativeWindow.isMaximized) return;
         try {
             const maximized = await nativeWindow.isMaximized();
             if (!panels.kind) {
-                document.documentElement.dataset.dashboardMaximized = maximized || document.fullscreenElement ? "on" : "off";
+                document.documentElement.dataset.dashboardMaximized = maximized || isWindowFullscreen || document.fullscreenElement ? "on" : "off";
             }
             for (const btn of [maxBtn, popoutMaxBtn]) {
                 if (!btn) continue;
@@ -2495,11 +3828,29 @@ async function start() {
     })();
 
     const hudBtn = byId("btnHeaderHud");
+    let hudSetupCtrl = null;
+    const syncHudBtn = (st) => {
+        if (!hudBtn) return;
+        hudBtn.classList.toggle("active", Boolean(st?.open));
+        hudBtn.setAttribute("aria-pressed", String(Boolean(st?.open)));
+        window.cwSyncMoreActiveDot?.();
+        hudSetupCtrl?.sync?.(st);
+    };
+    const ensureHudSetup = () => hudSetupCtrl ? Promise.resolve(hudSetupCtrl) : loadOnce("hudsetup", async () => {
+        await Promise.all([ensureStyle("hud-setup.css"), ensureScript("hud-setup.js")]);
+        hudSetupCtrl = createHudSetup(invoke, syncHudBtn);
+        return hudSetupCtrl;
+    });
+    async function openHudSetup() {
+        if (panels.kind) return;
+        window.dispatchEvent(new CustomEvent("cw-close-overlays", { detail: { except: "hudSetupDialog" } }));
+        const ctrl = await ensureHudSetup();
+        await ctrl.open();
+    }
+    byId("settings-open-hud-setup")?.addEventListener("click", () => void openHudSetup());
+    window.__TAURI__?.event?.listen("open-hud-setup", () => void openHudSetup()).catch(() => {});
+    window.__TAURI__?.event?.listen("hud-state-changed", (ev) => syncHudBtn(ev.payload)).catch(() => {});
     if (hudBtn) {
-        const syncHudBtn = (st) => {
-            hudBtn.classList.toggle("active", Boolean(st?.open));
-            hudBtn.setAttribute("aria-pressed", String(Boolean(st?.open)));
-        };
         hudBtn.addEventListener("click", async () => {
             try {
                 const st = await invoke("hud_action", { action: { kind: "toggle" } });
@@ -2507,16 +3858,29 @@ async function start() {
                 showToast(st.open ? "Micro-HUD overlay opened" : "Micro-HUD overlay closed", "info", 1800);
             } catch (err) { showToast(String(err), "crit"); }
         });
-        bindContextMenu(hudBtn, "Micro-HUD actions", () => [{
-            id: "unlock-hud", name: "Unlock HUD click-through",
-            run: async () => {
-                try {
-                    const st = await invoke("hud_action", { action: { kind: "set_click_through", enabled: false } });
-                    syncHudBtn(st);
-                    showToast("Micro-HUD click-through unlocked", "info", 1800);
-                } catch (err) { showToast(String(err), "crit"); }
+        bindContextMenu(hudBtn, "Micro-HUD actions", () => [
+            {
+                id: "toggle-hud",
+                name: hudBtn.classList.contains("active") ? "⏹ Hide Micro-HUD" : "🖥️ Show Micro-HUD",
+                run: () => hudBtn.click()
+            },
+            {
+                id: "setup-hud",
+                name: "⚙️ Configure Micro-HUD (FPS & Metrics)…",
+                run: () => void openHudSetup()
+            },
+            {
+                id: "unlock-hud",
+                name: "🔓 Unlock HUD Click-Through",
+                run: async () => {
+                    try {
+                        const st = await invoke("hud_action", { action: { kind: "set_click_through", enabled: false } });
+                        syncHudBtn(st);
+                        showToast("Micro-HUD click-through unlocked", "info", 1800);
+                    } catch (err) { showToast(String(err), "crit"); }
+                }
             }
-        }]);
+        ]);
     }
     const STREAMER_KEY = "cw-streamer-mode-v1";
     const streamerBtns = [byId("btnStreamerMode"), byId("popout-streamer")].filter(Boolean);
@@ -2528,9 +3892,10 @@ async function start() {
             btn.classList.toggle("active", on);
             btn.setAttribute("aria-pressed", String(on));
             btn.title = on
-                ? "Streamer Mode ON — sensitive info is censored across all tabs (click to disable)"
-                : "Streamer Mode OFF — click to censor IPs, MACs, Hostnames, Paths, SSH, GitHub, Jira & Homelab info";
+                ? "Streamer Mode ON — Dashboard censored & sensitive tabs locked (click to disable)"
+                : "Streamer Mode OFF — click to censor Dashboard info and lock sensitive tabs with a warning";
         }
+        window.cwSyncMoreActiveDot?.();
         if (persist) {
             try { localStorage.setItem(STREAMER_KEY, on ? "1" : "0"); } catch {}
         }
@@ -2540,7 +3905,12 @@ async function start() {
         btn.addEventListener("click", () => {
             const next = document.documentElement.dataset.streamerMode !== "on";
             applyStreamerMode(next, true);
-            showToast(next ? "Streamer Mode ON — sensitive fields censored" : "Streamer Mode OFF", next ? "ok" : "info", 2000);
+            const msg = next
+                ? (STREAMER_SENSITIVE_VIEWS.has(currentView)
+                    ? `Streamer Mode ON — Dashboard censored & sensitive tabs locked (currently on ${viewLabel(currentView)})`
+                    : "Streamer Mode ON — Dashboard censored & sensitive tabs locked")
+                : "Streamer Mode OFF";
+            showToast(msg, next ? "ok" : "info", 2400);
         });
     }
     window.addEventListener("storage", (ev) => {
@@ -2548,54 +3918,216 @@ async function start() {
     });
     document.addEventListener("click", (ev) => {
         if (document.documentElement.dataset.streamerMode !== "on") return;
-        const sensitive = ev.target instanceof Element ? ev.target.closest('[data-sensitive="true"]') : null;
+        const el = ev.target instanceof Element ? ev.target : null;
+        const sensitive = el?.closest('#viewDashboardGrid [data-sensitive="true"], #dashboard-dock [data-sensitive="true"], #dashboard-attention-bar [data-sensitive="true"]');
         if (!sensitive) return;
         ev.preventDefault();
         ev.stopPropagation();
-        showToast("Censored in Streamer Mode", "warn", 1500);
+        showToast("Censored on Dashboard in Streamer Mode", "warn", 1500);
     }, true);
+    void syncFullscreenUi();
     void syncMaxGlyph();
-    document.addEventListener("fullscreenchange", () => void syncMaxGlyph());
+    document.addEventListener("fullscreenchange", () => {
+        void syncFullscreenUi();
+        void syncMaxGlyph();
+    });
     let maxGlyphTimer = 0;
     window.addEventListener("resize", () => {
         clearTimeout(maxGlyphTimer);
-        maxGlyphTimer = setTimeout(() => void syncMaxGlyph(), 120);
+        maxGlyphTimer = setTimeout(() => {
+            void syncFullscreenUi();
+            void syncMaxGlyph();
+        }, 120);
+    });
+    let exitInProgress = false;
+    const exitBtn = byId("exit");
+    exitBtn?.addEventListener("click", async () => {
+        if (exitInProgress) return;
+        exitInProgress = true;
+        exitBtn.disabled = true;
+        try {
+            // Flush any pending settings/theme saves, but never let a slow save block exiting.
+            await Promise.race([
+                Promise.resolve().then(() => preferences.flush()).catch((error) => log(String(error))),
+                new Promise((resolve) => setTimeout(resolve, 800))
+            ]);
+            const outcome = await invoke("request_app_exit");
+            if (outcome === "exiting") {
+                show("status", "Exiting RustCoreWatch…");
+                setTimeout(() => { exitInProgress = false; exitBtn.disabled = false; }, 4000);
+                return;
+            }
+        } catch (error) {
+            log("Exit command fallback: " + String(error));
+            try {
+                await nativeWindow.close();
+            } catch (closeErr) {
+                log(String(closeErr));
+            }
+        }
+        // Restored/minimized to tray or fallback recovered — keep EXIT clickable.
+        exitInProgress = false;
+        exitBtn.disabled = false;
     });
     for (const [id, action] of [
         ["minimize", "minimize"],
         ["maximize", "toggleMaximize"],
-        ["exit", "close"],
         ["popout-minimize", "minimize"],
         ["popout-maximize", "toggleMaximize"],
         ["popout-close", "close"]
     ]) {
         byId(id)?.addEventListener("click", async () => {
-            if (id === "exit") {
-                await preferences.flush().catch((error) => log(String(error)));
-            }
             try {
                 await nativeWindow[action]();
                 if (id === "maximize" || id === "popout-maximize") setTimeout(() => void syncMaxGlyph(), 60);
             } catch (error) { log(String(error)); }
         });
     }
-    const setStatus = (message) => show("status", message);
+    const setStatus = (message) => {
+        show("status", message);
+        scheduleHeaderFit(true);
+    };
+    let telemetryMode = "live";
+    let partitionerPaused = false;
+    let telemetryLiveConsoleResume = false;
+    function statusLabelForTelemetry() {
+        if (partitionerPaused) return "Paused (Partitioner)";
+        if (telemetryMode === "paused") return "Telemetry paused";
+        if (telemetryMode === "off") return "Telemetry off";
+        return "Live telemetry";
+    }
+    function syncStatusTooltip() {
+        const el = byId("status");
+        if (!el) return;
+        if (partitionerPaused) {
+            el.title = "Telemetry is paused automatically while Disk Partitioner is open";
+            return;
+        }
+        el.title = telemetryMode === "live"
+            ? "Telemetry ON (Live) — Left-click: Pause (freeze UI, instant resume) · Right-click: Choose Live / Pause / Off"
+            : telemetryMode === "paused"
+                ? "Telemetry PAUSED (0% collector CPU, sensor warm) — Left-click: Turn OFF (stop sensors & free RAM) · Right-click: Choose mode"
+                : "Telemetry OFF (lowest CPU & RAM) — Left-click: Resume Live Telemetry · Right-click: Choose mode";
+    }
+    async function applyTelemetryMode(nextMode, announce = true) {
+        if (partitionerPaused) {
+            if (announce) showToast("Telemetry is paused while Disk Partitioner is open.", "warn", 2200);
+            return;
+        }
+        const statusBtn = byId("status");
+        if (statusBtn) statusBtn.disabled = true;
+        try {
+            const applied = await invoke("set_telemetry_mode", { mode: nextMode });
+            telemetryMode = applied || nextMode;
+            setStatus(statusLabelForTelemetry());
+            syncStatusTooltip();
+            if (telemetryMode === "live") {
+                if (telemetryLiveConsoleResume) {
+                    telemetryLiveConsoleResume = false;
+                    void setLiveSystemConsole(true, false);
+                }
+                schedulePoll(0);
+                if (announce) showToast("Live telemetry resumed", "ok", 1600);
+            } else {
+                clearTimeout(pollTimer);
+                pollTimer = 0;
+                if (telemetryMode === "off" && liveConsoleActive) {
+                    telemetryLiveConsoleResume = true;
+                    void setLiveSystemConsole(false, false);
+                }
+                if (announce) {
+                    showToast(
+                        telemetryMode === "paused"
+                            ? "Telemetry paused — gauges frozen, collectors parked (instant resume)"
+                            : "Telemetry OFF — collectors & sensors stopped, caches & RAM trimmed",
+                        telemetryMode === "paused" ? "warn" : "info",
+                        2400
+                    );
+                }
+            }
+        } catch (error) {
+            log("Telemetry mode: " + String(error));
+            if (announce) showToast("Could not change telemetry state: " + String(error), "crit", 2600);
+        } finally {
+            if (statusBtn) statusBtn.disabled = false;
+        }
+    }
+    const statusPill = byId("status");
+    if (statusPill) {
+        statusPill.addEventListener("click", () => {
+            if (partitionerPaused) {
+                showToast("Telemetry is paused while Disk Partitioner is open.", "warn", 2200);
+                return;
+            }
+            const next = telemetryMode === "live" ? "paused" : telemetryMode === "paused" ? "off" : "live";
+            void applyTelemetryMode(next, true);
+        });
+        bindContextMenu(statusPill, "Telemetry Engine Mode", () => [
+            {
+                id: "tel-live",
+                name: (telemetryMode === "live" && !partitionerPaused ? "● " : "   ") + "🟢 Live Telemetry (ON)",
+                disabled: partitionerPaused || telemetryMode === "live",
+                run: () => void applyTelemetryMode("live", true)
+            },
+            {
+                id: "tel-paused",
+                name: (telemetryMode === "paused" && !partitionerPaused ? "● " : "   ") + "🟡 Pause Telemetry (Freeze UI · Instant Resume)",
+                disabled: partitionerPaused || telemetryMode === "paused",
+                run: () => void applyTelemetryMode("paused", true)
+            },
+            {
+                id: "tel-off",
+                name: (telemetryMode === "off" && !partitionerPaused ? "● " : "   ") + "🔴 Telemetry OFF (Stop Sensors & Free RAM)",
+                disabled: partitionerPaused || telemetryMode === "off",
+                run: () => void applyTelemetryMode("off", true)
+            }
+        ]);
+    }
     byId("selMonitorPicker").addEventListener("change", renderSelectedDisplay);
     byId("console-live-toggle")?.addEventListener("click", () => {
         void setLiveSystemConsole(!liveConsoleActive, true);
     });
+    let currentLogFilter = "all";
+    const logFilterLabels = { all: "Options", system: "System", external: "Sources", errors: "Errors" };
+    const applyLogFilter = (mode) => {
+        currentLogFilter = logFilterLabels[mode] ? mode : "all";
+        const box = byId("console-box");
+        box.classList.toggle("filter-errors", currentLogFilter === "errors");
+        box.classList.toggle("filter-system", currentLogFilter === "system");
+        box.classList.toggle("filter-external", currentLogFilter === "external");
+        for (const other of document.querySelectorAll("[data-log-filter]")) {
+            other.classList.toggle("active", other.dataset.logFilter === currentLogFilter);
+        }
+        const optBtn = byId("console-options-btn");
+        const optLabel = byId("console-options-label");
+        if (optLabel) optLabel.textContent = logFilterLabels[currentLogFilter];
+        if (optBtn) optBtn.classList.toggle("has-filter", currentLogFilter !== "all");
+    };
     for (const btn of document.querySelectorAll("[data-log-filter]")) {
-        btn.addEventListener("click", () => {
-            const mode = btn.dataset.logFilter;
-            const box = byId("console-box");
-            box.classList.toggle("filter-errors", mode === "errors");
-            box.classList.toggle("filter-system", mode === "system");
-            box.classList.toggle("filter-external", mode === "external");
-            for (const other of document.querySelectorAll("[data-log-filter]")) {
-                other.classList.toggle("active", other === btn);
-            }
-        });
+        btn.addEventListener("click", () => applyLogFilter(btn.dataset.logFilter));
     }
+    byId("console-options-btn")?.addEventListener("click", async () => {
+        const optBtn = byId("console-options-btn");
+        const srcCount = byId("console-sources-count")?.textContent?.trim();
+        const items = [
+            {
+                id: "live-toggle",
+                group: "Stream",
+                name: liveConsoleActive ? "🟢 Live System Stream: ON" : "🔴 Live System Stream: OFF",
+                active: liveConsoleActive,
+                run: () => setLiveSystemConsole(!liveConsoleActive, true)
+            },
+            { id: "filter-all", group: "Log Filter", name: "All Logs", active: currentLogFilter === "all", run: () => applyLogFilter("all") },
+            { id: "filter-system", group: "Log Filter", name: "System", active: currentLogFilter === "system", run: () => applyLogFilter("system") },
+            { id: "filter-external", group: "Log Filter", name: "Sources", active: currentLogFilter === "external", run: () => applyLogFilter("external") },
+            { id: "filter-errors", group: "Log Filter", name: "Errors", active: currentLogFilter === "errors", run: () => applyLogFilter("errors") },
+            { id: "sources", group: "Actions", name: srcCount ? `📎 External Sources ${srcCount}` : "📎 External Sources…", run: () => byId("console-sources-btn")?.click() },
+            { id: "copy-logs", group: "Actions", name: "📋 Copy Logs", run: () => byId("copy-logs")?.click() },
+            { id: "clear-logs", group: "Actions", name: "✕ Clear Logs", run: () => byId("clear-logs")?.click() }
+        ];
+        const choice = await openInlineDropdown(optBtn, items, { label: "Log Console Options", align: "right", minWidth: 215 });
+        await items.find((item) => item.id === choice)?.run?.();
+    });
     const sourcesDialog = byId("console-sources-dialog");
     const sourcesRows = byId("console-sources-rows");
     const sourceKindSel = byId("console-source-kind");
@@ -2750,6 +4282,17 @@ async function start() {
         }
     });
     byId("refresh").addEventListener("click", async () => {
+        closeDropdowns();
+        if (telemetryMode !== "live" && !partitionerPaused) {
+            showToast(
+                telemetryMode === "paused"
+                    ? "Telemetry is paused — click Telemetry paused to resume."
+                    : "Telemetry is OFF — click Telemetry off to start.",
+                "warn",
+                2200
+            );
+            return;
+        }
         try {
             await invoke("refresh");
             log("Refresh requested.");
@@ -2811,6 +4354,11 @@ async function start() {
             run: () => dashboardCommand("window_menu_action", { action: id })
         }));
         items.push({
+            id: "fullscreen",
+            name: isWindowFullscreen ? "Exit Full Screen (F11)" : "Full Screen (F11)",
+            run: () => void toggleWindowFullscreen()
+        });
+        items.push({
             id: "close-window", name: "Close",
             run: () => panels.kind ? nativeWindow.close() : byId("exit").click()
         });
@@ -2828,7 +4376,7 @@ async function start() {
     for (const region of [headerDeck, byId("popout-toolbar")]) {
         region.addEventListener("contextmenu", (event) => {
             const control = event.target.closest("button, a, input, select, textarea");
-            if (event.defaultPrevented || (control && !["minimize", "maximize", "exit", "popout-minimize", "popout-maximize", "popout-close"].includes(control.id))) return;
+            if (event.defaultPrevented || (control && !["minimize", "maximize", "fullscreen", "exit", "popout-minimize", "popout-maximize", "popout-fullscreen", "popout-close"].includes(control.id))) return;
             event.preventDefault();
             void showWindowMenu({ x: event.clientX, y: event.clientY });
         });
@@ -2866,13 +4414,14 @@ async function start() {
     let connected = false;
     let notes = new Set();
     let smokeSent = false;
+    let benchmarkSent = false;
     let pollInterval = 500;
     let pollTimer = 0;
     let pollInFlight = false;
     function schedulePoll(delay) {
         clearTimeout(pollTimer);
         pollTimer = 0;
-        if (!document.hidden && !pollInFlight) {
+        if (!document.hidden && !pollInFlight && (telemetryMode === "live" || partitionerPaused)) {
             // Keep the native collectors at the configured rate and give the maximized
             // Dashboard's WebView extra time for input and painting between refreshes.
             const maximizedDashboard = document.documentElement.dataset.dashboardMaximized === "on"
@@ -2889,7 +4438,7 @@ async function start() {
         if (document.hidden) {
             clearTimeout(pollTimer);
             pollTimer = 0;
-        } else {
+        } else if (telemetryMode === "live" || partitionerPaused) {
             schedulePoll(0);
         }
     });
@@ -2903,7 +4452,7 @@ async function start() {
                 pollInterval = sample.pollIntervalMs;
                 document.documentElement.style.setProperty("--cw-bar-transition", Math.round(pollInterval * 0.88) + "ms");
             }
-            modulesHub.updateAlertBell(sample.unreadAlerts || 0);
+            updateHeaderAlertBell(sample.unreadAlerts || 0);
             if (sample.live) renderLive(sample.live);
             if (sample.details) {
                 renderDetails(sample.details, sample.smokeTest);
@@ -2920,15 +4469,65 @@ async function start() {
                 }
                 notes = new Set(sample.details.notes);
             }
+            if (sample.telemetryMode) telemetryMode = sample.telemetryMode;
+            partitionerPaused = Boolean(sample.partitionerPaused);
             if (!connected && sample.live) {
                 connected = true;
-                setStatus("Live telemetry");
+                setStatus(statusLabelForTelemetry());
+                syncStatusTooltip();
                 log("RustCoreWatch native telemetry engine connected.");
             } else if (connected) {
-                const desired = sample.telemetryPaused ? "Paused (Partitioner)" : "Live telemetry";
+                const desired = statusLabelForTelemetry();
                 const showingTransientError = byId("status").textContent === "Action failed. See log." && Date.now() < statusErrorUntil;
                 if (byId("status").textContent !== desired && !showingTransientError) {
                     setStatus(desired);
+                    syncStatusTooltip();
+                }
+            }
+            if (!panels.kind && sample.benchmarkIdle && !benchmarkSent && sample.live && revision) {
+                benchmarkSent = true;
+                const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+                const measureP95FrameMs = (durationMs) => new Promise((resolve) => {
+                    const deltas = [];
+                    let prev = performance.now();
+                    const end = prev + durationMs;
+                    function step(now) {
+                        deltas.push(now - prev);
+                        prev = now;
+                        if (now < end) requestAnimationFrame(step);
+                        else {
+                            deltas.sort((a, b) => a - b);
+                            const idx = Math.min(deltas.length - 1, Math.floor(deltas.length * 0.95));
+                            resolve(deltas.length ? deltas[idx] : 0);
+                        }
+                    }
+                    requestAnimationFrame(step);
+                });
+                const stages = [];
+                try {
+                    for (const [stageName, settleMs, sampleMs] of [
+                        ["windowed", 1500, 2200],
+                        ["maximized", 1000, 2200],
+                        ["micro_hud", 1000, 2000]
+                    ]) {
+                        await invoke("benchmark_idle_prepare", { stage: stageName });
+                        await sleep(settleMs);
+                        const domNodes = document.getElementsByTagName("*").length;
+                        const [p95FrameMs, res] = await Promise.all([
+                            measureP95FrameMs(sampleMs),
+                            invoke("benchmark_idle_sample", {
+                                stage: stageName,
+                                durationMs: sampleMs,
+                                domNodes,
+                                p95FrameMs: null
+                            })
+                        ]);
+                        res.p95FrameMs = Math.round(p95FrameMs * 100) / 100;
+                        stages.push(res);
+                    }
+                    await invoke("benchmark_idle_finish", { stages, error: null });
+                } catch (err) {
+                    await invoke("benchmark_idle_finish", { stages, error: String(err) });
                 }
             }
             if (!panels.kind && sample.smokeTest && !smokeSent && sample.details && revision && sample.live?.cpu_percent != null
@@ -3012,7 +4611,10 @@ async function start() {
                             throw new Error("Night Light strength did not match its live Windows state.");
                         }
                     }
-                    if (!document.querySelector(".rust-version").getClientRects().length
+                    const versionEl = document.querySelector(".rust-version");
+                    const versionExpectedVisible = headerDeck.dataset.headerDensity !== "minimal";
+                    if (!versionEl?.textContent?.trim()
+                        || (versionExpectedVisible && !versionEl.getClientRects().length)
                         || byId("lblPendingReboot").textContent !== current.pendingReboot
                         || byId("lblPendingReboot").disabled !== (current.pendingReboot !== "Yes")
                         || byId("lblPsVersion").textContent !== (current.powershell ?? "Check")
@@ -3087,6 +4689,36 @@ async function start() {
                         throw new Error("Power plan did not open as an inline dropdown.");
                     }
                     closeInlineDropdown(false);
+                    // Verify UltimaDiagX, WriteWatch, and Disk Map before Tasks & Ports loads tasks.css so standalone lazy CSS stays self-contained
+                    await selectView("diagx");
+                    const diagCounts = byId("diag-counts");
+                    const diagPanelRect = byId("viewUltimaDiagXPanel")?.getBoundingClientRect();
+                    if (!diagPanelRect || diagPanelRect.height < 100 || !diagCounts || getComputedStyle(diagCounts).display !== "flex") {
+                        throw new Error("UltimaDiagX did not load tasks.css / diagnostics.css cleanly when opened standalone.");
+                    }
+                    const testCatalog = await invoke("settings_action", { action: { kind: "catalog" } });
+                    await selectView("writewatch");
+                    const wwRect = byId("viewWriteWatchPanel")?.getBoundingClientRect();
+                    if (!wwRect || wwRect.height < 100 || !byId("ww-kpi-rate")?.textContent || !byId("ww-drives-strip")?.children.length) {
+                        throw new Error("WriteWatch rendered blank or failed to render KPIs/drive strip when opened first.");
+                    }
+                    await selectView("diskmap", testCatalog.smokeDiskRoot);
+                    const dmRect = byId("viewDiskMapPanel")?.getBoundingClientRect();
+                    const dmCanvas = byId("disk-map-canvas");
+                    if (!dmRect || dmRect.height < 100 || !dmCanvas || dmCanvas.width === 0
+                        || Number(byId("disk-map-treemap").dataset.tileCount || 0) === 0
+                        || !byId("disk-map-rows").querySelector("tr") || !byId("disk-map-status").textContent.includes("items shown")) {
+                        throw new Error("Disk Map rendered blank or failed to render totals, rows, and Canvas treemap when opened first.");
+                    }
+                    const dmInsights = byId("disk-map-insights");
+                    if (!dmInsights || dmInsights.hidden
+                        || dmInsights.getBoundingClientRect().bottom > byId("disk-map-treemap").getBoundingClientRect().top + 2) {
+                        throw new Error("Disk Map Largest Offenders card did not lead above the treemap.");
+                    }
+                    document.querySelector('[data-disk-mode="extensions"]').click();
+                    if (!byId("disk-map-rows").textContent.includes(".js") || !byId("disk-map-treemap").hidden) {
+                        throw new Error("Disk Map did not switch to the extension breakdown.");
+                    }
                     await selectView("network", "adapters");
                     const adapters = byId("adapterInterfaceContainer");
                     if (!adapters.querySelector(".network-adapter-card, .driver-text-node")) {
@@ -3098,6 +4730,19 @@ async function start() {
                     }
                     if (adapters.scrollWidth > adapters.clientWidth + 1) {
                         throw new Error("Network adapter cards overflowed horizontally.");
+                    }
+                    await selectView("network", "diagnostics");
+                    await networkView.runOrderedCheck();
+                    if (byId("netOrderedStages").querySelectorAll(".net-stage-card.is-pass").length !== 4) {
+                        throw new Error("Ordered 4-stage network check did not render 4 passing stage cards.");
+                    }
+                    await invoke("network_dropout_start", { windowMins: 5, intervalMs: 1000, target: "127.0.0.1" });
+                    await new Promise((r) => setTimeout(r, 150));
+                    const dropSnap = await invoke("network_dropout_status");
+                    const dropExport = await invoke("network_dropout_export", { redacted: true });
+                    await invoke("network_dropout_stop");
+                    if (!dropSnap.target || !dropExport.includes("Intermittent Dropout Report")) {
+                        throw new Error("Network Dropout Recorder did not capture or export redacted report.");
                     }
                     await selectView("network", "wifiroutes");
                     if (!byId("netRoutesContainer").querySelector("pre")) throw new Error("Routes pane did not render");
@@ -3118,18 +4763,6 @@ async function start() {
                         }
                         byId("dashboard-dialog").close("cancel");
                     }
-                    const testCatalog = await invoke("settings_action", { action: { kind: "catalog" } });
-                    await selectView("diskmap", testCatalog.smokeDiskRoot);
-                    const dmCanvas = byId("disk-map-canvas");
-                    if (!byId("viewDiskMapPanel").getClientRects().length || !dmCanvas || dmCanvas.width === 0
-                        || Number(byId("disk-map-treemap").dataset.tileCount || 0) === 0
-                        || !byId("disk-map-rows").querySelector("tr") || !byId("disk-map-status").textContent.includes("items shown")) {
-                        throw new Error("Disk Map did not render the scan totals, rows, and Canvas treemap.");
-                    }
-                    document.querySelector('[data-disk-mode="extensions"]').click();
-                    if (!byId("disk-map-rows").textContent.includes(".js") || !byId("disk-map-treemap").hidden) {
-                        throw new Error("Disk Map did not switch to the extension breakdown.");
-                    }
                     await selectView("diagx", latestCrash?.key);
                     if (!byId("viewUltimaDiagXPanel").getClientRects().length || byId("diag-channels").childElementCount !== 10
                         || !byId("diag-status").textContent.includes("events")) {
@@ -3149,16 +4782,35 @@ async function start() {
                         if (restored.length) throw new Error("Restoring the event did not clear the saved mark.");
                     }
                     await selectView("dashboard");
-                    // Verify Disk Partitioner pauses and resumes live telemetry cleanly
-                    await diskPartitioner.open();
+                    // Verify Disk Partitioner trigger button lazy-loads, pauses, and resumes live telemetry cleanly
+                    byId("btnOpenDiskPartitioner").click();
+                    for (let i = 0; i < 80 && (!byId("diskPartitionerModal").matches(":popover-open") || diskPartitioner.isBusy()); i++) {
+                        await new Promise((r) => setTimeout(r, 50));
+                    }
                     const pausedSnap = await invoke("snapshot", { after: revision });
                     if (!pausedSnap.telemetryPaused || !byId("diskPartitionerModal").matches(":popover-open")) {
-                        throw new Error("Disk Partitioner did not pause live telemetry while open.");
+                        throw new Error("Disk Partitioner button did not lazy-load and pause live telemetry while open.");
                     }
                     await diskPartitioner.close();
                     const resumedSnap = await invoke("snapshot", { after: revision });
                     if (resumedSnap.telemetryPaused) {
                         throw new Error("Disk Partitioner did not resume live telemetry when closed.");
+                    }
+                    // Verify Live Telemetry pill cycles Live (green) -> Paused (yellow) -> Off (red) -> Live (green)
+                    await applyTelemetryMode("paused", false);
+                    const telPaused = await invoke("snapshot", { after: revision });
+                    if (telPaused.telemetryMode !== "paused" || !byId("status").classList.contains("is-paused")) {
+                        throw new Error("Telemetry pill did not enter Paused (yellow) state.");
+                    }
+                    await applyTelemetryMode("off", false);
+                    const telOff = await invoke("snapshot", { after: revision });
+                    if (telOff.telemetryMode !== "off" || !byId("status").classList.contains("is-off")) {
+                        throw new Error("Telemetry pill did not enter Off (red) state.");
+                    }
+                    await applyTelemetryMode("live", false);
+                    const telLive = await invoke("snapshot", { after: revision });
+                    if (telLive.telemetryMode !== "live" || !byId("status").classList.contains("is-live")) {
+                        throw new Error("Telemetry pill did not resume Live (green) state.");
                     }
                     // Verify header dropdown toggle & Escape close + window lock round-trip
                     byId("tabSystemMenu").click();
@@ -3172,23 +4824,36 @@ async function start() {
                     await invoke("set_window_lock_mode", { mode: "position" });
                     await invoke("set_window_lock_mode", { mode: "all" });
                     await invoke("set_window_lock_mode", { mode: "none" });
-                    // Verify newly translated native Rust module views (all remaining modules including RGB Studio & Thermal Lab)
+                    // Verify newly translated native Rust module views (lazy templates + dynamic JS/CSS)
                     const viewPanels = new Map(views.map(([v, , p]) => [v, p]));
-                    for (const viewName of ["profiles", "startup", "alerts", "snapshots", "backupsync", "battery", "security", "docker", "wsl", "sshcerts", "homelab", "apps", "appstore", "devices", "organizer", "github", "jira", "sharing", "gamepad", "gamingdevices", "rgbstudio", "thermal", "plugins"]) {
+                    for (const viewName of ["profiles", "startup", "alerts", "snapshots", "backupsync", "battery", "security", "docker", "wsl", "sshcerts", "homelab", "apps", "appstore", "devices", "organizer", "writewatch", "github", "jira", "sharing", "gamepad", "gamingdevices", "rgbstudio", "thermal", "plugins"]) {
                         await selectView(viewName);
                         const panelEl = byId(viewPanels.get(viewName));
                         if (!panelEl || !panelEl.getClientRects().length) {
                             throw new Error(`Module view '${viewName}' panel did not become visible.`);
                         }
-                    }
-                    if (!byId("rgb-presets-list").querySelector(".rgb-preset-chip") || !byId("rgb-effects-grid").querySelector(".rgb-effect-btn")) {
-                        throw new Error("RGB Studio did not render its effects and lighting presets.");
-                    }
-                    if (!byId("thermal-overall-pill") || !byId("thermal-aio-strip").textContent.includes("AIO")
-                        || byId("thermal-providers-bar").querySelectorAll(".thermal-provider-pill").length !== 6) {
-                        throw new Error("Thermal & Cooling Lab did not render its health, AIO, and 6 hybrid provider badges.");
+                        if (viewName === "devices") {
+                            const devWrap = panelEl.querySelector(".mod-table-wrap");
+                            const devH = devWrap?.getBoundingClientRect().height || 0;
+                            if (!devWrap || devH < Math.floor(window.innerHeight * 0.45)) {
+                                throw new Error(`Devices & Drivers table wrap did not expand to fill viewport height (${Math.round(devH)}px of ${window.innerHeight}px).`);
+                            }
+                        }
+                        if (viewName === "writewatch" && (!byId("ww-kpi-rate")?.textContent || !byId("ww-drives-strip")?.children.length)) {
+                            throw new Error("WriteWatch did not render live write KPIs and drive wear strip.");
+                        }
+                        if (viewName === "rgbstudio" && (!byId("rgb-presets-list")?.querySelector(".rgb-preset-chip") || !byId("rgb-effects-grid")?.querySelector(".rgb-effect-btn"))) {
+                            throw new Error("RGB Studio did not render its effects and lighting presets.");
+                        }
+                        if (viewName === "thermal" && (!byId("thermal-overall-pill") || !byId("thermal-aio-strip")?.textContent.includes("AIO")
+                            || byId("thermal-providers-bar").querySelectorAll(".thermal-provider-pill").length !== 6)) {
+                            throw new Error("Thermal & Cooling Lab did not render its health, AIO, and 6 hybrid provider badges.");
+                        }
                     }
                     await selectView("dashboard");
+                    if (byId("tabViewHost")?.childElementCount !== 0) {
+                        throw new Error("Lazy tab host did not unmount inactive tab panels when returning to Dashboard.");
+                    }
                     // Verify vertical-only resize handles on all frames, Network sub-sections & MAC cell, and Live System Console toggle
                     if (document.querySelectorAll("#viewDashboardGrid > .dashboard-card > .card-resize-handle").length !== fullDashboardLayout.order.length) {
                         throw new Error("Vertical resize handles were not attached to all dashboard cards.");
@@ -3219,14 +4884,14 @@ async function start() {
                     if ((await invoke("dashboard_preferences")).settings.general.runAsAdmin) {
                         throw new Error("Launch Privilege Mode (Standard User) did not restore through IPC.");
                     }
-                    byId("settings-open-wizard").click();
+                    await preferences.openSetupWizard(0);
                     const wizard = byId("cwSetupWizard");
                     if (!wizard.open || wizard.querySelectorAll("[data-wizard-theme]").length !== appearancePalettes.length) {
                         throw new Error(`Setup Wizard Step 1 did not render all ${appearancePalettes.length} theme presets.`);
                     }
                     byId("cwWizardNext").click();
-                    if (wizard.querySelectorAll("[data-wizard-layout]").length !== 4 || wizard.querySelectorAll(".cw-wizard-card-row").length !== fullDashboardLayout.order.length) {
-                        throw new Error("Setup Wizard Step 2 did not render layout presets and all telemetry cards.");
+                    if (wizard.querySelectorAll("[data-wizard-layout]").length !== 5 || wizard.querySelectorAll(".cw-wizard-card-row").length !== fullDashboardLayout.order.length) {
+                        throw new Error("Setup Wizard Step 2 did not render all 5 layout presets and telemetry cards.");
                     }
                     byId("cwWizardNext").click();
                     if (wizard.querySelectorAll("[data-wizard-priv]").length !== 2 || wizard.querySelectorAll("[data-wizard-poll]").length !== 3) {
@@ -3240,6 +4905,37 @@ async function start() {
                     if (wizard.open) {
                         throw new Error("Setup Wizard did not close cleanly.");
                     }
+                    // Verify lazy-loaded Micro-HUD Configurator dialog & HUD-only FPS metric
+                    await openHudSetup();
+                    const hudDlg = byId("hudSetupDialog");
+                    if (!hudDlg?.open || hudDlg.querySelectorAll(".hud-metric-row").length !== 9
+                        || !hudDlg.textContent.includes("HUD-ONLY")) {
+                        throw new Error("Micro-HUD Setup screen did not render all 9 modular metrics and HUD-ONLY FPS badge.");
+                    }
+                    hudDlg.close();
+                    // Verify optional Quick Health layout preset & On-Demand Slowdown Check + Before/After diff
+                    document.querySelector('[data-layout-preset="quickhealth"]')?.click();
+                    const qhBar = byId("dashboard-attention-bar");
+                    if (!qhBar || qhBar.hidden || !byId("layout-toggle")) {
+                        throw new Error("Quick Health layout preset did not surface Needs Attention / Quick Health bar.");
+                    }
+                    document.querySelector('[data-layout-preset="full"]')?.click();
+                    await openSlowdownCheck(false);
+                    if (!slowdownModal?.open || !byId("sd-score")?.textContent.includes("/100")) {
+                        throw new Error("On-Demand Slowdown Check modal did not open and score live system state.");
+                    }
+                    await openSlowdownCheck(true);
+                    if (byId("sd-diffs-wrap")?.hidden || !byId("sd-diffs")?.children.length) {
+                        throw new Error("Slowdown Check Re-check did not render Before vs After verification deltas.");
+                    }
+                    renderSlowdownReport({
+                        ...lastSlowdownReport,
+                        baseline: { ...lastSlowdownReport.baseline, cpuTempC: 54.5 }
+                    });
+                    if (!byId("sd-kpis")?.textContent.includes(formatTempDisplay(54.5))) {
+                        throw new Error("Slowdown Check KPI grid did not format non-null CPU temperature.");
+                    }
+                    slowdownModal.close();
                     if (smokeErrors.length) {
                         throw new Error("Runtime JS/console errors detected: " + smokeErrors.join(" | "));
                     }

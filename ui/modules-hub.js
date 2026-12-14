@@ -214,6 +214,7 @@ function createModulesHub(invoke, helpers) {
                     scenesData = next;
                     renderScenesPanel();
                     void loadProfiles();
+                    window.__TAURI__?.event?.emit?.("profiles-changed").catch(() => {});
                     show("profiles-status", msg);
                     toast(msg, "ok");
                 } catch (e) { show("profiles-status", String(e)); }
@@ -712,7 +713,79 @@ function createModulesHub(invoke, helpers) {
             if ([...selA.options].some((o) => o.value === prevA)) selA.value = prevA;
             if ([...selB.options].some((o) => o.value === prevB)) selB.value = prevB;
             show("snapshots-status", `${list.length} saved snapshot(s).`);
+            if (!timelineData) void loadSnapshotTimeline();
         } catch (err) { show("snapshots-status", String(err)); }
+    }
+
+    let timelineData = null;
+    let timelineCat = "all";
+    function renderSnapshotTimeline() {
+        const listEl = byId("snap-timeline-list");
+        const sumEl = byId("snap-timeline-summary");
+        if (!listEl || !timelineData) return;
+        if (sumEl) sumEl.textContent = timelineData.correlationSummary || "";
+        const items = (timelineData.events || []).filter((e) => timelineCat === "all" || e.category === timelineCat);
+        listEl.replaceChildren();
+        if (!items.length) {
+            listEl.append(element("div", "mod-card", "No events match this filter in the selected window."));
+            return;
+        }
+        const catMeta = {
+            update: ["🔄 UPDATE", "neutral"],
+            driver: ["🧩 DRIVER", "neutral"],
+            app: ["📦 APP", "ok"],
+            snapshot: ["📸 DIFF", "ok"],
+            crash: ["💥 CRASH", "crit"],
+            capture: ["📊 CAPTURE", "warn"]
+        };
+        for (const ev of items) {
+            const card = element("div", "mod-card");
+            const head = element("div", "mod-card-head");
+            const [lbl, tone] = catMeta[ev.category] || [ev.category.toUpperCase(), "neutral"];
+            head.append(element("strong", "", ev.title), pill(lbl, ev.severity === "crit" ? "crit" : ev.severity === "warn" ? "warn" : tone));
+            card.append(
+                head,
+                element("div", "mod-card-sub", `${ev.dateLabel} · ${ev.detail}`)
+            );
+            if (ev.correlatedWith) {
+                const corr = pill(`🔗 ${ev.correlatedWith}`, "warn");
+                corr.style.marginTop = "4px";
+                card.append(corr);
+            }
+            listEl.append(card);
+        }
+    }
+    async function loadSnapshotTimeline() {
+        const btn = byId("snap-timeline-refresh");
+        const days = Number(byId("snap-timeline-days")?.value || 30);
+        await withBusy("snap-timeline", btn, async () => {
+            show("snap-timeline-summary", "Scanning updates, drivers, apps, snapshot diffs, crashes & captures…");
+            try {
+                timelineData = await invoke("snapshots_timeline", { days });
+                renderSnapshotTimeline();
+            } catch (err) {
+                show("snap-timeline-summary", `Timeline scan failed: ${err}`);
+            }
+        });
+    }
+    byId("snap-timeline-refresh")?.addEventListener("click", () => void loadSnapshotTimeline());
+    byId("snap-timeline-days")?.addEventListener("change", () => void loadSnapshotTimeline());
+    byId("snap-timeline-copy")?.addEventListener("click", () => void withBusy("snap-tl-copy", byId("snap-timeline-copy"), async () => {
+        try {
+            const days = Number(byId("snap-timeline-days")?.value || 30);
+            const md = await invoke("snapshots_timeline_markdown", { days });
+            await navigator.clipboard.writeText(md);
+            toast("Copied redacted Change Timeline (Markdown)", "ok");
+        } catch (err) { toast(String(err), "crit"); }
+    }));
+    for (const pillBtn of document.querySelectorAll("[data-tl-cat]")) {
+        pillBtn.addEventListener("click", () => {
+            timelineCat = pillBtn.dataset.tlCat || "all";
+            for (const b of document.querySelectorAll("[data-tl-cat]")) {
+                b.classList.toggle("active", b === pillBtn);
+            }
+            renderSnapshotTimeline();
+        });
     }
 
     byId("snap-capture-btn")?.addEventListener("click", (ev) => void withBusy("snapshots", ev.currentTarget, async () => {
@@ -976,14 +1049,22 @@ function createModulesHub(invoke, helpers) {
             for (const j of data.jobs) {
                 const card = element("div", "mod-card");
                 const head = element("div", "mod-card-head");
-                head.append(element("strong", "", `💾 ${j.name}`), pill(j.mode.toUpperCase(), j.mode === "mirror" ? "warn" : "ok"));
+                const badges = element("div", "panel-actions");
+                badges.append(pill(j.mode.toUpperCase(), j.mode === "mirror" ? "warn" : "ok"));
+                if (j.mode === "mirror" && j.versioning) {
+                    badges.append(pill("🛡️ VERSIONED", "ok"));
+                }
+                head.append(element("strong", "", `💾 ${j.name}`), badges);
                 const acts = element("div", "panel-actions");
                 const dry = actionButton("Dry-Run", () => void runBackupAction({ kind: "run_job", id: j.id, dry_run: true }, dry));
                 const run = actionButton("Run Sync", async () => {
                     if (j.mode === "mirror") {
+                        const vaultNote = j.versioning
+                            ? "\n\n🛡️ Versioning is ON: deleted or overwritten destination files will be saved to _CoreWatch_Previous first."
+                            : "";
                         const ok = await confirmDashboardAction(
                             `Run Mirror Sync '${j.name}'?`,
-                            `Robocopy /MIR will DELETE files in '${j.destination}' that do not exist in '${j.source}'.`,
+                            `Direction: ${j.source}  →  ${j.destination}\n\nRobocopy /MIR will DELETE files in '${j.destination}' that do not exist in '${j.source}'.${vaultNote}`,
                             "Run Mirror"
                         );
                         if (!ok) return;
@@ -1058,6 +1139,7 @@ function createModulesHub(invoke, helpers) {
                 source: f.source.value,
                 destination: f.destination.value,
                 mode: f.mode.value,
+                versioning: Boolean(f.versioning?.checked),
                 excludes: f.excludes.value.split(",").map((s) => s.trim()).filter(Boolean),
                 lastRunMs: null,
                 lastStatus: null
@@ -1096,6 +1178,28 @@ function createModulesHub(invoke, helpers) {
                         kpiChip("Session", data.isAdmin ? "Administrator" : "Standard User", data.isAdmin ? "ok" : "warn"),
                         kpiChip("%TEMP% Bloat", `${fmtBytes(data.tempBloatBytes)} (${data.tempFileCount} files)`, data.tempBloatBytes > 1024 ** 3 ? "warn" : "ok"),
                         kpiChip("PATH Audit", missingPath || dupPath ? `${missingPath} missing · ${dupPath} dup` : `${data.pathEntries.length} clean`, missingPath || dupPath ? "warn" : "ok")
+                    );
+                }
+                const acCard = byId("security-anticheat-card");
+                if (acCard) {
+                    acCard.replaceChildren();
+                    const acHead = element("div", "mod-card-head");
+                    acHead.append(
+                        element("strong", "", "🎮 Anti-Cheat Readiness Check (Vanguard · FACEIT · EA · BattlEye · EAC)"),
+                        pill(data.antiCheatReady ? "READY" : "BLOCKED", data.antiCheatReady ? "ok" : "crit")
+                    );
+                    const pillsRow = element("div", "panel-actions");
+                    pillsRow.style.flexWrap = "wrap";
+                    pillsRow.style.marginTop = "6px";
+                    for (const c of (data.antiCheatChecks || [])) {
+                        const tag = pill(`${c.label}: ${c.value}`, c.status);
+                        tag.title = c.detail || "";
+                        pillsRow.append(tag);
+                    }
+                    acCard.append(
+                        acHead,
+                        element("div", "mod-card-sub", data.antiCheatSummary || ""),
+                        pillsRow
                     );
                 }
                 const grid = byId("security-checks-grid");
@@ -1333,16 +1437,79 @@ function createModulesHub(invoke, helpers) {
     });
 
     // =========================================================================
-    // 10. INSTALLED APPS (Filters, Sortable Columns, Full Catalog Expansion)
+    // 10. APP CENTER: INSTALLED APPS + UPDATE FLAGS + LAUNCHERS
     // =========================================================================
     let installedApps = [];
     let appsFilter = "all";
     let appsShowAll = false;
     const appsSort = { key: "name", dir: 1 };
 
+    function normalizeAppKey(raw) {
+        return String(raw || "")
+            .toLowerCase()
+            .replace(/…$/g, "")
+            .replace(/\([^)]*\)/g, " ")
+            .replace(/[^a-z0-9]+/g, " ")
+            .trim();
+    }
+
+    function matchUpgradeForApp(app, upgrades) {
+        if (!Array.isArray(upgrades) || !upgrades.length) return null;
+        const appNorm = normalizeAppKey(app.name);
+        if (!appNorm) return null;
+        const appCompact = appNorm.replace(/\s+/g, "");
+        let best = null;
+        for (const u of upgrades) {
+            const upNorm = normalizeAppKey(u.name);
+            const idTail = (u.id.split(".").pop() || "").toLowerCase().replace(/[^a-z0-9]/g, "");
+            const exact = upNorm && appNorm === upNorm;
+            const prefix = upNorm.length >= 4 && (appNorm.startsWith(upNorm) || upNorm.startsWith(appNorm));
+            const tailMatch = idTail.length >= 4 && appCompact.includes(idTail)
+                && (!u.version || !app.version || app.version.startsWith(u.version) || u.version.startsWith(app.version));
+            if (exact || prefix || tailMatch) {
+                if (!best || (best.ignored && !u.ignored) || exact) {
+                    best = u;
+                    if (exact && !u.ignored) break;
+                }
+            }
+        }
+        return best;
+    }
+
+    function isActionableUpgrade(u) {
+        return Boolean(u && !u.ignored && !u.skipped && !u.likelyFalsePositive);
+    }
+
+    function updateAppCenterBadges(upgrades) {
+        const list = Array.isArray(upgrades) ? upgrades : [];
+        const actionable = list.filter(isActionableUpgrade).length;
+        const tabBadge = byId("appcenter-updates-badge");
+        if (tabBadge) {
+            tabBadge.textContent = String(actionable);
+            tabBadge.hidden = actionable === 0;
+        }
+        const filterBtn = byId("apps-filter-updates");
+        if (filterBtn) {
+            filterBtn.textContent = actionable > 0 ? `⬆ Needs Update (${actionable})` : "⬆ Needs Update";
+        }
+    }
+
     function renderInstalledApps() {
         const tbody = byId("apps-rows");
         if (!tbody) return;
+        const upgrades = lastUpdateScan?.upgrades || [];
+        updateAppCenterBadges(upgrades);
+
+        const upgradeByAppId = new Map();
+        let needsUpdateCount = 0;
+        for (const a of installedApps) {
+            const match = matchUpgradeForApp(a, upgrades);
+            if (match) {
+                upgradeByAppId.set(a.id, match);
+                if (isActionableUpgrade(match)) needsUpdateCount++;
+            }
+        }
+
         const sysCnt = installedApps.filter((a) => a.isSystem).length;
         const pkgCnt = installedApps.filter((a) => a.source && a.source !== "Windows").length;
         const totalKb = installedApps.reduce((acc, a) => acc + (a.estimatedSizeKb || 0), 0);
@@ -1350,6 +1517,7 @@ function createModulesHub(invoke, helpers) {
         if (kpi) {
             kpi.replaceChildren(
                 kpiChip("Total", installedApps.length),
+                kpiChip("Needs Update", needsUpdateCount, needsUpdateCount ? "warn" : "ok"),
                 kpiChip("User Apps", installedApps.length - sysCnt, "ok"),
                 kpiChip("Pkg Manager", pkgCnt, pkgCnt ? "ok" : "neutral"),
                 kpiChip("System / Runtimes", sysCnt),
@@ -1358,13 +1526,21 @@ function createModulesHub(invoke, helpers) {
         }
         const q = (byId("apps-search")?.value || "").trim().toLowerCase();
         const list = installedApps.filter((a) => {
+            const up = upgradeByAppId.get(a.id);
+            if (appsFilter === "updates" && !isActionableUpgrade(up)) return false;
             if (appsFilter === "user" && a.isSystem) return false;
             if (appsFilter === "system" && !a.isSystem) return false;
             if (appsFilter === "pkg" && (!a.source || a.source === "Windows")) return false;
             return !q || a.name.toLowerCase().includes(q) || a.publisher.toLowerCase().includes(q)
-                || a.version.toLowerCase().includes(q) || (a.source || "").toLowerCase().includes(q);
+                || a.version.toLowerCase().includes(q) || (a.source || "").toLowerCase().includes(q)
+                || (up && up.id.toLowerCase().includes(q));
         });
         list.sort((a, b) => {
+            // Float apps needing an actionable update to the top (demote mismatches/skipped/pinned)
+            const aFlag = isActionableUpgrade(upgradeByAppId.get(a.id));
+            const bFlag = isActionableUpgrade(upgradeByAppId.get(b.id));
+            if (aFlag !== bFlag) return aFlag ? -1 : 1;
+
             const d = appsSort.dir;
             if (appsSort.key === "size") return ((b.estimatedSizeKb || 0) - (a.estimatedSizeKb || 0)) * d;
             if (appsSort.key === "version") return a.version.localeCompare(b.version) * d;
@@ -1373,10 +1549,52 @@ function createModulesHub(invoke, helpers) {
         });
         const limit = appsShowAll ? list.length : 300;
         tbody.replaceChildren();
-        show("apps-status", `Showing ${Math.min(limit, list.length)} of ${list.length} matching (${installedApps.length} total) installed applications.`);
+        show("apps-status", `Showing ${Math.min(limit, list.length)} of ${list.length} matching (${installedApps.length} total) installed applications${needsUpdateCount ? ` · ${needsUpdateCount} update(s) ready` : ""}.`);
         for (const a of list.slice(0, limit)) {
             const tr = document.createElement("tr");
+            const up = upgradeByAppId.get(a.id);
+            const hasUpdate = isActionableUpgrade(up);
+            const isMismatch = Boolean(up && !up.ignored && !up.skipped && up.likelyFalsePositive);
             const acts = element("div", "panel-actions");
+            if (hasUpdate) {
+                const upBusy = batchUpgrading || upgradingIds.has(up.id);
+                const upBtn = actionButton(
+                    upgradingIds.has(up.id) ? "⏳ Upgrading…" : "⬆ Upgrade",
+                    () => void runPackageUpgrade(up, "apps-status", a.name)
+                );
+                upBtn.className = "console-clear-btn btn-accent-action";
+                upBtn.disabled = upBusy;
+                upBtn.title = `Upgrade ${up.id} from ${a.version || up.version} to ${up.available}`;
+                acts.append(upBtn);
+
+                const termBtn = actionButton(">_", (ev) => void runInteractiveUpgrade(up, "apps-status", ev.currentTarget));
+                termBtn.title = `Run interactive WinGet upgrade in terminal for ${up.id}`;
+                acts.append(termBtn);
+            }
+            if (hasUpdate || isMismatch) {
+                const skipBtn = actionButton("Skip", (ev) => void runPackageMetaAction(up, { kind: "skip_version", id: up.id, version: up.available }, "apps-status", ev.currentTarget));
+                skipBtn.title = `Skip WinGet v${up.available} until a newer version is released`;
+                acts.append(skipBtn);
+            }
+            const launchExe = up?.launchTarget || a.launchTarget;
+            if (launchExe) {
+                const launchBtn = actionButton("▶ Launch", () => {
+                    invoke("installed_apps_action", { action: { kind: "launch", target: launchExe } })
+                        .then((msg) => {
+                            show("apps-status", String(msg));
+                            toast(String(msg), "ok");
+                        })
+                        .catch((e) => {
+                            show("apps-status", String(e));
+                            toast(String(e), "crit");
+                        });
+                });
+                if (!hasUpdate) launchBtn.className = "console-clear-btn btn-accent-action";
+                launchBtn.title = hasUpdate
+                    ? `Launch ${a.name} to run its built-in updater (${launchExe})`
+                    : `Launch ${a.name} (${launchExe})`;
+                acts.append(launchBtn);
+            }
             if (a.installLocation) {
                 const open = actionButton("📂", () => {
                     invoke("installed_apps_action", { action: { kind: "open_folder", path: a.installLocation } }).catch((e) => show("apps-status", String(e)));
@@ -1399,11 +1617,24 @@ function createModulesHub(invoke, helpers) {
             }
             const nameTd = document.createElement("td");
             nameTd.append(document.createTextNode(a.name + " "));
+            if (hasUpdate) nameTd.append(pill(`⬆ v${up.available}`, "warn"));
+            else if (isMismatch) {
+                const misPill = pill("⚠ Track Mismatch", "neutral");
+                if (up.falsePositiveReason) misPill.title = up.falsePositiveReason;
+                nameTd.append(misPill);
+            } else if (up?.skipped) {
+                const skPill = pill(`⏭ Skipped v${up.available}`, "neutral");
+                if (up.falsePositiveReason) skPill.title = up.falsePositiveReason;
+                nameTd.append(skPill);
+            } else if (up?.ignored) {
+                nameTd.append(pill("📌 PINNED", "neutral"));
+            }
             if (a.source && a.source !== "Windows") nameTd.append(pill(a.source.toUpperCase(), "ok"));
             if (a.isSystem) nameTd.append(pill("SYSTEM", "neutral"));
+            const versionText = hasUpdate ? `${a.version || up.version} → ${up.available}` : (a.version || "—");
             tr.append(
                 nameTd,
-                element("td", "", a.version || "—"),
+                element("td", "", versionText),
                 element("td", "mod-card-sub", a.publisher || "—"),
                 element("td", "", fmtKb(a.estimatedSizeKb)),
                 (() => { const td = document.createElement("td"); td.append(acts); return td; })()
@@ -1445,19 +1676,80 @@ function createModulesHub(invoke, helpers) {
     }
     byId("apps-refresh-btn")?.addEventListener("click", () => {
         void loadInstalledApps();
+        void loadUpdates(true);
         window.dispatchEvent(new CustomEvent("cw-appmgr-refresh"));
     });
     byId("apps-search")?.addEventListener("input", renderInstalledApps);
-    window.addEventListener("cw-apps-changed", () => void loadInstalledApps());
+    window.addEventListener("cw-apps-changed", () => {
+        void loadInstalledApps();
+        void loadUpdates(true);
+    });
+
+    const appCenterLog = (() => {
+        let runningCount = 0;
+        const setDrawer = (open) => {
+            const drawer = byId("appcenter-log-drawer");
+            if (drawer) drawer.hidden = !open;
+            const toggle = byId("appcenter-log-toggle");
+            if (toggle) toggle.classList.toggle("active", open);
+        };
+        const setBadge = (text, tone) => {
+            const badge = byId("appcenter-log-badge");
+            if (!badge) return;
+            const map = { ok: "diag-ok", warn: "diag-warn", crit: "diag-crit", neutral: "diag-neutral" };
+            badge.className = "diag-pill " + (map[tone] || "diag-neutral");
+            badge.textContent = text;
+        };
+        const stamp = () => new Date().toLocaleTimeString([], { hour12: false });
+        const append = (text) => {
+            const pre = byId("appcenter-log-pre");
+            if (!pre || !text) return;
+            const clean = String(text).replace(/\r\n/g, "\n").trimEnd();
+            if (!clean) return;
+            pre.textContent = pre.textContent ? `${pre.textContent}\n${clean}` : clean;
+            pre.scrollTop = pre.scrollHeight;
+        };
+        byId("appcenter-log-toggle")?.addEventListener("click", () => {
+            const drawer = byId("appcenter-log-drawer");
+            setDrawer(Boolean(drawer?.hidden));
+        });
+        byId("appcenter-log-hide")?.addEventListener("click", () => setDrawer(false));
+        byId("appcenter-log-clear")?.addEventListener("click", () => {
+            const pre = byId("appcenter-log-pre");
+            if (pre) pre.textContent = "";
+            if (runningCount === 0) setBadge("Idle", "neutral");
+        });
+        return {
+            open: () => setDrawer(true),
+            start(title) {
+                runningCount++;
+                setDrawer(true);
+                setBadge("⏳ Running…", "warn");
+                append(`[${stamp()}] ▶ ${title}`);
+            },
+            append,
+            finish(title, detail = "", ok = true) {
+                runningCount = Math.max(0, runningCount - 1);
+                append(`[${stamp()}] ${ok ? "✅" : "❌"} ${title}`);
+                if (detail && String(detail).trim() && String(detail).trim() !== String(title).trim()) {
+                    append(detail);
+                }
+                if (runningCount > 0) setBadge("⏳ Running…", "warn");
+                else setBadge(ok ? "✅ Done" : "❌ Failed", ok ? "ok" : "crit");
+            }
+        };
+    })();
+    window.cwAppCenterLog = appCenterLog;
 
     function selectAppMgrPane(pane) {
-        const target = ["installed", "packages", "catalog"].includes(pane) ? pane : "installed";
+        const mapped = (pane === "packages" || pane === "catalog") ? "install" : pane;
+        const target = ["installed", "updates", "install"].includes(mapped) ? mapped : "installed";
         for (const btn of document.querySelectorAll("[data-appmgr-pane]")) {
             const active = btn.dataset.appmgrPane === target;
             btn.classList.toggle("active", active);
             btn.setAttribute("aria-selected", String(active));
         }
-        for (const id of ["installed", "packages", "catalog"]) {
+        for (const id of ["installed", "updates", "install"]) {
             const el = byId("appmgr-pane-" + id);
             if (el) el.hidden = id !== target;
         }
@@ -1473,13 +1765,125 @@ function createModulesHub(invoke, helpers) {
     // =========================================================================
     let lastUpdateScan = null;
     const selectedUpgradeIds = new Set();
+    const upgradingIds = new Set();
+    const lastUpgradeOutcomes = new Map();
+    let batchUpgrading = false;
+    let updatesScanPromise = null;
+    let updatesScanQueued = false;
 
     function updateBatchUpgradeBtn() {
         const btn = byId("updates-upgrade-selected");
         if (btn) {
-            btn.disabled = selectedUpgradeIds.size === 0 || busyKeys.has("updates-mut");
-            btn.textContent = `⬆️ Upgrade Selected (${selectedUpgradeIds.size})`;
+            btn.disabled = selectedUpgradeIds.size === 0 || batchUpgrading;
+            btn.textContent = batchUpgrading
+                ? `⏳ Upgrading Selected (${selectedUpgradeIds.size})…`
+                : `⬆️ Upgrade Selected (${selectedUpgradeIds.size})`;
         }
+    }
+
+    function syncUpgradeUiState() {
+        if (installedApps.length) renderInstalledApps();
+        if (lastUpdateScan) renderUpdatesTable();
+        updateAppCenterBadges(lastUpdateScan?.upgrades || []);
+        updateBatchUpgradeBtn();
+    }
+
+    async function runPackageUpgrade(up, statusTarget, displayName) {
+        if (!up?.id) return;
+        if (batchUpgrading) {
+            toast("Batch upgrade is currently running — please wait for it to finish.", "info");
+            return;
+        }
+        if (upgradingIds.has(up.id)) {
+            toast(`${displayName || up.name} is already upgrading…`, "info");
+            return;
+        }
+        upgradingIds.add(up.id);
+        syncUpgradeUiState();
+        const label = displayName || up.name;
+        show(statusTarget, `Upgrading ${label} (${up.id}) via WinGet…`);
+        appCenterLog.start(`Upgrading ${label} (${up.id}) via WinGet…`);
+        let ok = false;
+        try {
+            const msg = await invoke("update_center_action", {
+                action: {
+                    kind: "upgrade_package",
+                    id: up.id,
+                    name: up.name,
+                    installed_version: up.version,
+                    target_version: up.available,
+                },
+            });
+            selectedUpgradeIds.delete(up.id);
+            const tagMatch = String(msg).match(/^\[(Verified|Restart required|Version unchanged|Version unavailable)\]/);
+            const outcome = tagMatch ? tagMatch[1] : "Verified";
+            const tone = outcome === "Verified" ? "ok" : "warn";
+            if (outcome === "Verified") lastUpgradeOutcomes.delete(up.id);
+            else lastUpgradeOutcomes.set(up.id, { outcome, tone, msg: String(msg) });
+            show(statusTarget, msg);
+            if (statusTarget !== "updates-status") show("updates-status", msg);
+            appCenterLog.finish(`Upgrade ${label} (${outcome})`, String(msg), outcome === "Verified" || outcome === "Restart required");
+            toast(msg, tone, tone === "ok" ? 2800 : 5200);
+            ok = true;
+        } catch (e) {
+            const err = String(e);
+            lastUpgradeOutcomes.set(up.id, { outcome: "Failed", tone: "crit", msg: err });
+            show(statusTarget, err);
+            if (statusTarget !== "updates-status") show("updates-status", err);
+            appCenterLog.finish(`Upgrade failed: ${label}`, err, false);
+            toast(err, "warn", 5000);
+        } finally {
+            upgradingIds.delete(up.id);
+            syncUpgradeUiState();
+        }
+        if (ok) {
+            await Promise.all([loadUpdates(true), loadInstalledApps()]);
+        }
+    }
+
+    async function runInteractiveUpgrade(up, statusTarget, btn) {
+        if (!up?.id) return;
+        await withBusy(`interactive:${up.id}`, btn, async () => {
+            appCenterLog.start(`Interactive terminal upgrade: ${up.id}`);
+            try {
+                const msg = await invoke("update_center_action", { action: { kind: "upgrade_interactive", id: up.id } });
+                show(statusTarget, msg);
+                appCenterLog.finish(`Launched interactive upgrade for ${up.id}`, String(msg), true);
+                toast(msg, "info");
+            } catch (e) {
+                const err = String(e);
+                show(statusTarget, err);
+                appCenterLog.finish(`Interactive upgrade failed: ${up.id}`, err, false);
+                toast(err, "crit");
+            }
+        });
+    }
+
+    async function runPackageMetaAction(up, action, statusTarget, btn) {
+        if (!up?.id) return;
+        await withBusy(`meta:${up.id}`, btn, async () => {
+            try {
+                const msg = await invoke("update_center_action", { action });
+                if (action.kind === "skip_version") {
+                    up.skipped = true;
+                    selectedUpgradeIds.delete(up.id);
+                } else if (action.kind === "unskip_version") {
+                    up.skipped = false;
+                } else if (action.kind === "toggle_ignore") {
+                    up.ignored = Boolean(action.ignored);
+                    if (up.ignored) selectedUpgradeIds.delete(up.id);
+                }
+                if (msg) {
+                    show(statusTarget, msg);
+                    toast(msg, "ok");
+                }
+                syncUpgradeUiState();
+            } catch (e) {
+                const err = String(e);
+                show(statusTarget, err);
+                toast(err, "crit");
+            }
+        });
     }
 
     function renderUpdatesTable() {
@@ -1487,24 +1891,33 @@ function createModulesHub(invoke, helpers) {
         const data = lastUpdateScan;
         const q = (byId("updates-search")?.value || "").trim().toLowerCase();
         const hidePinned = Boolean(byId("updates-hide-pinned")?.checked);
-        const pinnedCount = data.upgrades.filter((u) => u.ignored).length;
+        const actionableCount = data.upgrades.filter(isActionableUpgrade).length;
+        const mismatchCount = data.upgrades.filter((u) => !u.ignored && !u.skipped && u.likelyFalsePositive).length;
+        const hiddenCount = data.upgrades.filter((u) => u.ignored || u.skipped).length;
         const kpi = byId("updates-kpi");
         if (kpi) {
-            kpi.replaceChildren(
-                kpiChip("Upgrades", data.upgrades.length - pinnedCount, (data.upgrades.length - pinnedCount) ? "warn" : "ok"),
-                kpiChip("Pinned/Ignored", pinnedCount),
+            const chips = [kpiChip("Upgrades", actionableCount, actionableCount ? "warn" : "ok")];
+            if (mismatchCount) chips.push(kpiChip("Track Mismatch", mismatchCount, "neutral"));
+            chips.push(
+                kpiChip("Skipped / Pinned", hiddenCount),
                 kpiChip("Selected", selectedUpgradeIds.size, selectedUpgradeIds.size ? "ok" : "")
             );
+            kpi.replaceChildren(...chips);
         }
-        const filtered = data.upgrades.filter((u) =>
-            (!hidePinned || !u.ignored)
-            && (!q || u.name.toLowerCase().includes(q) || u.id.toLowerCase().includes(q))
-        );
+        const filtered = data.upgrades
+            .filter((u) =>
+                (!hidePinned || (!u.ignored && !u.skipped))
+                && (!q || u.name.toLowerCase().includes(q) || u.id.toLowerCase().includes(q))
+            )
+            .sort((a, b) => {
+                const rank = (u) => (u.ignored || u.skipped) ? 2 : u.likelyFalsePositive ? 1 : 0;
+                return rank(a) - rank(b);
+            });
         const selectAll = byId("updates-select-all");
         if (selectAll) {
-            const selectable = filtered.filter((u) => !u.ignored);
+            const selectable = filtered.filter((u) => isActionableUpgrade(u) && !upgradingIds.has(u.id));
             const checkedCount = selectable.filter((u) => selectedUpgradeIds.has(u.id)).length;
-            selectAll.disabled = !selectable.length;
+            selectAll.disabled = !selectable.length || batchUpgrading;
             selectAll.checked = selectable.length > 0 && checkedCount === selectable.length;
             selectAll.indeterminate = checkedCount > 0 && checkedCount < selectable.length;
         }
@@ -1521,10 +1934,12 @@ function createModulesHub(invoke, helpers) {
         }
         for (const u of filtered) {
             const tr = document.createElement("tr");
+            const actionable = isActionableUpgrade(u);
+            const isMismatch = !u.ignored && !u.skipped && Boolean(u.likelyFalsePositive);
             const cb = document.createElement("input");
             cb.type = "checkbox";
-            cb.disabled = u.ignored;
-            cb.checked = !u.ignored && selectedUpgradeIds.has(u.id);
+            cb.disabled = !actionable || upgradingIds.has(u.id) || batchUpgrading;
+            cb.checked = actionable && selectedUpgradeIds.has(u.id);
             cb.setAttribute("aria-label", `Select ${u.name} for upgrade`);
             cb.addEventListener("change", () => {
                 if (cb.checked) selectedUpgradeIds.add(u.id);
@@ -1532,37 +1947,76 @@ function createModulesHub(invoke, helpers) {
                 renderUpdatesTable();
             });
             const acts = element("div", "panel-actions");
-            if (!u.ignored) {
-                const up = actionButton("Upgrade", () => void withBusy("updates-mut", up, async () => {
-                    show("updates-status", `Upgrading ${u.name}…`);
-                    let msg = null;
-                    let errMsg = null;
-                    try { msg = await invoke("update_center_action", { action: { kind: "upgrade_package", id: u.id } }); }
-                    catch (e) { errMsg = String(e); }
-                    if (errMsg) show("updates-status", errMsg);
-                    else {
-                        selectedUpgradeIds.delete(u.id);
-                        await loadUpdates();
-                        if (msg) { show("updates-status", msg); toast(msg, "ok"); }
-                    }
-                }));
-                up.className = "console-clear-btn btn-accent-action";
+            if (!u.ignored && !u.skipped) {
+                const isUpgrading = upgradingIds.has(u.id);
+                const up = actionButton(
+                    isUpgrading ? "⏳ Upgrading…" : (isMismatch ? "Force Upgrade" : "Upgrade"),
+                    () => void runPackageUpgrade(u, "updates-status", u.name)
+                );
+                up.disabled = isUpgrading || batchUpgrading;
+                if (actionable) up.className = "console-clear-btn btn-accent-action";
                 acts.append(up);
+
+                const termBtn = actionButton(">_", (ev) => void runInteractiveUpgrade(u, "updates-status", ev.currentTarget));
+                termBtn.title = `Run interactive WinGet upgrade in terminal for ${u.id}`;
+                acts.append(termBtn);
+
+                const skipBtn = actionButton(`Skip v${u.available}`, (ev) => void runPackageMetaAction(u, { kind: "skip_version", id: u.id, version: u.available }, "updates-status", ev.currentTarget));
+                skipBtn.title = `Skip v${u.available} until WinGet publishes a newer version`;
+                acts.append(skipBtn);
+            } else if (u.skipped && !u.ignored) {
+                const unskipBtn = actionButton("Unskip", (ev) => void runPackageMetaAction(u, { kind: "unskip_version", id: u.id }, "updates-status", ev.currentTarget));
+                acts.append(unskipBtn);
             }
-            const pinBtn = actionButton(u.ignored ? "Unpin" : "Pin/Ignore", () => void withBusy("updates-mut", pinBtn, async () => {
-                try {
-                    await invoke("update_center_action", { action: { kind: "toggle_ignore", id: u.id, ignored: !u.ignored } });
-                    selectedUpgradeIds.delete(u.id);
-                    await loadUpdates();
-                } catch (e) { show("updates-status", String(e)); }
-            }));
+            if (u.launchTarget) {
+                const launchBtn = actionButton("▶ Launch", () => {
+                    invoke("update_center_action", { action: { kind: "launch", target: u.launchTarget } })
+                        .then((msg) => {
+                            show("updates-status", String(msg));
+                            toast(String(msg), "ok");
+                        })
+                        .catch((e) => {
+                            show("updates-status", String(e));
+                            toast(String(e), "crit");
+                        });
+                });
+                launchBtn.title = `Launch ${u.name} to update inside the app (${u.launchTarget})`;
+                acts.append(launchBtn);
+            }
+            const pinBtn = actionButton(u.ignored ? "Unpin" : "Pin", (ev) => void runPackageMetaAction(u, { kind: "toggle_ignore", id: u.id, ignored: !u.ignored }, "updates-status", ev.currentTarget));
             acts.append(pinBtn);
+
+            const nameTd = document.createElement("td");
+            nameTd.append(element("div", "", u.name));
+            if (u.falsePositiveReason) {
+                nameTd.append(element("div", "mod-card-sub", `⚠ ${u.falsePositiveReason}`));
+            }
+            const outInfo = lastUpgradeOutcomes.get(u.id);
+            if (outInfo) {
+                const sub = element("div", "mod-card-sub");
+                const op = pill(`${outInfo.outcome} (${u.source || "winget"})`, outInfo.tone);
+                op.title = outInfo.msg;
+                sub.append(op, document.createTextNode(` — ${outInfo.msg}`));
+                nameTd.append(sub);
+            }
+            const availTd = document.createElement("td");
+            if (u.ignored) {
+                availTd.append(pill("PINNED", "neutral"));
+            } else if (u.skipped) {
+                availTd.append(pill(`SKIPPED v${u.available}`, "neutral"));
+            } else if (isMismatch) {
+                const mp = pill(`⚠ ${u.available} (Mismatch)`, "neutral");
+                if (u.falsePositiveReason) mp.title = u.falsePositiveReason;
+                availTd.append(mp);
+            } else {
+                availTd.append(pill(u.available, "ok"));
+            }
             tr.append(
                 (() => { const td = document.createElement("td"); td.append(cb); return td; })(),
-                element("td", "", u.name),
+                nameTd,
                 element("td", "mod-card-sub mod-mono", u.id),
                 element("td", "", u.version),
-                (() => { const td = document.createElement("td"); td.append(pill(u.ignored ? "PINNED" : u.available, u.ignored ? "neutral" : "ok")); return td; })(),
+                availTd,
                 (() => { const td = document.createElement("td"); td.append(acts); return td; })()
             );
             tbody.append(tr);
@@ -1570,67 +2024,90 @@ function createModulesHub(invoke, helpers) {
         updateBatchUpgradeBtn();
     }
 
-    async function loadUpdates() {
-        await withBusy("updates-load", byId("updates-scan-btn"), async () => {
-            show("updates-status", "Scanning WinGet upgrades, PowerShell 7, and CoreWatch releases in parallel…");
+    async function loadUpdates(forceQueue = false) {
+        if (updatesScanPromise) {
+            if (forceQueue) updatesScanQueued = true;
+            return updatesScanPromise;
+        }
+        const scanBtn = byId("updates-scan-btn");
+        if (scanBtn) scanBtn.disabled = true;
+        updatesScanPromise = (async () => {
+            show("updates-status", "Scanning WinGet upgrades, metadata, PowerShell 7, and CoreWatch releases…");
             try {
                 const data = await invoke("update_center_scan");
                 lastUpdateScan = data;
-                const validIds = new Set(data.upgrades.filter((u) => !u.ignored).map((u) => u.id));
+                const validIds = new Set(data.upgrades.filter(isActionableUpgrade).map((u) => u.id));
                 for (const id of [...selectedUpgradeIds]) if (!validIds.has(id)) selectedUpgradeIds.delete(id);
 
                 const cards = byId("updates-summary-cards");
-                cards.replaceChildren();
-                const psCard = element("div", "mod-card");
-                psCard.append(
-                    element("strong", "", "❯_ PowerShell 7"),
-                    element("div", "mod-card-sub", data.powershell
-                        ? (data.powershell.available ? `Update available: ${data.powershell.version} (${data.powershell.installer})` : `Up to date (${data.powershell.install?.version || "—"})`)
-                        : "Could not check PowerShell releases.")
-                );
-                const cwCard = element("div", "mod-card");
-                const cw = data.corewatch;
-                const rustTag = cw?.rustRelease ?? cw?.rust_release;
-                const cwText = cw
-                    ? rustTag
-                        ? cw.updateAvailable
-                            ? `Update available: ${rustTag} (installed v${cw.current})`
-                            : `Up to date · v${cw.current} (latest Rust: ${rustTag})`
-                        : `Installed v${cw.current} · latest GitHub tag: ${cw.latest || "—"}`
-                    : "Release status unavailable.";
-                const cwHead = element("div", "mod-card-head");
-                const cwBtns = element("div", "panel-actions");
-                if (cw?.updateAvailable && cw?.installerUrl) {
-                    const instBtn = actionButton("⬇️ Verify SHA-256 & Install", () => void withBusy("cw-update", instBtn, async () => {
-                        show("updates-status", "Downloading RustCoreWatch update & verifying SHA-256…");
-                        try {
-                            const res = await invoke("settings_action", { action: { kind: "install_update" } });
-                            const msg = res?.message || "Verified update installer launched.";
-                            show("updates-status", msg);
-                            toast(msg, "ok", 5000);
-                        } catch (e) {
-                            show("updates-status", String(e));
-                            toast(String(e), "crit", 5000);
-                        }
-                    }));
-                    instBtn.className = "console-clear-btn btn-accent-action";
-                    cwBtns.append(instBtn);
+                if (cards) {
+                    cards.replaceChildren();
+                    const psCard = element("div", "mod-card");
+                    psCard.append(
+                        element("strong", "", "❯_ PowerShell 7"),
+                        element("div", "mod-card-sub", data.powershell
+                            ? (data.powershell.available ? `Update available: ${data.powershell.version} (${data.powershell.installer})` : `Up to date (${data.powershell.install?.version || "—"})`)
+                            : "Could not check PowerShell releases.")
+                    );
+                    const cwCard = element("div", "mod-card");
+                    const cw = data.corewatch;
+                    const rustTag = cw?.rustRelease ?? cw?.rust_release;
+                    const cwText = cw
+                        ? rustTag
+                            ? cw.updateAvailable
+                                ? `Update available: ${rustTag} (installed v${cw.current})`
+                                : `Up to date · v${cw.current} (latest Rust: ${rustTag})`
+                            : `Installed v${cw.current} · latest GitHub tag: ${cw.latest || "—"}`
+                        : "Release status unavailable.";
+                    const cwHead = element("div", "mod-card-head");
+                    const cwBtns = element("div", "panel-actions");
+                    if (cw?.updateAvailable && cw?.installerUrl) {
+                        const instBtn = actionButton("⬇️ Verify SHA-256 & Install", () => void withBusy("cw-update", instBtn, async () => {
+                            show("updates-status", "Downloading RustCoreWatch update & verifying SHA-256…");
+                            appCenterLog.start("Downloading RustCoreWatch update & verifying SHA-256…");
+                            try {
+                                const res = await invoke("settings_action", { action: { kind: "install_update" } });
+                                const msg = res?.message || "Verified update installer launched.";
+                                show("updates-status", msg);
+                                appCenterLog.finish("RustCoreWatch update ready", msg, true);
+                                toast(msg, "ok", 5000);
+                            } catch (e) {
+                                show("updates-status", String(e));
+                                appCenterLog.finish("RustCoreWatch update failed", String(e), false);
+                                toast(String(e), "crit", 5000);
+                            }
+                        }));
+                        instBtn.className = "console-clear-btn btn-accent-action";
+                        cwBtns.append(instBtn);
+                    }
+                    const relBtn = actionButton("Open Releases", () => {
+                        invoke("settings_action", { action: { kind: "open_releases" } }).catch((e) => show("updates-status", String(e)));
+                    });
+                    cwBtns.append(relBtn);
+                    cwHead.append(element("strong", "", "🛡️ RustCoreWatch Auto-Updater"), cwBtns);
+                    cwCard.append(cwHead, element("div", "mod-card-sub", cwText));
+                    cards.append(psCard, cwCard);
                 }
-                const relBtn = actionButton("Open Releases", () => {
-                    invoke("settings_action", { action: { kind: "open_releases" } }).catch((e) => show("updates-status", String(e)));
-                });
-                cwBtns.append(relBtn);
-                cwHead.append(element("strong", "", "🛡️ RustCoreWatch Auto-Updater"), cwBtns);
-                cwCard.append(cwHead, element("div", "mod-card-sub", cwText));
-                cards.append(psCard, cwCard);
 
-                renderUpdatesTable();
+                syncUpgradeUiState();
                 show("updates-status", `${data.upgrades.length} WinGet package upgrade(s) found.`);
-            } catch (err) { show("updates-status", String(err)); }
-        });
+            } catch (err) {
+                show("updates-status", String(err));
+            } finally {
+                updatesScanPromise = null;
+                const currentScanBtn = byId("updates-scan-btn");
+                if (currentScanBtn && currentScanBtn.isConnected) currentScanBtn.disabled = false;
+                updateBatchUpgradeBtn();
+                if (updatesScanQueued) {
+                    updatesScanQueued = false;
+                    void loadUpdates(false);
+                }
+            }
+        })();
+        return updatesScanPromise;
     }
 
-    byId("updates-scan-btn")?.addEventListener("click", () => void loadUpdates());
+    byId("updates-scan-btn")?.addEventListener("click", () => void loadUpdates(true));
     byId("updates-search")?.addEventListener("input", renderUpdatesTable);
     byId("updates-hide-pinned")?.addEventListener("change", renderUpdatesTable);
     byId("updates-select-all")?.addEventListener("change", (ev) => {
@@ -1639,43 +2116,58 @@ function createModulesHub(invoke, helpers) {
         const q = (byId("updates-search")?.value || "").trim().toLowerCase();
         const hidePinned = byId("updates-hide-pinned")?.checked ?? false;
         for (const u of lastUpdateScan.upgrades) {
-            if (u.ignored) continue;
-            if (hidePinned && u.ignored) continue;
+            if (!isActionableUpgrade(u)) continue;
+            if (hidePinned && (u.ignored || u.skipped)) continue;
             if (q && !u.name.toLowerCase().includes(q) && !u.id.toLowerCase().includes(q)) continue;
             if (checked) selectedUpgradeIds.add(u.id);
             else selectedUpgradeIds.delete(u.id);
         }
         renderUpdatesTable();
     });
-    byId("updates-upgrade-selected")?.addEventListener("click", (ev) => void withBusy("updates-mut", ev.currentTarget, async () => {
+    byId("updates-upgrade-selected")?.addEventListener("click", async () => {
+        if (batchUpgrading) {
+            toast("Batch upgrade is already in progress — please wait.", "info");
+            return;
+        }
         const ids = [...selectedUpgradeIds];
         if (!ids.length) return;
+        batchUpgrading = true;
+        for (const id of ids) upgradingIds.add(id);
+        syncUpgradeUiState();
         show("updates-status", `Batch upgrading ${ids.length} package(s) via WinGet…`);
+        appCenterLog.start(`Batch upgrading ${ids.length} package(s) via WinGet: ${ids.join(", ")}`);
+        let okBatch = false;
         try {
             const msg = await invoke("update_center_action", { action: { kind: "upgrade_batch", ids } });
             selectedUpgradeIds.clear();
-            await loadUpdates();
             show("updates-status", msg);
-            const match = String(msg).match(/(\d+)\/(\d+) succeeded/);
+            const match = String(msg).match(/(\d+)\/(\d+) (?:succeeded|verified)/);
             if (match) {
                 const ok = Number(match[1]);
                 const total = Number(match[2]);
-                toast(`Batch upgrade: ${ok}/${total} succeeded`, ok === total ? "ok" : ok > 0 ? "warn" : "crit");
+                appCenterLog.finish(`Batch upgrade: ${ok}/${total} verified`, String(msg), ok > 0);
+                toast(`Batch upgrade: ${ok}/${total} verified`, ok === total ? "ok" : ok > 0 ? "warn" : "crit");
             } else {
+                appCenterLog.finish(`Batch upgraded ${ids.length} package(s)`, String(msg), true);
                 toast(`Batch upgraded ${ids.length} package(s)`, "ok");
             }
+            okBatch = true;
         } catch (err) {
             show("updates-status", String(err));
+            appCenterLog.finish("Batch upgrade failed", String(err), false);
             toast(String(err), "crit");
         } finally {
-            setTimeout(updateBatchUpgradeBtn, 0);
+            batchUpgrading = false;
+            for (const id of ids) upgradingIds.delete(id);
+            syncUpgradeUiState();
         }
-    }));
+        if (okBatch) {
+            await Promise.all([loadUpdates(true), loadInstalledApps()]);
+        }
+    });
     byId("updates-winupdate-btn")?.addEventListener("click", () => {
         invoke("update_center_action", { action: { kind: "open_windows_update" } }).catch((e) => show("updates-status", String(e)));
     });
-    byId("updates-goto-apps")?.addEventListener("click", () => void window.cwApp?.selectView?.("apps"));
-    byId("updates-goto-store")?.addEventListener("click", () => void window.cwApp?.selectView?.("appstore"));
 
     // =========================================================================
     // 12. MULTI-PC / HOMELAB MONITOR (Parallel Multi-Protocol + Launchers)
@@ -1894,12 +2386,23 @@ function createModulesHub(invoke, helpers) {
         backupsync: loadBackup,
         security: loadSecurity,
         docker: loadDocker,
-        apps: () => {
+        apps: async () => {
             selectAppMgrPane("installed");
             window.dispatchEvent(new CustomEvent("cw-appmgr-pane", { detail: "managers" }));
-            return loadInstalledApps();
+            await loadInstalledApps();
+            if (!lastUpdateScan) void loadUpdates();
+            else syncUpgradeUiState();
         },
-        updates: loadUpdates,
+        updates: async () => {
+            selectAppMgrPane("updates");
+            window.dispatchEvent(new CustomEvent("cw-appmgr-pane", { detail: "managers" }));
+            if (!installedApps.length) void loadInstalledApps();
+            if (lastUpdateScan && !updatesScanPromise) {
+                syncUpgradeUiState();
+                return lastUpdateScan;
+            }
+            return loadUpdates();
+        },
         homelab: loadHomelab,
         plugins: loadPlugins
     };
@@ -1931,19 +2434,16 @@ function createModulesHub(invoke, helpers) {
         },
         leave(viewName) {
             // Release large cached datasets and hidden DOM rows when switching tabs.
-            if (viewName === "apps") {
-                installedApps = [];
-                byId("apps-rows")?.replaceChildren();
+            if (viewName === "apps" || viewName === "updates") {
+                if (upgradingIds.size === 0 && !batchUpgrading) {
+                    installedApps = [];
+                    byId("apps-rows")?.replaceChildren();
+                    byId("updates-rows")?.replaceChildren();
+                }
             } else if (viewName === "sshcerts") {
                 sshData = null;
                 byId("ssh-certs-rows")?.replaceChildren();
                 byId("ssh-keys-list")?.replaceChildren();
-            } else if (viewName === "updates") {
-                lastUpdateScan = null;
-                selectedUpgradeIds.clear();
-                const selAll = byId("updates-select-all");
-                if (selAll) { selAll.checked = false; selAll.indeterminate = false; }
-                byId("updates-rows")?.replaceChildren();
             } else if (viewName === "snapshots") {
                 byId("snap-diff-visual")?.replaceChildren();
                 const out = byId("snap-diff-output");

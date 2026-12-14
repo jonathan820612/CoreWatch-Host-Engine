@@ -156,8 +156,21 @@ pub fn load_state() -> DockerState {
 /// Fast native Win32 SCM query for local developer services (zero sc.exe subprocesses!).
 fn scan_dev_services() -> Vec<DevServiceInfo> {
     let patterns = [
-        "docker", "postgres", "mysql", "mariadb", "mongodb", "redis", "mssql", "w3svc",
-        "apache", "nginx", "ollama", "sshd", "rabbitmq", "wsl", "tailscale",
+        "docker",
+        "postgres",
+        "mysql",
+        "mariadb",
+        "mongodb",
+        "redis",
+        "mssql",
+        "w3svc",
+        "apache",
+        "nginx",
+        "ollama",
+        "sshd",
+        "rabbitmq",
+        "wsl",
+        "tailscale",
     ];
     let mut out: Vec<DevServiceInfo> = tasks::enum_services_native()
         .unwrap_or_default()

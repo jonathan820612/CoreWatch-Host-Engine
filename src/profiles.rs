@@ -2,13 +2,13 @@ use crate::{dashboard_actions, night_light};
 use serde::{Deserialize, Serialize};
 use std::{
     fs,
-    io::Write,
     path::{Path, PathBuf},
     sync::{Arc, Condvar, Mutex},
     thread,
 };
 use windows_sys::Win32::System::Power::{
-    ES_CONTINUOUS, ES_DISPLAY_REQUIRED, ES_SYSTEM_REQUIRED, SetThreadExecutionState,
+    ES_CONTINUOUS, ES_DISPLAY_REQUIRED, ES_SYSTEM_REQUIRED, GetSystemPowerStatus,
+    SYSTEM_POWER_STATUS, SetThreadExecutionState,
 };
 use winreg::{RegKey, enums::HKEY_CURRENT_USER};
 
@@ -90,8 +90,8 @@ pub fn default_profiles() -> Vec<ProfileSpec> {
             id: "gaming".into(),
             name: "Gaming".into(),
             icon: "🎮".into(),
-            description: "High/Ultimate Performance power plan, Do Not Disturb on, Night Light off."
-                .into(),
+            description:
+                "High/Ultimate Performance power plan, Do Not Disturb on, Night Light off.".into(),
             builtin: true,
             power_plan: "high".into(),
             dnd: Some(true),
@@ -115,8 +115,8 @@ pub fn default_profiles() -> Vec<ProfileSpec> {
             id: "night".into(),
             name: "Night".into(),
             icon: "🌙".into(),
-            description: "Power Saver / Balanced plan, Night Light at 65% warmth, Do Not Disturb on."
-                .into(),
+            description:
+                "Power Saver / Balanced plan, Night Light at 65% warmth, Do Not Disturb on.".into(),
             builtin: true,
             power_plan: "saver".into(),
             dnd: Some(true),
@@ -243,34 +243,25 @@ impl ProfileManager {
     }
 
     fn persist(&self, state: &ProfilesState) {
-        if let Some(path) = &self.file
-            && let Some(parent) = path.parent()
-        {
-            let _ = fs::create_dir_all(parent);
-            if let Ok(json) = serde_json::to_vec_pretty(state) {
-                if let Ok(mut tmp) = tempfile::NamedTempFile::new_in(parent)
-                    && tmp.write_all(&json).is_ok()
-                    && tmp.persist(path).is_ok()
-                {
-                    return;
-                }
-                let _ = fs::write(path, json);
-            }
+        if let Some(path) = &self.file {
+            crate::secrets::write_json_atomic(path, state);
         }
     }
 
     pub fn execute(&self, action: ProfileAction) -> Result<(ProfilesState, String), String> {
+        let mut changed = true;
         let (snapshot, message) = match action {
             ProfileAction::Activate { id } => {
+                let canonical_id = if id == "quiet" { "night" } else { id.as_str() };
                 let (spec, need_baseline) = {
                     let guard = self.lock_state();
                     let spec = guard
                         .profiles
                         .iter()
-                        .find(|p| p.id == id)
+                        .find(|p| p.id == canonical_id)
                         .cloned()
                         .ok_or("Selected profile was not found.")?;
-                    (spec, guard.baseline.is_none() && id != "normal")
+                    (spec, guard.baseline.is_none() && canonical_id != "normal")
                 };
                 // Run slow OS actions (powercfg, Night Light, registry) OUTSIDE self.state mutex.
                 let captured_baseline = need_baseline.then(capture_baseline);
@@ -285,7 +276,14 @@ impl ProfileManager {
                 self.keep_awake.set(spec.keep_awake);
                 if let Some(nl) = spec.night_light {
                     let _ = night_light::set_enabled(nl);
-                    notes.push(if nl { "Night Light On" } else { "Night Light Off" }.into());
+                    notes.push(
+                        if nl {
+                            "Night Light On"
+                        } else {
+                            "Night Light Off"
+                        }
+                        .into(),
+                    );
                 }
                 if let Some(warmth) = spec.night_warmth {
                     let _ = night_light::set_warmth(u32::from(warmth));
@@ -365,7 +363,10 @@ impl ProfileManager {
                 } else {
                     guard.profiles.push(profile.clone());
                 }
-                (guard.clone(), format!("Saved custom profile '{}'.", profile.name))
+                (
+                    guard.clone(),
+                    format!("Saved custom profile '{}'.", profile.name),
+                )
             }
             ProfileAction::DeleteCustom { id } => {
                 let mut guard = self.lock_state();
@@ -381,11 +382,15 @@ impl ProfileManager {
                 if guard.active_id == id {
                     guard.active_id = "normal".into();
                 }
-                (guard.clone(), format!("Deleted custom profile '{}'.", removed.name))
+                (
+                    guard.clone(),
+                    format!("Deleted custom profile '{}'.", removed.name),
+                )
             }
             ProfileAction::ToggleKeepAwake { enabled } => {
                 self.keep_awake.set(enabled);
                 let mut guard = self.lock_state();
+                changed = guard.keep_awake_active != enabled;
                 guard.keep_awake_active = enabled;
                 let msg = if enabled {
                     "Keep Screen Awake enabled.".into()
@@ -395,7 +400,9 @@ impl ProfileManager {
                 (guard.clone(), msg)
             }
         };
-        self.persist(&snapshot);
+        if changed {
+            self.persist(&snapshot);
+        }
         Ok((snapshot, message))
     }
 
@@ -419,27 +426,64 @@ fn capture_baseline() -> Baseline {
     }
 }
 
+fn is_running_on_battery() -> bool {
+    let mut sps: SYSTEM_POWER_STATUS = unsafe { std::mem::zeroed() };
+    if unsafe { GetSystemPowerStatus(&mut sps) } != 0 {
+        sps.ACLineStatus == 0 && sps.BatteryFlag != 128
+    } else {
+        false
+    }
+}
+
+fn resolve_power_plan_kind(kind: &str, on_battery: bool) -> (&str, bool) {
+    if on_battery && kind.eq_ignore_ascii_case("high") {
+        ("balanced", true)
+    } else {
+        (kind, false)
+    }
+}
+
 fn apply_power_plan(kind: &str) -> Option<String> {
+    let on_battery = is_running_on_battery();
+    let (eff_kind, capped) = resolve_power_plan_kind(kind, on_battery);
     let plans = dashboard_actions::power_plans().ok()?;
-    let target = match kind.to_ascii_lowercase().as_str() {
+    let has_guid = |guid: &str| plans.iter().find(|p| p.id.eq_ignore_ascii_case(guid));
+    let target = match eff_kind.to_ascii_lowercase().as_str() {
         "high" => plans
             .iter()
             .find(|p| {
                 let n = p.name.to_ascii_lowercase();
-                n.contains("ultimate") || n.contains("high performance") || n.contains("amd ryzen high")
+                n.contains("ultimate")
+                    || n.contains("high performance")
+                    || n.contains("amd ryzen high")
             })
+            .or_else(|| has_guid("e9a42b02-d5df-448d-aa00-03f14749eb61"))
+            .or_else(|| has_guid("8c5e7fda-e8bf-4a96-9a85-a6e23a8c635c"))
             .or_else(|| plans.first()),
         "saver" => plans
             .iter()
             .find(|p| p.name.to_ascii_lowercase().contains("power saver"))
-            .or_else(|| plans.iter().find(|p| p.name.to_ascii_lowercase().contains("balanced"))),
+            .or_else(|| has_guid("a1841308-3541-4fab-bc81-f71556f20b4a"))
+            .or_else(|| {
+                plans
+                    .iter()
+                    .find(|p| p.name.to_ascii_lowercase().contains("balanced"))
+            })
+            .or_else(|| has_guid("381b4222-f694-41f0-9685-ff5bb260df2e"))
+            .or_else(|| plans.first()),
         "keep" => return None,
         _ => plans
             .iter()
-            .find(|p| p.name.to_ascii_lowercase().contains("balanced")),
+            .find(|p| p.name.to_ascii_lowercase().contains("balanced"))
+            .or_else(|| has_guid("381b4222-f694-41f0-9685-ff5bb260df2e"))
+            .or_else(|| plans.first()),
     }?;
     if dashboard_actions::set_power_plan(&target.id).is_ok() {
-        Some(target.name.clone())
+        Some(if capped {
+            format!("{} (Battery Safety Guard)", target.name)
+        } else {
+            target.name.clone()
+        })
     } else {
         None
     }
@@ -464,7 +508,13 @@ fn set_dnd(enabled: bool) {
 fn apply_thread_keep_awake(enabled: bool) {
     unsafe {
         if enabled {
-            SetThreadExecutionState(ES_CONTINUOUS | ES_DISPLAY_REQUIRED | ES_SYSTEM_REQUIRED);
+            // Release ES_SYSTEM_REQUIRED when on battery so lid-close/thermal sleep isn't defeated in a laptop bag.
+            let flags = if is_running_on_battery() {
+                ES_CONTINUOUS | ES_DISPLAY_REQUIRED
+            } else {
+                ES_CONTINUOUS | ES_DISPLAY_REQUIRED | ES_SYSTEM_REQUIRED
+            };
+            SetThreadExecutionState(flags);
         } else {
             SetThreadExecutionState(ES_CONTINUOUS);
         }
@@ -508,5 +558,7 @@ mod tests {
             })
             .unwrap();
         assert!(!state.profiles.iter().any(|p| p.id == "custom-late-coding"));
+        assert_eq!(resolve_power_plan_kind("high", true), ("balanced", true));
+        assert_eq!(resolve_power_plan_kind("high", false), ("high", false));
     }
 }

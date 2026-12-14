@@ -27,15 +27,16 @@ function createSetupWizard(core, callbacks) {
         ["Full", "🖥 Full Diagnostic", "All 6 cards visible with full-width Network & Log Console."],
         ["Hardware", "⚡ Hardware Bench", "Focus on CPU, GPU, Storage & Infrastructure telemetry."],
         ["Network", "📡 NetOps Focus", "Network card pinned wide at top alongside Hardware & Storage."],
-        ["Compact", "🎯 Compact Strip", "Minimal 3-card dashboard for low-footprint monitoring."]
+        ["Compact", "🎯 Compact Strip", "Minimal 3-card dashboard for low-footprint monitoring."],
+        ["QuickHealth", "🩺 Quick Health", "Optional compact health view: CPU, GPU, RAM, Main Storage, Active Network & Needs Attention."]
     ];
 
     const moduleRolePresets = {
         all: null, // All catalog modules
-        essentials: ["tasksports", "diagx", "alerts", "updates", "snapshots", "backupsync", "battery", "security", "profiles", "startup", "apps", "appstore", "diskmap", "organizer", "gamepad", "gamingdevices", "rgbstudio", "thermal", "plugins"],
-        gamer: ["netmanager", "tasksports", "diagx", "alerts", "updates", "profiles", "startup", "diskmap", "gamepad", "gamingdevices", "rgbstudio", "thermal", "plugins"],
-        developer: ["netmanager", "tasksports", "diagx", "github", "jira", "wsl", "docker", "sshcerts", "homelab", "alerts", "updates", "backupsync", "profiles", "startup", "apps", "appstore", "diskmap", "gamepad", "gamingdevices", "rgbstudio", "thermal", "plugins"],
-        itpro: ["netmanager", "tasksports", "diagx", "sshcerts", "homelab", "alerts", "updates", "snapshots", "backupsync", "security", "profiles", "startup", "sharing", "apps", "appstore", "diskmap", "devices", "thermal", "plugins"],
+        essentials: ["tasksports", "diagx", "alerts", "snapshots", "backupsync", "battery", "security", "profiles", "startup", "apps", "diskmap", "writewatch", "organizer", "gamepad", "gamingdevices", "rgbstudio", "gameblackbox", "gameprofiles", "thermal", "plugins"],
+        gamer: ["netmanager", "tasksports", "diagx", "alerts", "profiles", "startup", "apps", "diskmap", "writewatch", "gamepad", "gamingdevices", "rgbstudio", "gameblackbox", "gameprofiles", "thermal", "plugins"],
+        developer: ["netmanager", "tasksports", "diagx", "github", "jira", "wsl", "docker", "sshcerts", "homelab", "alerts", "backupsync", "profiles", "startup", "apps", "diskmap", "writewatch", "gamepad", "gamingdevices", "rgbstudio", "gameblackbox", "gameprofiles", "thermal", "plugins"],
+        itpro: ["netmanager", "tasksports", "diagx", "sshcerts", "homelab", "alerts", "snapshots", "backupsync", "security", "profiles", "startup", "sharing", "apps", "diskmap", "writewatch", "devices", "thermal", "plugins"],
         minimal: []
     };
 

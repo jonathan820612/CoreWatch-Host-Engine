@@ -21,13 +21,78 @@ function createGamepadLab(invoke) {
         return chip;
     }
 
-    // Standard W3C Gamepad button names (index 0..16)
+    // Standard W3C Gamepad button names (index 0..18)
     const STD_BUTTONS = [
         "A / ✕", "B / ○", "X / □", "Y / △",
         "LB / L1", "RB / R1", "LT / L2", "RT / R2",
         "View / Share", "Menu / Opt", "L3", "R3",
-        "D-Up", "D-Down", "D-Left", "D-Right", "Guide / PS"
+        "D-Up", "D-Down", "D-Left", "D-Right", "Guide / PS",
+        "Touchpad", "Mic Mute"
     ];
+    const PS_BUTTONS = [
+        "✕ Cross", "○ Circle", "□ Square", "△ Triangle",
+        "L1", "R1", "L2", "R2",
+        "Share / Create", "Options", "L3", "R3",
+        "D-Up", "D-Down", "D-Left", "D-Right", "PS",
+        "Touchpad", "Mic Mute"
+    ];
+    function buttonLabelFor(idx, shellStyle) {
+        if (String(shellStyle || "").startsWith("ps")) {
+            if (idx === 8 && (shellStyle === "ps1" || shellStyle === "ps2" || shellStyle === "ps3")) return "Select";
+            if (idx === 9 && (shellStyle === "ps1" || shellStyle === "ps2" || shellStyle === "ps3")) return "Start";
+            if (idx === 16 && shellStyle === "ps2") return "Analog";
+            return PS_BUTTONS[idx] || `Btn ${idx + 1}`;
+        }
+        return STD_BUTTONS[idx] || `Btn ${idx + 1}`;
+    }
+
+    const KNOWN_VID_PID = {
+        "054C:0CE6": { model: "PlayStation 5 DualSense", shellStyle: "ps5", hasTouchpad: true },
+        "054C:0DF2": { model: "PlayStation 5 DualSense Edge", shellStyle: "ps5", hasTouchpad: true },
+        "054C:05C4": { model: "PlayStation 4 DualShock 4 (Gen 1)", shellStyle: "ps4", hasTouchpad: true },
+        "054C:09CC": { model: "PlayStation 4 DualShock 4 (Gen 2)", shellStyle: "ps4", hasTouchpad: true },
+        "054C:0BA0": { model: "PlayStation 4 DualShock 4 (Wireless Adaptor)", shellStyle: "ps4", hasTouchpad: true },
+        "054C:0268": { model: "PlayStation 3 DualShock 3 / SIXAXIS", shellStyle: "ps3", hasTouchpad: false },
+        "054C:0CDA": { model: "PlayStation 1 Classic Controller", shellStyle: "ps1", hasTouchpad: false },
+        "0810:0001": { model: "PlayStation 2 DualShock 2 (USB Adapter)", shellStyle: "ps2", hasTouchpad: false },
+        "0810:0003": { model: "PlayStation 2 DualShock 2 (USB Adapter)", shellStyle: "ps2", hasTouchpad: false },
+        "0E8F:0003": { model: "PlayStation 2 DualShock 2 (USB Adapter)", shellStyle: "ps2", hasTouchpad: false },
+        "045E:0B12": { model: "Xbox Series X|S Controller", shellStyle: "xbox", hasTouchpad: false },
+        "045E:0B13": { model: "Xbox Series X|S Controller (BLE)", shellStyle: "xbox", hasTouchpad: false },
+        "045E:028E": { model: "Xbox 360 Controller", shellStyle: "xbox", hasTouchpad: false },
+        "057E:2009": { model: "Nintendo Switch Pro Controller", shellStyle: "switch", hasTouchpad: false }
+    };
+
+    function detectControllerProfile(pad, hidControllers) {
+        const idStr = String(pad?.id || "");
+        const m = idStr.match(/Vendor:\s*([0-9a-fA-F]{4})\s+Product:\s*([0-9a-fA-F]{4})/i);
+        const vid = m ? m[1].toUpperCase() : null;
+        const pid = m ? m[2].toUpperCase() : null;
+        const hid = Array.isArray(hidControllers)
+            ? hidControllers.find((c) => {
+                const cv = String(c.vid || "").replace(/^0x/i, "").toUpperCase();
+                const cp = String(c.pid || "").replace(/^0x/i, "").toUpperCase();
+                return vid && pid && cv === vid && cp === pid;
+            }) || (hidControllers.length === 1 ? hidControllers[0] : null)
+            : null;
+        const known = vid && pid ? KNOWN_VID_PID[`${vid}:${pid}`] : null;
+        if (hid || known) {
+            const shellStyle = hid?.shellStyle || known?.shellStyle || "xbox";
+            const model = hid?.model || known?.model || idStr || "HID Gamepad";
+            const hasTouchpad = Boolean(hid?.hasTouchpad ?? known?.hasTouchpad);
+            const transport = hid?.transport || (idStr.toLowerCase().includes("bluetooth") ? "Bluetooth" : "USB / HID");
+            return { model, shellStyle, hasTouchpad, transport };
+        }
+        const low = idStr.toLowerCase();
+        if (low.includes("dualsense") || low.includes("ps5")) return { model: "PlayStation 5 DualSense", shellStyle: "ps5", hasTouchpad: true, transport: "HID" };
+        if (low.includes("dualshock 4") || low.includes("ps4") || (low.includes("wireless controller") && low.includes("054c"))) {
+            return { model: "PlayStation 4 DualShock 4", shellStyle: "ps4", hasTouchpad: true, transport: "HID" };
+        }
+        if (low.includes("dualshock 3") || low.includes("ps3") || low.includes("sixaxis")) return { model: "PlayStation 3 DualShock 3", shellStyle: "ps3", hasTouchpad: false, transport: "HID" };
+        if (low.includes("dualshock 2") || low.includes("ps2")) return { model: "PlayStation 2 DualShock 2", shellStyle: "ps2", hasTouchpad: false, transport: "HID" };
+        if (low.includes("switch") || low.includes("joy-con")) return { model: "Nintendo Switch Controller", shellStyle: "switch", hasTouchpad: false, transport: "HID" };
+        return { model: idStr || "HID Gamepad", shellStyle: "xbox", hasTouchpad: false, transport: "USB / HID" };
+    }
     // XInput bitmask -> STD_BUTTONS index
     const XINPUT_BITS = [
         [0x1000, 0], [0x2000, 1], [0x4000, 2], [0x8000, 3],
@@ -41,6 +106,7 @@ function createGamepadLab(invoke) {
     let xinputTimer = null;
     let lastXInput = null;
     let selectedSlot = 0;
+    const inputLab = typeof createInputLab === "function" ? createInputLab(invoke) : null;
 
     // Circularity trails & diagnostics state
     const trails = { L: [], R: [] };
@@ -285,68 +351,273 @@ function createGamepadLab(invoke) {
         return { mag, circErr };
     }
 
-    function readActiveInput() {
-        // 1. Prefer Browser W3C Gamepad API (60fps, supports DualSense/DS4/Switch/HOTAS/Xbox)
-        const pads = (navigator.getGamepads ? Array.from(navigator.getGamepads()) : []).filter(Boolean);
-        const pad = pads[selectedSlot] || pads[0] || null;
-        const xslot = lastXInput?.slots?.find((s) => s.slot === selectedSlot) || lastXInput?.slots?.[0] || null;
+    const PLAYER_ORDER_KEY = "cw_gp_player_order";
+    function loadPlayerOrder() {
+        try {
+            const raw = localStorage.getItem(PLAYER_ORDER_KEY);
+            const arr = raw ? JSON.parse(raw) : [];
+            return Array.isArray(arr) ? arr.map(String) : [];
+        } catch {
+            return [];
+        }
+    }
+    function savePlayerOrder(order) {
+        try {
+            localStorage.setItem(PLAYER_ORDER_KEY, JSON.stringify(order.slice(0, 16)));
+        } catch { /* ignore */ }
+    }
+    let playerOrder = loadPlayerOrder();
+    let lastRosterKey = "";
 
-        if (pad) {
+    function promoteToPlayerOne(deviceKey, label) {
+        if (!deviceKey) return;
+        playerOrder = [deviceKey, ...playerOrder.filter((k) => k !== deviceKey)];
+        savePlayerOrder(playerOrder);
+        selectedSlot = 0;
+        const sel = byId("gp-slot-select");
+        if (sel) sel.value = "0";
+        lastRosterKey = "";
+        lastRenderKey = "";
+        toast(`${label} assigned as Player 1`, "ok");
+    }
+
+    function buildUnifiedControllers() {
+        const list = [];
+        const xslots = Array.isArray(lastXInput?.slots) ? lastXInput.slots : [];
+        const rawHids = inputLab?.getAllHidGamepads?.() || [];
+        const pads = (navigator.getGamepads ? Array.from(navigator.getGamepads()) : []).filter(Boolean);
+
+        // 1. Native Win32 Raw HID controllers (PlayStation, Switch, DirectInput; never Xbox 045E)
+        for (const rh of rawHids) {
+            const ng = rh.normalizedGamepad;
+            if (!ng) continue;
+            const rv = String(rh.vid || "").replace(/^0x/i, "").toUpperCase();
+            const rp = String(rh.pid || "").replace(/^0x/i, "").toUpperCase();
+            if (rv === "045E" || (ng.shellStyle === "xbox" && xslots.length > 0)) continue;
+
+            const hidMatch = (lastXInput?.hidControllers || []).find((c) => {
+                const cv = String(c.vid || "").replace(/^0x/i, "").toUpperCase();
+                const cp = String(c.pid || "").replace(/^0x/i, "").toUpperCase();
+                return cv === rv && cp === rp;
+            });
+            const transport = hidMatch?.transport || "Raw HID";
+            const totalBtns = ng.shellStyle === "ps5" ? 19 : ng.hasTouchpad ? 18 : 17;
+            const btns = [];
+            for (let i = 0; i < totalBtns; i++) {
+                btns.push({
+                    idx: i,
+                    label: buttonLabelFor(i, ng.shellStyle),
+                    pressed: (ng.buttonsMask & (1 << i)) !== 0
+                });
+            }
+            const deviceKey = `hid:${rv}:${rp}`;
+            list.push({
+                deviceKey,
+                connected: true,
+                name: ng.model || rh.name || "PlayStation / HID Controller",
+                source: `${transport} · Native Win32 Raw HID`,
+                detectedShellStyle: ng.shellStyle,
+                hasTouchpad: Boolean(ng.hasTouchpad),
+                lx: ng.lx,
+                ly: ng.ly,
+                rx: ng.rx,
+                ry: ng.ry,
+                lt: ng.lt,
+                rt: ng.rt,
+                btns,
+                batteryText: transport,
+                xinputSlot: null,
+                hardwareHz: rh.polling?.currentHz || 0,
+                hardwareAvgMs: rh.polling?.avgMs || 0,
+                isActiveInput: Boolean(ng.buttonsMask || Math.hypot(ng.lx, ng.ly) > 0.25 || Math.hypot(ng.rx, ng.ry) > 0.25 || ng.lt > 0.1 || ng.rt > 0.1),
+                sig: `rawhid|${deviceKey}|${ng.shellStyle}|${ng.lx.toFixed(3)},${ng.ly.toFixed(3)},${ng.rx.toFixed(3)},${ng.ry.toFixed(3)},${ng.lt.toFixed(2)},${ng.rt.toFixed(2)},${ng.buttonsMask}`
+            });
+        }
+
+        // 2. Native XInput Slots fused with 60+ FPS W3C Gamepad API when available
+        const xboxPads = pads.filter((p) => detectControllerProfile(p, lastXInput?.hidControllers).shellStyle === "xbox");
+        xslots.forEach((xs, xi) => {
+            const xHid = (lastXInput?.hidControllers || []).find((c) => String(c.vid || "").replace(/^0x/i, "").toUpperCase() === "045E");
+            const shellStyle = "xbox";
+            const w3cPad = xboxPads[xi] || xboxPads[xs.slot] || null;
+            let lx, ly, rx, ry, lt, rt, btns, source, sig;
+            if (w3cPad) {
+                const axes = w3cPad.axes || [];
+                lx = axes[0] || 0;
+                ly = axes[1] || 0;
+                rx = axes[2] || 0;
+                ry = axes[3] || 0;
+                lt = w3cPad.buttons?.[6]?.value ?? xs.leftTrigger;
+                rt = w3cPad.buttons?.[7]?.value ?? xs.rightTrigger;
+                const rawBtns = w3cPad.buttons || [];
+                const totalBtns = Math.max(rawBtns.length, 17);
+                btns = [];
+                for (let i = 0; i < totalBtns; i++) {
+                    const b = rawBtns[i];
+                    btns.push({
+                        idx: i,
+                        label: buttonLabelFor(i, shellStyle),
+                        pressed: Boolean(b?.pressed || (b?.value ?? 0) > 0.5)
+                    });
+                }
+                source = `${xHid?.transport || "Xbox"} · W3C 60Hz + XInput`;
+                sig = `xpad|${xs.slot}|${lx.toFixed(3)},${ly.toFixed(3)},${rx.toFixed(3)},${ry.toFixed(3)},${lt.toFixed(2)},${rt.toFixed(2)},${btns.map((b) => b.pressed ? "1" : "0").join("")}`;
+            } else {
+                lx = xs.lx;
+                ly = -xs.ly;
+                rx = xs.rx;
+                ry = -xs.ry;
+                lt = xs.leftTrigger;
+                rt = xs.rightTrigger;
+                btns = STD_BUTTONS.slice(0, 17).map((_, i) => {
+                    let pressed = false;
+                    if (i === 6) pressed = xs.leftTrigger > 0.15;
+                    else if (i === 7) pressed = xs.rightTrigger > 0.15;
+                    else {
+                        const pair = XINPUT_BITS.find(([, idx]) => idx === i);
+                        if (pair) pressed = (xs.buttons & pair[0]) !== 0;
+                    }
+                    return { idx: i, label: buttonLabelFor(i, shellStyle), pressed };
+                });
+                source = `${xHid?.transport || "XInput"} · Native ${lastXInput?.xinputDll || "XInput"}`;
+                sig = `xinput|${xs.slot}|${xs.packetNumber}`;
+            }
+            const deviceKey = `xinput:${xs.slot}`;
+            list.push({
+                deviceKey,
+                connected: true,
+                name: xHid?.model || `Xbox / XInput Controller (Slot ${xs.slot + 1})`,
+                source,
+                detectedShellStyle: shellStyle,
+                hasTouchpad: false,
+                lx, ly, rx, ry, lt, rt, btns,
+                batteryText: `${xs.batteryType} · ${xs.batteryLevel}`,
+                xinputSlot: xs.slot,
+                hardwareHz: 0,
+                hardwareAvgMs: 0,
+                isActiveInput: Boolean(btns.some((b) => b.pressed) || Math.hypot(lx, ly) > 0.25 || Math.hypot(rx, ry) > 0.25 || lt > 0.1 || rt > 0.1),
+                sig
+            });
+        });
+
+        // 3. W3C Gamepad API fallback for any browser-only controllers not covered above
+        for (const pad of pads) {
+            const prof = detectControllerProfile(pad, lastXInput?.hidControllers);
+            const alreadyHid = list.some((c) => c.detectedShellStyle === prof.shellStyle && c.deviceKey.startsWith("hid:"));
+            const alreadyXInput = prof.shellStyle === "xbox" && xslots.length > 0;
+            if (alreadyHid || alreadyXInput) continue;
             const axes = pad.axes || [];
             const lx = axes[0] || 0;
             const ly = axes[1] || 0;
             const rx = axes[2] || 0;
             const ry = axes[3] || 0;
-            const lt = pad.buttons?.[6]?.value ?? (xslot?.leftTrigger ?? 0);
-            const rt = pad.buttons?.[7]?.value ?? (xslot?.rightTrigger ?? 0);
-            const btns = (pad.buttons || []).map((b, i) => ({
-                idx: i,
-                label: STD_BUTTONS[i] || `Btn ${i + 1}`,
-                pressed: Boolean(b?.pressed || (b?.value ?? 0) > 0.5)
-            }));
-            return {
+            const lt = pad.buttons?.[6]?.value ?? 0;
+            const rt = pad.buttons?.[7]?.value ?? 0;
+            const rawBtns = pad.buttons || [];
+            const minCount = prof.shellStyle === "ps5" ? 19 : prof.hasTouchpad ? 18 : 17;
+            const totalBtns = Math.max(rawBtns.length, minCount);
+            const btns = [];
+            for (let i = 0; i < totalBtns; i++) {
+                const b = rawBtns[i];
+                btns.push({
+                    idx: i,
+                    label: buttonLabelFor(i, prof.shellStyle),
+                    pressed: Boolean(b?.pressed || (b?.value ?? 0) > 0.5)
+                });
+            }
+            const deviceKey = `w3c:${pad.index}:${prof.shellStyle}`;
+            list.push({
+                deviceKey,
                 connected: true,
-                name: pad.id || "HID Gamepad",
-                source: xslot ? "W3C Gamepad + XInput" : "W3C Gamepad / HID",
+                name: prof.model,
+                source: `${prof.transport} · W3C HID`,
+                detectedShellStyle: prof.shellStyle,
+                hasTouchpad: prof.hasTouchpad,
                 lx, ly, rx, ry, lt, rt, btns,
-                batteryText: xslot ? `${xslot.batteryType} · ${xslot.batteryLevel}` : "HID / Browser API",
-                xinputSlot: xslot ? xslot.slot : null,
-                sig: `${lx.toFixed(3)},${ly.toFixed(3)},${rx.toFixed(3)},${ry.toFixed(3)},${lt.toFixed(2)},${rt.toFixed(2)},${btns.map((b) => b.pressed ? "1" : "0").join("")}`
-            };
-        }
-        if (xslot) {
-            const btns = STD_BUTTONS.map((label, i) => {
-                let pressed = false;
-                if (i === 6) pressed = xslot.leftTrigger > 0.15;
-                else if (i === 7) pressed = xslot.rightTrigger > 0.15;
-                else {
-                    const pair = XINPUT_BITS.find(([, idx]) => idx === i);
-                    if (pair) pressed = (xslot.buttons & pair[0]) !== 0;
-                }
-                return { idx: i, label, pressed };
+                batteryText: prof.transport,
+                xinputSlot: null,
+                isActiveInput: Boolean(btns.some((b) => b.pressed) || Math.hypot(lx, ly) > 0.25),
+                sig: `w3c|${pad.index}|${prof.shellStyle}|${lx.toFixed(3)},${ly.toFixed(3)},${rx.toFixed(3)},${ry.toFixed(3)},${lt.toFixed(2)},${rt.toFixed(2)},${btns.map((b) => b.pressed ? "1" : "0").join("")}`
             });
-            return {
-                connected: true,
-                name: `XInput Controller (Slot ${xslot.slot + 1})`,
-                source: `Native ${lastXInput?.xinputDll || "XInput"}`,
-                lx: xslot.lx,
-                ly: -xslot.ly, // XInput Y+ is up; invert for canvas Y+ down
-                rx: xslot.rx,
-                ry: -xslot.ry,
-                lt: xslot.leftTrigger,
-                rt: xslot.rightTrigger,
-                btns,
-                batteryText: `${xslot.batteryType} · ${xslot.batteryLevel}`,
-                xinputSlot: xslot.slot,
-                sig: `${xslot.packetNumber}`
-            };
+        }
+
+        // Sort by user's custom Player 1-4 order
+        list.sort((a, b) => {
+            const ia = playerOrder.indexOf(a.deviceKey);
+            const ib = playerOrder.indexOf(b.deviceKey);
+            const ra = ia === -1 ? 999 : ia;
+            const rb = ib === -1 ? 999 : ib;
+            return ra - rb;
+        });
+        return list;
+    }
+
+    const rosterPills = new Map();
+    function renderPlayerRoster(controllers, inspectedIdx) {
+        const host = byId("gp-player-roster");
+        if (!host) return;
+        const rKey = controllers.map((c, i) => `${i}:${c.deviceKey}:${i === inspectedIdx ? 1 : 0}`).join("|");
+        if (rKey === lastRosterKey) {
+            for (const c of controllers) {
+                const p = rosterPills.get(c.deviceKey);
+                if (p) p.className = "diag-pill " + (c.isActiveInput ? "diag-ok" : "diag-neutral");
+            }
+            return;
+        }
+        lastRosterKey = rKey;
+        rosterPills.clear();
+
+        host.replaceChildren();
+        if (!controllers.length) {
+            host.append(el("span", "mod-card-sub", "No active controllers detected yet — plug in or press any button on USB or Bluetooth."));
+            return;
+        }
+        controllers.forEach((c, idx) => {
+            const chip = el("div", `gp-player-chip${idx === 0 ? " is-p1" : ""}${idx === inspectedIdx ? " is-selected" : ""}`);
+            chip.title = `Click to inspect Player ${idx + 1} (${c.name})`;
+            chip.addEventListener("click", () => {
+                selectedSlot = idx;
+                const sel = byId("gp-slot-select");
+                if (sel) sel.value = String(idx);
+                resetDiagnostics();
+                lastRosterKey = "";
+                lastRenderKey = "";
+            });
+
+            const statusPill = pill(c.batteryText, c.isActiveInput ? "ok" : "neutral");
+            rosterPills.set(c.deviceKey, statusPill);
+            chip.append(
+                el("span", "gp-player-badge", `P${idx + 1}`),
+                el("strong", "", c.name),
+                statusPill
+            );
+            if (idx > 0) {
+                const p1Btn = el("button", "console-clear-btn", "★ Make P1");
+                p1Btn.type = "button";
+                p1Btn.title = `Assign ${c.name} as Player 1`;
+                p1Btn.addEventListener("click", (ev) => {
+                    ev.stopPropagation();
+                    promoteToPlayerOne(c.deviceKey, c.name);
+                });
+                chip.append(p1Btn);
+            }
+            host.append(chip);
+        });
+    }
+
+    function readActiveInput() {
+        const controllers = buildUnifiedControllers();
+        const idx = controllers.length ? Math.min(selectedSlot, controllers.length - 1) : 0;
+        renderPlayerRoster(controllers, idx);
+        if (controllers.length) {
+            return controllers[idx];
         }
         return {
             connected: false,
             name: "No Controller Active",
             source: "Standby — plug in or press any button on a wired/Bluetooth controller",
             lx: 0, ly: 0, rx: 0, ry: 0, lt: 0, rt: 0,
-            btns: STD_BUTTONS.map((label, idx) => ({ idx, label, pressed: false })),
+            btns: STD_BUTTONS.map((label, i) => ({ idx: i, label, pressed: false })),
             batteryText: "—",
             xinputSlot: null,
             sig: ""
@@ -358,9 +629,11 @@ function createGamepadLab(invoke) {
     let hidScanQueued = false;
 
     function updateFrame() {
-        if (!activeGamepadView) return;
+        if (!activeGamepadView || document.hidden) {
+            rafId = null;
+            return;
+        }
         rafId = requestAnimationFrame(updateFrame);
-        if (document.hidden) return;
         const inp = readActiveInput();
 
         // Polling rate Hz measurement
@@ -381,8 +654,12 @@ function createGamepadLab(invoke) {
         if (renderKey === lastRenderKey) return;
         lastRenderKey = renderKey;
 
-        const avgDt = pollDeltas.length ? pollDeltas.reduce((a, b) => a + b, 0) / pollDeltas.length : 0;
-        const hz = avgDt > 0 ? Math.round(1000 / avgDt) : 0;
+        const rafAvgDt = pollDeltas.length ? pollDeltas.reduce((a, b) => a + b, 0) / pollDeltas.length : 0;
+        const rafHz = rafAvgDt > 0 ? Math.round(1000 / rafAvgDt) : 0;
+        const hz = inp.hardwareHz > 0 ? inp.hardwareHz : rafHz;
+        const avgDt = inp.hardwareAvgMs > 0 ? inp.hardwareAvgMs : rafAvgDt;
+
+        inputLab?.updateGamepadVisual?.(inp);
 
         const lRes = drawStick("gp-canvas-l", inp.lx, inp.ly, trails.L, maxSectors.L, deadzonePct);
         const rRes = drawStick("gp-canvas-r", inp.rx, inp.ry, trails.R, maxSectors.R, deadzonePct);
@@ -400,13 +677,24 @@ function createGamepadLab(invoke) {
         const kpi = byId("gp-kpi");
         if (kpi) {
             const totalChatter = Array.from(chatterCount.values()).reduce((a, b) => a + b, 0);
-            kpi.replaceChildren(
-                kpiChip("Status", inp.connected ? "Connected" : "Waiting", inp.connected ? "ok" : ""),
-                kpiChip("Poll Rate", hz ? `${hz} Hz (${avgDt.toFixed(1)}ms)` : "Move stick", hz >= 120 ? "ok" : ""),
-                kpiChip("Stick Drift", (lDrift || rDrift) ? "Detected" : "Clean", (lDrift || rDrift) ? "warn" : "ok"),
-                kpiChip("Rec. Deadzone", inp.connected ? `${recDz}%` : "5%"),
-                kpiChip("Btn Chatter", totalChatter, totalChatter > 0 ? "warn" : "ok")
-            );
+            const entries = [
+                ["Status", inp.connected ? "Connected" : "Waiting", inp.connected ? "ok" : ""],
+                ["Poll Rate", hz ? `${hz} Hz (${avgDt.toFixed(1)}ms)` : "Move stick", hz >= 120 ? "ok" : ""],
+                ["Stick Drift", (lDrift || rDrift) ? "Detected" : "Clean", (lDrift || rDrift) ? "warn" : "ok"],
+                ["Rec. Deadzone", inp.connected ? `${recDz}%` : "5%", ""],
+                ["Btn Chatter", String(totalChatter), totalChatter > 0 ? "warn" : "ok"]
+            ];
+            if (kpi.childElementCount !== entries.length) {
+                kpi.replaceChildren(...entries.map(([lbl, val, tone]) => kpiChip(lbl, val, tone)));
+            } else {
+                entries.forEach(([, val, tone], i) => {
+                    const chip = kpi.children[i];
+                    if (!chip) return;
+                    chip.className = "mod-kpi-chip" + (tone ? " is-" + tone : "");
+                    const st = chip.querySelector("strong");
+                    if (st && st.textContent !== val) st.textContent = val;
+                });
+            }
         }
 
         show("gp-l-xy", `X: ${inp.lx.toFixed(3)}  Y: ${inp.ly.toFixed(3)}`);
@@ -503,7 +791,9 @@ function createGamepadLab(invoke) {
                         hidBox.append(el("span", "mod-card-sub", "No dedicated HID gamepads reported on USB/Bluetooth."));
                     } else {
                         for (const c of lastXInput.hidControllers) {
-                            hidBox.append(pill(`🎮 ${c.name} (${c.transport})`, "info"));
+                            const label = c.model && c.model !== c.name ? `${c.model}` : c.name;
+                            const tp = c.hasTouchpad ? " · Touchpad" : "";
+                            hidBox.append(pill(`🎮 ${label} (${c.transport}${tp})`, "info"));
                         }
                     }
                 }
@@ -511,11 +801,13 @@ function createGamepadLab(invoke) {
                     const seenVp = new Set();
                     vpSelect.replaceChildren();
                     for (const c of lastXInput.hidControllers) {
-                        if (!c.vid || !c.pid || c.vid === "0000" || c.pid === "0000") continue;
-                        const vp = `VID_${String(c.vid).toUpperCase()}&PID_${String(c.pid).toUpperCase()}`;
+                        const cleanVid = String(c.vid || "").replace(/^0x/i, "").toUpperCase();
+                        const cleanPid = String(c.pid || "").replace(/^0x/i, "").toUpperCase();
+                        if (!cleanVid || !cleanPid || cleanVid === "0000" || cleanPid === "0000") continue;
+                        const vp = `VID_${cleanVid}&PID_${cleanPid}`;
                         if (seenVp.has(vp)) continue;
                         seenVp.add(vp);
-                        const opt = el("option", "", `${c.name} (${vp})`);
+                        const opt = el("option", "", `${c.model || c.name} (${vp})`);
                         opt.value = vp;
                         vpSelect.append(opt);
                     }
@@ -539,13 +831,24 @@ function createGamepadLab(invoke) {
         lastRenderKey = "";
         if (rafId) { cancelAnimationFrame(rafId); rafId = null; }
         if (xinputTimer) { clearInterval(xinputTimer); xinputTimer = null; }
-        if (activeGamepadView) {
+        inputLab?.setVisible?.(activeGamepadView && !document.hidden);
+        if (activeGamepadView && !document.hidden) {
             void pollXInputBackend(true);
             void refreshVigemStatus();
-            xinputTimer = setInterval(() => { if (activeGamepadView && !document.hidden) void pollXInputBackend(false); }, 150);
+            xinputTimer = setInterval(() => { if (activeGamepadView && !document.hidden) void pollXInputBackend(false); }, 50);
             rafId = requestAnimationFrame(updateFrame);
         }
     }
+    document.addEventListener("visibilitychange", () => {
+        if (!activeGamepadView) return;
+        if (document.hidden) {
+            if (rafId) { cancelAnimationFrame(rafId); rafId = null; }
+            if (xinputTimer) { clearInterval(xinputTimer); xinputTimer = null; }
+            inputLab?.setVisible?.(false);
+        } else {
+            setGamepadVisible(true);
+        }
+    });
 
     // Wire Gamepad Lab buttons
     byId("gp-slot-select")?.addEventListener("change", (ev) => {
@@ -844,7 +1147,7 @@ function createGamepadLab(invoke) {
             if (gdFilter !== "all" && dev.category !== gdFilter) return false;
             return !q || dev.name.toLowerCase().includes(q) || dev.manufacturer.toLowerCase().includes(q) || dev.connection.toLowerCase().includes(q);
         });
-        show("gd-status", `Showing ${filtered.length} of ${d.total} gaming, audio & wireless devices (${adapters.length} Bluetooth radio${adapters.length === 1 ? "" : "s"}).`);
+        show("gd-status", `Showing ${filtered.length} of ${d.total} Bluetooth & connected devices (${adapters.length} Bluetooth radio${adapters.length === 1 ? "" : "s"}).`);
         grid.replaceChildren();
         if (!filtered.length) {
             grid.append(el("div", "mod-card", "No matching controllers, wireless earbuds, phones, or gaming peripherals found. Click Refresh after pairing or plugging in a device."));
@@ -855,6 +1158,8 @@ function createGamepadLab(invoke) {
             const head = el("div", "mod-card-head");
             const badges = el("span", "panel-actions");
             badges.append(pill(dev.connection, "info"));
+            if (dev.bluetoothConnected === true) badges.append(pill("CONNECTED", "ok"));
+            else if (dev.bluetoothConnected === false) badges.append(pill("PAIRED", "neutral"));
             if (dev.isDefaultAudio) badges.append(pill("DEFAULT AUDIO", "ok"));
             if (dev.hasIssue) badges.append(pill("⚠ ISSUE", "crit"));
             head.append(el("strong", "", `${catIcon(dev.category)} ${dev.name}`), badges);
@@ -875,8 +1180,9 @@ function createGamepadLab(invoke) {
                 card.append(el("div", "mod-card-sub", `⚠ ${dev.issueDetail}`));
             }
             const acts = el("div", "panel-actions");
-            if (dev.category === "controller") {
-                const testBtn = el("button", "console-clear-btn btn-accent-action", "🎮 Test in Gamepad Lab");
+            if (dev.category === "controller" || dev.category === "peripheral") {
+                const isController = dev.category === "controller";
+                const testBtn = el("button", "console-clear-btn btn-accent-action", isController ? "🎮 Test in Input Lab" : "🕹️ Open Input Lab");
                 testBtn.type = "button";
                 testBtn.addEventListener("click", () => {
                     if (dev.xinputSlot != null) {
@@ -884,7 +1190,11 @@ function createGamepadLab(invoke) {
                         const sel = byId("gp-slot-select");
                         if (sel) sel.value = String(dev.xinputSlot);
                     }
-                    void window.cwApp?.selectView?.("gamepad");
+                    const lower = `${dev.name} ${dev.connection}`.toLowerCase();
+                    const targetPane = isController ? "gamepad"
+                        : lower.includes("mouse") ? "mouse"
+                        : lower.includes("key") ? "keyboard" : "hid";
+                    void window.cwApp?.selectView?.("gamepad")?.then?.(() => inputLab?.setPane?.(targetPane));
                 });
                 acts.append(testBtn);
             }
@@ -901,6 +1211,36 @@ function createGamepadLab(invoke) {
                 acts.append(plBtn);
             }
             if (dev.bluetoothAddress) {
+                const isConnected = dev.bluetoothConnected === true;
+                const connBtn = el(
+                    "button",
+                    isConnected ? "console-clear-btn" : "console-clear-btn btn-accent-action",
+                    isConnected ? "🔌 Disconnect" : "🔗 Connect"
+                );
+                connBtn.type = "button";
+                connBtn.title = isConnected
+                    ? `Disconnect ${dev.name} (${formatMac(dev.bluetoothAddress)})`
+                    : `Connect to paired Bluetooth device ${dev.name} (${formatMac(dev.bluetoothAddress)})`;
+                connBtn.addEventListener("click", async () => {
+                    connBtn.disabled = true;
+                    connBtn.textContent = isConnected ? "Disconnecting…" : "Connecting…";
+                    try {
+                        await runGdAction({
+                            kind: isConnected ? "disconnect_bluetooth_device" : "connect_bluetooth_device",
+                            address_hex: dev.bluetoothAddress,
+                            name: dev.name,
+                        }, true);
+                        // Follow-up refresh in case the Bluetooth radio finishes handshaking shortly after
+                        window.setTimeout(() => { void loadGamingDevices(); }, 2500);
+                    } finally {
+                        if (connBtn.isConnected) {
+                            connBtn.disabled = false;
+                            connBtn.textContent = isConnected ? "🔌 Disconnect" : "🔗 Connect";
+                        }
+                    }
+                });
+                acts.append(connBtn);
+
                 const unpairBtn = el("button", "console-clear-btn btn-danger", "🗑 Unpair BT");
                 unpairBtn.type = "button";
                 unpairBtn.addEventListener("click", async () => {
@@ -918,7 +1258,7 @@ function createGamepadLab(invoke) {
     async function loadGamingDevices() {
         if (gamingDevicesInFlight) return;
         gamingDevicesInFlight = true;
-        show("gd-status", "Scanning wired & wireless controllers, gaming peripherals, earbuds & phones…");
+        show("gd-status", "Scanning Bluetooth devices, adapters, controllers, earbuds & audio endpoints…");
         try {
             gamingDevicesData = await invoke("gaming_devices_snapshot");
             renderGamingDevices();
@@ -929,7 +1269,87 @@ function createGamepadLab(invoke) {
         }
     }
 
+    let nearbyScanInFlight = false;
+    async function scanNearbyBluetooth() {
+        if (nearbyScanInFlight) return;
+        nearbyScanInFlight = true;
+        const card = byId("gd-nearby-card");
+        const grid = byId("gd-nearby-grid");
+        const countPill = byId("gd-nearby-count");
+        const scanBtn = byId("gd-scan-nearby");
+        if (card) card.hidden = false;
+        if (scanBtn) {
+            scanBtn.disabled = true;
+            scanBtn.textContent = "⏳ Scanning (~3s)…";
+        }
+        if (grid) {
+            grid.replaceChildren(el("div", "mod-card-sub", "Scanning for nearby Classic Bluetooth & BLE devices in pairing mode…"));
+        }
+        show("gd-status", "Scanning for nearby discoverable Bluetooth devices…");
+        try {
+            const found = await invoke("bluetooth_scan_nearby");
+            if (countPill) {
+                countPill.textContent = `${found.length} found`;
+                countPill.className = "diag-pill " + (found.length ? "diag-ok" : "diag-neutral");
+            }
+            if (!grid) return;
+            grid.replaceChildren();
+            if (!found.length) {
+                grid.append(el("div", "mod-card-sub", "No unpaired Bluetooth devices found nearby. Put your device in pairing mode (e.g. hold Share + PS on DualShock 4) and try again."));
+                show("gd-status", "Nearby Bluetooth scan finished — 0 unpaired devices found.");
+                return;
+            }
+            for (const dev of found) {
+                const item = el("div", "mod-card");
+                const head = el("div", "mod-card-head");
+                const badges = el("span", "panel-actions");
+                badges.append(pill(dev.protocol || "Bluetooth", "info"));
+                head.append(el("strong", "", `📡 ${dev.name}`), badges);
+                const subText = dev.addressHex ? `MAC ${formatMac(dev.addressHex)}` : "Ready to pair";
+                const acts = el("div", "panel-actions");
+                const pairBtn = el("button", "console-clear-btn btn-accent-action", "🔗 Pair");
+                pairBtn.type = "button";
+                pairBtn.disabled = dev.canPair === false;
+                pairBtn.addEventListener("click", async () => {
+                    pairBtn.disabled = true;
+                    pairBtn.textContent = "Pairing…";
+                    try {
+                        await runGdAction({
+                            kind: "pair_bluetooth_device",
+                            device_id: dev.id,
+                            address_hex: dev.addressHex || null,
+                            name: dev.name,
+                        }, true);
+                    } finally {
+                        if (pairBtn.isConnected) {
+                            pairBtn.disabled = false;
+                            pairBtn.textContent = "🔗 Pair";
+                        }
+                    }
+                });
+                acts.append(pairBtn);
+                item.append(head, el("div", "mod-card-sub", subText), acts);
+                grid.append(item);
+            }
+            show("gd-status", `Found ${found.length} nearby discoverable Bluetooth device(s).`);
+        } catch (err) {
+            show("gd-status", String(err));
+            toast(String(err), "crit");
+        } finally {
+            nearbyScanInFlight = false;
+            if (scanBtn) {
+                scanBtn.disabled = false;
+                scanBtn.textContent = "🔍 Scan Nearby to Pair";
+            }
+        }
+    }
+
     byId("gd-refresh-btn")?.addEventListener("click", () => void loadGamingDevices());
+    byId("gd-scan-nearby")?.addEventListener("click", () => void scanNearbyBluetooth());
+    byId("gd-nearby-close")?.addEventListener("click", () => {
+        const card = byId("gd-nearby-card");
+        if (card) card.hidden = true;
+    });
     byId("gd-add-bt")?.addEventListener("click", () => void runGdAction({ kind: "add_bluetooth_device" }));
     byId("gd-scan-hw")?.addEventListener("click", () => void runGdAction({ kind: "scan_hardware_changes" }, true));
     byId("gd-search")?.addEventListener("input", renderGamingDevices);
@@ -948,6 +1368,12 @@ function createGamepadLab(invoke) {
 
     return {
         showGamepad(vis) { setGamepadVisible(vis); },
-        loadGamingDevices() { return loadGamingDevices(); }
+        loadGamingDevices() { return loadGamingDevices(); },
+        leaveGamingDevices() {
+            if (document.documentElement.dataset.lowMemory === "on") {
+                gamingDevicesData = null;
+                byId("gd-devices-grid")?.replaceChildren();
+            }
+        }
     };
 }

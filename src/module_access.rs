@@ -40,7 +40,26 @@ impl HardwareModules {
             app.state::<Arc<thermal::ThermalEngine>>().stop();
         }
         if !modules.available("gamepad") {
+            crate::input_lab::stop_if_running();
             crate::vigem::stop_if_running();
+        }
+        if !modules.available("writewatch") {
+            app.state::<Arc<Dashboard>>().write_watch.stop_watcher();
+        }
+        if !modules.available("netmanager") {
+            app.state::<Arc<Dashboard>>().dropout_recorder.stop();
+        }
+        if !modules.available("gameblackbox") {
+            app.state::<Arc<crate::game_blackbox::BlackboxEngine>>()
+                .stop();
+        }
+        if !modules.available("gameprofiles")
+            && let Some((target, proc_receipts)) = app
+                .state::<Arc<crate::game_profiles::GameProfilesEngine>>()
+                .deactivate_and_revert()
+        {
+            let _ = proc_receipts;
+            let _ = crate::game_profiles::GameProfilesEngine::restore_os_defaults(&target);
         }
     }
 }
@@ -50,21 +69,27 @@ fn command_module(command: &str) -> Option<&'static str> {
         "network_adapters"
         | "network_tables"
         | "run_network_diagnostic"
-        | "configure_network_adapter" => return Some("netmanager"),
+        | "configure_network_adapter"
+        | "network_ordered_check" => return Some("netmanager"),
         _ => {}
     }
     let prefixes = [
         ("diagnostics_", "diagx"),
         ("tasks_", "tasksports"),
+        ("network_dropout_", "netmanager"),
         ("disk_map_", "diskmap"),
+        ("writewatch_", "writewatch"),
         ("dp_", "diskmap"),
         ("startup_", "startup"),
         ("profiles_", "profiles"),
         ("scenes_", "profiles"),
         ("plugins_", "plugins"),
         ("gamepad_", "gamepad"),
+        ("input_lab_", "gamepad"),
         ("gaming_devices_", "gamingdevices"),
         ("rgb_", "rgbstudio"),
+        ("blackbox_", "gameblackbox"),
+        ("game_profiles_", "gameprofiles"),
         ("thermal_", "thermal"),
         ("alerts_", "alerts"),
         ("battery_", "battery"),
@@ -74,7 +99,7 @@ fn command_module(command: &str) -> Option<&'static str> {
         ("security_", "security"),
         ("docker_", "docker"),
         ("installed_apps_", "apps"),
-        ("update_center_", "updates"),
+        ("update_center_", "apps"),
         ("homelab_", "homelab"),
         ("wsl_", "wsl"),
         ("sharing_", "sharing"),

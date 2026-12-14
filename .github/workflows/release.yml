@@ -1,0 +1,116 @@
+name: Build & Publish Release
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Ensure Inno Setup 6 is available
+        shell: pwsh
+        run: |
+          $iscc = Get-Command iscc.exe -ErrorAction SilentlyContinue
+          if (-not $iscc -and -not (Test-Path "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe") -and -not (Test-Path "$env:LOCALAPPDATA\Programs\Inno Setup 6\ISCC.exe")) {
+              choco install innosetup -y --no-progress
+          }
+
+      - name: Run Anti-Cheat Static Audit
+        shell: pwsh
+        run: .\build\Test-AntiCheatAudit.ps1
+
+      - name: Run Clippy (-D warnings)
+        run: cargo clippy --all-targets --locked -- -D warnings
+
+      - name: Run desktop tests
+        run: cargo test --locked --bin RustCoreWatch
+
+      - name: Check bundled JavaScript
+        shell: pwsh
+        run: |
+          foreach ($script in Get-ChildItem ui -Filter '*.js') {
+              node --check $script.FullName
+              if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          }
+
+      - name: Build Release EXE, Portable ZIP, Installer & Run Defender Audit
+        shell: pwsh
+        run: .\build\Build-Beta.ps1 -SkipTests
+
+      - name: Publish GitHub Release & Upload Assets
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $ErrorActionPreference = "Stop"
+          $cargoRaw = Get-Content -LiteralPath "Cargo.toml" -Raw
+          if ($cargoRaw -notmatch '(?m)^version\s*=\s*"([^"]+)"') {
+              throw "Could not parse version from Cargo.toml."
+          }
+          $appVer = $Matches[1]
+          $tag = if ($env:GITHUB_REF_NAME -and $env:GITHUB_REF_NAME -like 'v*') { $env:GITHUB_REF_NAME } else { "v$appVer" }
+
+          $allDistFiles = Get-ChildItem -Path "dist" -Recurse -File -ErrorAction SilentlyContinue
+          $setup    = $allDistFiles | Where-Object { $_.Name -eq "RustCoreWatch-$appVer-Setup.exe" } | Select-Object -First 1
+          $portable = $allDistFiles | Where-Object { $_.Name -eq "RustCoreWatch-$appVer-Portable.zip" } | Select-Object -First 1
+          $sums     = $allDistFiles | Where-Object { $_.Name -eq "RustCoreWatch-$appVer-SHA256SUMS.txt" } | Select-Object -First 1
+
+          $assets = @($setup, $portable, $sums) | Where-Object { $null -ne $_ } | ForEach-Object { $_.FullName }
+          if ($assets.Count -lt 3) {
+              Write-Host "Contents of dist/ (recursive):" -ForegroundColor Yellow
+              $allDistFiles | Select-Object FullName, Length | Format-Table -AutoSize
+              throw "Expected Setup.exe, Portable.zip, and SHA256SUMS.txt for v$appVer in dist/, found $($assets.Count) file(s)."
+          }
+          Write-Host "Uploading release assets for ${tag}:" -ForegroundColor Cyan
+          $assets | ForEach-Object { Write-Host "  - $_" }
+
+          $checksumText = (Get-Content -LiteralPath $sums.FullName -Raw).Trim()
+          $notesBody = @'
+          ### 🛡️ Anti-Cheat Safe by Design & Verification
+          - Built from clean public source on GitHub Actions (`windows-latest`).
+          - Verified with `build/Test-AntiCheatAudit.ps1` (zero DLL injection, zero `ReadProcessMemory`/`WriteProcessMemory`, zero `SetWindowsHookEx`/`SendInput`, zero `WinRing0` references).
+          - **Strict Anti-Cheat Safe Mode** automatically pauses global Raw Input, disconnects `ViGEmBus`, and skips `OpenProcess(PROCESS_SET_INFORMATION)` on game processes when Riot Vanguard, Easy Anti-Cheat, BattlEye, EA Javelin, FACEIT, or ACE is active.
+          - Verified with `build/Test-DefenderAudit.ps1` (`MpCmdRun.exe` scan + behavioral guardrails).
+
+          > See the **[Anti-Cheat Safety Wiki](https://github.com/jonathan820612/CoreWatch-Host-Engine/blob/main/docs/wiki/Anti-Cheat-Safety.md)** and **[Building & Verification Wiki](https://github.com/jonathan820612/CoreWatch-Host-Engine/blob/main/docs/wiki/Building-and-Verification.md)** for full details.
+          '@
+          $notesBody = ($notesBody -replace '(?m)^          ', '') + "`n`n### SHA-256 Checksums`n``````text`n$checksumText`n``````"
+          $notesPath = Join-Path $env:RUNNER_TEMP "release-notes.md"
+          [System.IO.File]::WriteAllText($notesPath, $notesBody, [System.Text.UTF8Encoding]::new($false))
+
+          $exists = $false
+          $prevPref = $ErrorActionPreference
+          $ErrorActionPreference = "Continue"
+          & gh release view $tag --repo $env:GITHUB_REPOSITORY 2>$null | Out-Null
+          if ($LASTEXITCODE -eq 0) { $exists = $true }
+          $ErrorActionPreference = $prevPref
+
+          if ($exists) {
+              & gh release upload $tag @assets --repo $env:GITHUB_REPOSITORY --clobber
+              if ($LASTEXITCODE -ne 0) { throw "gh release upload failed ($LASTEXITCODE)" }
+              & gh release edit $tag --repo $env:GITHUB_REPOSITORY --title "RustCoreWatch $tag" --notes-file $notesPath
+              if ($LASTEXITCODE -ne 0) { throw "gh release edit failed ($LASTEXITCODE)" }
+          } else {
+              $createArgs = @("release", "create", $tag) + $assets + @(
+                  "--repo", $env:GITHUB_REPOSITORY,
+                  "--title", "RustCoreWatch $tag",
+                  "--notes-file", $notesPath
+              )
+              if ($tag -match '-(alpha|beta|rc)') { $createArgs += "--prerelease" }
+              & gh @createArgs
+              if ($LASTEXITCODE -ne 0) { throw "gh release create failed ($LASTEXITCODE)" }
+          }
+
+          $uploadedCount = [int](& gh release view $tag --repo $env:GITHUB_REPOSITORY --json assets --jq '.assets | length')
+          if ($uploadedCount -lt 3) {
+              throw "Release $tag verification failed: expected >= 3 assets, found $uploadedCount."
+          }
+          Write-Host "[OK] Verified $uploadedCount asset(s) attached to release $tag." -ForegroundColor Green

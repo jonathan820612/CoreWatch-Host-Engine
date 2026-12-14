@@ -19,6 +19,7 @@ pub struct CatalogApp {
     pub essential: bool,
     pub installed: bool,
     pub installed_version: Option<String>,
+    pub installed_app_id: Option<String>,
     pub launch_target: Option<String>,
 }
 
@@ -53,7 +54,17 @@ pub enum InstallerAction {
         #[serde(default)]
         manager: Option<String>,
     },
-    Launch { target: String },
+    InstallManager {
+        manager: String,
+    },
+    Uninstall {
+        id: String,
+        #[serde(default)]
+        installed_app_id: Option<String>,
+    },
+    Launch {
+        target: String,
+    },
 }
 
 struct CatalogSpec {
@@ -65,6 +76,78 @@ struct CatalogSpec {
     match_names: &'static [&'static str],
     launch_bins: &'static [&'static str],
     known_paths: &'static [&'static str],
+}
+
+fn spec_matches_name(spec: &CatalogSpec, low_name: &str) -> bool {
+    spec.match_names.iter().any(|needle| match *needle {
+        "git" => low_name == "git" || low_name.starts_with("git "),
+        "love" | "löve" => {
+            low_name == "love"
+                || low_name == "löve"
+                || low_name.starts_with("love ")
+                || low_name.starts_with("löve ")
+        }
+        "itch" => {
+            low_name == "itch" || low_name.starts_with("itch ") || low_name.contains("itch.io")
+        }
+        "tiled" => low_name == "tiled" || low_name.starts_with("tiled "),
+        "godot engine" => {
+            low_name.contains("godot engine")
+                && !low_name.contains("mono")
+                && !low_name.contains(".net")
+        }
+        _ => low_name.contains(needle),
+    })
+}
+
+fn find_spec_launch_target(
+    spec: &CatalogSpec,
+    install_location: &str,
+    path_dirs: &[PathBuf],
+) -> Option<String> {
+    if spec.launch_bins.is_empty() {
+        return None;
+    }
+    let dir_hit = find_exe_in_dir(install_location, spec.launch_bins);
+    let known_hit = spec
+        .known_paths
+        .iter()
+        .find_map(|tpl| expand_known_path(tpl))
+        .filter(|p| {
+            p.extension()
+                .and_then(|e| e.to_str())
+                .is_some_and(|e| e.eq_ignore_ascii_case("exe"))
+        });
+    let path_hit = spec
+        .launch_bins
+        .iter()
+        .find_map(|b| find_in_path(b, path_dirs));
+    dir_hit
+        .or(known_hit)
+        .or(path_hit)
+        .map(|p| p.to_string_lossy().into_owned())
+}
+
+pub fn resolve_launch_target(
+    pkg_id: Option<&str>,
+    app_name: &str,
+    install_location: &str,
+) -> Option<String> {
+    let specs = catalog_specs();
+    let low_name = app_name.trim().to_ascii_lowercase();
+    let matched = pkg_id
+        .map(str::trim)
+        .filter(|id| !id.is_empty())
+        .and_then(|id| specs.iter().find(|s| s.id.eq_ignore_ascii_case(id)))
+        .or_else(|| {
+            (!low_name.is_empty())
+                .then(|| specs.iter().find(|s| spec_matches_name(s, &low_name)))
+                .flatten()
+        })?;
+    let path_dirs: Vec<PathBuf> = env::var_os("PATH")
+        .map(|p| env::split_paths(&p).filter(|d| d.is_dir()).collect())
+        .unwrap_or_default();
+    find_spec_launch_target(matched, install_location, &path_dirs)
 }
 
 fn find_in_path(exe: &str, path_dirs: &[PathBuf]) -> Option<PathBuf> {
@@ -118,172 +201,811 @@ fn find_exe_in_dir(dir: &str, bins: &[&str]) -> Option<PathBuf> {
     None
 }
 
+fn catalog_specs() -> Vec<CatalogSpec> {
+    let spec =
+        |id, name, category, description, essential, match_names, launch_bins, known_paths| {
+            CatalogSpec {
+                id,
+                name,
+                category,
+                description,
+                essential,
+                match_names,
+                launch_bins,
+                known_paths,
+            }
+        };
+
+    vec![
+        // Developer
+        spec(
+            "Microsoft.VisualStudioCode",
+            "Visual Studio Code",
+            "Developer",
+            "Lightweight extensible code editor",
+            true,
+            &["visual studio code"],
+            &["Code.exe"],
+            &[
+                r"%LOCALAPPDATA%\Programs\Microsoft VS Code\Code.exe",
+                r"%ProgramFiles%\Microsoft VS Code\Code.exe",
+            ],
+        ),
+        spec(
+            "Git.Git",
+            "Git for Windows",
+            "Developer",
+            "Distributed version control CLI & Git Bash",
+            true,
+            &["git"],
+            &["git-bash.exe"],
+            &[
+                r"%ProgramFiles%\Git\git-bash.exe",
+                r"%ProgramFiles(x86)%\Git\git-bash.exe",
+            ],
+        ),
+        spec(
+            "Microsoft.WindowsTerminal",
+            "Windows Terminal",
+            "Developer",
+            "Modern tabbed terminal for PowerShell, CMD & WSL",
+            true,
+            &["windows terminal"],
+            &["wt.exe"],
+            &[r"%LOCALAPPDATA%\Microsoft\WindowsApps\wt.exe"],
+        ),
+        spec(
+            "Microsoft.PowerShell",
+            "PowerShell 7",
+            "Developer",
+            "Cross-platform modern PowerShell runtime",
+            true,
+            &["powershell 7", "powershell-7"],
+            &["pwsh.exe"],
+            &[r"%ProgramFiles%\PowerShell\7\pwsh.exe"],
+        ),
+        spec(
+            "GitHub.cli",
+            "GitHub CLI (gh)",
+            "Developer",
+            "Official GitHub command-line workflow tool",
+            false,
+            &["github cli"],
+            &[],
+            &[],
+        ),
+        spec(
+            "GitHub.GitLFS",
+            "Git LFS",
+            "Developer",
+            "Git Large File Storage for 3D models, audio & game assets",
+            false,
+            &["git lfs"],
+            &[],
+            &[],
+        ),
+        spec(
+            "GitHub.GitHubDesktop",
+            "GitHub Desktop",
+            "Developer",
+            "Visual Git & Git LFS desktop client",
+            false,
+            &["github desktop"],
+            &["GitHubDesktop.exe"],
+            &[r"%LOCALAPPDATA%\GitHubDesktop\GitHubDesktop.exe"],
+        ),
+        spec(
+            "Kitware.CMake",
+            "CMake",
+            "Developer",
+            "Cross-platform C/C++ build generator for GDExtension & native engines",
+            false,
+            &["cmake"],
+            &[],
+            &[r"%ProgramFiles%\CMake\bin\cmake.exe"],
+        ),
+        spec(
+            "Microsoft.VisualStudio.2022.Community",
+            "Visual Studio Community 2022",
+            "Developer",
+            "Full C++ & C# IDE for Unreal, Unity & Godot GDExtension",
+            false,
+            &["visual studio community 2022"],
+            &["devenv.exe"],
+            &[r"%ProgramFiles%\Microsoft Visual Studio\2022\Community\Common7\IDE\devenv.exe"],
+        ),
+        spec(
+            "JetBrains.Toolbox",
+            "JetBrains Toolbox",
+            "Developer",
+            "Manager for Rider, CLion, RustRover & JetBrains IDEs",
+            false,
+            &["jetbrains toolbox"],
+            &["jetbrains-toolbox.exe"],
+            &[r"%LOCALAPPDATA%\JetBrains\Toolbox\bin\jetbrains-toolbox.exe"],
+        ),
+        spec(
+            "Docker.DockerDesktop",
+            "Docker Desktop",
+            "Developer",
+            "Containers and Kubernetes for Windows",
+            false,
+            &["docker desktop"],
+            &["Docker Desktop.exe"],
+            &[r"%ProgramFiles%\Docker\Docker\Docker Desktop.exe"],
+        ),
+        spec(
+            "Postman.Postman",
+            "Postman",
+            "Developer",
+            "API testing and HTTP client workbench",
+            false,
+            &["postman"],
+            &["Postman.exe"],
+            &[r"%LOCALAPPDATA%\Postman\Postman.exe"],
+        ),
+        spec(
+            "DBeaver.DBeaver.Community",
+            "DBeaver Community",
+            "Developer",
+            "Universal SQL database client",
+            false,
+            &["dbeaver"],
+            &["dbeaver.exe"],
+            &[
+                r"%LOCALAPPDATA%\DBeaver\dbeaver.exe",
+                r"%ProgramFiles%\DBeaver\dbeaver.exe",
+            ],
+        ),
+        spec(
+            "Neovim.Neovim",
+            "Neovim",
+            "Developer",
+            "Hyperextensible Vim-based terminal editor",
+            false,
+            &["neovim"],
+            &["nvim-qt.exe"],
+            &[],
+        ),
+        spec(
+            "BurntSushi.ripgrep.MSVC",
+            "ripgrep (rg)",
+            "Developer",
+            "Blazing-fast recursive regex search CLI",
+            false,
+            &["ripgrep"],
+            &[],
+            &[],
+        ),
+        spec(
+            "ajeetdsouza.zoxide",
+            "zoxide",
+            "Developer",
+            "Smarter cd command for terminals",
+            false,
+            &["zoxide"],
+            &[],
+            &[],
+        ),
+        // Game Dev (Godot Ecosystem, Engines, Art, Level & Graphics Debuggers)
+        spec(
+            "GodotEngine.GodotEngine",
+            "Godot Engine",
+            "Game Dev",
+            "Open-source 2D & 3D cross-platform game engine (GDScript)",
+            false,
+            &["godot engine"],
+            &["Godot.exe", "godot.exe"],
+            &[r"%LOCALAPPDATA%\Microsoft\WinGet\Links\godot.exe"],
+        ),
+        spec(
+            "GodotEngine.GodotEngine.Mono",
+            "Godot Engine (.NET / C#)",
+            "Game Dev",
+            "Godot Engine edition with C# and .NET scripting support",
+            false,
+            &["godot engine (mono)", "godot engine .net"],
+            &["Godot_mono.exe", "godot_mono.exe"],
+            &[],
+        ),
+        spec(
+            "GodotLauncher.Launcher",
+            "Godot Launcher",
+            "Game Dev",
+            "Manage multiple Godot versions, export templates & projects",
+            false,
+            &["godot launcher"],
+            &["Godot Launcher.exe"],
+            &[r"%LOCALAPPDATA%\Programs\godot-launcher\Godot Launcher.exe"],
+        ),
+        spec(
+            "OramaInteractive.Pixelorama",
+            "Pixelorama",
+            "Game Dev",
+            "Open-source 2D sprite & pixel-art animator built in Godot",
+            false,
+            &["pixelorama"],
+            &["Pixelorama.exe"],
+            &[],
+        ),
+        spec(
+            "RodZill4.MaterialMaker",
+            "Material Maker",
+            "Game Dev",
+            "Procedural PBR texture & shader authoring tool built in Godot",
+            false,
+            &["material maker"],
+            &["material_maker.exe"],
+            &[],
+        ),
+        spec(
+            "Unity.UnityHub",
+            "Unity Hub",
+            "Game Dev",
+            "Unity game engine version manager & project launcher",
+            false,
+            &["unity hub"],
+            &["Unity Hub.exe"],
+            &[r"%ProgramFiles%\Unity Hub\Unity Hub.exe"],
+        ),
+        spec(
+            "Love2d.Love2d",
+            "LÖVE (Love2D)",
+            "Game Dev",
+            "Fast open-source Lua 2D indie game framework",
+            false,
+            &["love", "löve"],
+            &["love.exe"],
+            &[r"%ProgramFiles%\LOVE\love.exe"],
+        ),
+        spec(
+            "GDevelop.GDevelop",
+            "GDevelop",
+            "Game Dev",
+            "Open-source visual & JavaScript 2D/3D game engine",
+            false,
+            &["gdevelop"],
+            &["GDevelop 5.exe", "GDevelop.exe"],
+            &[r"%LOCALAPPDATA%\Programs\gdevelop\GDevelop 5.exe"],
+        ),
+        spec(
+            "BlenderFoundation.Blender",
+            "Blender",
+            "Game Dev",
+            "Open-source 3D modeling, rigging, animation & rendering suite",
+            false,
+            &["blender"],
+            &["blender.exe"],
+            &[r"%ProgramFiles%\Blender Foundation\Blender\blender.exe"],
+        ),
+        spec(
+            "JannisX11.Blockbench",
+            "Blockbench",
+            "Game Dev",
+            "Low-poly 3D modeler & texture painter for indie games",
+            false,
+            &["blockbench"],
+            &["Blockbench.exe"],
+            &[r"%LOCALAPPDATA%\Programs\Blockbench\Blockbench.exe"],
+        ),
+        spec(
+            "KDE.Krita",
+            "Krita",
+            "Game Dev",
+            "Open-source digital painting, concept art & 2D texture studio",
+            false,
+            &["krita"],
+            &["krita.exe"],
+            &[r"%ProgramFiles%\Krita (x64)\bin\krita.exe"],
+        ),
+        spec(
+            "Inkscape.Inkscape",
+            "Inkscape",
+            "Game Dev",
+            "Open-source SVG vector art editor for game UI & icons",
+            false,
+            &["inkscape"],
+            &["inkscape.exe"],
+            &[r"%ProgramFiles%\Inkscape\bin\inkscape.exe"],
+        ),
+        spec(
+            "Tiled.Tiled",
+            "Tiled Map Editor",
+            "Game Dev",
+            "Flexible 2D tilemap & level editor for Godot, Unity & indie engines",
+            false,
+            &["tiled"],
+            &["tiled.exe"],
+            &[r"%ProgramFiles%\Tiled\tiled.exe"],
+        ),
+        spec(
+            "deepnight.LDtk",
+            "LDtk (Level Designer Toolkit)",
+            "Game Dev",
+            "Modern 2D level editor with native Godot & Unity importers",
+            false,
+            &["ldtk"],
+            &["LDtk.exe"],
+            &[r"%LOCALAPPDATA%\Programs\ldtk\LDtk.exe"],
+        ),
+        spec(
+            "BaldurKarlsson.RenderDoc",
+            "RenderDoc",
+            "Game Dev",
+            "Stand-alone Vulkan, Direct3D & OpenGL graphics frame debugger",
+            false,
+            &["renderdoc"],
+            &["qrenderdoc.exe"],
+            &[r"%ProgramFiles%\RenderDoc\qrenderdoc.exe"],
+        ),
+        spec(
+            "LMMS.LMMS",
+            "LMMS",
+            "Game Dev",
+            "Open-source DAW for game music, chiptunes & sound synthesis",
+            false,
+            &["lmms"],
+            &["lmms.exe"],
+            &[r"%ProgramFiles%\LMMS\lmms.exe"],
+        ),
+        spec(
+            "ItchIo.Itch",
+            "itch.io",
+            "Game Dev",
+            "Indie game store, game jam hub & Godot showcase client",
+            false,
+            &["itch"],
+            &["itch.exe"],
+            &[r"%LOCALAPPDATA%\itch\itch.exe"],
+        ),
+        // Runtimes
+        spec(
+            "Rustlang.Rustup",
+            "Rustup (Rust Toolchain)",
+            "Runtimes",
+            "Official Rust compiler and Cargo installer",
+            false,
+            &["rustup"],
+            &[],
+            &[r"%USERPROFILE%\.cargo\bin\rustup.exe"],
+        ),
+        spec(
+            "OpenJS.NodeJS.LTS",
+            "Node.js LTS",
+            "Runtimes",
+            "JavaScript runtime & npm package manager",
+            false,
+            &["node.js"],
+            &[],
+            &[r"%ProgramFiles%\nodejs\node.exe"],
+        ),
+        spec(
+            "Python.Python.3.13",
+            "Python 3.13",
+            "Runtimes",
+            "Latest Python interpreter & pip",
+            false,
+            &["python 3.13"],
+            &[],
+            &[],
+        ),
+        spec(
+            "Python.Python.3.12",
+            "Python 3.12",
+            "Runtimes",
+            "Python 3.12 LTS interpreter & pip",
+            false,
+            &["python 3.12"],
+            &[],
+            &[],
+        ),
+        spec(
+            "EclipseAdoptium.Temurin.21.JDK",
+            "Temurin JDK 21",
+            "Runtimes",
+            "OpenJDK 21 LTS distribution",
+            false,
+            &["temurin jdk 21", "adoptium jdk 21"],
+            &[],
+            &[],
+        ),
+        spec(
+            "GoLang.Go",
+            "Go (Golang)",
+            "Runtimes",
+            "Go programming language toolchain",
+            false,
+            &["go programming language"],
+            &[],
+            &[r"%ProgramFiles%\Go\bin\go.exe"],
+        ),
+        spec(
+            "Microsoft.DotNet.SDK.9",
+            ".NET 9 SDK",
+            "Runtimes",
+            "Microsoft .NET 9 runtime and SDK",
+            false,
+            &[".net sdk 9", "microsoft .net sdk 9"],
+            &[],
+            &[],
+        ),
+        spec(
+            "Microsoft.DotNet.SDK.8",
+            ".NET 8 SDK (LTS)",
+            "Runtimes",
+            "Long-term support .NET 8 SDK used by Godot .NET & C# tooling",
+            false,
+            &[".net sdk 8", "microsoft .net sdk 8"],
+            &[],
+            &[],
+        ),
+        spec(
+            "Microsoft.VCRedist.2015+.x64",
+            "Visual C++ 2015–2022 (x64)",
+            "Runtimes",
+            "Essential C++ runtime libraries for apps & games",
+            true,
+            &[
+                "visual c++ 2015-2022 redistributable (x64)",
+                "visual c++ v14 redistributable (x64)",
+            ],
+            &[],
+            &[],
+        ),
+        spec(
+            "Microsoft.VCRedist.2015+.x86",
+            "Visual C++ 2015–2022 (x86)",
+            "Runtimes",
+            "32-bit Visual C++ runtime libraries",
+            false,
+            &[
+                "visual c++ 2015-2022 redistributable (x86)",
+                "visual c++ v14 redistributable (x86)",
+            ],
+            &[],
+            &[],
+        ),
+        // Utilities & Companion Drivers
+        spec(
+            "7zip.7zip",
+            "7-Zip",
+            "Utilities",
+            "High-compression open-source file archiver",
+            true,
+            &["7-zip"],
+            &["7zFM.exe"],
+            &[r"%ProgramFiles%\7-Zip\7zFM.exe"],
+        ),
+        spec(
+            "voidtools.Everything",
+            "Everything Search",
+            "Utilities",
+            "Instant NTFS filename search engine",
+            false,
+            &["everything"],
+            &["Everything.exe"],
+            &[r"%ProgramFiles%\Everything\Everything.exe"],
+        ),
+        spec(
+            "Notepad++.Notepad++",
+            "Notepad++",
+            "Utilities",
+            "Fast native source & text editor",
+            false,
+            &["notepad++"],
+            &["notepad++.exe"],
+            &[
+                r"%ProgramFiles%\Notepad++\notepad++.exe",
+                r"%ProgramFiles(x86)%\Notepad++\notepad++.exe",
+            ],
+        ),
+        spec(
+            "ShareX.ShareX",
+            "ShareX",
+            "Utilities",
+            "Screen capture, recording & annotation suite",
+            false,
+            &["sharex"],
+            &["ShareX.exe"],
+            &[r"%ProgramFiles%\ShareX\ShareX.exe"],
+        ),
+        spec(
+            "Rufus.Rufus",
+            "Rufus",
+            "Utilities",
+            "Create bootable USB flash drives (Windows/Linux ISOs)",
+            false,
+            &["rufus"],
+            &["rufus.exe"],
+            &[],
+        ),
+        spec(
+            "namazso.PawnIO",
+            "PawnIO Driver",
+            "Utilities",
+            "Optional signed driver for RustCoreWatch CPU die temps & SMBus RAM RGB",
+            false,
+            &["pawnio"],
+            &[],
+            &[r"%ProgramFiles%\PawnIO\PawnIOLib.dll"],
+        ),
+        spec(
+            "ViGEm.ViGEmBus",
+            "ViGEmBus Driver",
+            "Utilities",
+            "Optional signed virtual Xbox 360 driver for RustCoreWatch Gamepad repair bridge",
+            false,
+            &[
+                "vigembus",
+                "vigem bus driver",
+                "virtual gamepad emulation bus",
+            ],
+            &[],
+            &[],
+        ),
+        spec(
+            "Bitwarden.Bitwarden",
+            "Bitwarden",
+            "Utilities",
+            "Open-source cross-platform password manager",
+            false,
+            &["bitwarden"],
+            &["Bitwarden.exe"],
+            &[
+                r"%LOCALAPPDATA%\Programs\Bitwarden\Bitwarden.exe",
+                r"%ProgramFiles%\Bitwarden\Bitwarden.exe",
+            ],
+        ),
+        spec(
+            "KeePassXCTeam.KeePassXC",
+            "KeePassXC",
+            "Utilities",
+            "Offline encrypted password vault",
+            false,
+            &["keepassxc"],
+            &["KeePassXC.exe"],
+            &[r"%ProgramFiles%\KeePassXC\KeePassXC.exe"],
+        ),
+        // Networking
+        spec(
+            "Tailscale.Tailscale",
+            "Tailscale",
+            "Networking",
+            "Zero-config WireGuard mesh VPN",
+            false,
+            &["tailscale"],
+            &["tailscale-ipn.exe"],
+            &[r"%ProgramFiles%\Tailscale\tailscale-ipn.exe"],
+        ),
+        spec(
+            "WireGuard.WireGuard",
+            "WireGuard",
+            "Networking",
+            "Fast modern kernel-space VPN tunnel",
+            false,
+            &["wireguard"],
+            &["wireguard.exe"],
+            &[r"%ProgramFiles%\WireGuard\wireguard.exe"],
+        ),
+        spec(
+            "WiresharkFoundation.Wireshark",
+            "Wireshark",
+            "Networking",
+            "Industry-standard network packet analyzer",
+            false,
+            &["wireshark"],
+            &["Wireshark.exe"],
+            &[r"%ProgramFiles%\Wireshark\Wireshark.exe"],
+        ),
+        spec(
+            "WinSCP.WinSCP",
+            "WinSCP",
+            "Networking",
+            "SFTP, SCP, S3 and FTP file manager",
+            false,
+            &["winscp"],
+            &["WinSCP.exe"],
+            &[
+                r"%ProgramFiles(x86)%\WinSCP\WinSCP.exe",
+                r"%LOCALAPPDATA%\Programs\WinSCP\WinSCP.exe",
+            ],
+        ),
+        spec(
+            "PuTTY.PuTTY",
+            "PuTTY",
+            "Networking",
+            "Classic SSH, Telnet & serial console client",
+            false,
+            &["putty"],
+            &["putty.exe"],
+            &[r"%ProgramFiles%\PuTTY\putty.exe"],
+        ),
+        // Browsers
+        spec(
+            "Mozilla.Firefox",
+            "Mozilla Firefox",
+            "Browsers",
+            "Privacy-focused open-source web browser",
+            false,
+            &["mozilla firefox"],
+            &["firefox.exe"],
+            &[r"%ProgramFiles%\Mozilla Firefox\firefox.exe"],
+        ),
+        spec(
+            "Brave.Brave",
+            "Brave Browser",
+            "Browsers",
+            "Chromium browser with built-in ad & tracker blocking",
+            false,
+            &["brave"],
+            &["brave.exe"],
+            &[
+                r"%ProgramFiles%\BraveSoftware\Brave-Browser\Application\brave.exe",
+                r"%LOCALAPPDATA%\BraveSoftware\Brave-Browser\Application\brave.exe",
+            ],
+        ),
+        spec(
+            "Google.Chrome",
+            "Google Chrome",
+            "Browsers",
+            "Fast Chromium web browser",
+            false,
+            &["google chrome"],
+            &["chrome.exe"],
+            &[
+                r"%ProgramFiles%\Google\Chrome\Application\chrome.exe",
+                r"%ProgramFiles(x86)%\Google\Chrome\Application\chrome.exe",
+            ],
+        ),
+        spec(
+            "Zen-Team.Zen-Browser",
+            "Zen Browser",
+            "Browsers",
+            "Privacy-focused vertical-tabs Gecko browser",
+            false,
+            &["zen browser"],
+            &["zen.exe"],
+            &[
+                r"%ProgramFiles%\Zen Browser\zen.exe",
+                r"%LOCALAPPDATA%\Programs\Zen Browser\zen.exe",
+            ],
+        ),
+        // Media & Creative
+        spec(
+            "VideoLAN.VLC",
+            "VLC Media Player",
+            "Media",
+            "Universal audio & video player",
+            true,
+            &["vlc media player"],
+            &["vlc.exe"],
+            &[
+                r"%ProgramFiles%\VideoLAN\VLC\vlc.exe",
+                r"%ProgramFiles(x86)%\VideoLAN\VLC\vlc.exe",
+            ],
+        ),
+        spec(
+            "OBSProject.OBSStudio",
+            "OBS Studio",
+            "Media",
+            "Open-source streaming & screen recording",
+            false,
+            &["obs studio"],
+            &["obs64.exe"],
+            &[r"%ProgramFiles%\obs-studio\bin\64bit\obs64.exe"],
+        ),
+        spec(
+            "GIMP.GIMP",
+            "GIMP",
+            "Media",
+            "GNU Image Manipulation Program",
+            false,
+            &["gimp"],
+            &["gimp-2.10.exe", "gimp-3.exe"],
+            &[],
+        ),
+        spec(
+            "Audacity.Audacity",
+            "Audacity",
+            "Media",
+            "Multi-track audio editor and recorder",
+            false,
+            &["audacity"],
+            &["Audacity.exe"],
+            &[r"%ProgramFiles%\Audacity\Audacity.exe"],
+        ),
+        spec(
+            "HandBrake.HandBrake",
+            "HandBrake",
+            "Media",
+            "Open-source video transcoder",
+            false,
+            &["handbrake"],
+            &["HandBrake.exe"],
+            &[r"%ProgramFiles%\HandBrake\HandBrake.exe"],
+        ),
+        spec(
+            "dotPDN.PaintDotNet",
+            "Paint.NET",
+            "Media",
+            "Fast lightweight image & layer editor",
+            false,
+            &["paint.net"],
+            &["paintdotnet.exe"],
+            &[r"%ProgramFiles%\paint.net\paintdotnet.exe"],
+        ),
+        // Communication & Gaming
+        spec(
+            "Discord.Discord",
+            "Discord",
+            "Communication",
+            "Voice, video & community chat",
+            false,
+            &["discord"],
+            &["Update.exe", "Discord.exe"],
+            &[r"%LOCALAPPDATA%\Discord\Update.exe"],
+        ),
+        spec(
+            "SlackTechnologies.Slack",
+            "Slack",
+            "Communication",
+            "Team messaging and workspace hub",
+            false,
+            &["slack"],
+            &["slack.exe"],
+            &[r"%LOCALAPPDATA%\slack\slack.exe"],
+        ),
+        spec(
+            "Valve.Steam",
+            "Steam",
+            "Gaming",
+            "PC gaming store and library launcher",
+            false,
+            &["steam"],
+            &["steam.exe"],
+            &[r"%ProgramFiles(x86)%\Steam\steam.exe"],
+        ),
+        spec(
+            "EpicGames.EpicGamesLauncher",
+            "Epic Games Launcher",
+            "Gaming",
+            "Epic Games store & Unreal Engine hub",
+            false,
+            &["epic games launcher"],
+            &["EpicGamesLauncher.exe"],
+            &[
+                r"%ProgramFiles(x86)%\Epic Games\Launcher\Portal\Binaries\Win64\EpicGamesLauncher.exe",
+            ],
+        ),
+        spec(
+            "Playnite.Playnite",
+            "Playnite",
+            "Gaming",
+            "Unified open-source game library manager",
+            false,
+            &["playnite"],
+            &["Playnite.DesktopApp.exe"],
+            &[r"%LOCALAPPDATA%\Playnite\Playnite.DesktopApp.exe"],
+        ),
+    ]
+}
+
 pub fn catalog() -> Vec<CatalogApp> {
     let installed_list = installed_apps::list();
     let path_dirs: Vec<PathBuf> = env::var_os("PATH")
         .map(|p| env::split_paths(&p).filter(|d| d.is_dir()).collect())
         .unwrap_or_default();
+    let specs = catalog_specs();
 
-    let spec = |id, name, category, description, essential, match_names, launch_bins, known_paths| {
-        CatalogSpec {
-            id,
-            name,
-            category,
-            description,
-            essential,
-            match_names,
-            launch_bins,
-            known_paths,
-        }
-    };
-
-    let specs = vec![
-        // Developer
-        spec("Microsoft.VisualStudioCode", "Visual Studio Code", "Developer", "Lightweight extensible code editor", true,
-            &["visual studio code"], &["Code.exe"],
-            &[r"%LOCALAPPDATA%\Programs\Microsoft VS Code\Code.exe", r"%ProgramFiles%\Microsoft VS Code\Code.exe"]),
-        spec("Git.Git", "Git for Windows", "Developer", "Distributed version control CLI & Git Bash", true,
-            &["git"], &["git-bash.exe"],
-            &[r"%ProgramFiles%\Git\git-bash.exe", r"%ProgramFiles(x86)%\Git\git-bash.exe"]),
-        spec("Microsoft.WindowsTerminal", "Windows Terminal", "Developer", "Modern tabbed terminal for PowerShell, CMD & WSL", true,
-            &["windows terminal"], &["wt.exe"],
-            &[r"%LOCALAPPDATA%\Microsoft\WindowsApps\wt.exe"]),
-        spec("Microsoft.PowerShell", "PowerShell 7", "Developer", "Cross-platform modern PowerShell runtime", true,
-            &["powershell 7", "powershell-7"], &["pwsh.exe"],
-            &[r"%ProgramFiles%\PowerShell\7\pwsh.exe"]),
-        spec("GitHub.cli", "GitHub CLI (gh)", "Developer", "Official GitHub command-line workflow tool", false,
-            &["github cli"], &[], &[]),
-        spec("Docker.DockerDesktop", "Docker Desktop", "Developer", "Containers and Kubernetes for Windows", false,
-            &["docker desktop"], &["Docker Desktop.exe"],
-            &[r"%ProgramFiles%\Docker\Docker\Docker Desktop.exe"]),
-        spec("Postman.Postman", "Postman", "Developer", "API testing and HTTP client workbench", false,
-            &["postman"], &["Postman.exe"],
-            &[r"%LOCALAPPDATA%\Postman\Postman.exe"]),
-        spec("DBeaver.DBeaver.Community", "DBeaver Community", "Developer", "Universal SQL database client", false,
-            &["dbeaver"], &["dbeaver.exe"],
-            &[r"%LOCALAPPDATA%\DBeaver\dbeaver.exe", r"%ProgramFiles%\DBeaver\dbeaver.exe"]),
-        spec("Neovim.Neovim", "Neovim", "Developer", "Hyperextensible Vim-based terminal editor", false,
-            &["neovim"], &["nvim-qt.exe"], &[]),
-        spec("BurntSushi.ripgrep.MSVC", "ripgrep (rg)", "Developer", "Blazing-fast recursive regex search CLI", false,
-            &["ripgrep"], &[], &[]),
-        spec("ajeetdsouza.zoxide", "zoxide", "Developer", "Smarter cd command for terminals", false,
-            &["zoxide"], &[], &[]),
-        // Runtimes
-        spec("Rustlang.Rustup", "Rustup (Rust Toolchain)", "Runtimes", "Official Rust compiler and Cargo installer", false,
-            &["rustup"], &[], &[r"%USERPROFILE%\.cargo\bin\rustup.exe"]),
-        spec("OpenJS.NodeJS.LTS", "Node.js LTS", "Runtimes", "JavaScript runtime & npm package manager", false,
-            &["node.js"], &[], &[r"%ProgramFiles%\nodejs\node.exe"]),
-        spec("Python.Python.3.13", "Python 3.13", "Runtimes", "Latest Python interpreter & pip", false,
-            &["python 3.13"], &[], &[]),
-        spec("Python.Python.3.12", "Python 3.12", "Runtimes", "Python 3.12 LTS interpreter & pip", false,
-            &["python 3.12"], &[], &[]),
-        spec("EclipseAdoptium.Temurin.21.JDK", "Temurin JDK 21", "Runtimes", "OpenJDK 21 LTS distribution", false,
-            &["temurin jdk 21", "adoptium jdk 21"], &[], &[]),
-        spec("GoLang.Go", "Go (Golang)", "Runtimes", "Go programming language toolchain", false,
-            &["go programming language"], &[], &[r"%ProgramFiles%\Go\bin\go.exe"]),
-        spec("Microsoft.DotNet.SDK.9", ".NET 9 SDK", "Runtimes", "Microsoft .NET 9 runtime and SDK", false,
-            &[".net sdk 9", "microsoft .net sdk 9"], &[], &[]),
-        spec("Microsoft.VCRedist.2015+.x64", "Visual C++ 2015–2022 (x64)", "Runtimes", "Essential C++ runtime libraries for apps & games", true,
-            &["visual c++ 2015-2022 redistributable (x64)", "visual c++ v14 redistributable (x64)"], &[], &[]),
-        spec("Microsoft.VCRedist.2015+.x86", "Visual C++ 2015–2022 (x86)", "Runtimes", "32-bit Visual C++ runtime libraries", false,
-            &["visual c++ 2015-2022 redistributable (x86)", "visual c++ v14 redistributable (x86)"], &[], &[]),
-        // Utilities & Hardware
-        spec("7zip.7zip", "7-Zip", "Utilities", "High-compression open-source file archiver", true,
-            &["7-zip"], &["7zFM.exe"], &[r"%ProgramFiles%\7-Zip\7zFM.exe"]),
-        spec("voidtools.Everything", "Everything Search", "Utilities", "Instant NTFS filename search engine", true,
-            &["everything"], &["Everything.exe"], &[r"%ProgramFiles%\Everything\Everything.exe"]),
-        spec("AntibodySoftware.WizTree", "WizTree", "Utilities", "High-speed MFT disk space analyzer", false,
-            &["wiztree"], &["WizTree64.exe", "WizTree.exe"], &[r"%ProgramFiles%\WizTree\WizTree64.exe"]),
-        spec("Microsoft.PowerToys", "Microsoft PowerToys", "Utilities", "FancyZones, Color Picker, Run & Windows power utilities", true,
-            &["powertoys"], &["PowerToys.exe"], &[r"%ProgramFiles%\PowerToys\PowerToys.exe", r"%LOCALAPPDATA%\PowerToys\PowerToys.exe"]),
-        spec("Notepad++.Notepad++", "Notepad++", "Utilities", "Fast native source & text editor", false,
-            &["notepad++"], &["notepad++.exe"], &[r"%ProgramFiles%\Notepad++\notepad++.exe", r"%ProgramFiles(x86)%\Notepad++\notepad++.exe"]),
-        spec("ShareX.ShareX", "ShareX", "Utilities", "Screen capture, recording & annotation suite", false,
-            &["sharex"], &["ShareX.exe"], &[r"%ProgramFiles%\ShareX\ShareX.exe"]),
-        spec("Rufus.Rufus", "Rufus", "Utilities", "Create bootable USB flash drives (Windows/Linux ISOs)", false,
-            &["rufus"], &["rufus.exe"], &[]),
-        spec("REALiX.HWiNFO", "HWiNFO64", "Utilities", "Deep hardware sensor & telemetry inspector", false,
-            &["hwinfo"], &["HWiNFO64.exe"], &[r"%ProgramFiles%\HWiNFO64\HWiNFO64.exe"]),
-        spec("CPUID.CPU-Z", "CPU-Z", "Utilities", "Detailed CPU, cache, motherboard & memory specs", false,
-            &["cpu-z", "cpuid cpu-z"], &["cpuz.exe"], &[r"%ProgramFiles%\CPUID\CPU-Z\cpuz.exe"]),
-        spec("TechPowerUp.GPU-Z", "GPU-Z", "Utilities", "Graphics card BIOS, bus & sensor diagnostics", false,
-            &["gpu-z"], &["GPU-Z.exe"], &[r"%ProgramFiles(x86)%\GPU-Z\GPU-Z.exe"]),
-        spec("CrystalDewWorld.CrystalDiskInfo", "CrystalDiskInfo", "Utilities", "SMART disk health and NVMe wear inspector", false,
-            &["crystaldiskinfo"], &["DiskInfo64.exe", "DiskInfoX64.exe"], &[r"%ProgramFiles%\CrystalDiskInfo\DiskInfo64.exe"]),
-        spec("OpenRGB.OpenRGB", "OpenRGB", "Utilities", "Optional external RGB SDK bridge (not required by RustCoreWatch)", false,
-            &["openrgb"], &["OpenRGB.exe"], &[r"%ProgramFiles%\OpenRGB\OpenRGB.exe"]),
-        spec("namazso.PawnIO", "PawnIO Driver", "Utilities", "Signed low-level sensor & SMBus hardware driver", false,
-            &["pawnio"], &[], &[r"%ProgramFiles%\PawnIO\PawnIOLib.dll"]),
-        spec("Microsoft.Sysinternals.ProcessExplorer", "Sysinternals Process Explorer", "Utilities", "Advanced handle, DLL & process inspector", false,
-            &["process explorer"], &["procexp64.exe", "procexp.exe"], &[]),
-        spec("Bitwarden.Bitwarden", "Bitwarden", "Utilities", "Open-source cross-platform password manager", false,
-            &["bitwarden"], &["Bitwarden.exe"], &[r"%LOCALAPPDATA%\Programs\Bitwarden\Bitwarden.exe", r"%ProgramFiles%\Bitwarden\Bitwarden.exe"]),
-        spec("KeePassXCTeam.KeePassXC", "KeePassXC", "Utilities", "Offline encrypted password vault", false,
-            &["keepassxc"], &["KeePassXC.exe"], &[r"%ProgramFiles%\KeePassXC\KeePassXC.exe"]),
-        // Networking
-        spec("Tailscale.Tailscale", "Tailscale", "Networking", "Zero-config WireGuard mesh VPN", false,
-            &["tailscale"], &["tailscale-ipn.exe"], &[r"%ProgramFiles%\Tailscale\tailscale-ipn.exe"]),
-        spec("WireGuard.WireGuard", "WireGuard", "Networking", "Fast modern kernel-space VPN tunnel", false,
-            &["wireguard"], &["wireguard.exe"], &[r"%ProgramFiles%\WireGuard\wireguard.exe"]),
-        spec("WiresharkFoundation.Wireshark", "Wireshark", "Networking", "Industry-standard network packet analyzer", false,
-            &["wireshark"], &["Wireshark.exe"], &[r"%ProgramFiles%\Wireshark\Wireshark.exe"]),
-        spec("WinSCP.WinSCP", "WinSCP", "Networking", "SFTP, SCP, S3 and FTP file manager", false,
-            &["winscp"], &["WinSCP.exe"], &[r"%ProgramFiles(x86)%\WinSCP\WinSCP.exe", r"%LOCALAPPDATA%\Programs\WinSCP\WinSCP.exe"]),
-        spec("PuTTY.PuTTY", "PuTTY", "Networking", "Classic SSH, Telnet & serial console client", false,
-            &["putty"], &["putty.exe"], &[r"%ProgramFiles%\PuTTY\putty.exe"]),
-        // Browsers
-        spec("Mozilla.Firefox", "Mozilla Firefox", "Browsers", "Privacy-focused open-source web browser", false,
-            &["mozilla firefox"], &["firefox.exe"], &[r"%ProgramFiles%\Mozilla Firefox\firefox.exe"]),
-        spec("Brave.Brave", "Brave Browser", "Browsers", "Chromium browser with built-in ad & tracker blocking", false,
-            &["brave"], &["brave.exe"], &[r"%ProgramFiles%\BraveSoftware\Brave-Browser\Application\brave.exe", r"%LOCALAPPDATA%\BraveSoftware\Brave-Browser\Application\brave.exe"]),
-        spec("Google.Chrome", "Google Chrome", "Browsers", "Fast Chromium web browser", false,
-            &["google chrome"], &["chrome.exe"], &[r"%ProgramFiles%\Google\Chrome\Application\chrome.exe", r"%ProgramFiles(x86)%\Google\Chrome\Application\chrome.exe"]),
-        spec("Zen-Team.Zen-Browser", "Zen Browser", "Browsers", "Privacy-focused vertical-tabs Gecko browser", false,
-            &["zen browser"], &["zen.exe"], &[r"%ProgramFiles%\Zen Browser\zen.exe", r"%LOCALAPPDATA%\Programs\Zen Browser\zen.exe"]),
-        // Media & Creative
-        spec("VideoLAN.VLC", "VLC Media Player", "Media", "Universal audio & video player", true,
-            &["vlc media player"], &["vlc.exe"], &[r"%ProgramFiles%\VideoLAN\VLC\vlc.exe", r"%ProgramFiles(x86)%\VideoLAN\VLC\vlc.exe"]),
-        spec("OBSProject.OBSStudio", "OBS Studio", "Media", "Open-source streaming & screen recording", false,
-            &["obs studio"], &["obs64.exe"], &[r"%ProgramFiles%\obs-studio\bin\64bit\obs64.exe"]),
-        spec("BlenderFoundation.Blender", "Blender", "Media", "Open-source 3D creation & rendering suite", false,
-            &["blender"], &["blender.exe"], &[r"%ProgramFiles%\Blender Foundation\Blender\blender.exe"]),
-        spec("GIMP.GIMP", "GIMP", "Media", "GNU Image Manipulation Program", false,
-            &["gimp"], &["gimp-2.10.exe", "gimp-3.exe"], &[]),
-        spec("Audacity.Audacity", "Audacity", "Media", "Multi-track audio editor and recorder", false,
-            &["audacity"], &["Audacity.exe"], &[r"%ProgramFiles%\Audacity\Audacity.exe"]),
-        spec("HandBrake.HandBrake", "HandBrake", "Media", "Open-source video transcoder", false,
-            &["handbrake"], &["HandBrake.exe"], &[r"%ProgramFiles%\HandBrake\HandBrake.exe"]),
-        spec("dotPDN.PaintDotNet", "Paint.NET", "Media", "Fast lightweight image & layer editor", false,
-            &["paint.net"], &["paintdotnet.exe"], &[r"%ProgramFiles%\paint.net\paintdotnet.exe"]),
-        // Communication & Gaming
-        spec("Discord.Discord", "Discord", "Communication", "Voice, video & community chat", false,
-            &["discord"], &["Update.exe", "Discord.exe"], &[r"%LOCALAPPDATA%\Discord\Update.exe"]),
-        spec("SlackTechnologies.Slack", "Slack", "Communication", "Team messaging and workspace hub", false,
-            &["slack"], &["slack.exe"], &[r"%LOCALAPPDATA%\slack\slack.exe"]),
-        spec("Valve.Steam", "Steam", "Gaming", "PC gaming store and library launcher", false,
-            &["steam"], &["steam.exe"], &[r"%ProgramFiles(x86)%\Steam\steam.exe"]),
-        spec("EpicGames.EpicGamesLauncher", "Epic Games Launcher", "Gaming", "Epic Games store & Unreal Engine hub", false,
-            &["epic games launcher"], &["EpicGamesLauncher.exe"], &[r"%ProgramFiles(x86)%\Epic Games\Launcher\Portal\Binaries\Win64\EpicGamesLauncher.exe"]),
-        spec("Playnite.Playnite", "Playnite", "Gaming", "Unified open-source game library manager", false,
-            &["playnite"], &["Playnite.DesktopApp.exe"], &[r"%LOCALAPPDATA%\Playnite\Playnite.DesktopApp.exe"]),
-    ];
-
-    specs
+    let mut items: Vec<CatalogApp> = specs
         .into_iter()
         .map(|s| {
             let matched = installed_list.iter().find(|inst| {
                 let low = inst.name.to_ascii_lowercase();
-                s.match_names.iter().any(|needle| {
-                    if *needle == "git" {
-                        low == "git" || low.starts_with("git ")
-                    } else {
-                        low.contains(needle)
-                    }
-                })
+                spec_matches_name(&s, &low)
             });
 
             let known_hit = s.known_paths.iter().find_map(|tpl| expand_known_path(tpl));
-            let dir_hit = matched.and_then(|m| find_exe_in_dir(&m.install_location, s.launch_bins));
             let path_hit = if !s.launch_bins.is_empty() {
                 s.launch_bins
                     .iter()
@@ -293,25 +1015,11 @@ pub fn catalog() -> Vec<CatalogApp> {
             };
 
             let installed = matched.is_some() || known_hit.is_some() || path_hit.is_some();
-            let installed_version = matched
-                .map(|m| m.version.clone())
-                .filter(|v| !v.is_empty());
+            let installed_version = matched.map(|m| m.version.clone()).filter(|v| !v.is_empty());
+            let installed_app_id = matched.map(|m| m.id.clone());
 
-            // Only expose a launch target for launchable apps (not runtimes/drivers/CLI-only libs)
-            let launch_target = if !s.launch_bins.is_empty() {
-                dir_hit
-                    .or_else(|| {
-                        known_hit.filter(|p| {
-                            p.extension()
-                                .and_then(|e| e.to_str())
-                                .is_some_and(|e| e.eq_ignore_ascii_case("exe"))
-                        })
-                    })
-                    .or(path_hit)
-                    .map(|p| p.to_string_lossy().into_owned())
-            } else {
-                None
-            };
+            let install_loc = matched.map(|m| m.install_location.as_str()).unwrap_or("");
+            let launch_target = find_spec_launch_target(&s, install_loc, &path_dirs);
 
             CatalogApp {
                 id: s.id,
@@ -321,10 +1029,17 @@ pub fn catalog() -> Vec<CatalogApp> {
                 essential: s.essential,
                 installed,
                 installed_version,
+                installed_app_id,
                 launch_target,
             }
         })
-        .collect()
+        .collect();
+    items.sort_by(|a, b| {
+        a.name
+            .to_ascii_lowercase()
+            .cmp(&b.name.to_ascii_lowercase())
+    });
+    items
 }
 
 pub fn launch_app(target: &str) -> Result<String, String> {
@@ -436,6 +1151,38 @@ fn scoop_executable() -> PathBuf {
         .unwrap_or_else(|| PathBuf::from("scoop.cmd"))
 }
 
+fn winget_executable() -> PathBuf {
+    if let Ok(path_var) = env::var("PATH") {
+        for dir in env::split_paths(&path_var) {
+            let cand = dir.join("winget.exe");
+            if cand.is_file() {
+                return cand;
+            }
+        }
+    }
+    env::var("LOCALAPPDATA")
+        .map(|p| PathBuf::from(p).join(r"Microsoft\WindowsApps\winget.exe"))
+        .ok()
+        .filter(|p| p.is_file())
+        .unwrap_or_else(|| PathBuf::from("winget.exe"))
+}
+
+fn choco_executable() -> PathBuf {
+    if let Ok(path_var) = env::var("PATH") {
+        for dir in env::split_paths(&path_var) {
+            let cand = dir.join("choco.exe");
+            if cand.is_file() {
+                return cand;
+            }
+        }
+    }
+    env::var("ProgramData")
+        .map(|p| PathBuf::from(p).join(r"chocolatey\bin\choco.exe"))
+        .ok()
+        .filter(|p| p.is_file())
+        .unwrap_or_else(|| PathBuf::from("choco.exe"))
+}
+
 fn probe_manager_version(program: &Path, arg: &str) -> Option<String> {
     let out = Command::new(program)
         .arg(arg)
@@ -456,8 +1203,12 @@ fn probe_manager_version(program: &Path, arg: &str) -> Option<String> {
 }
 
 pub fn package_managers() -> Vec<PackageManagerInfo> {
-    let winget = probe_manager_version(Path::new("winget.exe"), "--version");
-    let choco = probe_manager_version(Path::new("choco.exe"), "--version");
+    let winget_path = winget_executable();
+    let winget = probe_manager_version(&winget_path, "--version")
+        .or_else(|| winget_path.is_file().then(|| "Installed".into()));
+    let choco_path = choco_executable();
+    let choco = probe_manager_version(&choco_path, "--version")
+        .or_else(|| choco_path.is_file().then(|| "Installed".into()));
     let scoop_path = scoop_executable();
     let scoop = probe_manager_version(&scoop_path, "--version")
         .or_else(|| scoop_path.is_file().then(|| "Installed".into()));
@@ -483,6 +1234,116 @@ pub fn package_managers() -> Vec<PackageManagerInfo> {
     ]
 }
 
+pub fn install_manager(manager: &str) -> Result<String, String> {
+    let ps = crate::network::system_directory()
+        .map(|d| d.join(r"WindowsPowerShell\v1.0\powershell.exe"))
+        .ok()
+        .filter(|p| p.is_file())
+        .unwrap_or_else(|| PathBuf::from("powershell.exe"));
+
+    match manager.trim().to_ascii_lowercase().as_str() {
+        "scoop" => {
+            let script = if crate::native::elevated() {
+                "$p = Join-Path $env:TEMP 'cw-install-scoop.ps1'; \
+                 Invoke-RestMethod -Uri 'https://get.scoop.sh' -OutFile $p; \
+                 & $p -RunAsAdmin; \
+                 Remove-Item -LiteralPath $p -Force -ErrorAction SilentlyContinue"
+            } else {
+                "Set-ExecutionPolicy -ExecutionPolicy RemoteSigned -Scope CurrentUser -Force; \
+                 Invoke-RestMethod -Uri 'https://get.scoop.sh' | Invoke-Expression"
+            };
+            let out = Command::new(&ps)
+                .args(["-NoProfile", "-ExecutionPolicy", "Bypass", "-Command", script])
+                .creation_flags(CREATE_NO_WINDOW)
+                .output()
+                .map_err(|e| format!("Failed launching PowerShell to install Scoop: {e}"))?;
+            let log = format!(
+                "{}\n{}",
+                strip_ansi_and_progress(&String::from_utf8_lossy(&out.stdout)),
+                strip_ansi_and_progress(&String::from_utf8_lossy(&out.stderr))
+            )
+            .trim()
+            .to_owned();
+            let scoop_path = scoop_executable();
+            if out.status.success() || scoop_path.is_file() {
+                Ok(format!(
+                    "Installed Scoop cleanly.\n{}",
+                    if log.is_empty() { "Scoop shim verified.".into() } else { log }
+                ))
+            } else {
+                Err(format!(
+                    "Scoop installation failed ({}):\n{}",
+                    out.status,
+                    if log.is_empty() { "Check internet access and PowerShell execution policy.".into() } else { log }
+                ))
+            }
+        }
+        "choco" | "chocolatey" => {
+            crate::system_controls::require_admin()?;
+            let script = "[System.Net.ServicePointManager]::SecurityProtocol = [System.Net.ServicePointManager]::SecurityProtocol -bor 3072; \
+                          iex ((New-Object System.Net.WebClient).DownloadString('https://community.chocolatey.org/install.ps1'))";
+            let out = Command::new(&ps)
+                .args(["-NoProfile", "-ExecutionPolicy", "Bypass", "-Command", script])
+                .creation_flags(CREATE_NO_WINDOW)
+                .output()
+                .map_err(|e| format!("Failed launching PowerShell to install Chocolatey: {e}"))?;
+            let log = format!(
+                "{}\n{}",
+                strip_ansi_and_progress(&String::from_utf8_lossy(&out.stdout)),
+                strip_ansi_and_progress(&String::from_utf8_lossy(&out.stderr))
+            )
+            .trim()
+            .to_owned();
+            let choco_path = choco_executable();
+            if out.status.success() || choco_path.is_file() {
+                Ok(format!(
+                    "Installed Chocolatey cleanly.\n{}",
+                    if log.is_empty() { "choco.exe verified.".into() } else { log }
+                ))
+            } else {
+                Err(format!(
+                    "Chocolatey installation failed ({}):\n{}",
+                    out.status,
+                    if log.is_empty() { "Check internet access and Administrator privileges.".into() } else { log }
+                ))
+            }
+        }
+        "winget" => {
+            let script = "$bundle = Join-Path $env:TEMP 'Microsoft.DesktopAppInstaller.msixbundle'; \
+                          try { Invoke-WebRequest -Uri 'https://aka.ms/getwinget' -OutFile $bundle -UseBasicParsing; \
+                          Add-AppxPackage -Path $bundle; \
+                          Remove-Item -LiteralPath $bundle -Force -ErrorAction SilentlyContinue } \
+                          catch { if (Get-Command Repair-WinGetPackageManager -ErrorAction SilentlyContinue) { Repair-WinGetPackageManager -Force } else { throw } }";
+            let out = Command::new(&ps)
+                .args(["-NoProfile", "-ExecutionPolicy", "Bypass", "-Command", script])
+                .creation_flags(CREATE_NO_WINDOW)
+                .output()
+                .map_err(|e| format!("Failed launching PowerShell to install WinGet: {e}"))?;
+            let log = format!(
+                "{}\n{}",
+                strip_ansi_and_progress(&String::from_utf8_lossy(&out.stdout)),
+                strip_ansi_and_progress(&String::from_utf8_lossy(&out.stderr))
+            )
+            .trim()
+            .to_owned();
+            let winget_path = winget_executable();
+            if out.status.success() || winget_path.is_file() {
+                Ok(format!(
+                    "Installed WinGet (App Installer) cleanly.\n{}",
+                    if log.is_empty() { "winget.exe verified.".into() } else { log }
+                ))
+            } else {
+                Err(format!(
+                    "WinGet installation failed ({}):\n{}",
+                    out.status,
+                    if log.is_empty() { "Install 'App Installer' from Microsoft Store or check internet access.".into() } else { log }
+                ))
+            }
+        }
+        other => Err(format!("Unsupported package manager: {other}")),
+    }
+}
+
 pub fn search(query: &str, manager: Option<&str>) -> Result<Vec<SearchResult>, String> {
     let q = query.trim();
     if q.is_empty() || q.starts_with('-') {
@@ -490,7 +1351,7 @@ pub fn search(query: &str, manager: Option<&str>) -> Result<Vec<SearchResult>, S
     }
     match manager.unwrap_or("winget") {
         "choco" => {
-            let out = Command::new("choco.exe")
+            let out = Command::new(choco_executable())
                 .args(["search", q, "--limit-output"])
                 .creation_flags(CREATE_NO_WINDOW)
                 .output()
@@ -545,7 +1406,7 @@ pub fn search(query: &str, manager: Option<&str>) -> Result<Vec<SearchResult>, S
             Ok(results)
         }
         _ => {
-            let out = Command::new("winget.exe")
+            let out = Command::new(winget_executable())
                 .args([
                     "search",
                     q,
@@ -577,7 +1438,7 @@ pub fn install_batch(ids: &[String], manager: Option<&str>) -> Result<String, St
             continue;
         }
         let out = match mgr {
-            "choco" => Command::new("choco.exe")
+            "choco" => Command::new(choco_executable())
                 .args(["install", clean, "-y", "--no-progress"])
                 .creation_flags(CREATE_NO_WINDOW)
                 .output(),
@@ -585,7 +1446,7 @@ pub fn install_batch(ids: &[String], manager: Option<&str>) -> Result<String, St
                 .args(["install", clean])
                 .creation_flags(CREATE_NO_WINDOW)
                 .output(),
-            _ => Command::new("winget.exe")
+            _ => Command::new(winget_executable())
                 .args([
                     "install",
                     "--id",
@@ -603,15 +1464,29 @@ pub fn install_batch(ids: &[String], manager: Option<&str>) -> Result<String, St
         match out {
             Ok(res) if res.status.success() => {
                 succeeded += 1;
-                log_lines.push(format!("[OK] Installed {clean} via {mgr}"));
+                let stdout_clean = strip_ansi_and_progress(&String::from_utf8_lossy(&res.stdout));
+                let tail = stdout_clean
+                    .lines()
+                    .map(str::trim)
+                    .rfind(|l| !l.is_empty())
+                    .unwrap_or("Done");
+                log_lines.push(format!("[OK] Installed {clean} via {mgr}: {tail}"));
             }
             Ok(res) => {
-                let detail = String::from_utf8_lossy(&res.stdout)
+                let stdout_clean = strip_ansi_and_progress(&String::from_utf8_lossy(&res.stdout));
+                let stderr_clean = strip_ansi_and_progress(&String::from_utf8_lossy(&res.stderr));
+                let combined = format!("{stdout_clean}\n{stderr_clean}");
+                let detail = combined
                     .lines()
-                    .last()
-                    .unwrap_or("")
-                    .trim()
-                    .to_owned();
+                    .map(str::trim)
+                    .filter(|l| !l.is_empty())
+                    .rev()
+                    .take(4)
+                    .collect::<Vec<_>>()
+                    .into_iter()
+                    .rev()
+                    .collect::<Vec<_>>()
+                    .join(" | ");
                 log_lines.push(format!("[FAIL] {clean} ({}): {detail}", res.status));
             }
             Err(e) => {
@@ -619,9 +1494,115 @@ pub fn install_batch(ids: &[String], manager: Option<&str>) -> Result<String, St
             }
         }
     }
+    if succeeded == 0 {
+        return Err(format!(
+            "Batch install failed ({mgr}): 0/{} succeeded.\n{}",
+            ids.len(),
+            log_lines.join("\n")
+        ));
+    }
     Ok(format!(
         "Batch complete ({mgr}): {succeeded}/{} succeeded.\n{}",
         ids.len(),
         log_lines.join("\n")
     ))
+}
+
+pub fn uninstall_app(id: &str, installed_app_id: Option<&str>) -> Result<String, String> {
+    let clean = id.trim();
+    if !valid_pkg_id(clean) {
+        return Err("Invalid package ID.".into());
+    }
+    let out = Command::new(winget_executable())
+        .args([
+            "uninstall",
+            "--id",
+            clean,
+            "--exact",
+            "--accept-source-agreements",
+            "--disable-interactivity",
+        ])
+        .creation_flags(CREATE_NO_WINDOW)
+        .output();
+
+    if let Ok(res) = out {
+        let stdout_clean = strip_ansi_and_progress(&String::from_utf8_lossy(&res.stdout));
+        let stderr_clean = strip_ansi_and_progress(&String::from_utf8_lossy(&res.stderr));
+        if res.status.success() {
+            let tail = stdout_clean
+                .lines()
+                .map(str::trim)
+                .rfind(|l| !l.is_empty())
+                .unwrap_or("Uninstalled");
+            return Ok(format!("[OK] Uninstalled {clean} via WinGet: {tail}"));
+        }
+        if let Some(app_id) = installed_app_id.map(str::trim).filter(|s| !s.is_empty())
+            && let Ok(msg) = installed_apps::execute(installed_apps::AppAction::Uninstall {
+                id: app_id.to_owned(),
+            })
+        {
+            return Ok(msg);
+        }
+        let detail = format!("{stdout_clean}\n{stderr_clean}")
+            .lines()
+            .map(str::trim)
+            .rfind(|l| !l.is_empty())
+            .unwrap_or("WinGet uninstall failed.")
+            .to_owned();
+        return Err(format!("Uninstall failed for {clean}: {detail}"));
+    }
+
+    if let Some(app_id) = installed_app_id.map(str::trim).filter(|s| !s.is_empty()) {
+        return installed_apps::execute(installed_apps::AppAction::Uninstall {
+            id: app_id.to_owned(),
+        });
+    }
+    Err(format!("Could not launch WinGet to uninstall {clean}."))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::collections::HashSet;
+
+    #[test]
+    fn curated_catalog_has_unique_valid_ids_godot_gamedev_and_no_direct_competitors() {
+        let items = catalog();
+        let mut seen = HashSet::new();
+        for item in &items {
+            assert!(valid_pkg_id(item.id), "invalid WinGet id: {}", item.id);
+            assert!(seen.insert(item.id), "duplicate WinGet id: {}", item.id);
+        }
+        for expected in [
+            "GodotEngine.GodotEngine",
+            "GodotEngine.GodotEngine.Mono",
+            "GodotLauncher.Launcher",
+            "OramaInteractive.Pixelorama",
+            "RodZill4.MaterialMaker",
+            "Unity.UnityHub",
+            "Tiled.Tiled",
+            "BaldurKarlsson.RenderDoc",
+            "ViGEm.ViGEmBus",
+        ] {
+            assert!(
+                seen.contains(expected),
+                "missing expected package: {expected}"
+            );
+        }
+        for removed in [
+            "Microsoft.PowerToys",
+            "AntibodySoftware.WizTree",
+            "CrystalDewWorld.CrystalDiskInfo",
+            "OpenRGB.OpenRGB",
+            "Microsoft.Sysinternals.ProcessExplorer",
+            "REALiX.HWiNFO",
+            "CPUID.CPU-Z",
+            "TechPowerUp.GPU-Z",
+        ] {
+            assert!(
+                !seen.contains(removed),
+                "competitor should be removed: {removed}"
+            );
+        }
+    }
 }

@@ -104,8 +104,14 @@ pub struct PluginsSnapshot {
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum PluginAction {
     Refresh,
-    SetEnabled { id: String, enabled: bool },
-    Run { id: String, action_id: Option<String> },
+    SetEnabled {
+        id: String,
+        enabled: bool,
+    },
+    Run {
+        id: String,
+        action_id: Option<String>,
+    },
     CreateStarter,
     CreateRustStarter,
     OpenFolder,
@@ -121,7 +127,7 @@ type PluginRunCache = HashMap<String, (Option<PluginRunOutput>, Option<String>)>
 
 pub struct PluginsEngine {
     plugins_dir: PathBuf,
-    state_file: PathBuf,
+    state_file: Option<PathBuf>,
     state: Mutex<PluginsState>,
     outputs: Mutex<PluginRunCache>,
 }
@@ -157,13 +163,13 @@ fn create_starter_files(dir: &Path, files: &[(&str, &[u8])]) -> Result<bool, Str
 
 impl PluginsEngine {
     pub fn open(data_dir: Option<&Path>) -> Self {
-        let base = data_dir
-            .map(Path::to_path_buf)
-            .unwrap_or_else(|| PathBuf::from("."));
-        let plugins_dir = base.join("plugins");
-        let state_file = base.join(STATE_FILE);
-        let state = fs::read(&state_file)
-            .ok()
+        let plugins_dir = data_dir
+            .map(|d| d.join("plugins"))
+            .unwrap_or_else(|| std::env::temp_dir().join("RustCoreWatch-Smoke-Plugins"));
+        let state_file = data_dir.map(|d| d.join(STATE_FILE));
+        let state = state_file
+            .as_ref()
+            .and_then(|p| fs::read(p).ok())
             .and_then(|b| serde_json::from_slice::<PluginsState>(&b).ok())
             .unwrap_or_default();
         Self {
@@ -175,11 +181,8 @@ impl PluginsEngine {
     }
 
     fn save_state(&self, st: &PluginsState) {
-        if let Some(parent) = self.state_file.parent() {
-            let _ = fs::create_dir_all(parent);
-        }
-        if let Ok(bytes) = serde_json::to_vec_pretty(st) {
-            let _ = fs::write(&self.state_file, bytes);
+        if let Some(ref path) = self.state_file {
+            crate::secrets::write_json_atomic(path, st);
         }
     }
 
@@ -232,10 +235,8 @@ impl PluginsEngine {
             .into_iter()
             .map(|(manifest, dir)| {
                 let enabled = !st.disabled.iter().any(|d| d == &manifest.id);
-                let (last_output, last_error) = outs
-                    .get(&manifest.id)
-                    .cloned()
-                    .unwrap_or((None, None));
+                let (last_output, last_error) =
+                    outs.get(&manifest.id).cloned().unwrap_or((None, None));
                 PluginInfo {
                     manifest,
                     dir: dir.to_string_lossy().into_owned(),
@@ -261,16 +262,22 @@ impl PluginsEngine {
             PluginAction::Refresh => Ok((self.snapshot(), "Plugin catalog rescanned.".into())),
             PluginAction::SetEnabled { id, enabled } => {
                 let mut st = self.state.lock().unwrap_or_else(|e| e.into_inner());
+                let before_len = st.disabled.len();
                 if enabled {
                     st.disabled.retain(|d| d != &id);
                 } else if !st.disabled.iter().any(|d| d == &id) {
                     st.disabled.push(id.clone());
                 }
-                self.save_state(&st);
+                if st.disabled.len() != before_len {
+                    self.save_state(&st);
+                }
                 drop(st);
                 Ok((
                     self.snapshot(),
-                    format!("Plugin '{id}' {}.", if enabled { "enabled" } else { "disabled" }),
+                    format!(
+                        "Plugin '{id}' {}.",
+                        if enabled { "enabled" } else { "disabled" }
+                    ),
                 ))
             }
             PluginAction::OpenFolder => {
@@ -281,7 +288,10 @@ impl PluginsEngine {
                         .creation_flags(CREATE_NO_WINDOW)
                         .spawn();
                 }
-                Ok((self.snapshot(), format!("Opened {}", self.plugins_dir.display())))
+                Ok((
+                    self.snapshot(),
+                    format!("Opened {}", self.plugins_dir.display()),
+                ))
             }
             PluginAction::CreateStarter => {
                 let starter_dir = self.plugins_dir.join("hello-corewatch");
@@ -385,7 +395,18 @@ fn main() {
             }
             PluginAction::Run { id, action_id } => {
                 if smoke_test {
-                    return Ok((self.snapshot(), "Plugin execution skipped in smoke test.".into()));
+                    return Ok((
+                        self.snapshot(),
+                        "Plugin execution skipped in smoke test.".into(),
+                    ));
+                }
+                {
+                    let st = self.state.lock().unwrap_or_else(|e| e.into_inner());
+                    if st.disabled.iter().any(|d| d == &id) {
+                        return Err(format!(
+                            "Plugin '{id}' is currently disabled. Enable it before running."
+                        ));
+                    }
                 }
                 let (manifest, dir) = self
                     .discover()
@@ -399,7 +420,13 @@ fn main() {
                     args.extend(act.args.clone());
                 }
                 let timeout = Duration::from_secs(manifest.timeout_sec.clamp(2, 20));
-                match run_plugin_process(&manifest.entry_command, &args, &dir, context_json, timeout) {
+                match run_plugin_process(
+                    &manifest.entry_command,
+                    &args,
+                    &dir,
+                    context_json,
+                    timeout,
+                ) {
                     Ok(out) => {
                         let summary = out
                             .summary
@@ -446,87 +473,37 @@ fn main() {
     }
 }
 
-/// Resolves a plugin's `entryCommand`:
-/// - Single-file `.rs` sources are automatically compiled with `rustc -O` into `<plugin>/.cache/<stem>.exe`
-///   and recompiled only when the `.rs` source is modified.
-/// - Local executables inside the plugin folder (e.g. precompiled Cargo `.exe`) resolve directly to `<plugin>/<cmd>`.
-/// - System commands (`powershell.exe`, `python.exe`, `node.exe`, etc.) pass through unchanged.
-fn resolve_and_prepare_entry(cmd: &str, cwd: &Path) -> Result<PathBuf, String> {
-    let trimmed = cmd.trim();
-    if trimmed.is_empty() || trimmed.contains("..") {
-        return Err("Invalid plugin entryCommand.".into());
-    }
-    if trimmed.to_ascii_lowercase().ends_with(".rs") {
-        let src_path = cwd.join(trimmed);
-        if !src_path.is_file() {
-            return Err(format!("Rust plugin source not found: {}", src_path.display()));
-        }
-        let stem = src_path
-            .file_stem()
-            .and_then(|s| s.to_str())
-            .filter(|s| sanitize_id(s))
-            .unwrap_or("plugin");
-        let cache_dir = cwd.join(".cache");
-        fs::create_dir_all(&cache_dir).map_err(|e| e.to_string())?;
-        let exe_path = cache_dir.join(format!("{stem}.exe"));
-
-        let needs_build = match (fs::metadata(&src_path), fs::metadata(&exe_path)) {
-            (Ok(sm), Ok(em)) => match (sm.modified(), em.modified()) {
-                (Ok(st), Ok(et)) => st > et,
-                _ => true,
-            },
-            _ => true,
-        };
-
-        if needs_build {
-            let output = Command::new("rustc")
-                .args(["-O", "--edition=2021"])
-                .arg(&src_path)
-                .arg("-o")
-                .arg(&exe_path)
-                .current_dir(cwd)
-                .creation_flags(CREATE_NO_WINDOW)
-                .output()
-                .map_err(|e| {
-                    format!(
-                        "Could not run rustc to compile '{trimmed}' ({e}). Install Rust via 'winget install Rustlang.Rustup' or ship a precompiled .exe."
-                    )
-                })?;
-            if !output.status.success() {
-                let stderr = String::from_utf8_lossy(&output.stderr).trim().to_owned();
-                return Err(format!("rustc failed compiling '{trimmed}':\n{stderr}"));
-            }
-        }
-        return Ok(exe_path);
-    }
-
-    let local = cwd.join(trimmed);
-    if local.is_file() {
-        return Ok(local);
-    }
-    Ok(PathBuf::from(trimmed))
+fn is_allowed_system_runtime(cmd: &str) -> bool {
+    matches!(
+        cmd.to_ascii_lowercase().as_str(),
+        "powershell"
+            | "powershell.exe"
+            | "pwsh"
+            | "pwsh.exe"
+            | "python"
+            | "python.exe"
+            | "python3"
+            | "python3.exe"
+            | "node"
+            | "node.exe"
+            | "cmd"
+            | "cmd.exe"
+    )
 }
 
-fn run_plugin_process(
-    cmd: &str,
-    args: &[String],
-    cwd: &Path,
-    stdin_json: &str,
+fn spawn_and_wait_with_timeout(
+    mut child: std::process::Child,
+    stdin_json: Option<&str>,
     timeout: Duration,
-) -> Result<PluginRunOutput, String> {
-    let resolved = resolve_and_prepare_entry(cmd, cwd)?;
-    let mut child = Command::new(&resolved)
-        .args(args)
-        .current_dir(cwd)
-        .creation_flags(CREATE_NO_WINDOW)
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .spawn()
-        .map_err(|e| format!("Could not start '{}': {e}", resolved.display()))?;
-
-    if let Some(mut stdin) = child.stdin.take() {
-        let _ = stdin.write_all(stdin_json.as_bytes());
+    label: &str,
+) -> Result<(std::process::ExitStatus, String, String), String> {
+    // Attach Kill-On-Close Job Object so timeouts immediately terminate grandchild processes
+    // and stdout/stderr pipe readers cannot hang.
+    let job = crate::sensors::KillOnCloseJob::attach(&child);
+    if let Some(payload) = stdin_json
+        && let Some(mut stdin) = child.stdin.take()
+    {
+        let _ = stdin.write_all(payload.as_bytes());
     }
     let out_pipe = child.stdout.take();
     let err_pipe = child.stderr.take();
@@ -547,43 +524,167 @@ fn run_plugin_process(
     let deadline = Instant::now() + timeout;
     loop {
         if let Ok(Some(status)) = child.try_wait() {
+            drop(job);
             let stdout = String::from_utf8_lossy(&out_t.join().unwrap_or_default())
                 .trim()
                 .to_owned();
             let stderr = String::from_utf8_lossy(&err_t.join().unwrap_or_default())
                 .trim()
                 .to_owned();
-            if !status.success() && stdout.is_empty() {
-                return Err(if stderr.is_empty() {
-                    format!("Exited with status {status}")
-                } else {
-                    stderr
-                });
-            }
-            if let Ok(parsed) = serde_json::from_str::<PluginRunOutput>(&stdout) {
-                return Ok(parsed);
-            }
-            return Ok(PluginRunOutput {
-                title: None,
-                status: Some(if status.success() { "OK".into() } else { "ERR".into() }),
-                summary: Some(if stdout.is_empty() {
-                    "Completed with no output.".into()
-                } else {
-                    stdout.lines().next().unwrap_or("").chars().take(160).collect()
-                }),
-                metrics: Vec::new(),
-                log: Some(if stderr.is_empty() { stdout } else { format!("{stdout}\n{stderr}") }),
-            });
+            return Ok((status, stdout, stderr));
         }
         if Instant::now() >= deadline {
             let _ = child.kill();
+            drop(job);
             let _ = child.wait();
             let _ = out_t.join();
             let _ = err_t.join();
-            return Err(format!("Timed out after {}s.", timeout.as_secs()));
+            return Err(format!("{label} timed out after {}s.", timeout.as_secs()));
         }
         std::thread::sleep(Duration::from_millis(30));
     }
+}
+
+/// Resolves a plugin's `entryCommand` strictly inside `<plugin>` or via an allowlisted runtime:
+/// - Rejects `..`, drive/UNC prefixes, and arbitrary absolute paths outside `<plugin>`.
+/// - Single-file `.rs` sources are automatically compiled with `rustc -O` (60s timeout) into
+///   `<plugin>/.cache/<stem>.exe`.
+/// - Local executables inside `<plugin>` resolve via canonical boundary check.
+/// - Allowlisted bare script runtimes (`powershell.exe`, `python.exe`, `node.exe`, etc.) pass through.
+fn resolve_and_prepare_entry(cmd: &str, cwd: &Path) -> Result<PathBuf, String> {
+    let trimmed = cmd.trim();
+    if trimmed.is_empty()
+        || trimmed.contains("..")
+        || Path::new(trimmed).is_absolute()
+        || trimmed.starts_with(['\\', '/'])
+        || trimmed.contains(':')
+    {
+        return Err("Refused plugin entryCommand: must stay relative to the plugin folder or name an allowed system runtime.".into());
+    }
+    if trimmed.to_ascii_lowercase().ends_with(".rs") {
+        let src_path = cwd.join(trimmed);
+        if !src_path.is_file() {
+            return Err(format!(
+                "Rust plugin source not found: {}",
+                src_path.display()
+            ));
+        }
+        let stem = src_path
+            .file_stem()
+            .and_then(|s| s.to_str())
+            .filter(|s| sanitize_id(s))
+            .unwrap_or("plugin");
+        let cache_dir = cwd.join(".cache");
+        fs::create_dir_all(&cache_dir).map_err(|e| e.to_string())?;
+        let exe_path = cache_dir.join(format!("{stem}.exe"));
+
+        let needs_build = match (fs::metadata(&src_path), fs::metadata(&exe_path)) {
+            (Ok(sm), Ok(em)) => match (sm.modified(), em.modified()) {
+                (Ok(st), Ok(et)) => st > et,
+                _ => true,
+            },
+            _ => true,
+        };
+
+        if needs_build {
+            let child = Command::new("rustc")
+                .args(["-O", "--edition=2021"])
+                .arg(&src_path)
+                .arg("-o")
+                .arg(&exe_path)
+                .current_dir(cwd)
+                .creation_flags(CREATE_NO_WINDOW)
+                .stdout(Stdio::piped())
+                .stderr(Stdio::piped())
+                .spawn()
+                .map_err(|e| {
+                    format!(
+                        "Could not run rustc to compile '{trimmed}' ({e}). Install Rust via 'winget install Rustlang.Rustup' or ship a precompiled .exe."
+                    )
+                })?;
+            let (status, _, stderr) =
+                spawn_and_wait_with_timeout(child, None, Duration::from_secs(60), "rustc compile")?;
+            if !status.success() {
+                return Err(format!("rustc failed compiling '{trimmed}':\n{stderr}"));
+            }
+        }
+        return Ok(exe_path);
+    }
+
+    let local = cwd.join(trimmed);
+    if local.is_file() {
+        let base_canon = cwd.canonicalize().map_err(|e| e.to_string())?;
+        let local_canon = local.canonicalize().map_err(|e| e.to_string())?;
+        if !local_canon.starts_with(&base_canon) {
+            return Err(
+                "Refused plugin entryCommand pointing outside the plugin directory.".into(),
+            );
+        }
+        return Ok(local_canon);
+    }
+    if !trimmed.contains(['\\', '/']) && is_allowed_system_runtime(trimmed) {
+        return Ok(PathBuf::from(trimmed));
+    }
+    Err(format!(
+        "Refused plugin entryCommand '{trimmed}': executable not found in plugin folder and not an allowed system runtime."
+    ))
+}
+
+fn run_plugin_process(
+    cmd: &str,
+    args: &[String],
+    cwd: &Path,
+    stdin_json: &str,
+    timeout: Duration,
+) -> Result<PluginRunOutput, String> {
+    let resolved = resolve_and_prepare_entry(cmd, cwd)?;
+    let child = Command::new(&resolved)
+        .args(args)
+        .current_dir(cwd)
+        .creation_flags(CREATE_NO_WINDOW)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .map_err(|e| format!("Could not start '{}': {e}", resolved.display()))?;
+
+    let (status, stdout, stderr) =
+        spawn_and_wait_with_timeout(child, Some(stdin_json), timeout, "Plugin")?;
+    if !status.success() && stdout.is_empty() {
+        return Err(if stderr.is_empty() {
+            format!("Exited with status {status}")
+        } else {
+            stderr
+        });
+    }
+    if let Ok(parsed) = serde_json::from_str::<PluginRunOutput>(&stdout) {
+        return Ok(parsed);
+    }
+    Ok(PluginRunOutput {
+        title: None,
+        status: Some(if status.success() {
+            "OK".into()
+        } else {
+            "ERR".into()
+        }),
+        summary: Some(if stdout.is_empty() {
+            "Completed with no output.".into()
+        } else {
+            stdout
+                .lines()
+                .next()
+                .unwrap_or("")
+                .chars()
+                .take(160)
+                .collect()
+        }),
+        metrics: Vec::new(),
+        log: Some(if stderr.is_empty() {
+            stdout
+        } else {
+            format!("{stdout}\n{stderr}")
+        }),
+    })
 }
 
 #[cfg(test)]
@@ -617,8 +718,12 @@ mod tests {
             assert_eq!(fs::read(source_path).unwrap(), custom_source.as_slice());
             assert!(message.contains("already exists"));
             assert!(message.contains(dir.to_str().unwrap()));
-            assert!(snapshot.plugins.iter().any(|p|
-                p.manifest.id == id && p.manifest.name == "My customized plugin"));
+            assert!(
+                snapshot
+                    .plugins
+                    .iter()
+                    .any(|p| p.manifest.id == id && p.manifest.name == "My customized plugin")
+            );
         }
     }
 
@@ -626,7 +731,9 @@ mod tests {
     fn starter_plugin_creates_valid_manifest_and_discovers() {
         let dir = tempfile::tempdir().unwrap();
         let eng = PluginsEngine::open(Some(dir.path()));
-        let (snap, _) = eng.execute(PluginAction::CreateStarter, "{}", true).unwrap();
+        let (snap, _) = eng
+            .execute(PluginAction::CreateStarter, "{}", true)
+            .unwrap();
         assert_eq!(snap.plugins.len(), 1);
         assert_eq!(snap.plugins[0].manifest.id, "hello-corewatch");
         assert!(snap.plugins[0].enabled);
@@ -643,8 +750,33 @@ mod tests {
             .unwrap();
         assert!(!snap2.plugins[0].enabled);
 
-        let (snap3, _) = eng.execute(PluginAction::CreateRustStarter, "{}", true).unwrap();
+        let (snap3, _) = eng
+            .execute(PluginAction::CreateRustStarter, "{}", true)
+            .unwrap();
         assert_eq!(snap3.plugins.len(), 2);
-        assert!(snap3.plugins.iter().any(|p| p.manifest.id == "hello-rust-plugin" && p.manifest.entry_command == "main.rs"));
+        assert!(
+            snap3
+                .plugins
+                .iter()
+                .any(|p| p.manifest.id == "hello-rust-plugin"
+                    && p.manifest.entry_command == "main.rs")
+        );
+
+        // Tier 2 safety: disabled plugins cannot run, and external/UNC/traversal entry commands are blocked
+        assert!(
+            eng.execute(
+                PluginAction::Run {
+                    id: "hello-corewatch".into(),
+                    action_id: None
+                },
+                "{}",
+                false
+            )
+            .is_err()
+        );
+        assert!(resolve_and_prepare_entry(r"C:\Windows\System32\calc.exe", dir.path()).is_err());
+        assert!(resolve_and_prepare_entry(r"\\evil\share\tool.exe", dir.path()).is_err());
+        assert!(resolve_and_prepare_entry(r"..\outside.exe", dir.path()).is_err());
+        assert!(resolve_and_prepare_entry("powershell.exe", dir.path()).is_ok());
     }
 }

@@ -4,11 +4,7 @@ use crate::{
     devices::ComApartment,
 };
 use serde::{Deserialize, Serialize};
-use std::{
-    os::windows::process::CommandExt,
-    path::PathBuf,
-    process::Command,
-};
+use std::{os::windows::process::CommandExt, path::PathBuf, process::Command};
 use wmi::WMIConnection;
 
 const CREATE_NO_WINDOW: u32 = 0x0800_0000;
@@ -86,7 +82,10 @@ pub fn snapshot() -> BatterySnapshot {
         root_wmi.as_ref(),
         "SELECT FullChargedCapacity FROM BatteryFullChargedCapacity",
     );
-    let cycle_data = rows(root_wmi.as_ref(), "SELECT CycleCount FROM BatteryCycleCount");
+    let cycle_data = rows(
+        root_wmi.as_ref(),
+        "SELECT CycleCount FROM BatteryCycleCount",
+    );
     let live_data = rows(
         root_wmi.as_ref(),
         "SELECT PowerOnline, Voltage, ChargeRate, DischargeRate FROM BatteryStatus",

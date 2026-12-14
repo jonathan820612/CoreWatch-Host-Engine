@@ -42,6 +42,8 @@ struct HistorianStore {
     high_24h: Vec<HistorianPoint>,
     med_7d: Vec<HistorianPoint>,
     long_30d: Vec<HistorianPoint>,
+    #[serde(skip)]
+    dirty: bool,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -265,7 +267,10 @@ impl HistorianEngine {
         *privacy = next;
         let mut store = self.store.lock().unwrap_or_else(|e| e.into_inner());
         if Self::trim(&mut store, next.history_days, now_ms()) {
-            self.persist_locked(&store);
+            store.dirty = true;
+            if self.persist_locked(&store) {
+                store.dirty = false;
+            }
         }
     }
 
@@ -309,28 +314,32 @@ impl HistorianEngine {
             MAX_30D,
         );
         Self::trim(&mut store, privacy.history_days, point.ts_ms);
+        store.dirty = true;
 
         let mut last_save = self.last_save.lock().unwrap_or_else(|e| e.into_inner());
-        if last_save.elapsed() >= Duration::from_secs(120) || store.high_24h.len() <= 2 {
+        if last_save.elapsed() >= Duration::from_secs(600) {
             *last_save = Instant::now();
-            self.persist_locked(&store);
+            if self.persist_locked(&store) {
+                store.dirty = false;
+            }
         }
     }
 
     pub fn flush(&self) {
-        let store = self.store.lock().unwrap_or_else(|e| e.into_inner());
-        self.persist_locked(&store);
+        let mut store = self.store.lock().unwrap_or_else(|e| e.into_inner());
+        if store.dirty && self.persist_locked(&store) {
+            store.dirty = false;
+        }
     }
 
-    fn persist_locked(&self, store: &HistorianStore) {
+    fn persist_locked(&self, store: &HistorianStore) -> bool {
         if let Some(ref path) = self.file
             && let Ok(bytes) = serde_json::to_vec(store)
         {
-            if let Some(parent) = path.parent() {
-                let _ = fs::create_dir_all(parent);
-            }
-            let _ = fs::write(path, bytes);
+            crate::secrets::write_bytes_atomic(path, &bytes);
+            return true;
         }
+        false
     }
 
     pub fn query(&self, range: &str) -> HistorianQuery {
@@ -377,10 +386,16 @@ impl HistorianEngine {
 
     pub fn clear(&self) {
         let mut store = self.store.lock().unwrap_or_else(|e| e.into_inner());
+        if store.high_24h.is_empty() && store.med_7d.is_empty() && store.long_30d.is_empty() {
+            return;
+        }
         store.high_24h.clear();
         store.med_7d.clear();
         store.long_30d.clear();
-        self.persist_locked(&store);
+        store.dirty = true;
+        if self.persist_locked(&store) {
+            store.dirty = false;
+        }
     }
 }
 

@@ -1,5 +1,5 @@
 ; RustCoreWatch Modular Installer Script for Inno Setup 6.7+
-; Modern Windows 11 dynamic Light/Dark UI, grouped 25-tab modular selection,
+; Modern Windows 11 dynamic Light/Dark UI, grouped 27-tab modular selection,
 ; optional Hardware Sensor Helper & PawnIO, Low-Memory Mode, and Finish-page Start with Windows toggle.
 
 #ifndef MyAppName
@@ -50,6 +50,7 @@ OutputBaseFilename=RustCoreWatch-{#MyAppVersion}-Setup
 SetupIconFile=..\icons\icon.ico
 UninstallDisplayIcon={app}\{#MyAppExeName}
 UninstallDisplayName={#MyAppName}
+ChangesEnvironment=yes
 Compression=lzma2/max
 SolidCompression=yes
 WizardStyle=modern dynamic windows11
@@ -67,12 +68,12 @@ Name: "english"; MessagesFile: "compiler:Default.isl"
 
 [Messages]
 WelcomeLabel1=Welcome to RustCoreWatch Setup
-WelcomeLabel2=This wizard installs [name/ver] — a native Rust system telemetry dashboard, standalone RGB lighting studio, diagnostics lab, and operations suite.%n%nOn the next steps you can choose a preset or pick the exact tabs and optional hardware components you want installed.
+WelcomeLabel2=This wizard installs [name/ver] — a native Rust system telemetry dashboard, standalone RGB lighting studio, diagnostics lab, and operations suite.%n%nAnti-Cheat Safe by Design: zero DLL injection, zero game memory hooks, and automatic Anti-Cheat Safe Mode for Riot Vanguard, Easy Anti-Cheat, and BattlEye.%n%nOn the next steps you can choose a preset or pick the exact tabs and optional hardware components you want installed.
 SelectComponentsDesc=Choose a preset or pick the exact tabs and modules you want enabled in RustCoreWatch.
 SelectComponentsLabel2=Manage modules in Settings or by re-running Setup.
 
 [Types]
-Name: "full"; Description: "Full Suite — All 25 Tabs & Modules (Recommended)"
+Name: "full"; Description: "Full Suite — All 29 Tabs & Modules (Recommended)"
 Name: "essentials"; Description: "Home & Essentials — Telemetry, Diagnostics, Protection, Storage & RGB"
 Name: "gamer"; Description: "Gamer & RGB Enthusiast — Telemetry, RGB Studio, Profiles, Network & Alerts"
 Name: "developer"; Description: "Developer Workstation — Full Dev & Work, Network, Diagnostics & RGB"
@@ -99,14 +100,15 @@ Name: "tabs\dev\homelab"; Description: "Multi-PC / Homelab Monitor"; Types: full
 
 Name: "tabs\ops"; Description: "Ops & Guard"; Types: full essentials gamer developer itpro
 Name: "tabs\ops\alerts"; Description: "Smart Alerts & Watchdog Rules"; Types: full essentials gamer developer itpro
-Name: "tabs\ops\updates"; Description: "Unified Update Center"; Types: full essentials gamer developer itpro
 Name: "tabs\ops\snapshots"; Description: "System Snapshots & Diff"; Types: full essentials itpro
 Name: "tabs\ops\backupsync"; Description: "Backup & Folder Sync Manager"; Types: full essentials developer itpro
 Name: "tabs\ops\battery"; Description: "Battery & Wireless Peripherals"; Types: full essentials
 Name: "tabs\ops\security"; Description: "Security & Repair Toolkit"; Types: full essentials itpro
 
 Name: "tabs\gaming"; Description: "Gaming & RGB"; Types: full essentials gamer developer
-Name: "tabs\gaming\gamepad"; Description: "Gamepad & Controller Diagnostics Lab"; Types: full essentials gamer developer
+Name: "tabs\gaming\gameblackbox"; Description: "Gaming Capture & Compare (90s Rolling Buffer & A/B Compare)"; Types: full essentials gamer developer
+Name: "tabs\gaming\gameprofiles"; Description: "Per-Game Performance & Telemetry Profiles (Hybrid/X3D Routing & Proof Mode)"; Types: full essentials gamer developer
+Name: "tabs\gaming\gamepad"; Description: "Input & HID Diagnostics Lab (Gamepad, ANSI Keyboard, Mouse & Generic HID)"; Types: full essentials gamer developer
 Name: "tabs\gaming\gamingdevices"; Description: "Gaming & Wireless Device Manager (Controllers, Earbuds, Phones)"; Types: full essentials gamer developer
 Name: "tabs\gaming\rgbstudio"; Description: "RGB Lighting Studio (Direct USB HID / NVAPI / SMBus)"; Types: full essentials gamer developer
 
@@ -114,9 +116,9 @@ Name: "tabs\system"; Description: "System & Hardware"; Types: full essentials ga
 Name: "tabs\system\profiles"; Description: "System Profiles & Modes"; Types: full essentials gamer developer itpro
 Name: "tabs\system\startup"; Description: "Startup Apps Manager"; Types: full essentials gamer developer itpro
 Name: "tabs\system\sharing"; Description: "SMB Sharing Center"; Types: full itpro
-Name: "tabs\system\apps"; Description: "Installed Apps & App Mover"; Types: full essentials developer itpro
-Name: "tabs\system\appstore"; Description: "App Installer & Launcher"; Types: full essentials developer itpro
+Name: "tabs\system\apps"; Description: "App Center (Apps, Updates & Package Managers)"; Types: full essentials gamer developer itpro
 Name: "tabs\system\diskmap"; Description: "Disk Map (Visual Treemap)"; Types: full essentials gamer developer itpro
+Name: "tabs\system\writewatch"; Description: "WriteWatch (Live SSD Write & Wear Monitor)"; Types: full essentials gamer developer itpro
 Name: "tabs\system\devices"; Description: "Devices & Drivers Tree"; Types: full itpro
 Name: "tabs\system\organizer"; Description: "File Organizer"; Types: full essentials
 Name: "tabs\system\thermal"; Description: "Thermal & Cooling Lab (Temps, AIO/Pump, Fan Control & Health Diagnostics)"; Types: full essentials gamer developer itpro
@@ -125,7 +127,7 @@ Name: "tabs\system\plugins"; Description: "Plugins & Extension SDK (Native Rust 
 ; Optional Companion Tools & Hardware Sensor Helper
 Name: "extras"; Description: "Optional Hardware Sensors & Companion Tools"; Types: full essentials gamer developer itpro
 #ifdef HasSensors
-Name: "extras\sensors"; Description: "Full Hardware Sensor & Fan Control Helper (Motherboard SuperIO PWM, NVMe/SATA SMART Temps & AIO)"; Types: full essentials gamer developer itpro
+Name: "extras\sensors"; Description: "Full Hardware Sensor & Fan Control Helper (Legacy LibreHardwareMonitor — skip for Riot Vanguard/EAC games; prefer PawnIO)"; Types: custom
 #endif
 #ifdef HasFleetAgent
 Name: "extras\agent"; Description: "CoreWatch Remote Fleet Companion Agent (corewatch-agent.exe for Homelab/LAN hosts)"; Types: full developer itpro
@@ -136,7 +138,11 @@ Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; GroupDescription: "S
 Name: "priv_user"; Description: "Standard User mode (Recommended — no UAC prompt; GPU sensors & HID/NVAPI RGB)"; GroupDescription: "Launch Privilege Mode:"; Flags: exclusive
 Name: "priv_admin"; Description: "Administrator mode (Auto-elevate — CPU die temps via PawnIO, SMBus RAM RGB & System controls)"; GroupDescription: "Launch Privilege Mode:"; Flags: exclusive unchecked
 Name: "lowmemory"; Description: "Enable Low-Memory Mode (disables WebView2 GPU compositor; saves ~200 MB RAM)"; GroupDescription: "Performance:"; Flags: unchecked
-Name: "installpawnio"; Description: "Install PawnIO signed kernel driver via WinGet (needed for CPU die temps & SMBus RAM RGB)"; GroupDescription: "Hardware Drivers:"; Check: not IsPawnIoInstalled; Flags: unchecked
+Name: "installpawnio"; Description: "Install PawnIO signed kernel driver via WinGet (Anti-Cheat & Defender safe — recommended for CPU die temps & SMBus RAM RGB)"; GroupDescription: "Hardware Drivers:"; Check: not IsPawnIoInstalled; Flags: unchecked
+Name: "installvigem"; Description: "Install ViGEmBus signed virtual controller driver via WinGet (optional — disable virtual controller bridge during competitive anti-cheat matches)"; GroupDescription: "Hardware Drivers:"; Check: not IsVigemInstalled; Flags: unchecked
+Name: "dev_path"; Description: "Add RustCoreWatch folder to User PATH (run --smoke-test, --sensor-status, --rgb-probe from terminal)"; GroupDescription: "Developer Options:"; Flags: unchecked
+Name: "dev_plugins_shortcut"; Description: "Create Start Menu shortcut to the Plugins SDK folder"; GroupDescription: "Developer Options:"; Flags: unchecked
+Name: "dev_diag_shortcut"; Description: "Create Start Menu shortcut for Developer Diagnostics CLI (sensor status & SHA-256 self-check)"; GroupDescription: "Developer Options:"; Flags: unchecked
 
 [Files]
 Source: "{#StageDir}\{#MyAppExeName}"; DestDir: "{app}"; Flags: ignoreversion; Components: core
@@ -152,6 +158,8 @@ Source: "{#StageDir}\pawnio\*"; DestDir: "{app}\pawnio"; Flags: ignoreversion re
 
 [Icons]
 Name: "{group}\{#MyAppName}"; Filename: "{app}\{#MyAppExeName}"; AppUserModelID: "com.corewatch.rust.dashboard"
+Name: "{group}\Plugins SDK Folder"; Filename: "{localappdata}\com.corewatch.rust.dashboard\plugins"; Tasks: dev_plugins_shortcut
+Name: "{group}\Developer Diagnostics CLI"; Filename: "{sys}\WindowsPowerShell\v1.0\powershell.exe"; Parameters: "-NoExit -NoProfile -Command ""Write-Host '=== RustCoreWatch Developer Diagnostics ===' -ForegroundColor Cyan; Get-FileHash -LiteralPath '{app}\{#MyAppExeName}' -Algorithm SHA256 | Format-List; if (Test-Path '{app}\build-info.json') {{ Get-Content '{app}\build-info.json' }; & '{app}\{#MyAppExeName}' --sensor-status | Out-Host"""; WorkingDir: "{app}"; IconFilename: "{app}\{#MyAppExeName}"; Tasks: dev_diag_shortcut
 Name: "{autodesktop}\{#MyAppName}"; Filename: "{app}\{#MyAppExeName}"; Tasks: desktopicon; AppUserModelID: "com.corewatch.rust.dashboard"
 
 [Registry]
@@ -165,6 +173,7 @@ Type: filesandordirs; Name: "{app}\sensors"
 
 [Run]
 Filename: "winget.exe"; Parameters: "install --id namazso.PawnIO --source winget --accept-package-agreements --accept-source-agreements"; StatusMsg: "Installing PawnIO signed kernel driver via WinGet..."; Flags: waituntilterminated runhidden; Tasks: installpawnio; Check: not IsPawnIoInstalled
+Filename: "winget.exe"; Parameters: "install --id ViGEm.ViGEmBus --source winget --accept-package-agreements --accept-source-agreements"; StatusMsg: "Installing ViGEmBus signed virtual controller driver via WinGet..."; Flags: waituntilterminated runhidden; Tasks: installvigem; Check: not IsVigemInstalled
 Filename: "{app}\{#MyAppExeName}"; Description: "Launch RustCoreWatch"; Flags: nowait postinstall skipifsilent
 
 [Code]
@@ -197,6 +206,56 @@ function IsPawnIoInstalled(): Boolean;
 begin
   Result := DirExists(ExpandConstant('{commonpf}\PawnIO')) or
             RegKeyExists(HKLM, 'SYSTEM\CurrentControlSet\Services\PawnIO');
+end;
+
+function IsVigemInstalled(): Boolean;
+begin
+  Result := RegKeyExists(HKLM, 'SYSTEM\CurrentControlSet\Services\ViGEmBus');
+end;
+
+procedure AddDirToUserPath(const Dir: String);
+var
+  CurPath, CleanDir, NewPath: String;
+begin
+  CleanDir := RemoveBackslashUnlessRoot(Trim(Dir));
+  if CleanDir = '' then Exit;
+  if not RegQueryStringValue(HKCU, 'Environment', 'Path', CurPath) then
+    CurPath := '';
+  if Pos(';' + Uppercase(CleanDir) + ';', ';' + Uppercase(CurPath) + ';') > 0 then
+    Exit;
+  if (CurPath <> '') and (CurPath[Length(CurPath)] <> ';') then
+    NewPath := CurPath + ';' + CleanDir
+  else
+    NewPath := CurPath + CleanDir;
+  RegWriteExpandStringValue(HKCU, 'Environment', 'Path', NewPath);
+end;
+
+procedure RemoveDirFromUserPath(const Dir: String);
+var
+  CurPath, CleanDir, Remaining, Entry, OutPath: String;
+  SepPos: Integer;
+begin
+  CleanDir := Uppercase(RemoveBackslashUnlessRoot(Trim(Dir)));
+  if CleanDir = '' then Exit;
+  if not RegQueryStringValue(HKCU, 'Environment', 'Path', CurPath) then Exit;
+  if Pos(';' + CleanDir + ';', ';' + Uppercase(CurPath) + ';') = 0 then Exit;
+  Remaining := CurPath;
+  OutPath := '';
+  while Remaining <> '' do begin
+    SepPos := Pos(';', Remaining);
+    if SepPos > 0 then begin
+      Entry := Trim(Copy(Remaining, 1, SepPos - 1));
+      Delete(Remaining, 1, SepPos);
+    end else begin
+      Entry := Trim(Remaining);
+      Remaining := '';
+    end;
+    if (Entry <> '') and (Uppercase(RemoveBackslashUnlessRoot(Entry)) <> CleanDir) then begin
+      if OutPath <> '' then OutPath := OutPath + ';';
+      OutPath := OutPath + Entry;
+    end;
+  end;
+  RegWriteExpandStringValue(HKCU, 'Environment', 'Path', OutPath);
 end;
 
 function IsStartWithWindowsConfigured(): Boolean;
@@ -235,11 +294,11 @@ begin
 
   StartWithWindowsCheck := TNewCheckBox.Create(WizardForm.FinishedPage);
   StartWithWindowsCheck.Parent := WizardForm.FinishedPage;
-  StartWithWindowsCheck.Caption := 'Start RustCoreWatch automatically with Windows';
+  StartWithWindowsCheck.Caption := 'Start RustCoreWatch automatically with Windows (optional)';
   if IsUpgradeInstall() then
     StartWithWindowsCheck.Checked := IsStartWithWindowsConfigured()
   else
-    StartWithWindowsCheck.Checked := True;
+    StartWithWindowsCheck.Checked := False;
 
   FinishHintLabel := TNewStaticText.Create(WizardForm.FinishedPage);
   FinishHintLabel.Parent := WizardForm.FinishedPage;
@@ -300,33 +359,42 @@ begin
   end;
 end;
 
+function BoolToJson(const Value: Boolean): String;
+begin
+  if Value then Result := 'true' else Result := 'false';
+end;
+
 procedure ApplyInstallConfiguration(const IncludeStartup: Boolean; const StartupEnabled: Boolean; const RunAsAdmin: Boolean);
 var
-  ExePath, Params: String;
-  ResultCode: Integer;
+  ExePath, DataDir, JsonText: String;
 begin
   ExePath := ExpandConstant('{app}\{#MyAppExeName}');
   if not FileExists(ExePath) then Exit;
 
-  Params := '--configure-install --apply-manifest';
-  if WizardIsTaskSelected('lowmemory') then
-    Params := Params + ' --low-memory=true'
-  else
-    Params := Params + ' --low-memory=false';
+  DataDir := ExpandConstant('{localappdata}\com.corewatch.rust.dashboard');
+  ForceDirectories(DataDir);
+  if WizardIsTaskSelected('dev_plugins_shortcut') then
+    ForceDirectories(DataDir + '\plugins');
 
-  if RunAsAdmin then
-    Params := Params + ' --run-as-admin=true'
-  else
-    Params := Params + ' --run-as-admin=false';
+  // Hand off installer choices via install-defaults.json (consumed cleanly on next launch;
+  // avoids spawning a hidden child binary or schtasks.exe during Setup).
+  JsonText := '{' + #13#10 +
+    '  "applyManifest": true,' + #13#10 +
+    '  "lowMemoryMode": ' + BoolToJson(WizardIsTaskSelected('lowmemory')) + ',' + #13#10 +
+    '  "runAsAdmin": ' + BoolToJson(RunAsAdmin);
+  if IncludeStartup then
+    JsonText := JsonText + ',' + #13#10 + '  "startWithWindows": ' + BoolToJson(StartupEnabled);
+  JsonText := JsonText + #13#10 + '}' + #13#10;
+  SaveStringToFile(DataDir + '\install-defaults.json', JsonText, False);
 
   if IncludeStartup then begin
-    if StartupEnabled then
-      Params := Params + ' --startup=true'
-    else
-      Params := Params + ' --startup=false';
+    if StartupEnabled then begin
+      RegDeleteValue(HKCU, 'Software\Microsoft\Windows\CurrentVersion\Explorer\StartupApproved\Run', 'RustCoreWatch');
+      RegWriteStringValue(HKCU, 'Software\Microsoft\Windows\CurrentVersion\Run', 'RustCoreWatch', '"' + ExePath + '" --autostart');
+    end else begin
+      RegDeleteValue(HKCU, 'Software\Microsoft\Windows\CurrentVersion\Run', 'RustCoreWatch');
+    end;
   end;
-
-  Exec(ExePath, Params, '', SW_HIDE, ewWaitUntilTerminated, ResultCode);
 end;
 
 procedure CurStepChanged(CurStep: TSetupStep);
@@ -350,7 +418,6 @@ begin
     AppendModuleIfSelected('tabs\dev\homelab', 'homelab', ModList, NotFirst);
 
     AppendModuleIfSelected('tabs\ops\alerts', 'alerts', ModList, NotFirst);
-    AppendModuleIfSelected('tabs\ops\updates', 'updates', ModList, NotFirst);
     AppendModuleIfSelected('tabs\ops\snapshots', 'snapshots', ModList, NotFirst);
     AppendModuleIfSelected('tabs\ops\backupsync', 'backupsync', ModList, NotFirst);
     AppendModuleIfSelected('tabs\ops\battery', 'battery', ModList, NotFirst);
@@ -360,8 +427,12 @@ begin
     AppendModuleIfSelected('tabs\system\startup', 'startup', ModList, NotFirst);
     AppendModuleIfSelected('tabs\system\sharing', 'sharing', ModList, NotFirst);
     AppendModuleIfSelected('tabs\system\apps', 'apps', ModList, NotFirst);
-    AppendModuleIfSelected('tabs\system\appstore', 'appstore', ModList, NotFirst);
+    AppendModuleIfSelected('tabs\system\apps', 'updates', ModList, NotFirst);
+    AppendModuleIfSelected('tabs\system\apps', 'appstore', ModList, NotFirst);
     AppendModuleIfSelected('tabs\system\diskmap', 'diskmap', ModList, NotFirst);
+    AppendModuleIfSelected('tabs\system\writewatch', 'writewatch', ModList, NotFirst);
+    AppendModuleIfSelected('tabs\gaming\gameblackbox', 'gameblackbox', ModList, NotFirst);
+    AppendModuleIfSelected('tabs\gaming\gameprofiles', 'gameprofiles', ModList, NotFirst);
     AppendModuleIfSelected('tabs\gaming\gamepad', 'gamepad', ModList, NotFirst);
     AppendModuleIfSelected('tabs\gaming\gamingdevices', 'gamingdevices', ModList, NotFirst);
     AppendModuleIfSelected('tabs\gaming\rgbstudio', 'rgbstudio', ModList, NotFirst);
@@ -385,6 +456,9 @@ begin
       '}' + #13#10;
     SaveStringToFile(ExpandConstant('{app}\installed-modules.json'), JsonText, False);
 
+    if WizardIsTaskSelected('dev_path') then
+      AddDirToUserPath(ExpandConstant('{app}'));
+
     // Apply manifest, Low-Memory Mode & Launch Privilege Mode (also handles /VERYSILENT with /STARTUP=0|1 and /ADMIN=0|1)
     if WizardSilent() then begin
       StartupParam := GetSwitchValue('STARTUP');
@@ -394,8 +468,8 @@ begin
       else
         WantAdmin := WizardIsTaskSelected('priv_admin');
       ApplyInstallConfiguration(
-        True,
-        (StartupParam = '') or ((StartupParam <> '0') and (Lowercase(StartupParam) <> 'false')),
+        StartupParam <> '',
+        (StartupParam = '1') or (Lowercase(StartupParam) = 'true'),
         WantAdmin
       );
     end else begin
@@ -419,6 +493,7 @@ var
   ResultCode: Integer;
 begin
   if CurUninstallStep = usPostUninstall then begin
+    RemoveDirFromUserPath(ExpandConstant('{app}'));
     RegDeleteValue(HKCU, 'Software\Microsoft\Windows\CurrentVersion\Run', 'RustCoreWatch');
     if RegKeyExists(HKLM, 'SOFTWARE\Microsoft\Windows NT\CurrentVersion\Schedule\TaskCache\Tree\RustCoreWatch_AutoStart') then
       Exec('schtasks.exe', '/Delete /TN "RustCoreWatch_AutoStart" /F', '', SW_HIDE, ewWaitUntilTerminated, ResultCode);

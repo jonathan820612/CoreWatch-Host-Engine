@@ -3,28 +3,28 @@
   "presets": [
     {
       "id": "full",
-      "name": "Full Installation — All 25 Tabs & Modules (Recommended)",
-      "description": "Installs RustCoreWatch Dashboard plus all 25 built-in native Rust modules across Network, System, Ops & Guard, Dev & Work, RGB Studio, and Thermal & Cooling Lab."
+      "name": "Full Installation — All 29 Tabs & Modules (Recommended)",
+      "description": "Installs RustCoreWatch Dashboard plus all 29 built-in native Rust modules across Network, System, Ops & Guard, Dev & Work, WriteWatch, Gaming Capture & Compare, RGB Studio, and Thermal & Cooling Lab."
     },
     {
       "id": "essentials",
       "name": "Home & Essentials",
-      "description": "Dashboard, Tasks & Ports, UltimaDiagX, Smart Alerts, Update Center, Snapshots, Battery & BT, Backup Sync, Security, Profiles, Startup, Apps, App Installer, Disk Map, Organizer, and RGB Studio."
+      "description": "Dashboard, Tasks & Ports, UltimaDiagX, Smart Alerts, Snapshots, Battery & BT, Backup Sync, Security, Profiles, Startup, App Center, Disk Map, Organizer, and RGB Studio."
     },
     {
       "id": "gamer",
       "name": "Gamer & RGB Enthusiast",
-      "description": "Dashboard, Network, Tasks & Ports, UltimaDiagX, RGB Studio, Profiles, Smart Alerts, Update Center, Startup Apps, and Disk Map."
+      "description": "Dashboard, Network, Tasks & Ports, UltimaDiagX, RGB Studio, Profiles, Smart Alerts, App Center, Startup Apps, and Disk Map."
     },
     {
       "id": "itpro",
       "name": "IT & SysAdmin Suite",
-      "description": "Dashboard, Network, Tasks & Ports, UltimaDiagX, Smart Alerts, Update Center, Snapshots, Backup Sync, Security, SSH & Certs, Homelab, Profiles, Startup, Sharing, Apps, Disk Map, and Devices."
+      "description": "Dashboard, Network, Tasks & Ports, UltimaDiagX, Smart Alerts, Snapshots, Backup Sync, Security, SSH & Certs, Homelab, Profiles, Startup, Sharing, App Center, Disk Map, and Devices."
     },
     {
       "id": "developer",
       "name": "Developer Workstation",
-      "description": "Dashboard, Network, Tasks & Ports, UltimaDiagX, GitHub, Jira, WSL, Docker, SSH & Certs, Homelab, Smart Alerts, Update Center, Backup Sync, Profiles, Startup, Apps, App Installer, Disk Map, and RGB Studio."
+      "description": "Dashboard, Network, Tasks & Ports, UltimaDiagX, GitHub, Jira, WSL, Docker, SSH & Certs, Homelab, Smart Alerts, Backup Sync, Profiles, Startup, App Center, Disk Map, and RGB Studio."
     }
   ],
   "modules": [
@@ -191,22 +191,6 @@
       "defaultEnabled": true
     },
     {
-      "id": "updates",
-      "name": "Unified Update Center",
-      "shortName": "Update Center",
-      "icon": "🔄",
-      "group": "Ops & Guard",
-      "navSlot": "ops",
-      "tabButtonId": "tabUpdateCenter",
-      "panelId": "viewUpdateCenterPanel",
-      "description": "Unified scan of WinGet upgrades, Windows Updates, PowerShell/runtimes, and CoreWatch self-updates with pin/ignore list.",
-      "files": [
-        "src\\update_center.rs"
-      ],
-      "installerTypes": ["full", "essentials", "gamer", "itpro", "developer"],
-      "defaultEnabled": true
-    },
-    {
       "id": "snapshots",
       "name": "System Snapshots & Diff",
       "shortName": "Snapshots & Diff",
@@ -320,34 +304,20 @@
     },
     {
       "id": "apps",
-      "name": "Installed Apps & App Mover",
-      "shortName": "Installed Apps",
+      "name": "App Center (Apps, Updates & Package Managers)",
+      "shortName": "App Center",
       "icon": "📦",
       "group": "Apps & Storage",
       "navSlot": "system",
       "tabButtonId": "tabInstalledApps",
       "panelId": "viewInstalledAppsPanel",
-      "description": "Software inventory, folder size calculator, uninstall/modify controls, and cross-drive App Mover.",
+      "description": "Unified software inventory, WinGet/PowerShell/CoreWatch update scanning, interactive & one-click upgrades, package search, and curated app launcher.",
       "files": [
-        "src\\installed_apps.rs"
-      ],
-      "installerTypes": ["full", "essentials", "itpro", "developer"],
-      "defaultEnabled": true
-    },
-    {
-      "id": "appstore",
-      "name": "App Installer & Launcher",
-      "shortName": "App Installer",
-      "icon": "⬇️",
-      "group": "Apps & Storage",
-      "navSlot": "system",
-      "tabButtonId": "tabAppStore",
-      "panelId": "viewAppInstallerPanel",
-      "description": "Curated software catalog, WinGet search, batch installs, bulk upgrades, and direct app launching.",
-      "files": [
+        "src\\installed_apps.rs",
+        "src\\update_center.rs",
         "src\\app_installer.rs"
       ],
-      "installerTypes": ["full", "essentials", "itpro", "developer"],
+      "installerTypes": ["full", "essentials", "gamer", "itpro", "developer"],
       "defaultEnabled": true
     },
     {
@@ -362,6 +332,22 @@
       "description": "Multithreaded WizTree-style visual storage treemap, largest files, and extension breakdown.",
       "files": [
         "src\\disk_map.rs"
+      ],
+      "installerTypes": ["full", "essentials", "gamer", "itpro", "developer"],
+      "defaultEnabled": true
+    },
+    {
+      "id": "writewatch",
+      "name": "WriteWatch (Live SSD Write & Wear Monitor)",
+      "shortName": "WriteWatch",
+      "icon": "✍️",
+      "group": "Apps & Storage",
+      "navSlot": "system",
+      "tabButtonId": "tabWriteWatch",
+      "panelId": "viewWriteWatchPanel",
+      "description": "Live per-app SSD write tracker, GB/day burn-rate projections, drive SMART wear status, and opt-in hot-file directory watcher.",
+      "files": [
+        "src\\write_watch.rs"
       ],
       "installerTypes": ["full", "essentials", "gamer", "itpro", "developer"],
       "defaultEnabled": true
@@ -400,16 +386,17 @@
     },
     {
       "id": "gamepad",
-      "name": "Gamepad & Controller Diagnostics Lab",
-      "shortName": "Gamepad Lab",
-      "icon": "🎮",
+      "name": "Input & HID Diagnostics Lab (Gamepad, ANSI Keyboard, Mouse & Generic HID)",
+      "shortName": "Input Lab",
+      "icon": "🕹️",
       "group": "Gaming",
       "navSlot": "gaming",
       "tabButtonId": "tabGamepadLab",
       "panelId": "viewGamepadLabPanel",
-      "description": "Live HID, XInput & W3C Gamepad input tester with stick drift & 360° circularity analyzer, analog trigger travel check, button switch chatter detector, polling rate (Hz), dual-motor rumble test, and Windows calibration shortcuts.",
+      "description": "Foreground-only Raw Input & HID diagnostics for Gamepads (virtual SVG Xbox/PS/Switch, drift, circularity, ViGEmBus), ANSI Keyboards (104/TKL/65%, NKRO, sweep, chatter), Mice (SVG, 125–8000 Hz polling/jitter, double-click, DPI ruler), Generic HID/HOTAS (HidP axes, POV hat, hex inspector), and Reaction/Pipeline Latency.",
       "files": [
-        "src\\gamepad.rs"
+        "src\\gamepad.rs",
+        "src\\input_lab.rs"
       ],
       "installerTypes": ["full", "essentials", "gamer", "developer"],
       "defaultEnabled": true
@@ -445,6 +432,38 @@
         "src\\rgb_hid.rs",
         "src\\rgb_nvapi.rs",
         "src\\rgb_smbus.rs"
+      ],
+      "installerTypes": ["full", "essentials", "gamer", "developer"],
+      "defaultEnabled": true
+    },
+    {
+      "id": "gameblackbox",
+      "name": "Gaming Capture & Compare",
+      "shortName": "Capture & Compare",
+      "icon": "📊",
+      "group": "Gaming",
+      "navSlot": "gaming",
+      "tabButtonId": "tabGameBlackbox",
+      "panelId": "viewGameBlackboxPanel",
+      "description": "Zero-idle 90s rolling performance buffer (DXGI/DWM frametimes, background CPU spikes, thermals & throttling) with ranked stutter causes and before/after fix comparison.",
+      "files": [
+        "src\\game_blackbox.rs"
+      ],
+      "installerTypes": ["full", "essentials", "gamer", "developer"],
+      "defaultEnabled": true
+    },
+    {
+      "id": "gameprofiles",
+      "name": "Per-Game Performance & Telemetry Profiles",
+      "shortName": "Game Profiles",
+      "icon": "🎮",
+      "group": "Gaming",
+      "navSlot": "gaming",
+      "tabButtonId": "tabGameProfiles",
+      "panelId": "viewGameProfilesPanel",
+      "description": "Vendor-agnostic, zero-hook per-executable profiles with Hybrid P/E-Core & Dual-CCD X3D affinity routing, EcoQoS background throttling, 100% OS auto-revert, and Capture Proof Mode.",
+      "files": [
+        "src\\game_profiles.rs"
       ],
       "installerTypes": ["full", "essentials", "gamer", "developer"],
       "defaultEnabled": true

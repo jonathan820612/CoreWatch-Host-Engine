@@ -212,22 +212,30 @@ impl AlertsEngine {
                     continue;
                 }
                 let breach = match rule.metric.as_str() {
-                    "cpu_temp" => input
-                        .cpu_temp
-                        .filter(|&v| v >= rule.threshold)
-                        .map(|v| ("critical", format!("CPU reached {v:.0} °C (limit {:.0} °C)", rule.threshold))),
-                    "gpu_temp" => input
-                        .gpu_temp
-                        .filter(|&v| v >= rule.threshold)
-                        .map(|v| ("critical", format!("GPU reached {v:.0} °C (limit {:.0} °C)", rule.threshold))),
-                    "cpu_load" => input
-                        .cpu_load
-                        .filter(|&v| v >= rule.threshold)
-                        .map(|v| ("warning", format!("CPU load at {v:.0}% (limit {:.0}%)", rule.threshold))),
-                    "ram_pct" => input
-                        .ram_pct
-                        .filter(|&v| v >= rule.threshold)
-                        .map(|v| ("warning", format!("RAM usage at {v:.1}% (limit {:.0}%)", rule.threshold))),
+                    "cpu_temp" => input.cpu_temp.filter(|&v| v >= rule.threshold).map(|v| {
+                        (
+                            "critical",
+                            format!("CPU reached {v:.0} °C (limit {:.0} °C)", rule.threshold),
+                        )
+                    }),
+                    "gpu_temp" => input.gpu_temp.filter(|&v| v >= rule.threshold).map(|v| {
+                        (
+                            "critical",
+                            format!("GPU reached {v:.0} °C (limit {:.0} °C)", rule.threshold),
+                        )
+                    }),
+                    "cpu_load" => input.cpu_load.filter(|&v| v >= rule.threshold).map(|v| {
+                        (
+                            "warning",
+                            format!("CPU load at {v:.0}% (limit {:.0}%)", rule.threshold),
+                        )
+                    }),
+                    "ram_pct" => input.ram_pct.filter(|&v| v >= rule.threshold).map(|v| {
+                        (
+                            "warning",
+                            format!("RAM usage at {v:.1}% (limit {:.0}%)", rule.threshold),
+                        )
+                    }),
                     "drive_free_pct" => input
                         .min_drive_free_pct
                         .as_ref()
@@ -235,7 +243,10 @@ impl AlertsEngine {
                         .map(|(drive, free)| {
                             (
                                 "warning",
-                                format!("Drive {drive} has only {free:.1}% free (limit {:.0}%)", rule.threshold),
+                                format!(
+                                    "Drive {drive} has only {free:.1}% free (limit {:.0}%)",
+                                    rule.threshold
+                                ),
                             )
                         }),
                     "internet_down" => (!input.has_default_route).then(|| {
@@ -304,8 +315,9 @@ impl AlertsEngine {
     }
 
     pub fn execute(&self, action: AlertAction) -> Result<(AlertsStore, String), String> {
-        let (snapshot, message) = {
+        let (snapshot, changed, message) = {
             let mut store = self.store.lock().unwrap_or_else(|e| e.into_inner());
+            let mut changed = true;
             let message = match action {
                 AlertAction::SaveRule { mut rule } => {
                     let name = rule.name.trim().to_owned();
@@ -330,6 +342,7 @@ impl AlertsEngine {
                         .iter_mut()
                         .find(|r| r.id == id)
                         .ok_or("Rule not found.")?;
+                    changed = rule.enabled != enabled;
                     rule.enabled = enabled;
                     format!(
                         "{} rule '{}'.",
@@ -356,15 +369,18 @@ impl AlertsEngine {
                     "Restored default watchdog rules.".into()
                 }
                 AlertAction::ClearHistory => {
+                    changed = !store.history.is_empty() || store.unread_count != 0;
                     store.history.clear();
                     store.unread_count = 0;
                     "Cleared alert history.".into()
                 }
                 AlertAction::MarkRead => {
+                    changed = store.unread_count != 0;
                     store.unread_count = 0;
                     "Marked alerts as read.".into()
                 }
                 AlertAction::SetMuted { muted } => {
+                    changed = store.muted != muted;
                     store.muted = muted;
                     if muted {
                         "Smart Alerts globally muted.".into()
@@ -402,9 +418,11 @@ impl AlertsEngine {
                 !store.muted && store.rules.iter().any(|r| r.enabled),
                 Ordering::Release,
             );
-            (store.clone(), message)
+            (store.clone(), changed, message)
         };
-        self.persist(&snapshot);
+        if changed {
+            self.persist(&snapshot);
+        }
         Ok((snapshot, message))
     }
 }
@@ -426,6 +444,16 @@ fn escape_xml(input: &str) -> String {
 }
 
 fn send_windows_toast(title: &str, body: &str) {
+    static LAST_TOAST: std::sync::OnceLock<Mutex<Option<std::time::Instant>>> =
+        std::sync::OnceLock::new();
+    let gate = LAST_TOAST.get_or_init(|| Mutex::new(None));
+    {
+        let mut last = gate.lock().unwrap_or_else(|e| e.into_inner());
+        if last.is_some_and(|t| t.elapsed() < std::time::Duration::from_secs(5)) {
+            return;
+        }
+        *last = Some(std::time::Instant::now());
+    }
     let Ok(sysdir) = crate::network::system_directory() else {
         return;
     };
@@ -440,10 +468,14 @@ fn send_windows_toast(title: &str, body: &str) {
          $toast = [Windows.UI.Notifications.ToastNotification]::new($xml); \
          [Windows.UI.Notifications.ToastNotificationManager]::CreateToastNotifier('com.corewatch.rust.dashboard').Show($toast)"
     );
-    let _ = Command::new(ps)
-        .args(["-NoProfile", "-NonInteractive", "-Command", &script])
-        .creation_flags(CREATE_NO_WINDOW)
-        .output();
+    let _ = std::thread::Builder::new()
+        .name("cw-toast".into())
+        .spawn(move || {
+            let _ = Command::new(ps)
+                .args(["-NoProfile", "-NonInteractive", "-Command", &script])
+                .creation_flags(CREATE_NO_WINDOW)
+                .output();
+        });
 }
 
 #[cfg(test)]

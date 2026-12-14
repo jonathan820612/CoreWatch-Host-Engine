@@ -22,11 +22,11 @@ pub struct AutomationScene {
     pub description: String,
     #[serde(default)]
     pub builtin: bool,
-    /// Optional system profile id ("normal" | "gaming" | "work" | "quiet" | "benchmark")
+    /// Optional system profile id ("normal" | "work" | "gaming" | "streaming" | "night")
     pub system_profile: Option<String>,
     /// Optional Thermal Lab preset ("auto" | "silent" | "balanced" | "performance" | "max")
     pub thermal_preset: Option<String>,
-    /// Optional RGB Studio preset id ("gaming-crimson" | "stealth-blackout" | "thermal-cpu" | "theme-sync" | custom)
+    /// Optional RGB Studio preset id ("theme-sync" | "corewatch-cyber" | "gaming-crimson" | "thermal-cpu" | "thermal-gpu" | "blackout" | custom)
     pub rgb_preset: Option<String>,
     /// Optional Transparent Micro-HUD visibility override
     pub hud_visible: Option<bool>,
@@ -45,6 +45,11 @@ pub struct ScenesStore {
     pub auto_trigger_enabled: bool,
     pub auto_triggered_by: Option<String>,
     pub custom_scenes: Vec<AutomationScene>,
+    /// Tracks an in-progress manual override so auto-triggers don't immediately snatch control back.
+    #[serde(skip)]
+    pub manual_override_proc: Option<String>,
+    #[serde(skip)]
+    pub manual_override_at: Option<std::time::Instant>,
 }
 
 impl Default for ScenesStore {
@@ -55,6 +60,8 @@ impl Default for ScenesStore {
             auto_trigger_enabled: true,
             auto_triggered_by: None,
             custom_scenes: Vec::new(),
+            manual_override_proc: None,
+            manual_override_at: None,
         }
     }
 }
@@ -120,9 +127,9 @@ pub fn builtin_scenes() -> Vec<AutomationScene> {
             icon: "🌙".into(),
             description: "Quiet power plan, Silent fan curves, full RGB Blackout, Micro-HUD OFF, Alerts muted.".into(),
             builtin: true,
-            system_profile: Some("quiet".into()),
+            system_profile: Some("night".into()),
             thermal_preset: Some("silent".into()),
-            rgb_preset: Some("stealth-blackout".into()),
+            rgb_preset: Some("blackout".into()),
             hud_visible: Some(false),
             mute_alerts: Some(true),
             trigger_processes: Vec::new(),
@@ -148,14 +155,26 @@ pub struct ScenesEngine {
     store: Mutex<ScenesStore>,
 }
 
+fn normalize_scene_ids(scene: &mut AutomationScene) {
+    if scene.system_profile.as_deref() == Some("quiet") {
+        scene.system_profile = Some("night".into());
+    }
+    if scene.rgb_preset.as_deref() == Some("stealth-blackout") {
+        scene.rgb_preset = Some("blackout".into());
+    }
+}
+
 impl ScenesEngine {
     pub fn open(data_dir: Option<&Path>) -> Self {
         let file = data_dir.map(|d| d.join(SCENES_FILE));
-        let store = file
+        let mut store = file
             .as_ref()
             .and_then(|p| fs::read(p).ok())
             .and_then(|b| serde_json::from_slice::<ScenesStore>(&b).ok())
             .unwrap_or_default();
+        for scene in &mut store.custom_scenes {
+            normalize_scene_ids(scene);
+        }
         Self {
             file,
             store: Mutex::new(store),
@@ -163,14 +182,20 @@ impl ScenesEngine {
     }
 
     fn persist_locked(&self, st: &ScenesStore) {
-        if let Some(ref p) = self.file
-            && let Ok(bytes) = serde_json::to_vec_pretty(st)
-        {
-            if let Some(parent) = p.parent() {
-                let _ = fs::create_dir_all(parent);
-            }
-            let _ = fs::write(p, bytes);
+        if let Some(ref p) = self.file {
+            crate::secrets::write_json_atomic(p, st);
         }
+    }
+
+    pub fn has_active_triggers(&self) -> bool {
+        let st = self.store.lock().unwrap_or_else(|e| e.into_inner());
+        if !st.auto_trigger_enabled {
+            return false;
+        }
+        st.auto_triggered_by.is_some()
+            || Self::all_scenes_locked(&st)
+                .iter()
+                .any(|s| !s.trigger_processes.is_empty())
     }
 
     fn all_scenes_locked(st: &ScenesStore) -> Vec<AutomationScene> {
@@ -205,9 +230,21 @@ impl ScenesEngine {
 
     pub fn mark_active(&self, id: &str, triggered_by: Option<String>) -> ScenesSnapshot {
         let mut st = self.store.lock().unwrap_or_else(|e| e.into_inner());
-        st.active_scene_id = id.to_owned();
-        st.auto_triggered_by = triggered_by;
-        self.persist_locked(&st);
+        let prev_trigger = st.auto_triggered_by.clone();
+        if triggered_by.is_none() {
+            st.manual_override_at = Some(std::time::Instant::now());
+            if let Some(prev) = prev_trigger {
+                st.manual_override_proc = Some(prev);
+            }
+        } else {
+            st.manual_override_proc = None;
+            st.manual_override_at = None;
+        }
+        if st.active_scene_id != id || st.auto_triggered_by != triggered_by {
+            st.active_scene_id = id.to_owned();
+            st.auto_triggered_by = triggered_by;
+            self.persist_locked(&st);
+        }
         ScenesSnapshot {
             active_scene_id: st.active_scene_id.clone(),
             default_scene_id: st.default_scene_id.clone(),
@@ -223,8 +260,10 @@ impl ScenesEngine {
         if !exists {
             return Err("Scene not found.".into());
         }
-        st.default_scene_id = id.to_owned();
-        self.persist_locked(&st);
+        if st.default_scene_id != id {
+            st.default_scene_id = id.to_owned();
+            self.persist_locked(&st);
+        }
         Ok(ScenesSnapshot {
             active_scene_id: st.active_scene_id.clone(),
             default_scene_id: st.default_scene_id.clone(),
@@ -236,11 +275,16 @@ impl ScenesEngine {
 
     pub fn set_auto_trigger(&self, enabled: bool) -> ScenesSnapshot {
         let mut st = self.store.lock().unwrap_or_else(|e| e.into_inner());
-        st.auto_trigger_enabled = enabled;
-        if !enabled {
-            st.auto_triggered_by = None;
+        let next_trigger = if enabled {
+            st.auto_triggered_by.clone()
+        } else {
+            None
+        };
+        if st.auto_trigger_enabled != enabled || st.auto_triggered_by != next_trigger {
+            st.auto_trigger_enabled = enabled;
+            st.auto_triggered_by = next_trigger;
+            self.persist_locked(&st);
         }
-        self.persist_locked(&st);
         ScenesSnapshot {
             active_scene_id: st.active_scene_id.clone(),
             default_scene_id: st.default_scene_id.clone(),
@@ -272,6 +316,7 @@ impl ScenesEngine {
             .map(|p| p.trim().to_ascii_lowercase())
             .filter(|p| !p.is_empty())
             .collect();
+        normalize_scene_ids(&mut scene);
         let mut st = self.store.lock().unwrap_or_else(|e| e.into_inner());
         if let Some(existing) = st.custom_scenes.iter_mut().find(|s| s.id == scene.id) {
             *existing = scene;
@@ -314,8 +359,20 @@ impl ScenesEngine {
         &self,
         running_lower: &[String],
     ) -> Option<(AutomationScene, Option<String>)> {
-        let st = self.store.lock().unwrap_or_else(|e| e.into_inner());
+        let mut st = self.store.lock().unwrap_or_else(|e| e.into_inner());
         if !st.auto_trigger_enabled {
+            return None;
+        }
+        // Clear stale manual-override lock once its trigger process exits.
+        if let Some(ref suppressed) = st.manual_override_proc
+            && !running_lower.iter().any(|p| p == suppressed)
+        {
+            st.manual_override_proc = None;
+        }
+        if st
+            .manual_override_at
+            .is_some_and(|t| t.elapsed() < std::time::Duration::from_secs(20))
+        {
             return None;
         }
         let all = Self::all_scenes_locked(&st);
@@ -325,6 +382,9 @@ impl ScenesEngine {
             }
             for trig in &scene.trigger_processes {
                 if running_lower.iter().any(|p| p == trig) {
+                    if st.manual_override_proc.as_deref() == Some(trig.as_str()) {
+                        return None;
+                    }
                     if st.active_scene_id != scene.id {
                         return Some((scene.clone(), Some(trig.clone())));
                     }
@@ -351,7 +411,8 @@ mod tests {
     fn scene_process_trigger_activates_and_reverts_cleanly() {
         let dir = tempfile::tempdir().unwrap();
         let eng = ScenesEngine::open(Some(dir.path()));
-        let hit = eng.evaluate_process_triggers(&["explorer.exe".into(), "cyberpunk2077.exe".into()]);
+        let hit =
+            eng.evaluate_process_triggers(&["explorer.exe".into(), "cyberpunk2077.exe".into()]);
         assert!(hit.is_some());
         let (scene, proc_name) = hit.unwrap();
         assert_eq!(scene.id, "gaming-overdrive");
@@ -359,10 +420,58 @@ mod tests {
 
         eng.mark_active(&scene.id, proc_name);
         // Still running -> no duplicate trigger
-        assert!(eng.evaluate_process_triggers(&["cyberpunk2077.exe".into()]).is_none());
+        assert!(
+            eng.evaluate_process_triggers(&["cyberpunk2077.exe".into()])
+                .is_none()
+        );
         // Exited -> reverts to Focus Workstation
-        let rev = eng.evaluate_process_triggers(&["explorer.exe".into()]).unwrap();
+        let rev = eng
+            .evaluate_process_triggers(&["explorer.exe".into()])
+            .unwrap();
         assert_eq!(rev.0.id, "focus-workstation");
         assert!(rev.1.is_none());
+
+        // Manual override while game runs stays respected
+        eng.mark_active("gaming-overdrive", Some("cyberpunk2077.exe".into()));
+        eng.mark_active("silent-night", None);
+        assert!(
+            eng.evaluate_process_triggers(&["cyberpunk2077.exe".into()])
+                .is_none()
+        );
+    }
+
+    #[test]
+    fn all_builtin_scenes_reference_valid_profiles_thermal_and_rgb_presets() {
+        let profiles = crate::profiles::default_profiles();
+        let rgb_presets = crate::rgb_studio::builtin_presets();
+        for sc in builtin_scenes() {
+            if let Some(ref pid) = sc.system_profile {
+                assert!(
+                    profiles.iter().any(|p| &p.id == pid),
+                    "Scene '{}' references unknown system profile '{}'",
+                    sc.id,
+                    pid
+                );
+            }
+            if let Some(ref th) = sc.thermal_preset {
+                assert!(
+                    matches!(
+                        th.as_str(),
+                        "auto" | "silent" | "balanced" | "performance" | "max"
+                    ),
+                    "Scene '{}' references unknown thermal preset '{}'",
+                    sc.id,
+                    th
+                );
+            }
+            if let Some(ref rid) = sc.rgb_preset {
+                assert!(
+                    rgb_presets.iter().any(|r| &r.id == rid),
+                    "Scene '{}' references unknown RGB preset '{}'",
+                    sc.id,
+                    rid
+                );
+            }
+        }
     }
 }

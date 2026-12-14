@@ -263,7 +263,9 @@ fn scan_aio_hid_devices() -> Vec<DiscoveredAioDevice> {
                 continue;
             }
             let mut detail_buf = vec![0u8; req_len as usize];
-            let detail_ptr = detail_buf.as_mut_ptr().cast::<SP_DEVICE_INTERFACE_DETAIL_DATA_W>();
+            let detail_ptr = detail_buf
+                .as_mut_ptr()
+                .cast::<SP_DEVICE_INTERFACE_DETAIL_DATA_W>();
             (*detail_ptr).cbSize = std::mem::size_of::<SP_DEVICE_INTERFACE_DETAIL_DATA_W>() as u32;
             if SetupDiGetDeviceInterfaceDetailW(
                 dev_info,
@@ -317,16 +319,22 @@ fn scan_aio_hid_devices() -> Vec<DiscoveredAioDevice> {
                     prod_buf.as_mut_ptr().cast::<c_void>(),
                     (prod_buf.len() * 2) as u32,
                 ) {
-                    let end = prod_buf.iter().position(|&c| c == 0).unwrap_or(prod_buf.len());
+                    let end = prod_buf
+                        .iter()
+                        .position(|&c| c == 0)
+                        .unwrap_or(prod_buf.len());
                     let s = String::from_utf16_lossy(&prod_buf[..end]).trim().to_owned();
-                    if s.is_empty() { fallback_name.to_owned() } else { s }
+                    if s.is_empty() {
+                        fallback_name.to_owned()
+                    } else {
+                        s
+                    }
                 } else {
                     fallback_name.to_owned()
                 };
-                if !found
-                    .iter()
-                    .any(|d: &DiscoveredAioDevice| d.vid == attrs.VendorID && d.pid == attrs.ProductID)
-                {
+                if !found.iter().any(|d: &DiscoveredAioDevice| {
+                    d.vid == attrs.VendorID && d.pid == attrs.ProductID
+                }) {
                     found.push(DiscoveredAioDevice {
                         path_wide,
                         vid: attrs.VendorID,
@@ -464,6 +472,39 @@ pub fn poll_usb_aio_devices() -> Option<AioHidSnapshot> {
     Some(snap)
 }
 
+pub const KRAKEN_PUMP_MIN_PCT: u8 = 35;
+
+fn safe_nzxt_duty(channel: u8, percent: u8) -> u8 {
+    if channel == 1 {
+        percent.clamp(KRAKEN_PUMP_MIN_PCT, 100)
+    } else {
+        percent.min(100)
+    }
+}
+
+/// Restores safe default duties on an NZXT Kraken USB HID cooler when exiting custom/manual mode.
+pub fn reset_nzxt_kraken_auto(channel: Option<u8>) {
+    let devices = cached_aio_devices();
+    if !devices.iter().any(|d| d.kind == AioDriverKind::NzxtKraken) {
+        return;
+    }
+    match channel {
+        Some(1) => {
+            let _ = set_nzxt_kraken_duty(1, 60);
+        }
+        Some(2) => {
+            let _ = set_nzxt_kraken_duty(2, 50);
+        }
+        Some(ch) => {
+            let _ = set_nzxt_kraken_duty(ch, safe_nzxt_duty(ch, 50));
+        }
+        None => {
+            let _ = set_nzxt_kraken_duty(1, 60);
+            let _ = set_nzxt_kraken_duty(2, 50);
+        }
+    }
+}
+
 /// Sends a direct PWM duty command to an NZXT Kraken AIO pump or radiator fan via USB HID.
 pub fn set_nzxt_kraken_duty(channel: u8, percent: u8) -> Result<(), String> {
     let devices = cached_aio_devices();
@@ -483,15 +524,18 @@ pub fn set_nzxt_kraken_duty(channel: u8, percent: u8) -> Result<(), String> {
         )
     };
     if handle == INVALID_HANDLE_VALUE || handle.is_null() {
-        return Err("Could not open NZXT Kraken HID handle (is NZXT CAM holding it exclusively?).".into());
+        return Err(
+            "Could not open NZXT Kraken HID handle (is NZXT CAM holding it exclusively?).".into(),
+        );
     }
     let mut pkt = [0u8; 64];
     pkt[0] = 0x72;
     pkt[1] = channel; // 0x01 = pump, 0x02 = fan
     pkt[2] = 0x00;
     pkt[3] = 0x00;
+    let safe_pct = safe_nzxt_duty(channel, percent);
     for slot in &mut pkt[4..44] {
-        *slot = percent.min(100);
+        *slot = safe_pct;
     }
     let mut written = 0u32;
     let ok = unsafe {
@@ -553,5 +597,14 @@ mod tests {
         assert_eq!(flow.unwrap().lph, 145.0);
         assert_eq!(fans[0].rpm, 1340);
         assert_eq!(fans[0].pwm_pct, Some(62.0));
+    }
+
+    #[test]
+    fn kraken_pump_floor_constant_protects_zero_duty() {
+        assert_eq!(KRAKEN_PUMP_MIN_PCT, 35);
+        assert_eq!(safe_nzxt_duty(1, 0), 35);
+        assert_eq!(safe_nzxt_duty(1, 20), 35);
+        assert_eq!(safe_nzxt_duty(1, 80), 80);
+        assert_eq!(safe_nzxt_duty(2, 0), 0);
     }
 }

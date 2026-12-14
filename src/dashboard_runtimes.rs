@@ -398,7 +398,11 @@ pub fn powershell() -> Result<PowerShellInstall, String> {
     // Avoid triggering elevated WinRT PackageManager / DistributedCOM 10016 activations
     // unless a WindowsApps pwsh.exe alias actually exists for this user.
     let has_windowsapps_pwsh = std::env::var_os("LOCALAPPDATA")
-        .map(|d| PathBuf::from(d).join(r"Microsoft\WindowsApps\pwsh.exe").is_file())
+        .map(|d| {
+            PathBuf::from(d)
+                .join(r"Microsoft\WindowsApps\pwsh.exe")
+                .is_file()
+        })
         .unwrap_or(false);
     if has_windowsapps_pwsh {
         let _com = ComApartment::enter();

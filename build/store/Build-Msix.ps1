@@ -26,6 +26,7 @@ param(
 )
 
 $ErrorActionPreference = "Stop"
+$BuildStartedAt = Get-Date
 
 $StoreDir    = $PSScriptRoot
 $BuildDir    = Split-Path -Parent $StoreDir
@@ -81,9 +82,9 @@ if (Test-Path -LiteralPath $pawnioSrc -PathType Container) {
     Copy-Item -LiteralPath $pawnioSrc -Destination (Join-Path $stageDir "pawnio") -Recurse -Force
 }
 
-# Generate crisp Store visual assets from ui\icon.png via System.Drawing
+# Generate crisp Store visual assets from images\Icon.png via System.Drawing
 Add-Type -AssemblyName System.Drawing
-$iconSrc = Join-Path $ProjectRoot "ui\icon.png"
+$iconSrc = Join-Path $ProjectRoot "images\Icon.png"
 if (-not (Test-Path -LiteralPath $iconSrc -PathType Leaf)) {
     throw "Source icon missing at $iconSrc"
 }
@@ -187,6 +188,11 @@ if ($Sign) {
     & $signScript -Path $msixPath
 } else {
     Write-Host "[4/4] MSIX packaged unsigned (ready for Microsoft Partner Center Store upload, which re-signs automatically)." -ForegroundColor Green
+}
+
+$auditScript = Join-Path $BuildDir "Test-DefenderAudit.ps1"
+if (Test-Path -LiteralPath $auditScript) {
+    & $auditScript -Paths @($msixPath) -ProjectRoot $ProjectRoot -Since $BuildStartedAt
 }
 
 $hash = (Get-FileHash -Algorithm SHA256 -LiteralPath $msixPath).Hash.ToLower()

@@ -5,7 +5,7 @@ use std::{
     io::{self, Read, Write},
     path::{Path, PathBuf},
     sync::Mutex,
-    time::Duration,
+    time::{Duration, SystemTime, UNIX_EPOCH},
 };
 use tauri::http::{Method, Request, Response, StatusCode, header};
 
@@ -14,6 +14,33 @@ const WALLPAPER_FILE: &str = "dashboard-wallpaper";
 pub const WALLPAPER_SCHEME: &str = "corewatch-wallpaper";
 pub const MAX_IMAGE_BYTES: usize = 12 * 1024 * 1024;
 const MAX_SETTINGS_BYTES: usize = 1024 * 1024;
+pub const DIAGX_SOLVED_RETENTION_MS: u64 = 72 * 60 * 60 * 1000;
+
+fn now_epoch_ms() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, |d| d.as_millis() as u64)
+}
+
+fn prune_diagx_dismissed(keys: &mut Vec<crate::event_log::Key>, now_ms: u64) -> bool {
+    let before = keys.len();
+    let cutoff = now_ms.saturating_sub(DIAGX_SOLVED_RETENTION_MS);
+    let mut seen = HashSet::new();
+    keys.retain(|key| {
+        if !crate::diagnostics::valid_key(key) {
+            return false;
+        }
+        let stamp = key.solved_at_ms.unwrap_or(key.time_ms);
+        if now_ms >= DIAGX_SOLVED_RETENTION_MS && stamp < cutoff {
+            return false;
+        }
+        seen.insert(key.clone())
+    });
+    if keys.len() > 1024 {
+        keys.drain(..keys.len() - 1024);
+    }
+    keys.len() != before
+}
 pub const CARDS: &[&str] = &[
     "hardware", "identity", "storage", "infra", "network", "security", "console",
 ];
@@ -89,6 +116,8 @@ pub struct Layout {
     order: Vec<String>,
     #[serde(alias = "wideCards")]
     wide: Vec<String>,
+    #[serde(default, alias = "quarterCards")]
+    quarter: Vec<String>,
     #[serde(alias = "hiddenCards")]
     hidden: Vec<String>,
     #[serde(alias = "collapsedCards")]
@@ -105,6 +134,7 @@ impl Default for Layout {
         Self {
             order: CARDS.iter().map(|&id| id.to_owned()).collect(),
             wide: vec!["network".into(), "security".into(), "console".into()],
+            quarter: Vec::new(),
             hidden: Vec::new(),
             collapsed: Vec::new(),
             hidden_metrics: Vec::new(),
@@ -120,7 +150,8 @@ impl Layout {
         for &id in CARDS {
             if !self.order.iter().any(|existing| existing == id) {
                 if id == "security" {
-                    if let Some(pos) = self.order.iter().position(|existing| existing == "network") {
+                    if let Some(pos) = self.order.iter().position(|existing| existing == "network")
+                    {
                         self.order.insert(pos + 1, id.into());
                     } else if let Some(pos) =
                         self.order.iter().position(|existing| existing == "console")
@@ -138,6 +169,8 @@ impl Layout {
             }
         }
         retain_unique(&mut self.wide, CARDS);
+        retain_unique(&mut self.quarter, CARDS);
+        self.quarter.retain(|id| !self.wide.contains(id));
         retain_unique(&mut self.hidden, CARDS);
         retain_unique(&mut self.collapsed, CARDS);
         retain_unique(&mut self.hidden_metrics, METRICS);
@@ -188,7 +221,7 @@ pub struct Theme {
     border: String,
     border_strong: String,
     accent: String,
-    accent_light: String,
+    pub accent_light: String,
     accent_soft: String,
     text_primary: String,
     text_secondary: String,
@@ -312,13 +345,14 @@ pub enum WindowLockMode {
     All,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
 pub struct WindowBounds {
     pub x: i32,
     pub y: i32,
     pub width: u32,
     pub height: u32,
+    pub maximized: bool,
 }
 
 pub const INSTALLED_MODULES: &[&str] = &[
@@ -345,12 +379,233 @@ pub const INSTALLED_MODULES: &[&str] = &[
     "appstore",
     "devices",
     "organizer",
+    "writewatch",
     "gamepad",
     "gamingdevices",
     "rgbstudio",
+    "gameblackbox",
+    "gameprofiles",
     "thermal",
     "plugins",
 ];
+
+pub const HUD_METRICS: &[&str] = &[
+    "fps", "cpu", "gpu", "vram", "ram", "net", "uptime", "clock", "top_proc",
+];
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+pub struct HudConfig {
+    pub metrics: Vec<String>,
+    pub layout: String,
+    pub opacity: u8,
+    pub scale: String,
+    pub position: String,
+    pub custom_x: Option<i32>,
+    pub custom_y: Option<i32>,
+    pub show_header: bool,
+    pub sync_theme_accent: bool,
+    pub accent_hex: String,
+    pub refresh_ms: u32,
+}
+
+impl Default for HudConfig {
+    fn default() -> Self {
+        Self {
+            metrics: vec![
+                "fps".into(),
+                "cpu".into(),
+                "gpu".into(),
+                "ram".into(),
+                "net".into(),
+            ],
+            layout: "horizontal".into(),
+            opacity: 92,
+            scale: "normal".into(),
+            position: "top-left".into(),
+            custom_x: None,
+            custom_y: None,
+            show_header: true,
+            sync_theme_accent: true,
+            accent_hex: "#388bc6".into(),
+            refresh_ms: 500,
+        }
+    }
+}
+
+impl HudConfig {
+    pub fn normalize(&mut self) {
+        retain_unique(&mut self.metrics, HUD_METRICS);
+        if self.metrics.is_empty() {
+            self.metrics.push("cpu".into());
+        }
+        if !matches!(self.layout.as_str(), "horizontal" | "vertical" | "compact") {
+            self.layout = "horizontal".into();
+        }
+        self.opacity = self.opacity.clamp(45, 100);
+        if !matches!(self.scale.as_str(), "small" | "normal" | "large") {
+            self.scale = "normal".into();
+        }
+        if !matches!(
+            self.position.as_str(),
+            "top-left" | "top-right" | "bottom-left" | "bottom-right" | "custom"
+        ) {
+            self.position = "top-left".into();
+        }
+        if !matches!(self.refresh_ms, 500 | 1000) {
+            self.refresh_ms = 500;
+        }
+        let clean_hex = self.accent_hex.trim();
+        let valid_hex = clean_hex.len() == 7
+            && clean_hex.starts_with('#')
+            && clean_hex[1..].bytes().all(|b| b.is_ascii_hexdigit());
+        if !valid_hex {
+            self.accent_hex = "#388bc6".into();
+        } else {
+            self.accent_hex = clean_hex.to_ascii_lowercase();
+        }
+    }
+
+    pub fn has_metric(&self, id: &str) -> bool {
+        self.metrics.iter().any(|m| m == id)
+    }
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+pub struct CardStyle {
+    pub font_scale: String,
+    pub family: String,
+    pub font: String,
+    pub density: String,
+    pub surface: String,
+    pub header: String,
+}
+
+impl CardStyle {
+    fn normalize(&mut self) {
+        self.font_scale = match self.font_scale.trim() {
+            "1.28" | "1.3" => "1.3",
+            "1.14" | "1.15" => "1.15",
+            "1" => "1",
+            "0.9" | "0.85" => "0.85",
+            "0.82" | "0.7" => "0.7",
+            _ => "",
+        }
+        .into();
+        let clean_family: String = self
+            .family
+            .trim()
+            .chars()
+            .filter(|&c| c != '"' && c != '\\' && !c.is_control())
+            .take(80)
+            .collect();
+        self.family = clean_family;
+        if !matches!(
+            self.font.as_str(),
+            "" | "mono" | "condensed" | "bold" | "italic"
+        ) {
+            self.font.clear();
+        }
+        if !matches!(self.density.as_str(), "" | "compact" | "roomy") {
+            self.density.clear();
+        }
+        if !matches!(self.surface.as_str(), "" | "accent" | "minimal" | "solid") {
+            self.surface.clear();
+        }
+        if !matches!(self.header.as_str(), "" | "compact") {
+            self.header.clear();
+        }
+    }
+
+    fn is_empty(&self) -> bool {
+        self.font_scale.is_empty()
+            && self.family.is_empty()
+            && self.font.is_empty()
+            && self.density.is_empty()
+            && self.surface.is_empty()
+            && self.header.is_empty()
+    }
+}
+
+fn normalize_card_styles(map: &mut BTreeMap<String, CardStyle>) {
+    map.retain(|id, _| CARDS.contains(&id.as_str()));
+    for style in map.values_mut() {
+        style.normalize();
+    }
+    map.retain(|_, style| !style.is_empty());
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+pub struct LayoutProfile {
+    pub id: String,
+    pub name: String,
+    pub layout: Layout,
+    pub font_size: FontSize,
+    pub card_styles: BTreeMap<String, CardStyle>,
+    pub opacity: u8,
+    pub always_on_top: bool,
+    pub saved_at: String,
+}
+
+impl Default for LayoutProfile {
+    fn default() -> Self {
+        Self {
+            id: String::new(),
+            name: String::new(),
+            layout: Layout::default(),
+            font_size: FontSize::default(),
+            card_styles: BTreeMap::new(),
+            opacity: 100,
+            always_on_top: false,
+            saved_at: String::new(),
+        }
+    }
+}
+
+impl LayoutProfile {
+    fn normalize(&mut self) -> bool {
+        self.name = self
+            .name
+            .trim()
+            .chars()
+            .filter(|c| !c.is_control())
+            .take(48)
+            .collect();
+        if self.name.is_empty() {
+            return false;
+        }
+        let sanitize_id = |raw: &str| -> String {
+            raw.chars()
+                .map(|c| {
+                    if c.is_ascii_alphanumeric() || c == '-' || c == '_' {
+                        c.to_ascii_lowercase()
+                    } else {
+                        '-'
+                    }
+                })
+                .collect::<String>()
+                .trim_matches('-')
+                .chars()
+                .take(48)
+                .collect()
+        };
+        let mut clean_id = sanitize_id(self.id.trim());
+        if clean_id.is_empty() {
+            clean_id = sanitize_id(&self.name);
+        }
+        if clean_id.is_empty() {
+            clean_id = "profile".into();
+        }
+        self.id = clean_id;
+        self.layout.normalize();
+        normalize_card_styles(&mut self.card_styles);
+        self.opacity = self.opacity.clamp(50, 100);
+        self.saved_at = self.saved_at.trim().chars().take(40).collect();
+        true
+    }
+}
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default, rename_all = "camelCase")]
@@ -366,6 +621,9 @@ pub struct Settings {
     pub directories: Directories,
     pub modules: Modules,
     pub privacy: Privacy,
+    pub hud: HudConfig,
+    pub card_styles: BTreeMap<String, CardStyle>,
+    pub layout_profiles: Vec<LayoutProfile>,
     pub diagx_dismissed: Vec<crate::event_log::Key>,
 }
 
@@ -383,6 +641,9 @@ impl Default for Settings {
             directories: Directories::default(),
             modules: Modules::default(),
             privacy: Privacy::default(),
+            hud: HudConfig::default(),
+            card_styles: BTreeMap::new(),
+            layout_profiles: Vec::new(),
             diagx_dismissed: Vec::new(),
         }
     }
@@ -422,8 +683,25 @@ impl Default for General {
 
 /// Fast startup read used before WebView2 / single-instance initialization to check
 /// `(low_memory_mode, run_as_admin)` without opening the full Store.
+pub const INSTALL_DEFAULTS_FILE: &str = "install-defaults.json";
+
+#[derive(Debug, Clone, Default, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+pub struct InstallDefaults {
+    pub low_memory_mode: Option<bool>,
+    pub run_as_admin: Option<bool>,
+    pub start_with_windows: Option<bool>,
+    pub apply_manifest: bool,
+}
+
+pub fn read_install_defaults(directory: &Path) -> Option<InstallDefaults> {
+    read_json::<InstallDefaults>(&directory.join(INSTALL_DEFAULTS_FILE))
+        .ok()
+        .flatten()
+}
+
 pub fn read_startup_flags(directory: &Path) -> (bool, bool) {
-    read_json::<Settings>(&directory.join(SETTINGS_FILE))
+    let base = read_json::<Settings>(&directory.join(SETTINGS_FILE))
         .ok()
         .flatten()
         .map(|settings| {
@@ -432,7 +710,14 @@ pub fn read_startup_flags(directory: &Path) -> (bool, bool) {
                 settings.general.run_as_admin,
             )
         })
-        .unwrap_or((false, false))
+        .unwrap_or((false, false));
+    if let Some(defaults) = read_install_defaults(directory) {
+        return (
+            defaults.low_memory_mode.unwrap_or(base.0),
+            defaults.run_as_admin.unwrap_or(base.1),
+        );
+    }
+    base
 }
 
 /// Fast startup read used before WebView2 initialization to check whether Low-Memory Mode is enabled.
@@ -507,6 +792,7 @@ impl Settings {
     fn normalize(&mut self) {
         self.layout.normalize();
         self.theme.normalize();
+        self.hud.normalize();
         self.opacity = self.opacity.clamp(50, 100);
         if let Some(bounds) = self.window_bounds.as_mut() {
             bounds.width = bounds.width.max(480);
@@ -516,16 +802,17 @@ impl Settings {
         if let Some(uninstalled) = self.modules.uninstalled.as_mut() {
             retain_unique(uninstalled, INSTALLED_MODULES);
         }
+        normalize_card_styles(&mut self.card_styles);
+        let mut seen_profiles = HashSet::new();
+        self.layout_profiles
+            .retain_mut(|profile| profile.normalize() && seen_profiles.insert(profile.id.clone()));
+        if self.layout_profiles.len() > 20 {
+            self.layout_profiles.truncate(20);
+        }
         if !matches!(self.privacy.history_days, 1 | 7 | 30) {
             self.privacy.history_days = Privacy::default().history_days;
         }
-        let mut seen = HashSet::new();
-        self.diagx_dismissed
-            .retain(|key| crate::diagnostics::valid_key(key) && seen.insert(key.clone()));
-        if self.diagx_dismissed.len() > 1024 {
-            self.diagx_dismissed
-                .drain(..self.diagx_dismissed.len() - 1024);
-        }
+        prune_diagx_dismissed(&mut self.diagx_dismissed, now_epoch_ms());
     }
 }
 
@@ -548,8 +835,15 @@ pub struct Changes {
     directories: Option<Directories>,
     pub modules: Option<Modules>,
     pub privacy: Option<Privacy>,
+    pub hud: Option<HudConfig>,
+    pub card_styles: Option<BTreeMap<String, CardStyle>>,
+    pub layout_profiles: Option<Vec<LayoutProfile>>,
     #[serde(skip)]
     pub diagnostic_mark: Option<(crate::event_log::Key, bool)>,
+    #[serde(skip)]
+    pub diagnostic_marks_batch: Option<(Vec<crate::event_log::Key>, bool)>,
+    #[serde(skip)]
+    pub diagnostic_restore_all: bool,
 }
 
 impl Changes {
@@ -605,11 +899,37 @@ impl Changes {
         if let Some(privacy) = self.privacy {
             settings.privacy = privacy;
         }
-        if let Some((key, solved)) = self.diagnostic_mark {
+        if let Some(hud) = self.hud {
+            settings.hud = hud;
+        }
+        if let Some(card_styles) = self.card_styles {
+            settings.card_styles = card_styles;
+        }
+        if let Some(layout_profiles) = self.layout_profiles {
+            settings.layout_profiles = layout_profiles;
+        }
+        if let Some((mut key, solved)) = self.diagnostic_mark {
             settings.diagx_dismissed.retain(|current| *current != key);
             if solved {
+                key.solved_at_ms = Some(now_epoch_ms());
                 settings.diagx_dismissed.push(key);
             }
+        }
+        if let Some((mut keys, solved)) = self.diagnostic_marks_batch {
+            let key_set: HashSet<crate::event_log::Key> = keys.iter().cloned().collect();
+            settings
+                .diagx_dismissed
+                .retain(|current| !key_set.contains(current));
+            if solved {
+                let now = now_epoch_ms();
+                for k in &mut keys {
+                    k.solved_at_ms = Some(now);
+                }
+                settings.diagx_dismissed.extend(keys);
+            }
+        }
+        if self.diagnostic_restore_all {
+            settings.diagx_dismissed.clear();
         }
         settings.normalize();
     }
@@ -719,6 +1039,18 @@ impl Store {
             initialized: saved.initialized,
             wallpaper_version: saved.wallpaper_mime.map(|_| saved.wallpaper_generation),
         }
+    }
+
+    pub fn prune_expired_diagx(&self) -> Vec<crate::event_log::Key> {
+        let mut saved = self.saved.lock().unwrap_or_else(|e| e.into_inner());
+        let changed = prune_diagx_dismissed(&mut saved.settings.diagx_dismissed, now_epoch_ms());
+        if changed
+            && let Some(path) = &self.directory
+            && let Ok(bytes) = serde_json::to_vec_pretty(&saved.settings)
+        {
+            let _ = write_atomic(path, SETTINGS_FILE, &bytes);
+        }
+        saved.settings.diagx_dismissed.clone()
     }
 
     pub fn polling_profile(&self) -> PollingProfile {
@@ -911,7 +1243,6 @@ fn write_atomic(directory: &Path, filename: &str, bytes: &[u8]) -> io::Result<()
     fs::create_dir_all(directory)?;
     let mut temp = tempfile::NamedTempFile::new_in(directory)?;
     temp.write_all(bytes)?;
-    temp.as_file().sync_all()?;
     temp.persist(directory.join(filename))?;
     Ok(())
 }
@@ -929,6 +1260,7 @@ mod tests {
                 y: 0,
                 width: 7680,
                 height: 4320,
+                maximized: false,
             }),
             modules: Some(Modules {
                 disabled: Vec::new(),
@@ -1074,6 +1406,7 @@ mod tests {
                         y: 50,
                         width: 1200,
                         height: 900,
+                        maximized: true,
                     }),
                     ..Changes::default()
                 },
@@ -1083,9 +1416,33 @@ mod tests {
         assert_eq!(next.general.font_size, FontSize::Large);
         assert_eq!(next.window_lock_mode, WindowLockMode::Position);
         assert_eq!(next.window_bounds.unwrap().width, 1200);
+        assert!(next.window_bounds.unwrap().maximized);
         let reloaded = Store::open(Some(path.path().into()), None).state().settings;
         assert_eq!(reloaded.general.font_size, FontSize::Large);
         assert_eq!(reloaded.window_lock_mode, WindowLockMode::Position);
+        assert_eq!(reloaded.window_bounds, next.window_bounds);
+        let legacy: WindowBounds =
+            serde_json::from_str(r#"{"x":10,"y":20,"width":1100,"height":850}"#).unwrap();
+        assert!(!legacy.maximized);
+        assert_eq!(legacy.width, 1100);
+    }
+
+    #[test]
+    fn installer_and_catalog_include_every_installed_module() {
+        let catalog = include_str!("../docs/modules-catalog.json");
+        let iss = include_str!("../build/RustCoreWatch.iss");
+        for id in INSTALLED_MODULES {
+            if !matches!(*id, "updates" | "appstore") {
+                assert!(
+                    catalog.contains(&format!("\"id\": \"{id}\"")),
+                    "Module '{id}' missing from docs/modules-catalog.json"
+                );
+            }
+            assert!(
+                iss.contains(&format!("'{id}'")),
+                "Module '{id}' missing from build/RustCoreWatch.iss AppendModuleIfSelected manifest"
+            );
+        }
     }
 
     #[test]
@@ -1133,5 +1490,121 @@ mod tests {
         let reloaded = Store::open(Some(path.path().into()), None).state().settings;
         assert!(reloaded.general.run_as_admin);
         assert!(reloaded.general.onboarding_completed);
+    }
+
+    #[test]
+    fn quarter_cards_persist_uniquely_and_stay_mutually_exclusive_with_wide() {
+        let mut layout = Layout {
+            wide: vec!["network".into(), "console".into()],
+            quarter: vec![
+                "hardware".into(),
+                "identity".into(),
+                "hardware".into(),
+                "network".into(),
+                "nonexistent".into(),
+            ],
+            ..Layout::default()
+        };
+        layout.normalize();
+        assert_eq!(layout.quarter, ["hardware", "identity"]);
+    }
+
+    #[test]
+    fn layout_profiles_and_card_styles_roundtrip_and_normalize() {
+        let path = tempfile::tempdir().unwrap();
+        let store = Store::open(Some(path.path().into()), None);
+        let legacy: Settings = serde_json::from_str(r#"{"opacity": 95}"#).unwrap();
+        assert_eq!(legacy.opacity, 95);
+        assert!(legacy.card_styles.is_empty());
+        assert!(legacy.layout_profiles.is_empty());
+
+        let mut styles = BTreeMap::new();
+        styles.insert(
+            "hardware".into(),
+            CardStyle {
+                font_scale: "1.28".into(),
+                family: "Cascadia \"Mono\\".into(),
+                font: "mono".into(),
+                density: "compact".into(),
+                surface: "accent".into(),
+                header: "compact".into(),
+            },
+        );
+        styles.insert(
+            "invalid-card".into(),
+            CardStyle {
+                font: "bold".into(),
+                ..CardStyle::default()
+            },
+        );
+        let profile = LayoutProfile {
+            id: "".into(),
+            name: "  Streaming Desk  ".into(),
+            layout: Layout::default(),
+            font_size: FontSize::Large,
+            card_styles: styles.clone(),
+            opacity: 20,
+            always_on_top: true,
+            saved_at: "2026-12-03T22:40:00Z".into(),
+        };
+        let empty_profile = LayoutProfile {
+            name: "   ".into(),
+            ..LayoutProfile::default()
+        };
+        let updated = store
+            .update(
+                Changes {
+                    card_styles: Some(styles),
+                    layout_profiles: Some(vec![empty_profile, profile.clone(), profile]),
+                    ..Changes::default()
+                },
+                |_| {},
+            )
+            .unwrap();
+        assert_eq!(updated.card_styles.len(), 1);
+        assert_eq!(updated.card_styles["hardware"].font_scale, "1.3");
+        assert_eq!(updated.card_styles["hardware"].family, "Cascadia Mono");
+        assert_eq!(updated.layout_profiles.len(), 1);
+        let saved = &updated.layout_profiles[0];
+        assert_eq!(saved.id, "streaming-desk");
+        assert_eq!(saved.name, "Streaming Desk");
+        assert_eq!(saved.font_size, FontSize::Large);
+        assert_eq!(saved.opacity, 50);
+        assert!(saved.always_on_top);
+
+        let reloaded = Store::open(Some(path.path().into()), None).state().settings;
+        assert_eq!(reloaded.layout_profiles, updated.layout_profiles);
+        assert_eq!(reloaded.card_styles, updated.card_styles);
+    }
+
+    #[test]
+    fn diagx_solved_keys_purge_after_72_hours_and_match_without_timestamp() {
+        let now = 1_700_000_000_000u64;
+        let fresh = crate::event_log::Key {
+            channel: "System".into(),
+            record: 10,
+            time_ms: now - DIAGX_SOLVED_RETENTION_MS - 60_000,
+            solved_at_ms: Some(now - 3_600_000), // Solved 1h ago even though event is >72h old -> kept
+        };
+        let expired = crate::event_log::Key {
+            channel: "System".into(),
+            record: 11,
+            time_ms: now - 10_000,
+            solved_at_ms: Some(now - DIAGX_SOLVED_RETENTION_MS - 1_000), // Solved >72h ago -> purged
+        };
+        let legacy_expired = crate::event_log::Key {
+            channel: "Application".into(),
+            record: 12,
+            time_ms: now - DIAGX_SOLVED_RETENTION_MS - 5_000,
+            solved_at_ms: None, // Legacy entry falls back to event time_ms -> purged
+        };
+        let mut fresh_no_ts = fresh.clone();
+        fresh_no_ts.solved_at_ms = None;
+        assert_eq!(fresh, fresh_no_ts);
+
+        let mut keys = vec![fresh.clone(), expired, legacy_expired];
+        assert!(prune_diagx_dismissed(&mut keys, now));
+        assert_eq!(keys.len(), 1);
+        assert_eq!(keys[0].record, 10);
     }
 }

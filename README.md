@@ -1,16 +1,17 @@
 <div align="center">
 
-<img src="ui/icon.png" alt="RustCoreWatch Logo" width="88" />
+<img src="images/Icon.png" alt="RustCoreWatch Logo" width="88" />
 
 # RustCoreWatch
 
-**Native Windows 10/11 telemetry dashboard, thermal & fan control lab, standalone hardware RGB studio, always-on-top Micro-HUD, automation scenes, remote fleet monitor, plugin SDK, diagnostics lab, and developer workbench.**
+**Native Windows 10/11 telemetry dashboard, thermal & fan control lab, standalone hardware RGB studio, always-on-top Micro-HUD, gaming workbench, Android Phone Link, and plugin SDK.**
 
-Built in **native Rust**, **Tauri v2**, **WebView2**, and direct **Win32 / PawnIO SMN+MSR+SMBus / USB HID / NVML / NVAPI / SCM / Crypt32 / IP Helper / WinHTTP / DPAPI** APIs — zero PowerShell host required, zero background console window.
+Built in **native Rust**, **Tauri v2**, **WebView2**, and direct **Win32 / PawnIO SMN+MSR+SMBus / USB HID / NVML / NVAPI / WinHTTP / DPAPI** APIs — zero PowerShell host required, zero background console window.
 
 [![Latest Release](https://img.shields.io/github/v/release/jonathan820612/CoreWatch-Host-Engine?include_prereleases&style=flat-square&color=3b82f6)](https://github.com/jonathan820612/CoreWatch-Host-Engine/releases)
 [![Engine](https://img.shields.io/badge/Engine-Rust%20%2B%20Tauri%20v2-DEA584?style=flat-square)](Cargo.toml)
 [![Platform](https://img.shields.io/badge/Platform-Windows%2010%20%2F%2011%20(x64)-0078D6?style=flat-square)](https://github.com/jonathan820612/CoreWatch-Host-Engine/releases)
+[![Wiki](https://img.shields.io/badge/Docs-Official%20Wiki-2ea44f?style=flat-square)](docs/wiki/Home.md)
 [![Support RustCoreWatch on Ko-fi](https://img.shields.io/badge/Ko--fi-Support%20the%20developer-FF6433?style=flat-square&logo=kofi&logoColor=white)](https://ko-fi.com/rustcorewatch)
 
 <br />
@@ -20,219 +21,68 @@ Built in **native Rust**, **Tauri v2**, **WebView2**, and direct **Win32 / PawnI
 </div>
 
 > [!IMPORTANT]
-> **RustCoreWatch is the active flagship edition.**
-> The original PowerShell + WinForms edition reached **End-of-Life at [`v0.9.3`](https://github.com/jonathan820612/CoreWatch-Host-Engine/releases/tag/v0.9.3)** and is archived under [`legacy-powershell/`](legacy-powershell/) in **maintenance mode (bug fixes only — no new features)**.
+> **RustCoreWatch is the active flagship edition.**  
+> The legacy PowerShell + WinForms edition reached **End-of-Life at [`v0.9.3`](https://github.com/jonathan820612/CoreWatch-Host-Engine/releases/tag/v0.9.3)** and is archived under [`legacy-powershell/`](legacy-powershell/) (bug fixes only).
 
 ---
 
-Hello and thanks for checking out my project! My name is Jonathan.
-RustCoreWatch started out from years of writing PowerShell scripts for work and home and wanting to turn them into something more original, organized, user-friendly, and packed with visual polish.
-RustCoreWatch is built to be **modular**: you can pick exactly which modules you want during installation, hide anything you don't need later, or extend it with your own scripts via the built-in Plugin SDK.
-If you give RustCoreWatch a try, please be brutally honest and report anything that is broken — I fix issues quickly and welcome feedback from every kind of user.
+Hello and thanks for checking out my project! My name is Jonathan.  
+RustCoreWatch is built to be **modular**: pick only the modules you want during installation, hide anything you don't need later, or extend it with your own scripts and `.rs` plugins via the built-in Plugin SDK. If something is broken, please open an issue—I fix bugs quickly and welcome feedback from every kind of user.
 
-If RustCoreWatch helps you, please consider supporting its development with an optional tip on [Ko-fi](https://ko-fi.com/rustcorewatch). Thank you for using the app and helping me keep it going.
+If RustCoreWatch helps you, please consider supporting development on [Ko-fi](https://ko-fi.com/rustcorewatch).
 
 ---
 
 ## Download & Install
 
-- **Windows 10 / 11 Installer (Recommended)**: Download the latest `RustCoreWatch-*-Setup.exe` from [**GitHub Releases**](https://github.com/jonathan820612/CoreWatch-Host-Engine/releases/latest) (modular dark/light Windows 11 installer — pick only the modules you want).
-- **Portable ZIP**: Download `RustCoreWatch-*-Portable.zip` from [**GitHub Releases**](https://github.com/jonathan820612/CoreWatch-Host-Engine/releases/latest) — unzip and run `RustCoreWatch.exe` directly.
-- **WinGet** *(pending `microsoft/winget-pkgs` PR merge; also works locally with `winget install --manifest .\manifests\winget\`)*:
-  ```powershell
-  winget install rustcorewatch
-  ```
+- **Windows 10 / 11 Installer (Recommended)**: Download `RustCoreWatch-*-Setup.exe` from [**GitHub Releases**](https://github.com/jonathan820612/CoreWatch-Host-Engine/releases/latest) (modular dark/light installer).
+- **Portable ZIP**: Download `RustCoreWatch-*-Portable.zip` from [**GitHub Releases**](https://github.com/jonathan820612/CoreWatch-Host-Engine/releases/latest) — unzip and run `RustCoreWatch.exe`.
+- **WinGet**: `winget install rustcorewatch` *(pending `microsoft/winget-pkgs` merge; local manifest in [`manifests/winget/`](manifests/winget/))*.
 
-### Security, Windows SmartScreen & Verification
-Download from [GitHub Releases](https://github.com/jonathan820612/CoreWatch-Host-Engine/releases). In PowerShell, substitute the filename from the release you downloaded and compare its SHA-256 digest with the corresponding entry in that release's `RustCoreWatch-<version>-SHA256SUMS.txt`.
-```powershell
-Get-FileHash -LiteralPath '.\RustCoreWatch-<version>-Setup.exe' -Algorithm SHA256
-Get-AuthenticodeSignature -LiteralPath '.\RustCoreWatch-<version>-Setup.exe' |
-    Format-List Status, SignerCertificate
-```
-
-For a release described as signed, verify that the signature status is `Valid` and the publisher is `CoreWatch` (Microsoft Partner Center identity `CoreWatch.RustCoreWatch`, `CN=2295FD1F-8FD6-46D0-88DD-4673418EBBBD`). If the hash differs or the expected signature fails verification, stop before running the file. If SmartScreen warns you, review the download source, hash, and signature status before deciding whether to proceed.
-
-[Windows CI results](https://github.com/jonathan820612/CoreWatch-Host-Engine/actions/workflows/windows.yml) show the desktop tests and JavaScript syntax checks. See the [security policy](SECURITY.md) for private reporting and links to verification and security review guidance.
+> [!TIP]
+> **SHA-256 & Signature Verification:** See the **[Building, Signing & Verification Wiki](docs/wiki/Building-and-Verification.md)** for release checksum verification, Authenticode publisher details, and Defender audit info.
 
 ---
 
-## Highlights in RustCoreWatch v2.2
+## What's New in `v2.4.0-beta.2`
 
-- **🛠️ Controller Software Calibration & ViGEmBus 250 Hz Virtual Controller Bridge (`src/vigem.rs`)**:
-  - **System-Wide Drift, Weak-Trigger & Chatter Repair**: Pure-Rust Win32 `SetupAPI` + `DeviceIoControl` client for Nefarius's optional signed `ViGEmBus` driver — rescales weak analog triggers (e.g., 58% max travel → full 100%), applies resting center recentering + scaled radial deadzone + anti-deadzone, and suppresses button switch chatter at 250 Hz, cleanly unplugging on exit.
-  - **1-Click Auto-Fill & Native Windows DirectInput Calibration**: Automatically populates stick resting centers, deadzones, and trigger travel peaks from live diagnostics, previews **Raw → Corrected** values in real time, writes/resets Windows DirectInput `REG_BINARY` calibration per `VID/PID`, and offers 1-click USB Selective Suspend power-saving repair.
-- **📡 Native Bluetooth Adapter & Unpair Manager (`src/gamepad.rs`)**:
-  - Enumerates onboard & USB Bluetooth radios with **Enable / Disable / Restart / Remove** (`pnputil.exe`) and **Scan Hardware Changes**, plus 1-click **Add Bluetooth Device** (`DevicePairingWizard.exe`), formatted MAC display, and native Win32 **Unpair BT** (`bthprops.cpl`).
-- **🎮 Dedicated Gaming Category (`🎮 Gaming ▾`)**:
-  - **Gamepad & Controller Diagnostics Lab**: Live XInput + Win32 HID + W3C Gamepad telemetry with dual-stick drift & 360° circularity visualizers, analog trigger travel checks, button switch chatter (< 35 ms) detection, polling rate (Hz) meter, XInput dual-motor rumble tester, and software repair controls.
-  - **Gaming & Wireless Device Manager**: Unified view for wired & wireless controllers, Bluetooth radios, joysticks/HOTAS, gaming peripherals, wireless earbuds & headsets (with live Bluetooth battery % and **1-click Default Audio Output switching** via native Core Audio `IPolicyConfig`), and paired phones with Phone Link shortcuts.
-  - **RGB Lighting Studio** with **~25–30 FPS deadline-compensated animations**, perceptual gamma-corrected Breathing, smoothstep Dual Pulse, seamless Rainbow wrapping, thermal EMA glide, lock-free telemetry updates, and USB HID packet deduplication.
-- **Dashboard Quick Health & Visual Polish**:
-  - **⚠ Needs Attention Banner**: Passively surfaces active CPU throttling, pending reboots, low disk space / drive health alerts, connectivity loss, and recent crashes (< 7 days) with zero nagging popups.
-  - **Zero-Idle-FPS Centered Local Clock Ticker**: Row-aware dead-center positioning across fullscreen, restored floating, and narrow window modes with 12h/24h click toggle.
-  - **Crisp Mirrored RX/TX Area Graphs & Theme Presets**: `non-scaling-stroke` SVG area graphs (Receive anchored left, Transmit anchored right), smooth Eco/Balanced/Fast bar transitions, **`Segoe UI Variable`** control typography, and **Blossom Pulse** & **Gilded Plum** presets.
-- **Native Rust `.rs` Plugin SDK & Externalized PawnIO Modules**: Auto-compiled native Rust `.rs` plugins alongside PowerShell/Python/Node plugins, plus externalized `pawnio/` driver blobs (0 threats in Windows Defender).
-- **Hybrid Native Hardware Sensor & Thermal Engine**: Direct Rust AMD Ryzen SMN (`Tctl/Tdie`, CCD, RAPL) and Intel Core MSR/RAPL CPU telemetry (synchronized with `Global\Access_PCI` + `Global\Access_ISABus`), direct NVML GPU telemetry & fan control, native Win32 USB HID AIO drivers (**NZXT Kraken**, **Aquacomputer**, **Corsair**), and optional **LibreHardwareMonitor** helper for motherboard SuperIO PWM control.
-- **Always-On-Top Native Win32 Micro-HUD (`🖥️ HUD`)**, **Unified Automation Scenes**, **SHA-256 Verified Auto-Updater**, and **Microsoft Store MSIX Packaging** (`build/store/Build-Msix.ps1`).
+- **📱 Phone Link Phase 1 (Android Hub)**: Live USB & Wireless ADB telemetry (battery, temp, storage), 1-click **`scrcpy` Screen Mirroring**, wireless pairing, screenshots, file push, and media remote controls.
+- **🎲 Steam Profile & Game Roulette**: Local VDF/ACF detection + optional DPAPI-encrypted Steam Web API key, owned-vs-installed library tracker, 1-click **Install (`steam://install/`)** & **Play**, and **Game Roulette**.
+- **🎮 PlayStation (PS1–PS5) & Multi-Controller Fix**: Native Win32 Raw Input HID decoding for PS4 DualShock 4 & PS5 DualSense (including **Touchpad** & Mic), per-generation SVG visualizers, 60 FPS fused Xbox + PS4 support, and a **Player 1–4 Roster**.
+- **📡 Bluetooth Devices**: Renamed from *Gaming Devices*, fixed multi-radio & WinRT Classic/BLE Connect/Disconnect, and added **Scan Nearby to Pair**.
+- **📦 Install Center & Activity Log**: Combined Package Managers + Curated Catalog, click-installable `WinGet` / `Chocolatey` / `Scoop` pills, Curated Catalog **Uninstall** buttons, and a shared **Activity Log Drawer**.
+- **🖥️ GPU Driver Update Check**: 1-click **`↻ Check`** and **`⬇ Install`** right next to your Display Adapter driver version.
+- **🛡️ Anti-Cheat Guardrails**: Automatic **Anti-Cheat Safe Mode** in Game Profiles, protected process/service denylists for **Riot Vanguard / EAC / BattlEye / EA Javelin / FACEIT**, and build-time `Test-AntiCheatAudit.ps1` verification.
 
 > [!NOTE]
-> Looking ahead to `v2.3` → `v3.0` (lazy-mounted UI views, Quiet Quick Health, "What Changed?" Timeline, Core + Feature Packs, on-demand elevation, and cross-platform **Windows 10 + Linux**)? See [**ROADMAP.md**](ROADMAP.md).
+> **🛡️ Anti-Cheat Safe by Design:** RustCoreWatch uses zero DLL injection, zero game memory hooks, and ETW-based Micro-HUD FPS (`Microsoft-Windows-DXGI`). See the **[Anti-Cheat Safety & Guardrails Wiki](docs/wiki/Anti-Cheat-Safety.md)** for PawnIO vs. legacy WinRing0 and ViGEmBus guidance.
+
+For full changelogs (`v2.4.0-beta.2` → `v2.2`), see **[Release Notes](docs/wiki/Release-Notes.md)**.
 
 ---
 
-## Custom Plugins & Extension SDK
+## Core Modules & Documentation Wiki
 
-Want to add your own dashboard cards, homelab checks, UPS monitors, smart-home widgets, or custom scripts to **RustCoreWatch** without touching Rust code or rebuilding the app?
+Every module in RustCoreWatch has a dedicated guide in the **[Official Wiki](docs/wiki/Home.md)** (`docs/wiki/`):
 
-RustCoreWatch includes a built-in **Plugins & Extension SDK** (`🧩 Plugins & SDK` in the System menu):
-
-1. **Drop-In Folder**: Place a subfolder containing a `plugin.json` manifest and your script/executable (PowerShell, Python, Node.js, Go, Rust `.exe`, etc.) in:
-   ```text
-   %LOCALAPPDATA%\com.corewatch.rust.dashboard\plugins\<plugin-id>\
-   ```
-2. **Live Telemetry Input (`stdin`)**: When executed, RustCoreWatch pipes live system telemetry (hostname, CPU %, RAM %, CPU/GPU temps) to your plugin's `stdin` as JSON.
-3. **Structured Metric Cards (`stdout`)**: Your plugin prints a simple JSON object (`summary`, `status`, and `metrics` key/value/badge cards) to `stdout`, and RustCoreWatch renders it natively inside the app (with a 10-second execution timeout).
-4. **1-Click Starter Template**: Click **+ Create Starter Plugin** inside **🧩 Plugins & SDK** to generate a working `hello-corewatch` example immediately.
-
-> [!TIP]
-> Ready to build your first plugin? Read the full manifest schema, JSON I/O contract, security guidelines, and PowerShell/Python examples in the **[RustCoreWatch Plugin SDK Guide](docs/PLUGIN-SDK.md)**.
+| Category | Modules & Wiki Guides |
+| --- | --- |
+| **Core Telemetry** | [📟 Dashboard](docs/wiki/Dashboard.md) · [🩺 Quick Health Check](docs/wiki/Quick-Health-Check.md) · [📡 Network](docs/wiki/Network.md) · [🧭 Tasks & Ports](docs/wiki/Tasks-and-Ports.md) · [🩺 UltimaDiagX](docs/wiki/UltimaDiagX.md) |
+| **🎮 Gaming** | [🎲 Steam Profile & Library](docs/wiki/Steam-Profile-and-Library.md) · [🕹️ Input & HID Lab](docs/wiki/Gamepad-and-Controller-Lab.md) · [📡 Bluetooth Devices](docs/wiki/Gaming-and-Wireless-Devices.md) · [🌈 RGB Lighting Studio](docs/wiki/RGB-Lighting-Studio.md) · [🛡️ Anti-Cheat Safety](docs/wiki/Anti-Cheat-Safety.md) |
+| **🛡️ Ops & Guard** | [📱 Phone Link (Android Hub)](docs/wiki/Phone-Link.md) · [🔔 Smart Alerts](docs/wiki/Smart-Alerts.md) · [📸 Snapshots & Diff](docs/wiki/System-Snapshots-and-Diff.md) · [💾 Backup & Sync](docs/wiki/Backup-and-Folder-Sync.md) · [🔋 Battery](docs/wiki/Battery-and-Peripherals.md) · [🛡️ Security & Repair](docs/wiki/Security-and-Repair.md) |
+| **🧰 System** | [🌡️ Thermal & Cooling Lab](docs/wiki/Thermal-and-Cooling-Lab.md) · [📦 App & Install Center](docs/wiki/App-Center.md) · [🗺️ Disk Map & Partitioner](docs/wiki/Disk-Map.md) · [✍️ WriteWatch](docs/wiki/WriteWatch.md) · [⚡ Profiles & Scenes](docs/wiki/System-Profiles-and-Modes.md) · [🚀 Startup](docs/wiki/Startup-Apps.md) · [🧩 Devices & Drivers](docs/wiki/Devices-and-Drivers.md) |
+| **💻 Dev & SDK** | [🐙 GitHub](docs/wiki/GitHub-Manager.md) · [📋 Jira](docs/wiki/Jira-Manager.md) · [🐧 WSL](docs/wiki/WSL-Manager.md) · [🐳 Docker](docs/wiki/Docker-and-Dev-Services.md) · [🔐 SSH](docs/wiki/SSH-and-Certificates.md) · [🌐 Homelab](docs/wiki/Multi-PC-Homelab.md) · [🧩 Plugins & SDK](docs/wiki/Plugins-and-Extension-SDK.md) |
 
 ---
 
-NOTE: There is an easy to use exe installer as well!
-
-## Quick Start & Building RustCoreWatch
-
-### Prerequisites
-- **Windows 10 / 11 (x64)** with Microsoft Edge WebView2 Evergreen Runtime (preinstalled on Windows 11)
-- **Rust MSVC toolchain** (`rustup`) + **Visual Studio C++ Build Tools** (*Desktop development with C++*)
-- Optional: **PawnIO signed driver** (`winget install namazso.PawnIO`) for Ryzen/Intel CPU die temperatures and SMBus DRAM RGB control (requires Administrator)
-
-### Build Modular Installer, Companion Agent & Portable Package
+## Building from Source & Project Links
 
 ```powershell
-# Runs Clippy + unit tests + optimized Release build of RustCoreWatch.exe & corewatch-agent.exe,
-# stages the hardware sensor helper, renders high-DPI Light/Dark wizard artwork, syncs WinGet manifests, and compiles:
-#   - dist\RustCoreWatch-<version>-Setup.exe     (Modular Windows 11 Dark/Light Installer)
-#   - dist\RustCoreWatch-<version>-Portable.zip  (Self-contained portable package + corewatch-agent.exe)
-#   - dist\RustCoreWatch-<version>-SHA256SUMS.txt
-.\build\Build-Beta.ps1
-.\build\Build-Beta.ps1 -Bump patch   # Bump version (beta|patch|minor|major) across Cargo.toml, Cargo.lock & tauri.conf.json
+# All-in-one Clippy + Unit Tests + Release .exe + Portable .zip + Defender Audit
+.\build\Build-Beta.ps1 -SkipInstaller
 ```
 
-Unsigned local builds write to `dist/dev`. For a signed release, configure Windows SDK SignTool with `RUSTCOREWATCH_SIGNTOOL` and either a public certificate thumbprint (`RUSTCOREWATCH_SIGNING_THUMBPRINT`) or Artifact Signing (`RUSTCOREWATCH_SIGNING_DLIB` and `RUSTCOREWATCH_SIGNING_METADATA`). The expected certificate publisher is `CoreWatch` (or Microsoft Partner Center `CN=2295FD1F-8FD6-46D0-88DD-4673418EBBBD`).
-
-```powershell
-.\build\Sign-ReleaseFile.ps1 -CheckConfiguration
-.\build\Build-Beta.ps1 -SignRelease
-```
-
-Add `-UpdateWinGet` to update the local manifests from the signed installer and its checksum.
-
-### Build & Launch Optimized Release (`RustCoreWatch.exe` & `corewatch-agent.exe`)
-
-```powershell
-# 1. Build optimized Release binaries (locked dependencies)
-cargo build --locked --release --bins
-
-# 2. Optional: stage the hardware sensor helper for full motherboard SuperIO fan control & NVMe/SATA SMART temps
-.\prepare-sensors.ps1 -Release
-
-# 3. Launch RustCoreWatch (native GUI subsystem — zero console window)
-.\target\release\RustCoreWatch.exe
-
-# 4. Optional: run the lightweight headless fleet agent on remote PCs / servers
-.\target\release\corewatch-agent.exe --bind 0.0.0.0 --port 9177 --token my-secret
-```
-
-> [!TIP]
-> **Low-Memory Mode** can be enabled in **Settings → General** (or during Setup) to disable Chromium's WebView2 GPU compositor process, cutting committed RAM by ~58% (~177 MB Private RAM vs. ~334 MB with GPU acceleration enabled).
-
-### Development Build & Verification
-
-```powershell
-.\prepare-sensors.ps1
-cargo clippy --all-targets --locked -- -D warnings
-cargo test --locked
-cargo build --locked
-
-# CLI verification utilities (print cleanly in terminals):
-.\target\release\RustCoreWatch.exe --smoke-test | Out-Host
-.\target\release\RustCoreWatch.exe --smoke-test --narrow | Out-Host
-.\target\release\RustCoreWatch.exe --rgb-test "#00b4ff" | Out-Host
-.\target\release\RustCoreWatch.exe --snapshot | Out-Host
-.\target\release\RustCoreWatch.exe --diagnostics 24 | Out-Host
-```
-
----
-
-## Key Features (Dashboard + 28 Native Rust Modules + Plugins SDK + Micro-HUD + Floating Disk Partitioner)
-
-### Live Telemetry Dashboard (`📟 Dashboard`)
-- **Hardware Metrics**: Real-time CPU load, boost clock, thermal/power throttle badge, 20s inline SVG sparklines, L1/L2/L3 Cache Matrix (including AMD 3D V-Cache), GPU load/power/temp/VRAM, RAM & Pagefile commitment, and live Top Resource Consumer inspector.
-- **System Identity & Infrastructure**: Click-to-copy Hostname & Domain/Workgroup, Windows edition & UBR, genuine OS **Pending Reboot** registry detection, smart MSI/MSIX PowerShell 7 version/update tracker, inline Java runtime dropdown, Windows Telemetry toggle, 1-click Admin/User relaunch, last BSOD/KP-41 crash jump, Motherboard/BIOS, inline Power Plan dropdown, Uptime, Audio devices, and multi-monitor Display controls (**Identify**, inline **Refresh Rate** / **DPI Scale** / **Orientation** dropdowns, **HDR**, **Night Light** + warmth slider).
-- **Network Profile, Storage & Live System Console**: Live IPv4/CIDR/Gateway/External IPv4, click-to-copy active MAC address, WLAN SSID, Firewall & Tamper-aware Windows Defender status pills (`🔒`), DNS preset switcher, ARP gateway reachability, Cloudflare speed/jitter/loss test, live dual-direction RX/TX throughput sparkline, Storage volumes with SMART health/wear/temp/I/O, 1-click **Disk Map** jump, floating **Disk Partitioner**, and a **Log Profile Console** with a **Live System Console Mode** toggle (streaming Windows Event Logs, process launches/exits, SCM service transitions & volume mounts in real time).
-- **Modern Shell & Personalization**:
-  - **4-Step First-Launch Setup Wizard**: Live-preview onboarding for Themes/Colors, Dashboard Layout, Telemetry, Admin vs. Standard User Launch Mode, and visible Tabs (plus 1-click legacy PowerShell import).
-  - **Admin vs. Standard User Launch Mode**: Selectable in Setup and Settings → General with automatic elevated Task Scheduler logon sync (`RustCoreWatch_AutoStart`) and 1-click restart in either privilege mode.
-  - **Console-Free Native Launch & Single-Instance Guard**: Launches cleanly with `#![windows_subsystem = "windows"]` and restores/focuses any existing (or tray-hidden) window on relaunch.
-  - **Vertical-Only Card & Table Resizing**, **`⌘ Ctrl+K` Command Palette (55+ Actions)**, **4-Size Font Scaling**, **Theme Studio 2.0**, **Movable Telemetry Dock 2.0**, **3-State Window Lock**, **Always on Top (`📌`)**, and **Tray Watchdog**.
-
-### 🌡️ Thermal & Cooling Lab (System Temps, AIO/Pump, Fan Control & Bearing Health)
-- **Full-System Telemetry**: Live CPU package/CCD/cores, GPU Core/Hot Spot/VRAM Junction, Motherboard VRM/PCH/System, AIO Liquid/Coolant & Flow Rate, NVMe/SATA SMART drives, and DDR DIMM temperatures with session Min/Max, sparklines, and per-sensor/header hide controls.
-- **Fan & AIO Pump Control**: Hardware **Auto (BIOS)**, **Manual PWM sliders**, interactive **Custom Temp-to-PWM Curves** with hysteresis, Quick Cooling Presets (*Silent / Balanced / Performance / Max 100%*), enforced **35% AIO Pump safety floor**, and automatic restore-to-Auto on app exit.
-- **Mechanical & Hydraulic Failure Diagnostics**: Automated detection for **Stalled / 0-RPM Fans** (excluding GPU 0-dB idle mode), **Bearing Drag / End-of-Life RPM Deficit** (compared against learned persistent RPM-vs-PWM baselines), **Bearing Wobble / Tachometer Jitter**, **AIO Pump Cavitation / Low-RPM / Heat-Soak Delta**, **Unresponsive PWM Headers**, false-positive **Silence** controls, and a 1-click **Fan & Pump Health Stress Check**.
-
-### 🌈 RGB Lighting Studio (RustCoreWatch Exclusive — Zero OpenRGB Required)
-Standalone native Rust hardware lighting engine with parallel bus discovery, auto-restore on launch, per-device pin/override, Smart Alert critical-flash pulses, live CPU/GPU thermal reactive gradients, System Profile/Scene auto-sync, and a **Hardware Diagnostics & Live Readback** drawer:
-- **Direct Win32 USB HID (`src/rgb_hid.rs`)**: Gigabyte RGB Fusion 2.0 motherboards & ARGB headers (ITE IT5702/IT5711/IT8297 with GRB calibration) and Razer Chroma keyboards & mice (91-byte extended matrix HID with safe `NOSTORE` streaming).
-- **Direct NVIDIA NVAPI I2C (`src/rgb_nvapi.rs`)**: ASUS Aura / ENE 6K582 RTX GPUs directly via `nvapi64.dll` I2C port 1.
-- **Direct PawnIO SMBus DRAM (`src/rgb_smbus.rs`)**: Corsair Vengeance/Dominator/DDR5 and G.Skill/TeamGroup ENE Aura RAM via signed PawnIO SMBus modules (Administrator).
-- **Windows 11 Dynamic Lighting (`LampArray`)** + optional collapsed OpenRGB SDK bridge (`127.0.0.1:6742`).
-
-### Top-Level Management & Diagnostic Suites
-- **📡 Network Manager**: Native `GetIpForwardTable2` / `GetIpNetTable2` routes & ARP tables with OUI vendor hints, static IP/DHCP/DNS provisioning, adapter controls, Ping (with TTL), parallel reverse-DNS Traceroute, structured DNS lookup (`A`/`AAAA`/`MX`/`TXT`/`SRV`/`ANY`), and TCP Port Checker.
-- **🧭 Tasks & Ports**: Native Win32 SCM service enumeration (~15 ms), live process CPU/RAM/handles with native program icons, TCP/UDP sockets with port service hints, PID cross-linking, and sortable columns.
-- **🩺 UltimaDiagX 2.0**: Parallel 10-channel Event Log scan, **8-Subsystem Health Matrix**, **8 automated Root-Cause Findings**, **45+ Event ID & 40+ Stop Code / NTSTATUS / HRESULT KB** with `ntdll.dll` fallback, pure-Rust **BSOD `.dmp` header parser**, 24-bucket timeline histogram, `±5m Nearby` correlation filter, and epoch-aware Mark Solved persistence.
-
-### Grouped Module Suites (`💻 Dev & Work ▾`, `🛡️ Ops & Guard ▾`, `🎮 Gaming ▾`, `🧰 System ▾`)
-- **🎮 Gaming**: **Gamepad & Controller Lab** (XInput + HID + W3C live stick drift/circularity, trigger travel, chatter detector, Hz polling, dual-motor rumble, DirectInput calibration writer/reset & optional 250 Hz ViGEmBus virtual controller bridge), **Gaming & Wireless Devices** (wired/wireless controllers, native Bluetooth radio adapter manager & 1-click Win32 BT unpair, earbuds & headsets with battery % + 1-click default audio output switch, paired phones + Phone Link), and **RGB Lighting Studio**.
-- **💻 Dev & Work**: **GitHub Manager** (parallel scan, ahead/behind, `Pull All`, native WinHTTP releases), **Jira Manager** (DPAPI-encrypted tokens, WinHTTP REST v3/v2, JQL presets, live Issue Inspector & Status Transitions), **WSL Manager** (`vmmem` RAM, VHDX sizes, Explorer `\\wsl.localhost`, WSL 1↔2, non-destructive 12-key `.wslconfig` merge), **Docker & Dev Services** (containers, images, native SCM dev services), **SSH & Certificates** (`~/.ssh/config` + `ProxyJump` + ED25519 keygen + native `crypt32.dll` cert auditor ~1 ms), **Homelab & Remote Fleet Monitor** (`corewatch-agent` live telemetry + parallel HTTP/HTTPS/ICMP/TCP probes + 1-click SSH/RDP/Web launchers).
-- **🛡️ Ops & Guard**: **Smart Alerts & Watchdog** (tray watchdog, mute toggle, RGB alert flash), **Unified Update Center** (parallel WinGet/PS7/RustCoreWatch checks + SHA-256 verified auto-updater + batch upgrades + pin/ignore), **System Snapshots & Diff** (parallel 6-domain capture including Signed Drivers + color-coded visual diff cards), **Backup & Folder Sync** (Robocopy dry-run/incremental/mirror with system-path guardrails & exclude presets), **Battery & Wireless Peripherals**, **Security & Repair** (Posture Score `/100`, TPM/RDP/PATH audit, `%TEMP%` bloat cleaner, SFC/DISM/Winsock/IP reset).
-- **🧰 System**: **System Profiles & Automation Scenes**, **Startup Apps** (native program icons, broken target detection & HKLM admin badges), **SMB Sharing Center** (1-click UNC copy & folder picker), **App Manager** (unified Installed Apps + 57 curated WinGet catalog with installed detection, 1-click Launch & package manager controls), **Disk Map 2.0** (multithreaded Win32 `FindFirstFileExW` scanner + HiDPI 2-level Canvas squarified treemap + 0 ms cached drill-down + safe Recycle Bin), **Devices & Drivers** (PnP left-join showing Code 1–52 / driverless faults), **File Organizer** (known-folder chips, recursive/dedupe, dry-run & 1-click undo), **Thermal & Cooling Lab**, and **Plugins & Extension SDK** (`.rs` + PowerShell/Python).
-
----
-
-## Project Layout
-
-```text
-CoreWatch-Host-Engine/
-├── Cargo.toml                   # Active RustCoreWatch + corewatch-agent crate manifest (locked deps)
-├── Cargo.lock                   # Locked Rust dependency graph
-├── build.rs                     # Tauri v2 build script
-├── tauri.conf.json              # Tauri window, CSP & bundle configuration
-├── prepare-sensors.ps1          # Stages optional LibreHardwareMonitor sensor helper
-├── src/                         # Native Rust backend modules + Win32 Micro-HUD + Gamepad/Audio/RGB/Thermal engines
-├── ui/                          # Modular HTML, CSS, Canvas treemap & ES frontend
-├── assets/pawnio/               # Externalized signed PawnIO SMN/MSR/LpcIO/SMBus kernel blobs + LGPL license
-├── build/store/                 # Microsoft Store MSIX packaging script (Build-Msix.ps1)
-├── capabilities/                # Tauri v2 security capabilities
-├── manifests/winget/            # WinGet 1.6 package manifests (sync with -UpdateWinGet)
-├── docs/                        # Architecture specs, module catalog & PLUGIN-SDK.md
-├── ROADMAP.md                   # v2.1 → v3.0 modular architecture, Windows 10 & Linux roadmap
-├── icons/                       # Multi-resolution Windows app icon
-├── images/                      # Showcase cover & branding assets
-└── legacy-powershell/           # Archived Legacy PowerShell Edition (v0.9.3 EoL — bug fixes only)
-    ├── README.md
-    ├── Start-NodeWatch.ps1
-    ├── version.json
-    ├── build/                   # Legacy C# launcher, sensor helper & Inno Setup scripts
-    └── modules/                 # Legacy 23 PowerShell tab backends & WebView2 layout
-```
-
----
-
-## Runtime User Data
-- **RustCoreWatch**: `%LOCALAPPDATA%\com.corewatch.rust.dashboard\` (preferences, wallpaper, DPAPI-encrypted Jira credentials, alerts, profiles, scenes, snapshots, RGB config, and custom `plugins/`). Supports 1-click **Import from PowerShell version** inside Settings.
-- **Legacy PowerShell Edition**: `%LOCALAPPDATA%\CoreWatch\` — see [`legacy-powershell/README.md`](legacy-powershell/README.md) for legacy build and maintenance instructions.
+- **[Wiki Home](docs/wiki/Home.md)** — Full module-by-module documentation (`docs/wiki/`)
+- **[Building, Signing & Verification](docs/wiki/Building-and-Verification.md)** — Prerequisites, manual `cargo` commands, CLI flags & SHA-256 verification
+- **[Plugin SDK Guide](docs/PLUGIN-SDK.md)** — Build custom PowerShell, Python, Node, or auto-compiled Rust `.rs` plugins
+- **[Roadmap](ROADMAP.md)** · **[Security Policy](SECURITY.md)** · **[Privacy Policy](PRIVACY.md)** · **[Windows CI](https://github.com/jonathan820612/CoreWatch-Host-Engine/actions/workflows/windows.yml)**

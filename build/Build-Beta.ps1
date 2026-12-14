@@ -25,10 +25,12 @@ param(
     [switch]$IncludeSensors,
     [switch]$SignRelease,
     [switch]$UpdateWinGet,
+    [switch]$SkipDefenderAudit,
     [string]$IsccPath
 )
 
 $ErrorActionPreference = "Stop"
+$BuildStartedAt = Get-Date
 
 $ProjectRoot = Split-Path -Parent $PSScriptRoot
 $BuildDir    = $PSScriptRoot
@@ -47,8 +49,8 @@ if ($UpdateWinGet -and (-not $SignRelease -or $SkipInstaller)) {
     throw "-UpdateWinGet requires a signed installer build."
 }
 if ($SignRelease) {
-    if ($SkipBuild -or $SkipTests -or $SkipInstaller) {
-        throw "Signed releases require a fresh build, release checks, and an installer."
+    if ($SkipBuild -or $SkipTests -or $SkipInstaller -or $SkipDefenderAudit) {
+        throw "Signed releases require a fresh build, release checks, installer, and Windows Defender audit."
     }
     & $signScript -CheckConfiguration
 } else {
@@ -147,7 +149,7 @@ Write-Host "=================================================================" -
 
 # 2. Refresh crisp 8-size icons\icon.ico & generate modern Dark/Light wizard PNG artwork
 Add-Type -AssemblyName System.Drawing
-$SourcePng = Join-Path $ProjectRoot "ui\icon.png"
+$SourcePng = Join-Path $ProjectRoot "images\Icon.png"
 if (-not (Test-Path -LiteralPath $SourcePng)) {
     throw "Missing source icon: $SourcePng"
 }
@@ -456,6 +458,15 @@ foreach ($wgFile in @("CoreWatch.RustCoreWatch.yaml", "CoreWatch.RustCoreWatch.l
         $raw = [regex]::Replace($raw, '(?m)^PackageVersion:\s*.*$', "PackageVersion: $AppVersion")
         [System.IO.File]::WriteAllText($p, $raw, [System.Text.UTF8Encoding]::new($false))
     }
+}
+
+if (-not $SkipDefenderAudit) {
+    & (Join-Path $BuildDir "Test-AntiCheatAudit.ps1") -ProjectRoot $ProjectRoot
+    $auditTargets = New-Object System.Collections.Generic.List[string]
+    $stagedExe = Join-Path $StageDir "RustCoreWatch.exe"
+    if (Test-Path -LiteralPath $stagedExe) { $auditTargets.Add($stagedExe) }
+    foreach ($file in $artifacts) { $auditTargets.Add($file) }
+    & (Join-Path $BuildDir "Test-DefenderAudit.ps1") -Paths $auditTargets.ToArray() -ProjectRoot $ProjectRoot -Since $BuildStartedAt
 }
 
 Write-Host "`n=================================================================" -ForegroundColor Green

@@ -276,7 +276,9 @@ pub fn snapshot() -> Snapshot {
         let h_sock = s.spawn(sockets);
         (
             h_counts.join().unwrap_or_default(),
-            h_svc.join().unwrap_or_else(|_| Err("SCM worker panicked".into())),
+            h_svc
+                .join()
+                .unwrap_or_else(|_| Err("SCM worker panicked".into())),
             h_sock.join().unwrap_or_else(|_| (Vec::new(), Vec::new())),
         )
     });
@@ -369,11 +371,12 @@ pub(crate) fn process_token(process: &sysinfo::Process) -> Option<String> {
 }
 
 fn protected(pid: u32, name: &str) -> bool {
-    let name = name.to_ascii_lowercase();
+    let lower = name.to_ascii_lowercase();
+    let stem = lower.strip_suffix(".exe").unwrap_or(&lower);
     pid <= 4
         || pid == std::process::id()
         || matches!(
-            name.trim_end_matches(".exe"),
+            stem,
             "csrss"
                 | "lsass"
                 | "wininit"
@@ -387,7 +390,57 @@ fn protected(pid: u32, name: &str) -> bool {
                 | "powershell"
                 | "system"
                 | "registry"
+                | "vgc"
+                | "vgtray"
+                | "easyanticheat"
+                | "easyanticheat_eos"
+                | "beservice"
+                | "eaanticheat.gameservice"
+                | "eaanticheat.gameservicelauncher"
+                | "faceitclient"
+                | "faceitservice"
+                | "ace-service64"
+                | "sguard64"
+                | "sguardsvc64"
+                | "ricochet"
         )
+}
+
+fn is_protected_service(name: &str) -> bool {
+    matches!(
+        name.trim().to_ascii_lowercase().as_str(),
+        "rpcss"
+            | "dcomlaunch"
+            | "rpceptmapper"
+            | "plugplay"
+            | "power"
+            | "samss"
+            | "lsm"
+            | "windefend"
+            | "securityhealthservice"
+            | "bfe"
+            | "mpssvc"
+            | "eventlog"
+            | "cryptsvc"
+            | "dhcp"
+            | "dnscache"
+            | "nsi"
+            | "brokerinfrastructure"
+            | "systemeventsbroker"
+            | "gpsvc"
+            | "profsvc"
+            | "vgc"
+            | "vgk"
+            | "easyanticheat"
+            | "easyanticheat_eos"
+            | "beservice"
+            | "bedaisy"
+            | "eaanticheatservice"
+            | "faceit"
+            | "faceitservice"
+            | "ace-game"
+            | "ace-base"
+    )
 }
 
 pub fn terminate(pid: u32, token: &str) -> Result<(), String> {
@@ -441,6 +494,19 @@ pub fn control_service(name: &str, action: ServiceAction) -> Result<(), String> 
     require_admin()?;
     if name.is_empty() || name.contains('\0') {
         return Err("A Windows service name is required.".into());
+    }
+    if is_protected_service(name)
+        && matches!(
+            action,
+            ServiceAction::Stop
+                | ServiceAction::Restart
+                | ServiceAction::Disabled
+                | ServiceAction::Manual
+        )
+    {
+        return Err(format!(
+            "Refusing to stop or disable protected Windows core/security service '{name}'."
+        ));
     }
     let manager = Service::manager()?;
     use ServiceAction::*;
@@ -660,6 +726,21 @@ mod tests {
             );
         }
         let svcs = enum_services_native().unwrap();
-        assert!(!svcs.is_empty(), "native SCM should enumerate Windows services");
+        assert!(
+            !svcs.is_empty(),
+            "native SCM should enumerate Windows services"
+        );
+    }
+
+    #[test]
+    fn blocks_critical_windows_services_and_uses_exact_exe_suffix() {
+        assert!(super::is_protected_service("RpcSs"));
+        assert!(super::is_protected_service("WinDefend"));
+        assert!(super::is_protected_service("mpssvc"));
+        assert!(!super::is_protected_service("Spooler"));
+
+        assert!(super::protected(9999, "services.exe"));
+        assert!(super::protected(9999, "svchost.exe"));
+        assert!(!super::protected(9999, "myservice.exe"));
     }
 }

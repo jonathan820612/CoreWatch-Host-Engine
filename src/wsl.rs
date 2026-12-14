@@ -8,7 +8,10 @@ use std::{
     process::{Command, Stdio},
     time::{Duration, Instant},
 };
-use winreg::{RegKey, enums::{HKEY_CURRENT_USER, KEY_READ}};
+use winreg::{
+    RegKey,
+    enums::{HKEY_CURRENT_USER, KEY_READ},
+};
 
 const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 
@@ -140,10 +143,9 @@ pub fn parse_wsl_list(raw: &str) -> Vec<WslDistro> {
 fn read_lxss_metadata() -> HashMap<String, (String, Option<u64>)> {
     let mut map = HashMap::new();
     let hkcu = RegKey::predef(HKEY_CURRENT_USER);
-    let Ok(lxss) = hkcu.open_subkey_with_flags(
-        r"Software\Microsoft\Windows\CurrentVersion\Lxss",
-        KEY_READ,
-    ) else {
+    let Ok(lxss) =
+        hkcu.open_subkey_with_flags(r"Software\Microsoft\Windows\CurrentVersion\Lxss", KEY_READ)
+    else {
         return map;
     };
     for guid in lxss.enum_keys().flatten() {
@@ -188,7 +190,11 @@ fn read_wslconfig() -> WslConfig {
     };
     for line in raw.lines() {
         let trimmed = line.trim();
-        if trimmed.is_empty() || trimmed.starts_with('#') || trimmed.starts_with(';') || trimmed.starts_with('[') {
+        if trimmed.is_empty()
+            || trimmed.starts_with('#')
+            || trimmed.starts_with(';')
+            || trimmed.starts_with('[')
+        {
             continue;
         }
         if let Some((k, v)) = trimmed.split_once('=') {
@@ -197,13 +203,17 @@ fn read_wslconfig() -> WslConfig {
                 "memory" => cfg.memory = val.to_owned(),
                 "processors" => cfg.processors = val.to_owned(),
                 "swap" => cfg.swap = val.to_owned(),
-                "localhostforwarding" => cfg.localhost_forwarding = !val.eq_ignore_ascii_case("false"),
+                "localhostforwarding" => {
+                    cfg.localhost_forwarding = !val.eq_ignore_ascii_case("false")
+                }
                 "networkingmode" => cfg.networking_mode = val.to_owned(),
                 "dnstunneling" => cfg.dns_tunneling = !val.eq_ignore_ascii_case("false"),
                 "firewall" => cfg.firewall = !val.eq_ignore_ascii_case("false"),
                 "autoproxy" => cfg.auto_proxy = !val.eq_ignore_ascii_case("false"),
                 "guiapplications" => cfg.gui_applications = !val.eq_ignore_ascii_case("false"),
-                "nestedvirtualization" => cfg.nested_virtualization = !val.eq_ignore_ascii_case("false"),
+                "nestedvirtualization" => {
+                    cfg.nested_virtualization = !val.eq_ignore_ascii_case("false")
+                }
                 "automemoryreclaim" => cfg.auto_memory_reclaim = val.to_owned(),
                 "sparsevhd" => cfg.sparse_vhd = val.eq_ignore_ascii_case("true"),
                 _ => {}
@@ -217,19 +227,74 @@ fn read_wslconfig() -> WslConfig {
 /// comments, unknown keys, and unrelated sections.
 pub fn merge_wslconfig(existing: &str, cfg: &WslConfig) -> String {
     let wsl2_updates: Vec<(&str, Option<String>)> = vec![
-        ("memory", (!cfg.memory.trim().is_empty()).then(|| cfg.memory.trim().to_owned())),
-        ("processors", (!cfg.processors.trim().is_empty()).then(|| cfg.processors.trim().to_owned())),
-        ("swap", (!cfg.swap.trim().is_empty()).then(|| cfg.swap.trim().to_owned())),
-        ("localhostForwarding", Some(if cfg.localhost_forwarding { "true" } else { "false" }.into())),
-        ("networkingMode", (!cfg.networking_mode.trim().is_empty()).then(|| cfg.networking_mode.trim().to_owned())),
-        ("dnsTunneling", Some(if cfg.dns_tunneling { "true" } else { "false" }.into())),
-        ("firewall", Some(if cfg.firewall { "true" } else { "false" }.into())),
-        ("autoProxy", Some(if cfg.auto_proxy { "true" } else { "false" }.into())),
-        ("guiApplications", Some(if cfg.gui_applications { "true" } else { "false" }.into())),
-        ("nestedVirtualization", Some(if cfg.nested_virtualization { "true" } else { "false" }.into())),
+        (
+            "memory",
+            (!cfg.memory.trim().is_empty()).then(|| cfg.memory.trim().to_owned()),
+        ),
+        (
+            "processors",
+            (!cfg.processors.trim().is_empty()).then(|| cfg.processors.trim().to_owned()),
+        ),
+        (
+            "swap",
+            (!cfg.swap.trim().is_empty()).then(|| cfg.swap.trim().to_owned()),
+        ),
+        (
+            "localhostForwarding",
+            Some(
+                if cfg.localhost_forwarding {
+                    "true"
+                } else {
+                    "false"
+                }
+                .into(),
+            ),
+        ),
+        (
+            "networkingMode",
+            (!cfg.networking_mode.trim().is_empty()).then(|| cfg.networking_mode.trim().to_owned()),
+        ),
+        (
+            "dnsTunneling",
+            Some(if cfg.dns_tunneling { "true" } else { "false" }.into()),
+        ),
+        (
+            "firewall",
+            Some(if cfg.firewall { "true" } else { "false" }.into()),
+        ),
+        (
+            "autoProxy",
+            Some(if cfg.auto_proxy { "true" } else { "false" }.into()),
+        ),
+        (
+            "guiApplications",
+            Some(
+                if cfg.gui_applications {
+                    "true"
+                } else {
+                    "false"
+                }
+                .into(),
+            ),
+        ),
+        (
+            "nestedVirtualization",
+            Some(
+                if cfg.nested_virtualization {
+                    "true"
+                } else {
+                    "false"
+                }
+                .into(),
+            ),
+        ),
     ];
     let exp_updates: Vec<(&str, Option<String>)> = vec![
-        ("autoMemoryReclaim", (!cfg.auto_memory_reclaim.trim().is_empty()).then(|| cfg.auto_memory_reclaim.trim().to_owned())),
+        (
+            "autoMemoryReclaim",
+            (!cfg.auto_memory_reclaim.trim().is_empty())
+                .then(|| cfg.auto_memory_reclaim.trim().to_owned()),
+        ),
         ("sparseVhd", cfg.sparse_vhd.then(|| "true".into())),
     ];
 
@@ -239,14 +304,20 @@ pub fn merge_wslconfig(existing: &str, cfg: &WslConfig) -> String {
         let trimmed = line.trim();
         if trimmed.starts_with('[') && trimmed.ends_with(']') {
             cur_sec = trimmed[1..trimmed.len() - 1].trim().to_owned();
-            if !sections.iter().any(|(s, _)| s.eq_ignore_ascii_case(&cur_sec)) {
+            if !sections
+                .iter()
+                .any(|(s, _)| s.eq_ignore_ascii_case(&cur_sec))
+            {
                 sections.push((cur_sec.clone(), Vec::new()));
             }
         } else {
             if sections.is_empty() {
                 sections.push((String::new(), Vec::new()));
             }
-            if let Some((_, lines)) = sections.iter_mut().find(|(s, _)| s.eq_ignore_ascii_case(&cur_sec)) {
+            if let Some((_, lines)) = sections
+                .iter_mut()
+                .find(|(s, _)| s.eq_ignore_ascii_case(&cur_sec))
+            {
                 lines.push(line.to_owned());
             } else if let Some((_, lines)) = sections.last_mut() {
                 lines.push(line.to_owned());
@@ -254,9 +325,15 @@ pub fn merge_wslconfig(existing: &str, cfg: &WslConfig) -> String {
         }
     }
 
-    let apply_section = |sections: &mut Vec<(String, Vec<String>)>, sec_name: &str, updates: &[(&str, Option<String>)]| {
+    let apply_section = |sections: &mut Vec<(String, Vec<String>)>,
+                         sec_name: &str,
+                         updates: &[(&str, Option<String>)]| {
         let has_any = updates.iter().any(|(_, v)| v.is_some());
-        if !has_any && !sections.iter().any(|(s, _)| s.eq_ignore_ascii_case(sec_name)) {
+        if !has_any
+            && !sections
+                .iter()
+                .any(|(s, _)| s.eq_ignore_ascii_case(sec_name))
+        {
             return;
         }
         let idx = match sections
@@ -313,7 +390,11 @@ pub fn merge_wslconfig(existing: &str, cfg: &WslConfig) -> String {
     format!("{}\n", out.join("\n"))
 }
 
-fn run_wsl_timeout(wsl: &Path, args: &[&str], timeout: Duration) -> Result<std::process::Output, String> {
+fn run_wsl_timeout(
+    wsl: &Path,
+    args: &[&str],
+    timeout: Duration,
+) -> Result<std::process::Output, String> {
     let mut child = Command::new(wsl)
         .args(args)
         .creation_flags(CREATE_NO_WINDOW)
@@ -353,7 +434,11 @@ fn run_wsl_timeout(wsl: &Path, args: &[&str], timeout: Duration) -> Result<std::
             let _ = child.wait();
             let _ = out_handle.join();
             let _ = err_handle.join();
-            return Err(format!("wsl.exe {} timed out after {}s.", args.join(" "), timeout.as_secs()));
+            return Err(format!(
+                "wsl.exe {} timed out after {}s.",
+                args.join(" "),
+                timeout.as_secs()
+            ));
         }
         std::thread::sleep(Duration::from_millis(35));
     }
@@ -439,7 +524,11 @@ pub fn execute(action: WslAction) -> Result<String, String> {
             if !valid_distro_name(&name) {
                 return Err("Invalid WSL distribution name.".into());
             }
-            if Command::new("wt.exe").args(["wsl", "-d", &name]).spawn().is_ok() {
+            if Command::new("wt.exe")
+                .args(["wsl", "-d", &name])
+                .spawn()
+                .is_ok()
+            {
                 return Ok(format!("Launched '{name}' in Windows Terminal."));
             }
             Command::new("cmd.exe")
@@ -491,7 +580,11 @@ pub fn execute(action: WslAction) -> Result<String, String> {
                 return Err("Invalid WSL distribution or version (must be 1 or 2).".into());
             }
             let v_str = version.to_string();
-            let out = run_wsl_timeout(&wsl, &["--set-version", &name, &v_str], Duration::from_secs(120))?;
+            let out = run_wsl_timeout(
+                &wsl,
+                &["--set-version", &name, &v_str],
+                Duration::from_secs(120),
+            )?;
             if out.status.success() {
                 Ok(format!("Converted '{name}' to WSL {version}."))
             } else {
@@ -547,9 +640,11 @@ pub fn execute(action: WslAction) -> Result<String, String> {
             let path = wslconfig_path();
             let existing = fs::read_to_string(&path).unwrap_or_default();
             let merged = merge_wslconfig(&existing, &config);
-            fs::write(&path, merged)
-                .map_err(|e| format!("Failed writing .wslconfig: {e}"))?;
-            Ok(format!("Saved {} (preserving custom keys & sections). Run 'Shutdown All' to apply.", path.display()))
+            fs::write(&path, merged).map_err(|e| format!("Failed writing .wslconfig: {e}"))?;
+            Ok(format!(
+                "Saved {} (preserving custom keys & sections). Run 'Shutdown All' to apply.",
+                path.display()
+            ))
         }
     }
 }
@@ -561,10 +656,7 @@ mod tests {
     #[test]
     fn decodes_utf16le_and_parses_wsl_verbose_output() {
         let sample = "  NAME            STATE           VERSION\r\n* Ubuntu-24.04    Running         2\r\n  Debian          Stopped         2\r\n";
-        let utf16: Vec<u8> = sample
-            .encode_utf16()
-            .flat_map(u16::to_le_bytes)
-            .collect();
+        let utf16: Vec<u8> = sample.encode_utf16().flat_map(u16::to_le_bytes).collect();
         let decoded = decode_wsl_output(&utf16);
         let distros = parse_wsl_list(&decoded);
         assert_eq!(distros.len(), 2);

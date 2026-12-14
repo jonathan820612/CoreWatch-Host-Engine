@@ -5,11 +5,7 @@ use crate::{
     native, system_controls,
 };
 use serde::{Deserialize, Serialize};
-use std::{
-    os::windows::process::CommandExt,
-    path::Path,
-    process::Command,
-};
+use std::{os::windows::process::CommandExt, path::Path, process::Command};
 use wmi::WMIConnection;
 
 const CREATE_NO_WINDOW: u32 = 0x0800_0000;
@@ -86,7 +82,11 @@ pub fn list() -> SharingState {
             is_special,
         });
     }
-    shares.sort_by(|a, b| a.is_special.cmp(&b.is_special).then_with(|| a.name.cmp(&b.name)));
+    shares.sort_by(|a, b| {
+        a.is_special
+            .cmp(&b.is_special)
+            .then_with(|| a.name.cmp(&b.name))
+    });
     SharingState {
         is_admin: native::elevated(),
         shares,
@@ -158,7 +158,9 @@ pub fn execute(action: SharingAction) -> Result<(SharingState, String), String> 
             system_controls::require_admin()?;
             let clean_name = name.trim();
             if clean_name.is_empty() || clean_name.ends_with('$') {
-                return Err("Refused: Protected administrative shares ($-shares) cannot be removed.".into());
+                return Err(
+                    "Refused: Protected administrative shares ($-shares) cannot be removed.".into(),
+                );
             }
             let net_exe = crate::network::system_directory()?.join("net.exe");
             let out = Command::new(net_exe)

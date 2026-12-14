@@ -13,7 +13,7 @@ function createAppSettings(core, save, modulesChanged, status, onOpenWizard) {
         ["minimizeToTrayOnClose", "Minimize to tray on EXIT", "Keep Smart Alerts & RGB Thermal running when clicking EXIT."],
         ["confirmDestructiveActions", "Confirm before destructive actions", "Show a confirmation dialog before restarts, kills, wipes, or resets."],
         ["autoCheckCoreWatchUpdates", "Auto-check for updates", "Check GitHub releases automatically in the background on launch."],
-        ["lowMemoryMode", "Low-Memory Mode (Disable WebView2 GPU)", "Disables Chromium's GPU compositor process to save ~180–225 MB RAM (restart required)."]
+        ["lowMemoryMode", "Low-Memory Mode (Disable WebView2 GPU)", "Disables WebView2 GPU compositor, sets WebView2 low-memory target, caps V8/cache/DOM buffers, and disables software blur (~180–260 MB RAM saved; restart required)."]
     ];
     const paths = [
         ["projectsRoot", "projects", "Default Git / Projects root", "Scanned by GitHub Manager for local repositories."],
@@ -326,11 +326,14 @@ function createAppSettings(core, save, modulesChanged, status, onOpenWizard) {
         pathInputs.set(key, input);
     }
 
-    async function checkUpdates(interactive) {
+    async function checkUpdates(interactive, opts = {}) {
         const button = byId("settings-check-update");
+        const hdrVer = byId("header-version");
         if (button.disabled) return;
         button.disabled = true;
+        if (hdrVer) hdrVer.disabled = true;
         show("settings-update-status", "Checking GitHub releases…");
+        if (opts.fromHeader) window.showToast?.("Checking GitHub for RustCoreWatch updates…", "info", 2000);
         try {
             const result = await invoke({ kind: "check_updates" });
             const release = result.rustRelease ?? result.rust_release;
@@ -362,12 +365,30 @@ function createAppSettings(core, save, modulesChanged, status, onOpenWizard) {
                 instBtn.classList.add("btn-accent-action");
                 byId("settings-check-update")?.insertAdjacentElement("afterend", instBtn);
             }
+            if (opts.fromHeader) {
+                window.showToast?.(message, updateAvailable ? "warn" : "ok", 4200);
+                if (updateAvailable) {
+                    const panel = byId("preferences-panel");
+                    if (panel && !panel.matches(":popover-open")) byId("preferences-toggle")?.click();
+                    setTimeout(() => {
+                        document.querySelector('[data-settings-tab="general"]')?.click();
+                        byId("settings-check-update")?.scrollIntoView({ block: "nearest" });
+                    }, 30);
+                }
+            }
             if (!interactive && updateAvailable) log(message);
-        } catch (error) { show("settings-update-status", String(error)); }
-        finally { button.disabled = false; }
+        } catch (error) {
+            show("settings-update-status", String(error));
+            if (opts.fromHeader) window.showToast?.("Update check failed: " + String(error), "crit", 3500);
+        }
+        finally {
+            button.disabled = false;
+            if (hdrVer) hdrVer.disabled = false;
+        }
     }
 
     byId("settings-check-update").addEventListener("click", () => checkUpdates(true));
+    byId("header-version")?.addEventListener("click", () => checkUpdates(true, { fromHeader: true }));
     for (const [id, kind] of [["settings-data-folder", "open_data"], ["settings-open-releases", "open_releases"], ["settings-open-kofi", "open_kofi"]]) {
         byId(id).addEventListener("click", () => invoke({ kind }).catch(report));
     }
@@ -503,6 +524,15 @@ function createAppSettings(core, save, modulesChanged, status, onOpenWizard) {
     async function initialize() {
         try {
             catalog = await invoke({ kind: "catalog" });
+            const lowMem = Boolean(catalog.lowMemoryActive);
+            document.documentElement.dataset.lowMemory = lowMem ? "on" : "off";
+            if (bootLowMemoryMode === null && typeof catalog.lowMemoryActive === "boolean") {
+                bootLowMemoryMode = lowMem;
+            }
+            if (lowMem) {
+                const box = byId("console-box");
+                while (box && box.childElementCount > 80) box.firstElementChild.remove();
+            }
             const hdrVer = byId("header-version");
             if (hdrVer) hdrVer.textContent = formatHeaderVersion(catalog.version);
             byId("settings-version").textContent = `RustCoreWatch v${catalog.version} · Native Rust + WebView2`;

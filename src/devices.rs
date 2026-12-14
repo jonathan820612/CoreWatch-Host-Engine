@@ -1,17 +1,18 @@
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use windows::Win32::{
     Devices::FunctionDiscovery::PKEY_Device_FriendlyName,
     Graphics::Dxgi::{CreateDXGIFactory1, DXGI_ADAPTER_FLAG_SOFTWARE, IDXGIFactory1},
     Media::Audio::{
-        DEVICE_STATE_ACTIVE, EDataFlow, ERole, IMMDevice, IMMDeviceEnumerator, MMDeviceEnumerator,
-        eCapture, eCommunications, eConsole, eMultimedia, eRender,
+        DEVICE_STATE_ACTIVE, DEVICE_STATE_NOTPRESENT, DEVICE_STATE_UNPLUGGED, EDataFlow, ERole,
+        IDeviceTopology, IMMDevice, IMMDeviceEnumerator, MMDeviceEnumerator, eAll, eCapture,
+        eCommunications, eConsole, eMultimedia, eRender,
     },
     NetworkManagement::WindowsFirewall::{
         INetFwPolicy2, NET_FW_MODIFY_STATE_OK, NET_FW_PROFILE_TYPE2, NET_FW_PROFILE2_ALL,
         NET_FW_PROFILE2_DOMAIN, NET_FW_PROFILE2_PRIVATE, NET_FW_PROFILE2_PUBLIC, NetFwPolicy2,
     },
     System::Com::{
-        CLSCTX_INPROC_SERVER, COINIT_MULTITHREADED, CoCreateInstance, CoInitializeEx,
+        CLSCTX_ALL, CLSCTX_INPROC_SERVER, COINIT_MULTITHREADED, CoCreateInstance, CoInitializeEx,
         CoTaskMemFree, CoUninitialize, STGM_READ,
         StructuredStorage::{PropVariantClear, PropVariantToStringAlloc},
     },
@@ -145,8 +146,12 @@ pub fn audio_devices() -> Result<AudioDeviceList, String> {
         CoCreateInstance(&MMDeviceEnumerator, None, CLSCTX_INPROC_SERVER)
             .map_err(|e| format!("Audio enumerator unavailable: {e}"))?
     };
-    let default_id = unsafe { enumerator.GetDefaultAudioEndpoint(eRender, eMultimedia).ok() }
-        .and_then(|d| device_id_string(&d));
+    let default_id = unsafe {
+        enumerator
+            .GetDefaultAudioEndpoint(eRender, eMultimedia)
+            .ok()
+    }
+    .and_then(|d| device_id_string(&d));
     let collection = unsafe {
         enumerator
             .EnumAudioEndpoints(eRender, DEVICE_STATE_ACTIVE)
@@ -172,6 +177,204 @@ pub fn audio_devices() -> Result<AudioDeviceList, String> {
         });
     }
     Ok(AudioDeviceList { outputs })
+}
+
+fn device_instance_id(device: &IMMDevice) -> Option<String> {
+    use windows::Win32::Foundation::PROPERTYKEY;
+    // DEVPKEY_Device_InstanceId {78c34fc8-104a-4aca-9ea4-524d52996e57}, pid 256
+    const PKEY_DEVICE_INSTANCE_ID: PROPERTYKEY = PROPERTYKEY {
+        fmtid: windows::core::GUID::from_u128(0x78c34fc8_104a_4aca_9ea4_524d52996e57),
+        pid: 256,
+    };
+    unsafe {
+        let store = device.OpenPropertyStore(STGM_READ).ok()?;
+        let mut value = store.GetValue(&PKEY_DEVICE_INSTANCE_ID).ok()?;
+        let result = PropVariantToStringAlloc(&value);
+        let _ = PropVariantClear(&mut value);
+        let text = result.ok()?;
+        let id = text.to_string().ok();
+        CoTaskMemFree(Some(text.as_ptr().cast()));
+        id
+    }
+}
+
+/// Sends official Windows Bluetooth Audio `KSPROPERTY_ONESHOT_RECONNECT` or
+/// `KSPROPERTY_ONESHOT_DISCONNECT` via `IKsControl` to all MMDevice audio filters
+/// belonging to a paired Bluetooth MAC address (A2DP stereo + HFP hands-free).
+pub fn bluetooth_audio_control(
+    address_hex: &str,
+    device_name: Option<&str>,
+    connect: bool,
+) -> Result<usize, String> {
+    use std::ffi::c_void;
+    use windows::core::{GUID, HRESULT, Interface, PCWSTR};
+
+    // IID_IKsControl {28F54685-06FD-11D2-B27A-00A0C9223196}
+    const IID_IKS_CONTROL: GUID = GUID::from_u128(0x28f54685_06fd_11d2_b27a_00a0c9223196);
+    // KSPROPSETID_BtAudio {7FA06C40-B8F6-4C7E-8556-E8C33A12E54D}
+    const KSPROPSETID_BT_AUDIO: GUID = GUID::from_u128(0x7fa06c40_b8f6_4c7e_8556_e8c33a12e54d);
+    // ksmedia.h: typedef enum { KSPROPERTY_ONESHOT_RECONNECT = 0, KSPROPERTY_ONESHOT_DISCONNECT = 1 } KSPROPERTY_BTAUDIO;
+    const KSPROPERTY_ONESHOT_RECONNECT: u32 = 0;
+    const KSPROPERTY_ONESHOT_DISCONNECT: u32 = 1;
+    const KSPROPERTY_TYPE_GET: u32 = 1;
+
+    #[repr(C)]
+    struct KsProperty {
+        set: GUID,
+        id: u32,
+        flags: u32,
+    }
+
+    #[repr(C)]
+    struct IKsControlVtbl {
+        query_interface: usize,
+        add_ref: usize,
+        release: unsafe extern "system" fn(*mut c_void) -> u32,
+        ks_property: unsafe extern "system" fn(
+            *mut c_void,
+            *const KsProperty,
+            u32,
+            *mut c_void,
+            u32,
+            *mut u32,
+        ) -> HRESULT,
+    }
+
+    let mac_upper: String = address_hex
+        .chars()
+        .filter(|c| c.is_ascii_hexdigit())
+        .collect::<String>()
+        .to_ascii_uppercase();
+    if mac_upper.len() != 12 {
+        return Err("Bluetooth MAC address must be 12 hex characters.".into());
+    }
+    let name_lower = device_name
+        .map(|s| s.trim().to_ascii_lowercase())
+        .filter(|s| s.len() >= 3);
+
+    let _com = ComApartment::enter();
+    let enumerator: IMMDeviceEnumerator = unsafe {
+        CoCreateInstance(&MMDeviceEnumerator, None, CLSCTX_INPROC_SERVER)
+            .map_err(|e| format!("Audio enumerator unavailable: {e}"))?
+    };
+    let mask = windows::Win32::Media::Audio::DEVICE_STATE(
+        DEVICE_STATE_ACTIVE.0 | DEVICE_STATE_UNPLUGGED.0 | DEVICE_STATE_NOTPRESENT.0,
+    );
+    let collection = unsafe {
+        enumerator
+            .EnumAudioEndpoints(eAll, mask)
+            .map_err(|e| format!("Failed enumerating Bluetooth audio endpoints: {e}"))?
+    };
+    let count = unsafe { collection.GetCount().unwrap_or(0) };
+    let prop = KsProperty {
+        set: KSPROPSETID_BT_AUDIO,
+        id: if connect {
+            KSPROPERTY_ONESHOT_RECONNECT
+        } else {
+            KSPROPERTY_ONESHOT_DISCONNECT
+        },
+        flags: KSPROPERTY_TYPE_GET,
+    };
+
+    let mut seen_adapters = std::collections::HashSet::new();
+    let mut triggered = 0usize;
+
+    for i in 0..count {
+        let Ok(endpoint) = (unsafe { collection.Item(i) }) else {
+            continue;
+        };
+        let Ok(topology) = (unsafe { endpoint.Activate::<IDeviceTopology>(CLSCTX_ALL, None) })
+        else {
+            continue;
+        };
+        let Ok(connector) = (unsafe { topology.GetConnector(0) }) else {
+            continue;
+        };
+        // Endpoint connector -> connected KS adapter device ID (e.g. {2}.\\?\bthenum#... or bthhfenum#...)
+        let Ok(adapter_pwstr) = (unsafe { connector.GetDeviceIdConnectedTo() }) else {
+            continue;
+        };
+        let adapter_id_str = unsafe { adapter_pwstr.to_string().unwrap_or_default() };
+        let adapter_dev = unsafe { enumerator.GetDevice(PCWSTR(adapter_pwstr.as_ptr())).ok() };
+        unsafe { CoTaskMemFree(Some(adapter_pwstr.as_ptr().cast())) };
+        let Some(adapter_dev) = adapter_dev else {
+            continue;
+        };
+        if !seen_adapters.insert(adapter_id_str.clone()) {
+            continue;
+        }
+
+        let inst_id = device_instance_id(&adapter_dev)
+            .unwrap_or_default()
+            .to_ascii_uppercase();
+        let ep_inst_id = device_instance_id(&endpoint)
+            .unwrap_or_default()
+            .to_ascii_uppercase();
+        let adapter_upper = adapter_id_str.to_ascii_uppercase();
+        let norm_hex = |s: &str| -> String {
+            s.chars().filter(|c| c.is_ascii_alphanumeric()).collect()
+        };
+        let inst_compact = norm_hex(&inst_id);
+        let ep_compact = norm_hex(&ep_inst_id);
+        let adapter_compact = norm_hex(&adapter_upper);
+        let mac_match = inst_compact.contains(&mac_upper)
+            || ep_compact.contains(&mac_upper)
+            || adapter_compact.contains(&mac_upper);
+        let is_bt_filter = inst_id.contains("BTHENUM")
+            || inst_id.contains("BTHHFENUM")
+            || ep_inst_id.contains("BTHENUM")
+            || ep_inst_id.contains("BTHHFENUM")
+            || adapter_upper.contains("BTHENUM")
+            || adapter_upper.contains("BTHHFENUM");
+        let name_match = !mac_match
+            && is_bt_filter
+            && name_lower.as_deref().is_some_and(|want| {
+                device_friendly_name(&endpoint)
+                    .map(|n| n.to_ascii_lowercase())
+                    .is_some_and(|ep| {
+                        if ep.contains(want) || want.contains(ep.as_str()) {
+                            return true;
+                        }
+                        let want_words: Vec<&str> = want
+                            .split(|c: char| !c.is_ascii_alphanumeric())
+                            .filter(|w| w.len() >= 3)
+                            .collect();
+                        !want_words.is_empty() && want_words.iter().all(|w| ep.contains(w))
+                    })
+            });
+        if !mac_match && !name_match {
+            continue;
+        }
+
+        unsafe {
+            let mut ks_ptr: *mut c_void = std::ptr::null_mut();
+            let hr = (Interface::vtable(&adapter_dev).Activate)(
+                Interface::as_raw(&adapter_dev),
+                &IID_IKS_CONTROL,
+                CLSCTX_ALL,
+                std::ptr::null(),
+                &mut ks_ptr,
+            );
+            if hr.is_ok() && !ks_ptr.is_null() {
+                let vtbl = &*(*(ks_ptr as *const *const IKsControlVtbl));
+                let mut returned = 0u32;
+                let ks_hr = (vtbl.ks_property)(
+                    ks_ptr,
+                    &prop,
+                    std::mem::size_of::<KsProperty>() as u32,
+                    std::ptr::null_mut(),
+                    0,
+                    &mut returned,
+                );
+                (vtbl.release)(ks_ptr);
+                if ks_hr.is_ok() {
+                    triggered += 1;
+                }
+            }
+        }
+    }
+
+    Ok(triggered)
 }
 
 /// Switches the active Windows default audio playback device via the standard
@@ -404,4 +607,268 @@ pub fn set_firewall(enabled: bool) -> Result<(), String> {
         }
     }
     Ok(())
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct GpuDriverUpdateInfo {
+    pub vendor: String,
+    pub gpu_name: String,
+    pub installed_raw: String,
+    pub installed_display: String,
+    pub latest_version: Option<String>,
+    pub release_date: Option<String>,
+    pub update_available: bool,
+    pub status_text: String,
+    pub download_url: String,
+}
+
+/// Converts a Windows NVIDIA WDDM driver string (e.g. `32.0.16.2147`) into the
+/// public GeForce/Studio release version (`621.47`).
+pub fn format_nvidia_wddm_version(raw: &str) -> Option<String> {
+    let parts: Vec<&str> = raw.trim().split('.').collect();
+    if parts.len() != 4 {
+        return None;
+    }
+    let third = parts[2].trim();
+    let fourth = parts[3].trim();
+    if third.is_empty() || fourth.len() < 4 || !fourth.bytes().all(|b| b.is_ascii_digit()) {
+        return None;
+    }
+    let lead = third.chars().last()?;
+    let tail4 = &fourth[fourth.len() - 4..];
+    Some(format!("{lead}{}.{}", &tail4[..2], &tail4[2..4]))
+}
+
+fn parse_ver_pair(ver: &str) -> Option<(u32, u32)> {
+    let (maj, min) = ver.trim().split_once('.')?;
+    Some((maj.parse::<u32>().ok()?, min.parse::<u32>().ok()?))
+}
+
+fn read_amd_radeon_version() -> Option<String> {
+    use winreg::{RegKey, enums::HKEY_LOCAL_MACHINE};
+    let hklm = RegKey::predef(HKEY_LOCAL_MACHINE);
+    let base = r"SYSTEM\CurrentControlSet\Control\Class\{4d36e968-e325-11ce-bfc1-08002be10318}";
+    for sub in ["0000", "0001", "0002", "0003"] {
+        if let Ok(key) = hklm.open_subkey(format!("{base}\\{sub}"))
+            && let Ok(ver) = key.get_value::<String, _>("RadeonSoftwareVersion")
+        {
+            let clean = ver.trim().to_owned();
+            if !clean.is_empty() {
+                return Some(clean);
+            }
+        }
+    }
+    None
+}
+
+pub fn check_gpu_driver_update(
+    gpu_name: &str,
+    installed_raw: &str,
+) -> Result<GpuDriverUpdateInfo, String> {
+    let name_trim = gpu_name.trim().to_owned();
+    let raw_trim = installed_raw.trim().to_owned();
+    let low = name_trim.to_ascii_lowercase();
+
+    if low.contains("nvidia") || low.contains("geforce") || low.contains("rtx") || low.contains("gtx")
+    {
+        let installed_display =
+            format_nvidia_wddm_version(&raw_trim).unwrap_or_else(|| raw_trim.clone());
+        let psid = if low.contains("5090")
+            || low.contains("5080")
+            || low.contains("5070")
+            || low.contains("5060")
+        {
+            131
+        } else if low.contains("4090")
+            || low.contains("4080")
+            || low.contains("4070")
+            || low.contains("4060")
+        {
+            127
+        } else if low.contains("3090")
+            || low.contains("3080")
+            || low.contains("3070")
+            || low.contains("3060")
+            || low.contains("3050")
+        {
+            120
+        } else if low.contains("1660") || low.contains("1650") || low.contains("1630") {
+            112
+        } else if low.contains("2080") || low.contains("2070") || low.contains("2060") {
+            107
+        } else {
+            127
+        };
+
+        let url = format!(
+            "https://gfwsl.geforce.com/services_toolkit/services/com/nvidia/services/AjaxDriverService.php?func=DriverManualLookup&psid={psid}&osID=57&languageCode=1033&isWHQL=1&dch=1&sort1=0&numberOfResults=1"
+        );
+        let resp = crate::secrets::http_request("GET", &url, &[], None, 8000, false, 512 * 1024)?;
+        if !(200..300).contains(&resp.status) {
+            return Err(format!("NVIDIA driver lookup returned HTTP {}.", resp.status));
+        }
+        let body = String::from_utf8_lossy(&resp.body);
+        let val: serde_json::Value = serde_json::from_str(&body)
+            .map_err(|e| format!("Failed parsing NVIDIA driver feed: {e}"))?;
+        let info = &val["IDS"][0]["downloadInfo"];
+        let latest = info["Version"]
+            .as_str()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(str::to_owned);
+        let release_date = info["ReleaseDateTime"]
+            .as_str()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(str::to_owned);
+        let dl_url = info["DownloadURL"]
+            .as_str()
+            .map(str::trim)
+            .filter(|s| s.starts_with("https://"))
+            .unwrap_or("https://www.nvidia.com/en-us/drivers/")
+            .to_owned();
+
+        let update_available = match (parse_ver_pair(&installed_display), latest.as_deref().and_then(parse_ver_pair)) {
+            (Some(inst), Some(lat)) => lat > inst,
+            _ => false,
+        };
+        let status_text = match &latest {
+            Some(lat) if update_available => {
+                format!("Update available: {lat} (installed {installed_display})")
+            }
+            Some(lat) => format!("Up to date: {installed_display} (latest WHQL {lat})"),
+            None => format!("Installed: {installed_display} — check nvidia.com for updates."),
+        };
+
+        return Ok(GpuDriverUpdateInfo {
+            vendor: "NVIDIA".into(),
+            gpu_name: name_trim,
+            installed_raw: raw_trim,
+            installed_display,
+            latest_version: latest,
+            release_date,
+            update_available,
+            status_text,
+            download_url: dl_url,
+        });
+    }
+
+    if low.contains("amd") || low.contains("radeon") {
+        let installed_display = read_amd_radeon_version().unwrap_or_else(|| raw_trim.clone());
+        return Ok(GpuDriverUpdateInfo {
+            vendor: "AMD".into(),
+            gpu_name: name_trim,
+            installed_raw: raw_trim,
+            installed_display: installed_display.clone(),
+            latest_version: None,
+            release_date: None,
+            update_available: false,
+            status_text: format!("Installed Adrenalin {installed_display} — click to check amd.com."),
+            download_url: "https://www.amd.com/en/support/download/drivers.html".into(),
+        });
+    }
+
+    if low.contains("intel") || low.contains("arc") || low.contains("uhd") || low.contains("iris") {
+        return Ok(GpuDriverUpdateInfo {
+            vendor: "Intel".into(),
+            gpu_name: name_trim,
+            installed_raw: raw_trim.clone(),
+            installed_display: raw_trim.clone(),
+            latest_version: None,
+            release_date: None,
+            update_available: false,
+            status_text: format!("Installed {raw_trim} — click to check Intel Graphics drivers."),
+            download_url: "https://www.intel.com/content/www/us/en/download/785597/intel-arc-iris-xe-graphics-windows.html".into(),
+        });
+    }
+
+    Ok(GpuDriverUpdateInfo {
+        vendor: "Display Adapter".into(),
+        gpu_name: name_trim,
+        installed_raw: raw_trim.clone(),
+        installed_display: raw_trim,
+        latest_version: None,
+        release_date: None,
+        update_available: false,
+        status_text: "Open Windows Update to check display adapter drivers.".into(),
+        download_url: "ms-settings:windowsupdate".into(),
+    })
+}
+
+pub fn open_gpu_driver_url(url: &str) -> Result<String, String> {
+    let clean = url.trim();
+    let allowed = clean == "ms-settings:windowsupdate"
+        || clean.starts_with("https://www.nvidia.com/")
+        || clean.starts_with("https://us.download.nvidia.com/")
+        || clean.starts_with("https://www.amd.com/")
+        || clean.starts_with("https://www.intel.com/");
+    if !allowed {
+        return Err("Refusing to open untrusted GPU driver URL.".into());
+    }
+    crate::dashboard_actions::shell_open(clean, None, false)?;
+    Ok("Opened official GPU driver download page.".into())
+}
+
+pub fn install_gpu_driver(url: &str, version: &str) -> Result<String, String> {
+    use std::{os::windows::process::CommandExt, path::PathBuf, process::Command};
+    const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+
+    let clean = url.trim();
+    let allowed = clean == "ms-settings:windowsupdate"
+        || clean.starts_with("https://www.nvidia.com/")
+        || clean.starts_with("https://us.download.nvidia.com/")
+        || clean.starts_with("https://www.amd.com/")
+        || clean.starts_with("https://www.intel.com/");
+    if !allowed {
+        return Err("Refusing to download from untrusted GPU driver URL.".into());
+    }
+
+    if clean.starts_with("https://us.download.nvidia.com/")
+        && clean.to_ascii_lowercase().ends_with(".exe")
+        && !clean.contains('\'')
+        && !clean.contains('"')
+    {
+        let safe_ver: String = version
+            .trim()
+            .chars()
+            .filter(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '-' | '_'))
+            .collect();
+        let ver_tag = if safe_ver.is_empty() {
+            "latest".to_owned()
+        } else {
+            safe_ver
+        };
+        let dest = std::env::temp_dir().join(format!("CoreWatch-NVIDIA-{ver_tag}.exe"));
+        let dest_str = dest.to_string_lossy().into_owned();
+        if !dest.is_file() {
+            let ps = crate::network::system_directory()
+                .map(|d| d.join(r"WindowsPowerShell\v1.0\powershell.exe"))
+                .ok()
+                .filter(|p| p.is_file())
+                .unwrap_or_else(|| PathBuf::from("powershell.exe"));
+            let script = format!(
+                "Invoke-WebRequest -Uri '{clean}' -OutFile '{}' -UseBasicParsing",
+                dest_str.replace('\'', "''")
+            );
+            let out = Command::new(ps)
+                .args(["-NoProfile", "-ExecutionPolicy", "Bypass", "-Command", &script])
+                .creation_flags(CREATE_NO_WINDOW)
+                .output()
+                .map_err(|e| format!("Failed launching PowerShell to download driver: {e}"))?;
+            if !out.status.success() || !dest.is_file() {
+                return Err(format!(
+                    "Failed downloading NVIDIA {ver_tag} driver ({}).",
+                    out.status
+                ));
+            }
+        }
+        crate::dashboard_actions::shell_open(&dest_str, None, false)?;
+        return Ok(format!(
+            "Downloaded & launched official NVIDIA {ver_tag} installer."
+        ));
+    }
+
+    crate::dashboard_actions::shell_open(clean, None, false)?;
+    Ok("Opened official GPU driver download page.".into())
 }

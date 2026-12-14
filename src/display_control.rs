@@ -31,9 +31,9 @@ struct Preview {
 
 #[derive(Serialize)]
 pub struct Choices {
-    rates: Vec<u32>,
-    current_rate: u32,
-    current_orientation: u32,
+    pub rates: Vec<u32>,
+    pub current_rate: u32,
+    pub current_orientation: u32,
 }
 
 #[derive(Deserialize)]
@@ -157,10 +157,7 @@ pub fn apply_layout(placements: Vec<MonitorPlacement>) -> Result<String, String>
             return Err(format!("Display {} is no longer active.", p.id));
         }
     }
-    let primary_idx = placements
-        .iter()
-        .position(|p| p.primary)
-        .unwrap_or(0);
+    let primary_idx = placements.iter().position(|p| p.primary).unwrap_or(0);
     let origin_x = placements[primary_idx].x;
     let origin_y = placements[primary_idx].y;
 
@@ -198,7 +195,9 @@ pub fn apply_layout(placements: Vec<MonitorPlacement>) -> Result<String, String>
         ChangeDisplaySettingsExW(ptr::null(), ptr::null(), ptr::null_mut(), 0, ptr::null())
     };
     if commit != DISP_CHANGE_SUCCESSFUL {
-        return Err(format!("Windows could not commit display layout (code {commit})."));
+        return Err(format!(
+            "Windows could not commit display layout (code {commit})."
+        ));
     }
     Ok(format!(
         "Applied layout for {} display(s).",

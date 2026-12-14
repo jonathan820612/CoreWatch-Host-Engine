@@ -387,7 +387,15 @@ function createTasksView(invoke) {
     document.addEventListener("visibilitychange", schedule);
 
     return {
-        show(visible) { active = visible; return visible ? reload() : schedule(); },
+        show(visible) {
+            active = visible;
+            if (!visible && !live && document.documentElement.dataset.lowMemory === "on") {
+                snapshot = null;
+                owners.clear();
+                table.replaceChildren();
+            }
+            return visible ? reload() : schedule();
+        },
         inspect(pid) { search.value = String(pid); select("process"); }
     };
 }
