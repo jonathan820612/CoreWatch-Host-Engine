@@ -13,7 +13,7 @@ jobs:
   release:
     runs-on: windows-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
       - name: Ensure Inno Setup 6 is available
         shell: pwsh
@@ -43,7 +43,7 @@ jobs:
 
       - name: Build Release EXE, Portable ZIP, Installer & Run Defender Audit
         shell: pwsh
-        run: .\build\Build-Beta.ps1 -SkipClippy -SkipTests
+        run: .\build\Build-Beta.ps1 -SkipTests
 
       - name: Determine Release Tag & Prerelease Flag
         id: meta
@@ -55,7 +55,7 @@ jobs:
           "prerelease=$($isPre.ToString().ToLowerInvariant())" | Out-File -FilePath $env:GITHUB_OUTPUT -Append
 
       - name: Publish GitHub Release
-        uses: softprops/action-gh-release@v2
+        uses: softprops/action-gh-release@v3
         with:
           tag_name: ${{ steps.meta.outputs.tag }}
           name: RustCoreWatch ${{ steps.meta.outputs.tag }}

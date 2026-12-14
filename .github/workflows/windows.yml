@@ -12,7 +12,7 @@ jobs:
   desktop:
     runs-on: windows-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - name: Run Anti-Cheat Static Audit
         shell: pwsh
         run: .\build\Test-AntiCheatAudit.ps1
