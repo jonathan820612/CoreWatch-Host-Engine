@@ -2190,12 +2190,13 @@ function createModulesHub(invoke, helpers) {
             return;
         }
         for (const n of nodes) {
-            const card = element("div", "mod-card");
+            const proto = (n.protocol || "").toLowerCase();
+            const isProxmox = proto === "proxmox";
+            const card = element("div", isProxmox ? "mod-card proxmox-card" : "mod-card");
             const head = element("div", "mod-card-head");
             const statusText = n.online == null ? "UNCHECKED" : n.online ? `ONLINE · ${n.latencyMs}ms` : "OFFLINE";
             const tone = n.online == null ? "neutral" : n.online ? "ok" : "crit";
-            const proto = (n.protocol || "").toLowerCase();
-            const icon = proto === "agent" ? "🛰️" : "🌐";
+            const icon = proto === "agent" ? "🛰️" : isProxmox ? "🟠" : "🌐";
             head.append(element("strong", "", `${icon} ${n.name}`), pill(statusText, tone));
             const acts = element("div", "panel-actions");
             const probeBtn = actionButton("Probe", () => void runHomelabAction({ kind: "probe_one", id: n.id }, probeBtn));
@@ -2210,7 +2211,7 @@ function createModulesHub(invoke, helpers) {
                 rdpBtn.className = "console-clear-btn btn-accent-action";
                 acts.append(rdpBtn);
             }
-            if (proto === "http" || proto === "https") {
+            if (proto === "http" || proto === "https" || isProxmox) {
                 const webBtn = actionButton("Open Web", () => void runHomelabAction({ kind: "open_web", id: n.id }, webBtn));
                 webBtn.className = "console-clear-btn btn-accent-action";
                 acts.append(webBtn);
@@ -2228,13 +2229,93 @@ function createModulesHub(invoke, helpers) {
             );
             if (n.agentTelemetry && typeof n.agentTelemetry === "object") {
                 const t = n.agentTelemetry;
-                const chips = element("div", "panel-actions");
-                if (t.cpuPct != null) chips.append(pill(`CPU ${Math.round(t.cpuPct)}%`, t.cpuPct >= 85 ? "crit" : "info"));
-                if (t.ramPct != null) chips.append(pill(`RAM ${Math.round(t.ramPct)}%`, t.ramPct >= 85 ? "warn" : "ok"));
-                if (Array.isArray(t.disks) && t.disks[0]) {
-                    chips.append(pill(`${t.disks[0].mount} ${Math.round(t.disks[0].pct)}%`, t.disks[0].pct >= 90 ? "warn" : "neutral"));
+                if (t.kind === "proxmox") {
+                    const chips = element("div", "panel-actions");
+                    const pveNodes = Array.isArray(t.nodes) ? t.nodes : [];
+                    const guests = Array.isArray(t.guests) ? t.guests : [];
+                    const storages = Array.isArray(t.storages) ? t.storages : [];
+                    chips.append(
+                        pill(`Nodes: ${pveNodes.length}`, "info"),
+                        pill(`Guests: ${t.runningGuests ?? 0}/${t.totalGuests ?? guests.length} running`, (t.runningGuests ?? 0) > 0 ? "ok" : "neutral"),
+                        pill(`CPU ${Math.round(t.cpuPct ?? 0)}%`, (t.cpuPct ?? 0) >= 85 ? "crit" : "info"),
+                        pill(`RAM ${Math.round(t.ramPct ?? 0)}%`, (t.ramPct ?? 0) >= 85 ? "warn" : "ok")
+                    );
+                    for (const st of storages.slice(0, 4)) {
+                        chips.append(pill(`${st.storage}: ${Math.round(st.usedPct ?? 0)}%`, (st.usedPct ?? 0) >= 90 ? "warn" : "neutral"));
+                    }
+                    card.append(chips);
+                    if (pveNodes.length) {
+                        const nodeRow = element("div", "panel-actions");
+                        for (const pn of pveNodes) {
+                            const upH = Math.floor((pn.uptimeSec || 0) / 3600);
+                            nodeRow.append(pill(`${pn.name}: ${pn.status} · CPU ${pn.cpuPct}% · RAM ${pn.memGiB}/${pn.maxMemGiB} GiB · Up ${upH}h`, pn.status === "online" ? "ok" : "crit"));
+                        }
+                        card.append(nodeRow);
+                    }
+                    if (guests.length) {
+                        const wrap = element("div", "mod-table-wrap pve-table-wrap");
+                        const tbl = document.createElement("table");
+                        tbl.className = "mod-table pve-table";
+                        const thead = document.createElement("thead");
+                        const hr = document.createElement("tr");
+                        for (const h of ["VMID", "Type", "Name", "Node", "Status", "CPU", "RAM", "Controls"]) {
+                            hr.append(element("th", "", h));
+                        }
+                        thead.append(hr);
+                        const tbody = document.createElement("tbody");
+                        for (const g of guests) {
+                            const tr = document.createElement("tr");
+                            const isRunning = g.status === "running";
+                            tr.append(
+                                element("td", "", String(g.vmid)),
+                                element("td", "", g.guestType === "lxc" ? "LXC" : "VM"),
+                                element("td", "", g.name || `guest-${g.vmid}`),
+                                element("td", "", g.node || "pve"),
+                                (() => { const td = document.createElement("td"); td.append(pill(g.status || "stopped", isRunning ? "ok" : "neutral")); return td; })(),
+                                element("td", "", isRunning ? `${g.cpuPct ?? 0}%` : "—"),
+                                element("td", "", isRunning ? `${g.memMiB ?? 0}/${g.maxMemMiB ?? 0} MiB` : `${g.maxMemMiB ?? 0} MiB`)
+                            );
+                            const ctrlTd = document.createElement("td");
+                            const ctrlBox = element("div", "pve-actions");
+                            const sendCmd = async (cmd, btn, confirmHard = false) => {
+                                if (confirmHard && !(await confirmDashboardAction(`Force Stop ${g.guestType.toUpperCase()} ${g.vmid}?`, `Immediately power off '${g.name}' on ${g.node}? (Use Shutdown for graceful ACPI stop.)`, "Force Stop"))) return;
+                                await runHomelabAction({
+                                    kind: "proxmox_guest_control",
+                                    id: n.id,
+                                    pveNode: g.node,
+                                    guestType: g.guestType,
+                                    vmid: g.vmid,
+                                    command: cmd
+                                }, btn);
+                            };
+                            if (!isRunning) {
+                                const startBtn = actionButton("▶ Start", () => void sendCmd("start", startBtn));
+                                startBtn.className = "console-clear-btn btn-accent-action";
+                                ctrlBox.append(startBtn);
+                            } else {
+                                const rebBtn = actionButton("↻ Reboot", () => void sendCmd("reboot", rebBtn));
+                                const shutBtn = actionButton("⏻ Shutdown", () => void sendCmd("shutdown", shutBtn));
+                                const stopBtn = actionButton("⏹ Stop", () => void sendCmd("stop", stopBtn, true));
+                                stopBtn.className = "console-clear-btn btn-danger";
+                                ctrlBox.append(rebBtn, shutBtn, stopBtn);
+                            }
+                            ctrlTd.append(ctrlBox);
+                            tr.append(ctrlTd);
+                            tbody.append(tr);
+                        }
+                        tbl.append(thead, tbody);
+                        wrap.append(tbl);
+                        card.append(wrap);
+                    }
+                } else {
+                    const chips = element("div", "panel-actions");
+                    if (t.cpuPct != null) chips.append(pill(`CPU ${Math.round(t.cpuPct)}%`, t.cpuPct >= 85 ? "crit" : "info"));
+                    if (t.ramPct != null) chips.append(pill(`RAM ${Math.round(t.ramPct)}%`, t.ramPct >= 85 ? "warn" : "ok"));
+                    if (Array.isArray(t.disks) && t.disks[0]) {
+                        chips.append(pill(`${t.disks[0].mount} ${Math.round(t.disks[0].pct)}%`, t.disks[0].pct >= 90 ? "warn" : "neutral"));
+                    }
+                    card.append(chips);
                 }
-                card.append(chips);
             }
             card.append(acts);
             grid.append(card);
@@ -2263,9 +2344,17 @@ function createModulesHub(invoke, helpers) {
 
     byId("homelab-proto-select")?.addEventListener("change", (ev) => {
         const portInput = byId("homelab-port-input");
-        if (!portInput) return;
-        const defaults = { agent: 9177, ssh: 22, http: 80, https: 443, rdp: 3389, winrm: 5985, icmp: 0, tcp: 22 };
-        portInput.value = String(defaults[ev.currentTarget.value] ?? 9177);
+        const tokenInput = byId("homelab-token-input");
+        const val = ev.currentTarget.value;
+        if (portInput) {
+            const defaults = { agent: 9177, proxmox: 8006, ssh: 22, http: 80, https: 443, rdp: 3389, winrm: 5985, icmp: 0, tcp: 22 };
+            portInput.value = String(defaults[val] ?? 9177);
+        }
+        if (tokenInput) {
+            tokenInput.placeholder = val === "proxmox"
+                ? "user@pam!tokenid=xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx"
+                : "Agent Bearer or Proxmox user@pam!id=secret";
+        }
     });
     byId("homelab-copy-agent")?.addEventListener("click", () => {
         const cmd = "corewatch-agent.exe --bind 0.0.0.0 --port 9177 --token YOUR_SECRET";

@@ -1330,7 +1330,7 @@
                 <button id="homelab-import-ssh" class="console-clear-btn" type="button">📥 Import ~/.ssh/config</button>
             </div>
         </div>
-        <p id="homelab-status" class="mod-status" role="status">Monitor secondary desktops, servers, or NAS devices via CoreWatch Fleet Agent (live CPU/RAM/Disks) or fast parallel HTTP/HTTPS/ICMP/TCP probes.</p>
+        <p id="homelab-status" class="mod-status" role="status">Monitor secondary desktops, servers, Proxmox VE clusters (VMs &amp; LXC control), or NAS devices via CoreWatch Fleet Agent or fast parallel HTTP/HTTPS/ICMP/TCP probes.</p>
         <div id="homelab-kpi" class="mod-kpi-strip"></div>
         <div class="mod-scroll">
             <details class="dashboard-option-group mod-collapsible">
@@ -1338,10 +1338,10 @@
                 <form id="homelab-add-form" class="mod-form">
                     <label>Name<input name="name" class="tab-search-input" placeholder="TrueNAS / RenderNode" required></label>
                     <label>Host / IP<input name="host" class="tab-search-input" placeholder="192.168.1.20" required></label>
-                    <label>Protocol<select name="protocol" id="homelab-proto-select" class="tab-sort-select"><option value="agent">🛰️ CoreWatch Agent (9177)</option><option value="ssh">SSH (22)</option><option value="http">HTTP (80)</option><option value="https">HTTPS (443)</option><option value="rdp">RDP (3389)</option><option value="icmp">ICMP Ping</option><option value="winrm">WinRM (5985)</option><option value="tcp">TCP</option></select></label>
+                    <label>Protocol<select name="protocol" id="homelab-proto-select" class="tab-sort-select"><option value="agent">🛰️ CoreWatch Agent (9177)</option><option value="proxmox">🟠 Proxmox VE (8006)</option><option value="ssh">SSH (22)</option><option value="http">HTTP (80)</option><option value="https">HTTPS (443)</option><option value="rdp">RDP (3389)</option><option value="icmp">ICMP Ping</option><option value="winrm">WinRM (5985)</option><option value="tcp">TCP</option></select></label>
                     <label>Port<input name="port" id="homelab-port-input" type="number" class="tab-search-input" value="9177"></label>
-                    <label>Role<input name="role" class="tab-search-input" placeholder="NAS / Server / Fleet"></label>
-                    <label>Agent Bearer Token (optional)<input name="token" type="password" class="tab-search-input" placeholder="Only for CoreWatch Agent"></label>
+                    <label>Role<input name="role" class="tab-search-input" placeholder="Proxmox / NAS / Server / Fleet"></label>
+                    <label>API / Agent Token (optional)<input name="token" id="homelab-token-input" type="password" class="tab-search-input" placeholder="Agent Bearer or Proxmox user@pam!id=secret"></label>
                     <button class="console-clear-btn btn-accent-action" type="submit">+ Add Node</button>
                 </form>
             </details>
