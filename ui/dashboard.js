@@ -3807,7 +3807,133 @@ async function start() {
             }, 240);
         };
 
-        btn.addEventListener("click", () => {
+        let calPopover = null;
+        let calYear = new Date().getFullYear();
+        let calMonth = new Date().getMonth();
+
+        const renderCalendar = () => {
+            if (!calPopover) return;
+            const now = new Date();
+            const monthLabel = new Date(calYear, calMonth, 1).toLocaleDateString(undefined, { month: "long", year: "numeric" });
+            const titleEl = calPopover.querySelector(".hcal-title");
+            const gridEl = calPopover.querySelector(".hcal-grid");
+            const footEl = calPopover.querySelector(".hcal-foot");
+            if (titleEl) titleEl.textContent = monthLabel;
+            if (footEl) {
+                const fullDate = now.toLocaleDateString(undefined, { weekday: "long", month: "short", day: "numeric", year: "numeric" });
+                footEl.textContent = `${fullDate} · ${formatTz(now)}`;
+            }
+            if (!gridEl) return;
+            gridEl.replaceChildren();
+            const firstDow = new Date(calYear, calMonth, 1).getDay();
+            const daysInMonth = new Date(calYear, calMonth + 1, 0).getDate();
+            const prevMonthDays = new Date(calYear, calMonth, 0).getDate();
+            for (let i = 0; i < 42; i++) {
+                const cell = document.createElement("span");
+                cell.className = "hcal-day";
+                let dayNum;
+                if (i < firstDow) {
+                    dayNum = prevMonthDays - firstDow + i + 1;
+                    cell.classList.add("is-other");
+                } else if (i >= firstDow + daysInMonth) {
+                    dayNum = i - firstDow - daysInMonth + 1;
+                    cell.classList.add("is-other");
+                } else {
+                    dayNum = i - firstDow + 1;
+                    if (calYear === now.getFullYear() && calMonth === now.getMonth() && dayNum === now.getDate()) {
+                        cell.classList.add("is-today");
+                    }
+                }
+                cell.textContent = String(dayNum);
+                gridEl.append(cell);
+            }
+        };
+
+        const positionCalendar = () => {
+            if (!calPopover || calPopover.hidden) return;
+            const r = btn.getBoundingClientRect();
+            const popW = calPopover.offsetWidth || 256;
+            const left = Math.max(8, Math.min(window.innerWidth - popW - 8, r.left + r.width / 2 - popW / 2));
+            calPopover.style.left = `${Math.round(left)}px`;
+            calPopover.style.top = `${Math.round(r.bottom + 6)}px`;
+        };
+
+        const closeCalendar = () => {
+            if (!calPopover || calPopover.hidden) return;
+            calPopover.hidden = true;
+            btn.setAttribute("aria-expanded", "false");
+        };
+
+        const ensureCalendar = () => {
+            if (calPopover) return calPopover;
+            calPopover = document.createElement("div");
+            calPopover.id = "headerCalendarPopover";
+            calPopover.className = "header-calendar-popover";
+            calPopover.hidden = true;
+            calPopover.setAttribute("role", "dialog");
+            calPopover.setAttribute("aria-label", "Calendar");
+
+            const head = element("div", "hcal-head");
+            const prevBtn = actionButton("‹", () => {
+                calMonth -= 1;
+                if (calMonth < 0) { calMonth = 11; calYear -= 1; }
+                renderCalendar();
+            }, "Previous month");
+            prevBtn.className = "hcal-nav";
+            const titleEl = element("strong", "hcal-title", "");
+            const todayBtn = actionButton("Today", () => {
+                const n = new Date();
+                calYear = n.getFullYear();
+                calMonth = n.getMonth();
+                renderCalendar();
+            }, "Jump to current month");
+            todayBtn.className = "hcal-today-btn";
+            const nextBtn = actionButton("›", () => {
+                calMonth += 1;
+                if (calMonth > 11) { calMonth = 0; calYear += 1; }
+                renderCalendar();
+            }, "Next month");
+            nextBtn.className = "hcal-nav";
+            head.append(prevBtn, titleEl, todayBtn, nextBtn);
+
+            const weekdays = element("div", "hcal-weekdays");
+            for (const wd of ["Su", "Mo", "Tu", "We", "Th", "Fr", "Sa"]) {
+                weekdays.append(element("span", "", wd));
+            }
+            const grid = element("div", "hcal-grid");
+            const foot = element("div", "hcal-foot");
+            calPopover.append(head, weekdays, grid, foot);
+            document.body.append(calPopover);
+
+            document.addEventListener("pointerdown", (ev) => {
+                if (!calPopover || calPopover.hidden) return;
+                if (!calPopover.contains(ev.target) && !btn.contains(ev.target)) closeCalendar();
+            });
+            document.addEventListener("keydown", (ev) => {
+                if (ev.key === "Escape") closeCalendar();
+            });
+            window.addEventListener("resize", positionCalendar);
+            return calPopover;
+        };
+
+        btn.addEventListener("click", (ev) => {
+            ev.stopPropagation();
+            const pop = ensureCalendar();
+            if (pop.hidden) {
+                const n = new Date();
+                calYear = n.getFullYear();
+                calMonth = n.getMonth();
+                renderCalendar();
+                pop.hidden = false;
+                btn.setAttribute("aria-expanded", "true");
+                positionCalendar();
+            } else {
+                closeCalendar();
+            }
+        });
+
+        btn.addEventListener("contextmenu", (ev) => {
+            ev.preventDefault();
             use24h = !use24h;
             try { localStorage.setItem(CLOCK_24H_KEY, use24h ? "1" : "0"); } catch {}
             renderClock();

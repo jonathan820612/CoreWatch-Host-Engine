@@ -2392,6 +2392,34 @@ function createModulesHub(invoke, helpers) {
     // 13. PLUGINS & EXTENSION SDK (V2.0)
     // =========================================================================
     function renderPlugins(snap) {
+        const packsStrip = byId("plugins-packs-strip");
+        if (packsStrip && Array.isArray(snap?.officialPacks)) {
+            packsStrip.replaceChildren();
+            for (const pk of snap.officialPacks) {
+                const card = element("div", "mod-card");
+                const head = element("div", "mod-card-head");
+                head.append(
+                    element("strong", "", `${pk.icon || "🧩"} ${pk.name}`),
+                    pill(pk.installed ? "INSTALLED" : "OPTIONAL PACK", pk.installed ? "ok" : "neutral")
+                );
+                card.append(head, element("div", "mod-card-sub", pk.description));
+                const acts = element("div", "panel-actions");
+                if (!pk.installed) {
+                    const instBtn = actionButton("⬇ Install .rs Pack", () => void runPluginAction({ kind: "install_official_pack", pack_id: pk.id }, instBtn));
+                    instBtn.className = "console-clear-btn btn-accent-action";
+                    acts.append(instBtn);
+                } else {
+                    const remBtn = actionButton("🗑 Remove", async () => {
+                        if (!(await confirmDashboardAction(`Remove ${pk.name}?`, "Delete this feature pack from your user plugins folder?", "Remove"))) return;
+                        await runPluginAction({ kind: "uninstall_plugin", id: pk.id }, remBtn);
+                    });
+                    remBtn.className = "console-clear-btn btn-danger";
+                    acts.append(remBtn);
+                }
+                card.append(acts);
+                packsStrip.append(card);
+            }
+        }
         const grid = byId("plugins-grid");
         if (!grid || !snap) return;
         grid.replaceChildren();
@@ -2435,7 +2463,12 @@ function createModulesHub(invoke, helpers) {
                 }
             }
             const togBtn = actionButton(p.enabled ? "Disable" : "Enable", () => void runPluginAction({ kind: "set_enabled", id: m.id, enabled: !p.enabled }, togBtn));
-            acts.append(togBtn);
+            const delBtn = actionButton("🗑 Remove", async () => {
+                if (!(await confirmDashboardAction(`Remove plugin '${m.name}'?`, "Delete this plugin directory from your user plugins folder?", "Remove"))) return;
+                await runPluginAction({ kind: "uninstall_plugin", id: m.id }, delBtn);
+            });
+            delBtn.className = "console-clear-btn btn-danger";
+            acts.append(togBtn, delBtn);
             card.append(acts);
             grid.append(card);
         }

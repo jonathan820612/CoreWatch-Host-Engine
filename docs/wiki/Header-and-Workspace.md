@@ -17,7 +17,7 @@ The adaptive command header adapts cleanly across narrow, standard, 1080p maximi
 ---
 
 ## 2. Center Clock & Right Status Strip
-- **Local System Time Clock**: Click to toggle **12-hour vs 24-hour** format.
+- **Local System Time Clock**: *Left-click* to open the floating **Calendar** popover (month navigation + Today jump); *Right-click* to toggle **12-hour vs 24-hour** format.
 - **`Live telemetry` Pill**:
   - *Left-click*: Cycles telemetry mode (`Live → Paused → Off`).
   - *Right-click*: Pick a polling cadence (`Real-time / Fast`, `Balanced`, `Low Footprint`) directly.

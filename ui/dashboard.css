@@ -2056,3 +2056,82 @@ html[data-color-scheme="light"] .nav-anticheat-pill {
     background: rgba(16, 185, 129, 0.12) !important;
     color: #047857 !important;
 }
+.header-calendar-popover {
+    position: fixed;
+    z-index: 1200;
+    width: 256px;
+    padding: 10px;
+    border-radius: 8px;
+    border: 1px solid var(--cw-border-strong);
+    background: rgba(var(--cw-bg-surface-rgb, 17, 24, 39), 0.97);
+    box-shadow: 0 12px 28px rgba(0, 0, 0, 0.45);
+    backdrop-filter: blur(10px);
+    user-select: none;
+}
+html[data-color-scheme="light"] .header-calendar-popover {
+    background: rgba(255, 255, 255, 0.98);
+    box-shadow: 0 10px 24px rgba(15, 23, 42, 0.16);
+}
+.hcal-head {
+    display: flex;
+    align-items: center;
+    gap: 4px;
+    margin-bottom: 8px;
+}
+.hcal-title {
+    flex: 1 1 auto;
+    text-align: center;
+    font-size: 12px;
+    color: var(--cw-text-primary);
+}
+.hcal-nav,
+.hcal-today-btn {
+    border: 1px solid var(--cw-border);
+    background: rgba(var(--cw-bg-inset-rgb, 15, 23, 42), 0.6);
+    color: var(--cw-text-primary);
+    border-radius: 4px;
+    cursor: pointer;
+    font-size: 11px;
+    line-height: 1;
+    padding: 4px 7px;
+}
+.hcal-nav:hover,
+.hcal-today-btn:hover {
+    border-color: var(--cw-accent-light);
+}
+.hcal-weekdays,
+.hcal-grid {
+    display: grid;
+    grid-template-columns: repeat(7, minmax(0, 1fr));
+    gap: 2px;
+    text-align: center;
+}
+.hcal-weekdays {
+    margin-bottom: 4px;
+    font-size: 10px;
+    font-weight: 600;
+    color: var(--cw-text-muted);
+}
+.hcal-day {
+    padding: 5px 0;
+    border-radius: 4px;
+    font-size: 11px;
+    color: var(--cw-text-primary);
+}
+.hcal-day.is-other {
+    color: var(--cw-text-muted);
+    opacity: 0.45;
+}
+.hcal-day.is-today {
+    background: var(--cw-accent, #3b82f6);
+    color: #fff;
+    font-weight: 700;
+}
+.hcal-foot {
+    margin-top: 8px;
+    padding-top: 6px;
+    border-top: 1px solid var(--cw-border);
+    font-size: 10.5px;
+    color: var(--cw-text-muted);
+    text-align: center;
+}

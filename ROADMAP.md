@@ -99,14 +99,16 @@ Development for `v2.3+` through `v3.0` lives on the **`v3.0-dev`** branch; `v3.0
   - Treats 72-hour timing proximity as supporting evidence, highlights correlated events cleanly, and lets users filter by category and lookback window (`7` / `30` / `90` days).
 - [x] **Native Known-Folders Inspector & Fast Indexed File Finder** *(integrated inside `Disk Map`)*:
   - Resolves actual Desktop, Documents, Downloads, Pictures, and Videos paths via `SHGetKnownFolderPath` (exposing OneDrive or custom folder redirection plus local vs. cloud-only footprint) alongside instant multi-token filename lookup (`disk_map_find`) over the scanned Disk Map tree.
-- [ ] **Core Lean-Down & Plugin SDK Graduation**:
-  - Keep core lightweight (`< 40 MB RAM`, `< 0.5% idle CPU`) via on-demand Feature Packs and graduate built-in **Jira Manager (`src/jira.rs`)**, **GitHub Manager (`src/github.rs`)**, and **File Organizer (`src/file_organizer.rs`)** into official installable `.rs` plugins via the native Rust Plugin SDK.
+- [x] **Core Lean-Down & Plugin SDK Graduation (`src/plugins.rs`, `ui/modules-hub.js`)**:
+  - Added 1-click install/uninstall **Official Graduated `.rs` Feature Packs** (`github-manager`, `jira-manager`, `file-organizer`) via the native Rust Plugin SDK so users can run them on demand and hide the built-in tabs in Settings.
+- **Shipped in `v2.4.0-beta.2` (`main` & `v3.0-dev`):**
+  - [x] **Phone Link Phase 1 (`src/phone_link.rs`)**, **Steam Profile & Game Roulette (`src/steam_profile.rs`)**, **PlayStation PS1–PS5 & Multi-Controller Input Lab (`src/input_lab.rs`, `src/gamepad.rs`)**, **Bluetooth Devices (`src/gamepad.rs`)**, **Install Center (`src/app_installer.rs`)**, **GPU Driver Update Check (`src/devices.rs`)**, **Strict Anti-Cheat Safe Mode (`build/Test-AntiCheatAudit.ps1`)**, **Proxmox VE Homelab Monitoring & VM/LXC Control (`src/homelab.rs`)**, and **Automated GitHub Actions Release Pipeline (`.github/workflows/release.yml`)**.
 
 ---
 
 ## `v2.5.0` — Zero-Idle Loops, Hero Standalone Editions & On-Demand Elevation
 **Goal**: Enterprise-grade efficiency, Windows Standard-User security by default, reversible OS controls, and true single-module standalone installs shipped from one smart installer.
-- [ ] **Single Shared Telemetry Producer & Strict Zero-Idle Loops**:
+- [ ] **Single Shared Telemetry Producer & Strict Zero-Idle Loops** *(In Progress — `src/telemetry_hub.rs` & `src/thermal.rs` Condvar zero-idle supervisor implemented)*:
   - One unified collector feeds Dashboard, Micro-HUD, `Gaming Capture & Compare`, Smart Alerts, Thermal Lab, and RGB Thermal Reactive with zero duplicated polls.
   - RGB, Thermal PWM, `Gaming Capture & Compare`, Raw Input, and Gamepad threads stay completely parked (0 wakeups) unless an active game, effect, custom fan curve, bridge, or view is armed.
 - [ ] **Hero Standalone Editions (Stage 1 — Zero-Telemetry Shell Mode & One Smart Installer)**:

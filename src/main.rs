@@ -66,6 +66,7 @@ mod storage;
 mod system_controls;
 mod system_log;
 mod tasks;
+mod telemetry_hub;
 mod thermal;
 mod thermal_providers;
 mod update_center;
@@ -4418,6 +4419,7 @@ fn start_fast_worker(
     app: tauri::AppHandle,
     state: Arc<Dashboard>,
     blackbox: Arc<game_blackbox::BlackboxEngine>,
+    hub: Arc<telemetry_hub::TelemetryHub>,
 ) {
     thread::spawn(move || {
         let mut collector = fast::Collector::default();
@@ -4442,6 +4444,16 @@ fn start_fast_worker(
                 .unwrap_or_default();
             let refresh_process = start >= next_process || handled.requested != schedule.requested;
             collector.sample(refresh_process, &mut frame);
+            let (ram_used, ram_total) = frame.ram.as_ref().map_or((0, 0), |r| (r.used, r.total));
+            let (rx_bps, tx_bps) = frame.traffic.as_ref().map_or((0.0, 0.0), |t| t.rx_tx());
+            hub.publish_fast(
+                frame.cpu_percent,
+                frame.cpu_mhz,
+                ram_used,
+                ram_total,
+                rx_bps,
+                tx_bps,
+            );
             if refresh_process {
                 next_process = start + PROCESS_INTERVAL;
             }
@@ -4466,6 +4478,7 @@ fn start_details_worker(
     rgb: Arc<rgb_studio::RgbEngine>,
     historian: Arc<historian::HistorianEngine>,
     scenes: Arc<scenes::ScenesEngine>,
+    hub: Arc<telemetry_hub::TelemetryHub>,
 ) {
     thread::spawn(move || {
         let _com = devices::ComApartment::enter();
@@ -4502,6 +4515,7 @@ fn start_details_worker(
                 let ram_pct = native::memory_usage()
                     .filter(|&(_, total)| total > 0)
                     .map(|(used, total)| (used as f64 / total as f64) * 100.0);
+                hub.publish_details(cpu_temp, gpu_temp, None, None, true);
                 let fired_any = alerts_active
                     && alerts.evaluate(&smart_alerts::LiveTelemetryInput {
                         cpu_temp,
@@ -4527,16 +4541,9 @@ fn start_details_worker(
                 if rgb_active {
                     rgb.update_telemetry(cpu_temp, gpu_temp);
                 }
-                let fast_snap = lock_or_recover(&state.fast).clone();
-                let ram_pct = fast_snap
-                    .as_ref()
-                    .and_then(|f| f.ram.as_ref())
-                    .filter(|r| r.total > 0)
-                    .map(|r| (r.used as f64 / r.total as f64) * 100.0);
-                let cpu_load = fast_snap
-                    .as_ref()
-                    .and_then(|f| f.cpu_percent)
-                    .map(f64::from);
+                let shared = hub.latest();
+                let ram_pct = shared.ram_pct;
+                let cpu_load = shared.cpu_pct.map(f64::from);
                 let min_drive_free_pct = details
                     .volumes
                     .iter()
@@ -4547,6 +4554,16 @@ fn start_details_worker(
                         (v.mount.clone(), free_pct)
                     })
                     .min_by(|a, b| a.1.total_cmp(&b.1));
+                let gpu_power_w = details
+                    .field("gpuPower")
+                    .and_then(|s| s.parse::<f32>().ok());
+                hub.publish_details(
+                    cpu_temp,
+                    gpu_temp,
+                    gpu_power_w,
+                    min_drive_free_pct.clone(),
+                    details.dns_uplink.is_some(),
+                );
                 let fired_any = alerts_active
                     && alerts.evaluate(&smart_alerts::LiveTelemetryInput {
                         cpu_temp,
@@ -4560,9 +4577,6 @@ fn start_details_worker(
                     rgb.trigger_alert_flash();
                 }
                 // Feed Long-Term Telemetry Historian (auto-throttled to 30s buckets)
-                let gpu_power_w = details
-                    .field("gpuPower")
-                    .and_then(|s| s.parse::<f32>().ok());
                 let (pump_rpm, top_fan_rpm, cooling_health, storage_max_c) = app
                     .try_state::<Arc<thermal::ThermalEngine>>()
                     .filter(|_| {
@@ -5682,7 +5696,14 @@ fn main() {
                 initial.theme.accent_light.clone(),
                 initial.telemetry.temperature_unit,
             );
-            start_fast_worker(app.handle().clone(), state.clone(), blackbox_engine);
+            let telemetry_hub = telemetry_hub::TelemetryHub::new();
+            app.manage(telemetry_hub.clone());
+            start_fast_worker(
+                app.handle().clone(),
+                state.clone(),
+                blackbox_engine,
+                telemetry_hub.clone(),
+            );
             start_details_worker(
                 app.handle().clone(),
                 state.clone(),
@@ -5690,6 +5711,7 @@ fn main() {
                 rgb_engine,
                 historian_engine,
                 scenes_engine,
+                telemetry_hub,
             );
             if state.smoke_test || state.benchmark_idle {
                 let app = app.handle().clone();
