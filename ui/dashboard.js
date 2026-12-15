@@ -714,7 +714,9 @@ btnGpuDriverInstall?.addEventListener("click", async () => {
     const prevText = btnGpuDriverInstall.textContent;
     btnGpuDriverInstall.textContent = isExe ? "⏳ Downloading…" : "Opening…";
     try {
-        const msg = await invoke("install_gpu_driver", {
+        const call = invokeDashboard || window.__TAURI__?.core?.invoke;
+        if (!call) throw new Error("CoreWatch backend unavailable.");
+        const msg = await call("install_gpu_driver", {
             url: gpuDriverPendingUrl,
             version: gpuDriverPendingVersion || "latest"
         });
@@ -737,7 +739,9 @@ btnGpuDriverCheck?.addEventListener("click", async () => {
     btnGpuDriverCheck.disabled = true;
     btnGpuDriverCheck.textContent = "Checking…";
     try {
-        const res = await invoke("check_gpu_driver_update", { gpuName, driverVersion });
+        const call = invokeDashboard || window.__TAURI__?.core?.invoke;
+        if (!call) throw new Error("CoreWatch backend unavailable.");
+        const res = await call("check_gpu_driver_update", { gpuName, driverVersion });
         btnGpuDriverCheck.dataset.checkedFor = `${gpuName}|${driverVersion}`;
         const dateNote = res.releaseDate ? ` · Released ${res.releaseDate}` : "";
         btnGpuDriverCheck.title = `${res.statusText}${dateNote}`;
@@ -785,6 +789,7 @@ btnGpuDriverCheck?.addEventListener("click", async () => {
             lblGpuDriverStatus.hidden = false;
             lblGpuDriverStatus.className = "gpu-driver-status is-err";
             lblGpuDriverStatus.textContent = "Check failed";
+            lblGpuDriverStatus.title = String(err);
         }
         showToast(String(err), "crit");
     } finally {
