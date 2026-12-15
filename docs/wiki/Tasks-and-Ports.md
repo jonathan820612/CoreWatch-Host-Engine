@@ -1,7 +1,6 @@
 # 🧭 Tasks, Services & Ports
 
-<!-- SCREENSHOT: tasks-ports.png -->
-*![Tasks and Ports Screenshot Placeholder](assets/tasks-ports.png)*
+![Tasks, Services & Ports Inspector](assets/tasks-ports.png)
 
 Button location: Top Navigation Bar → **`🧭 Tasks & Ports`**.
 
