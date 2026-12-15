@@ -130,21 +130,56 @@
     border-radius: 4px;
     padding: 8px 10px;
     display: grid;
-    grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
-    gap: 6px;
+    grid-template-columns: repeat(auto-fit, minmax(170px, 1fr));
+    gap: 8px 10px;
     align-items: end;
 }
-.mod-form label {
+.mod-form label:not(.settings-check) {
     display: grid;
     gap: 3px;
     min-width: 0;
     font-size: calc(10px * var(--cw-font-scale, 1));
     color: var(--cw-text-secondary);
 }
-.mod-form :is(input, select) {
+.mod-form label.settings-check {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    align-self: center;
+    justify-self: start;
+    min-height: 26px;
+}
+.mod-form :is(input:not([type="checkbox"]):not([type="radio"]), select, textarea) {
     width: 100%;
     min-width: 0;
     box-sizing: border-box;
+}
+.mod-form > button {
+    justify-self: start;
+    width: auto;
+    white-space: nowrap;
+}
+.mod-form-actions {
+    grid-column: 1 / -1;
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 8px 12px;
+    padding-top: 2px;
+}
+.mod-form-actions > button {
+    width: auto;
+    white-space: nowrap;
+}
+.mod-option-bar {
+    background: rgba(var(--cw-bg-inset-rgb), var(--cw-inset-alpha));
+    border: 1px solid var(--cw-border);
+    border-radius: 4px;
+    padding: 6px 10px;
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 8px 14px;
 }
 .mod-status {
     margin: 0;
@@ -541,30 +576,76 @@
 .jira-detail-card {
     background: rgba(var(--cw-bg-inset-rgb), var(--cw-inset-alpha));
     border: 1px solid var(--cw-accent-soft);
-    border-radius: 4px;
-    padding: 10px 12px;
+    border-radius: 6px;
+    padding: 12px 14px;
     display: flex;
     flex-direction: column;
-    gap: 8px;
+    gap: 10px;
+    margin-bottom: 10px;
 }
 .jira-detail-desc {
     margin: 0;
-    padding: 8px;
+    padding: 8px 10px;
     background: var(--cw-bg-app);
     border: 1px solid var(--cw-border);
-    border-radius: 3px;
+    border-radius: 4px;
     font: calc(10.5px * var(--cw-font-scale, 1))/1.45 inherit;
     white-space: pre-wrap;
     max-height: 180px;
     overflow: auto;
     color: var(--cw-text-primary);
 }
-.jira-comment-item {
-    padding: 6px 8px;
+.jira-section-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(300px, 1fr));
+    gap: 10px;
+}
+.jira-subcard {
+    background: var(--cw-bg-app);
+    border: 1px solid var(--cw-border);
+    border-radius: 4px;
+    padding: 8px 10px;
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+}
+.jira-subtask-form,
+.jira-comment-composer {
+    display: flex;
+    gap: 6px;
+    align-items: flex-start;
+    flex-wrap: wrap;
+}
+.jira-comment-composer textarea {
+    flex: 1 1 320px;
+    min-height: 76px;
+    resize: vertical;
+    font: inherit;
+    line-height: 1.4;
+}
+.jira-comment-item,
+.jira-history-item {
+    padding: 7px 9px;
     border-left: 2px solid var(--cw-accent-soft);
     background: rgba(var(--cw-bg-app-rgb, 15, 23, 42), 0.35);
-    border-radius: 2px;
+    border-radius: 3px;
     font-size: calc(10.5px * var(--cw-font-scale, 1));
+    display: flex;
+    flex-direction: column;
+    gap: 3px;
+}
+.jira-history-item {
+    border-left-color: var(--cw-border);
+}
+.dashboard-dialog.dialog-wide {
+    width: min(560px, 92vw);
+}
+.dashboard-dialog.dialog-wide #dialog-textarea {
+    width: 100%;
+    min-height: 120px;
+    resize: vertical;
+    font: inherit;
+    line-height: 1.45;
 }
 .mod-show-more-bar {
     display: flex;

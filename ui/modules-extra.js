@@ -232,14 +232,81 @@ function createExtraModules(invoke) {
     });
 
     // =========================================================================
-    // 2. SMB SHARING CENTER (+ Copy UNC + Browse Folder)
+    // 2. SMB SHARING CENTER (+ Permissions Editor + Copy UNC + Backup Interop)
     // =========================================================================
+    let sharingState = null;
+    let activePermShare = "";
+
+    function openPermEditor(share) {
+        const card = byId("sharing-perm-card");
+        if (!card || !share) return;
+        activePermShare = share.name;
+        card.hidden = false;
+        const title = byId("sharing-perm-title");
+        if (title) title.textContent = `🔐 Share Permissions — ${share.name}`;
+        const sub = byId("sharing-perm-sub");
+        if (sub) sub.textContent = share.path
+            ? `Folder: ${share.path} · Click a principal chip to edit or revoke its access.`
+            : "Update Windows SMB share access for a user or group.";
+        const chips = byId("sharing-perm-chips");
+        if (chips) {
+            chips.replaceChildren();
+            const perms = share.permissions || [];
+            if (!perms.length) {
+                chips.append(element("span", "mod-card-sub", "No explicit SMB ACEs reported."));
+            } else {
+                for (const p of perms) {
+                    const tone = /full|change/i.test(p.access) ? "ok" : "neutral";
+                    const chip = actionButton(`${p.account}: ${p.access}`, () => {
+                        const acc = byId("sharing-perm-account");
+                        if (acc) acc.value = p.account;
+                    });
+                    chip.className = `diag-pill diag-${tone}`;
+                    chip.style.cursor = "pointer";
+                    chip.title = `Select ${p.account}`;
+                    chips.append(chip);
+                }
+            }
+        }
+    }
+
     function renderSharing(state) {
+        if (state) sharingState = state;
+        const data = sharingState;
+        if (!data) return;
+        const kpi = byId("sharing-kpi");
+        const customCount = data.shares.filter((s) => !s.isSpecial).length;
+        if (kpi) {
+            kpi.replaceChildren(
+                kpiChip("Shares", data.shares.length),
+                kpiChip("Custom", customCount, customCount ? "ok" : ""),
+                kpiChip("System / Admin", data.shares.length - customCount),
+                kpiChip("Mode", data.isAdmin ? "Admin" : "Read-Only", data.isAdmin ? "ok" : "warn")
+            );
+        }
+        const q = (byId("sharing-search")?.value || "").trim().toLowerCase();
+        const filtered = data.shares.filter((s) => !q
+            || s.name.toLowerCase().includes(q)
+            || (s.path || "").toLowerCase().includes(q)
+            || (s.description || "").toLowerCase().includes(q)
+            || (s.permissions || []).some((p) => p.account.toLowerCase().includes(q)));
+
+        if (activePermShare) {
+            const current = data.shares.find((s) => s.name === activePermShare);
+            if (current) openPermEditor(current);
+            else {
+                activePermShare = "";
+                const card = byId("sharing-perm-card");
+                if (card) card.hidden = true;
+            }
+        }
+
         const tbody = byId("sharing-rows");
         tbody.replaceChildren();
-        for (const s of state.shares) {
+        for (const s of filtered) {
             const tr = document.createElement("tr");
             const acts = element("div", "panel-actions");
+            acts.append(actionButton("🔐 Perms", () => openPermEditor(s)));
             if (s.uncPath) {
                 acts.append(actionButton("📋 UNC", () => {
                     navigator.clipboard?.writeText(s.uncPath)
@@ -252,6 +319,18 @@ function createExtraModules(invoke) {
                     invoke("sharing_action", { action: { kind: "open_folder", path: s.path } })
                         .then(([, m]) => show("sharing-status", m))
                         .catch((e) => show("sharing-status", String(e)));
+                }));
+            }
+            if (!s.isSpecial && s.path) {
+                acts.append(actionButton("💾 Backup", () => {
+                    void Promise.resolve(window.cwApp?.selectView?.("backup")).then(() => {
+                        const src = byId("backup-src-input");
+                        if (src) {
+                            src.value = s.path;
+                            src.dispatchEvent(new Event("input", { bubbles: true }));
+                        }
+                        toast(`Loaded ${s.path} into Backup & Sync`, "ok");
+                    });
                 }));
             }
             if (!s.isSpecial) {
@@ -271,16 +350,29 @@ function createExtraModules(invoke) {
             const nameTd = document.createElement("td");
             nameTd.append(element("div", "", s.name));
             if (s.uncPath) nameTd.append(element("div", "mod-card-sub mod-mono", s.uncPath));
+            const permTd = document.createElement("td");
+            const permList = element("div", "panel-actions");
+            const perms = s.permissions || [];
+            if (!perms.length) {
+                permTd.append(element("span", "mod-card-sub", "—"));
+            } else {
+                for (const p of perms) {
+                    const tone = /full|change/i.test(p.access) ? "ok" : "neutral";
+                    permList.append(pill(`${p.account}: ${p.access}`, tone));
+                }
+                permTd.append(permList);
+            }
             tr.append(
                 nameTd,
                 (() => { const td = document.createElement("td"); td.append(pill(s.shareType, s.isSpecial ? "neutral" : "ok")); return td; })(),
                 element("td", "mod-card-sub", s.path || "—"),
+                permTd,
                 element("td", "mod-card-sub", s.description || "—"),
                 (() => { const td = document.createElement("td"); td.append(acts); return td; })()
             );
             tbody.append(tr);
         }
-        show("sharing-status", `${state.shares.length} SMB share(s) · ${state.isAdmin ? "Administrator" : "Read-Only (Admin required to create/remove)"}.`);
+        show("sharing-status", `Showing ${filtered.length} of ${data.shares.length} SMB share(s) · ${data.isAdmin ? "Administrator" : "Read-Only (Admin required to edit)"}.`);
     }
 
     async function loadSharing() {
@@ -292,6 +384,30 @@ function createExtraModules(invoke) {
     }
 
     byId("sharing-refresh-btn")?.addEventListener("click", () => void loadSharing());
+    byId("sharing-search")?.addEventListener("input", () => renderSharing());
+    byId("sharing-perm-close")?.addEventListener("click", () => {
+        activePermShare = "";
+        const card = byId("sharing-perm-card");
+        if (card) card.hidden = true;
+    });
+    for (const btn of document.querySelectorAll("[data-perm-access]")) {
+        btn.addEventListener("click", () => {
+            if (!activePermShare) return;
+            const account = (byId("sharing-perm-account")?.value || "").trim();
+            if (!account) { show("sharing-status", "Enter an account or group name first."); return; }
+            const access = btn.dataset.permAccess;
+            void withBusy("sharing-mut", btn, async () => {
+                try {
+                    const [next, msg] = await invoke("sharing_action", {
+                        action: { kind: "set_permissions", name: activePermShare, account, access }
+                    });
+                    renderSharing(next);
+                    show("sharing-status", msg);
+                    toast(msg, "ok");
+                } catch (err) { show("sharing-status", String(err)); }
+            });
+        });
+    }
     byId("sharing-browse-path")?.addEventListener("click", (ev) => void withBusy("sharing-browse", ev.currentTarget, async () => {
         const input = byId("sharing-path-input");
         const picked = await invoke("pick_folder", { initial: input?.value || "" }).catch(() => null);
@@ -306,14 +422,25 @@ function createExtraModules(invoke) {
         ev.preventDefault();
         const f = ev.currentTarget;
         const submitBtn = f.querySelector('button[type="submit"]');
+        const access = f.access?.value || "read";
+        const account = (f.account?.value || "").trim() || "Everyone";
         await withBusy("sharing-mut", submitBtn, async () => {
             try {
                 const [next, msg] = await invoke("sharing_action", {
-                    action: { kind: "create", name: f.name.value, path: f.path.value, description: f.description.value, full_access: f.fullAccess.checked }
+                    action: {
+                        kind: "create",
+                        name: f.name.value,
+                        path: f.path.value,
+                        description: f.description.value,
+                        account,
+                        access,
+                        full_access: access === "full"
+                    }
                 });
                 renderSharing(next);
                 show("sharing-status", msg);
                 f.reset();
+                if (f.account) f.account.value = "Everyone";
             } catch (err) { show("sharing-status", String(err)); }
         });
     });
@@ -369,13 +496,40 @@ function createExtraModules(invoke) {
             const p = pill(d.status, tone);
             if (d.errorDetail) p.title = d.errorDetail;
             statusTd.append(p);
+            const actsTd = document.createElement("td");
+            const acts = element("div", "panel-actions");
+            acts.append(actionButton("📋 Copy", () => {
+                const summary = `${d.name} | ${d.class} | ${d.manufacturer} | v${d.driverVersion} (${d.driverDate}) | ${d.status}`;
+                navigator.clipboard?.writeText(summary)
+                    .then(() => { show("devices-status", `Copied ${d.name}`); toast(`Copied ${d.name}`, "ok"); })
+                    .catch(() => show("devices-status", "Clipboard access is unavailable."));
+            }));
+            if (d.errorCode !== 0 && !d.disabled) {
+                acts.append(actionButton("🩺 DiagX", () => {
+                    void window.cwApp?.selectView?.("diagx");
+                }));
+            }
+            const mfg = (d.manufacturer || "").toLowerCase();
+            const vendorKey = mfg.includes("nvidia") ? "nvidia"
+                : mfg.includes("amd") || mfg.includes("advanced micro") ? "amd"
+                : mfg.includes("intel") ? "intel"
+                : mfg.includes("realtek") ? "realtek" : "";
+            if (vendorKey) {
+                acts.append(actionButton("↗ Driver", () => {
+                    invoke("devices_action", { action: { kind: "open_vendor", vendor: vendorKey } })
+                        .then((m) => show("devices-status", m))
+                        .catch((e) => show("devices-status", String(e)));
+                }));
+            }
+            actsTd.append(acts);
             tr.append(
                 nameTd,
                 element("td", "", d.class),
                 element("td", "mod-card-sub", d.manufacturer),
                 element("td", "mod-mono", d.driverVersion),
                 element("td", "", d.driverDate + (d.ageYears != null ? ` (${d.ageYears}y)` : "")),
-                statusTd
+                statusTd,
+                actsTd
             );
             tbody.append(tr);
         }
@@ -982,12 +1136,26 @@ function createExtraModules(invoke) {
     });
 
     // =========================================================================
-    // 7. JIRA MANAGER (JQL Presets + Issue Detail Inspector + Live Transitions)
+    // 7. JIRA MANAGER (JQL Presets + Rich Inspector + Subtasks + Uploads + History)
     // =========================================================================
     let jiraIssues = [];
+    let jiraLastConfig = null;
     let jiraConfigDirty = false;
+    let jiraActivityTab = "all";
     const jiraForm = byId("jira-config-form");
     jiraForm?.addEventListener("input", () => { jiraConfigDirty = true; });
+
+    async function inspectJiraIssue(key, triggerBtn = null) {
+        await withBusy("jira", triggerBtn, async () => {
+            show("jira-status", `Loading ${key} details, attachments & history…`);
+            try {
+                const r = await invoke("jira_action", { action: { kind: "get_issue_detail", key } });
+                renderJiraDetail(r.detail || null);
+                show("jira-status", r.message);
+                byId("jira-scroll")?.scrollTo({ top: 0, behavior: "smooth" });
+            } catch (e) { show("jira-status", String(e)); }
+        });
+    }
 
     function renderJiraDetail(detail) {
         const panel = byId("jira-detail-panel");
@@ -999,16 +1167,45 @@ function createExtraModules(invoke) {
         }
         panel.hidden = false;
         panel.replaceChildren();
+
         const head = element("div", "mod-card-head");
-        const closeBtn = actionButton("✕ Close", () => renderJiraDetail(null));
-        head.append(element("strong", "", `${detail.key} — ${detail.summary}`), closeBtn);
+        const titleWrap = element("div", "panel-actions");
+        titleWrap.append(
+            pill(`${detail.issueType || "Issue"} · ${detail.key}`, "neutral"),
+            element("strong", "", detail.summary)
+        );
+        const headActs = element("div", "panel-actions");
+        const assignBtn = actionButton("🙋 Assign to Me", () => void withBusy("jira", assignBtn, async () => {
+            show("jira-status", `Assigning ${detail.key} to you…`);
+            try {
+                const r = await invoke("jira_action", { action: { kind: "assign_to_me", key: detail.key } });
+                if (r.detail) renderJiraDetail(r.detail);
+                show("jira-status", r.message);
+                toast(r.message, "ok");
+            } catch (e) { show("jira-status", String(e)); }
+        }));
+        headActs.append(
+            assignBtn,
+            actionButton("📋 Copy Key", () => {
+                navigator.clipboard?.writeText(detail.key)
+                    .then(() => toast(`Copied ${detail.key}`, "ok"))
+                    .catch(() => {});
+            }),
+            actionButton("🌐 Open in Jira", () => {
+                invoke("jira_action", { action: { kind: "open_issue", key: detail.key } }).catch((e) => show("jira-status", String(e)));
+            }),
+            actionButton("✕ Close", () => renderJiraDetail(null))
+        );
+        head.append(titleWrap, headActs);
 
         const meta = element("div", "mod-kpi-strip");
         meta.append(
             kpiChip("Status", detail.status, detail.status.toLowerCase().includes("done") ? "ok" : "warn"),
             kpiChip("Priority", detail.priority || "—"),
             kpiChip("Assignee", detail.assignee || "Unassigned"),
-            kpiChip("Reporter", detail.reporter || "—")
+            kpiChip("Reporter", detail.reporter || "—"),
+            kpiChip("Created", detail.created || "—"),
+            kpiChip("Updated", detail.updated || "—")
         );
         if (detail.labels?.length) meta.append(kpiChip("Labels", detail.labels.join(", ")));
 
@@ -1022,8 +1219,7 @@ function createExtraModules(invoke) {
                         const r = await invoke("jira_action", { action: { kind: "transition_issue", key: detail.key, transition_id: tr.id } });
                         show("jira-status", r.message);
                         toast(r.message, "ok");
-                        const refreshed = await invoke("jira_action", { action: { kind: "get_issue_detail", key: detail.key } });
-                        if (refreshed.detail) renderJiraDetail(refreshed.detail);
+                        if (r.detail) renderJiraDetail(r.detail);
                     } catch (e) { show("jira-status", String(e)); }
                 }));
                 tBtn.className = "console-clear-btn btn-accent-action";
@@ -1033,56 +1229,261 @@ function createExtraModules(invoke) {
 
         panel.append(head, meta, transRow, element("div", "jira-detail-desc", detail.description || "(No description)"));
 
-        if (detail.comments?.length) {
-            panel.append(element("h4", "mod-subhead", `COMMENTS (${detail.comments.length})`));
-            for (const c of detail.comments) {
+        // Subtasks & Attachments side-by-side grid
+        const grid = element("div", "jira-section-grid");
+
+        const subCard = element("div", "jira-subcard");
+        const subHead = element("div", "mod-card-head");
+        subHead.append(element("h4", "mod-subhead", `SUBTASKS (${detail.subtasks?.length || 0})`));
+        subCard.append(subHead);
+        const subForm = document.createElement("form");
+        subForm.className = "jira-subtask-form";
+        const subInput = document.createElement("input");
+        subInput.className = "tab-search-input flex-fill";
+        subInput.placeholder = `Add subtask under ${detail.key}…`;
+        subInput.required = true;
+        const subSubmit = document.createElement("button");
+        subSubmit.type = "submit";
+        subSubmit.className = "console-clear-btn btn-accent-action";
+        subSubmit.textContent = "+ Add Subtask";
+        subForm.append(subInput, subSubmit);
+        subForm.addEventListener("submit", (ev) => {
+            ev.preventDefault();
+            const summary = subInput.value.trim();
+            if (!summary) return;
+            void withBusy("jira", subSubmit, async () => {
+                show("jira-status", `Creating subtask under ${detail.key}…`);
+                try {
+                    const r = await invoke("jira_action", { action: { kind: "create_subtask", parent_key: detail.key, summary } });
+                    show("jira-status", r.message);
+                    toast(r.message, "ok");
+                    if (r.detail) renderJiraDetail(r.detail);
+                } catch (e) { show("jira-status", String(e)); }
+            });
+        });
+        subCard.append(subForm);
+        if (detail.subtasks?.length) {
+            for (const st of detail.subtasks) {
+                const row = element("div", "jira-history-item");
+                const top = element("div", "mod-card-head");
+                const left = element("div", "panel-actions");
+                left.append(element("span", "mod-mono", st.key), element("span", "", st.summary));
+                const right = element("div", "panel-actions");
+                right.append(
+                    pill(st.status, st.status.toLowerCase().includes("done") ? "ok" : "warn"),
+                    actionButton("Inspect", () => void inspectJiraIssue(st.key))
+                );
+                top.append(left, right);
+                row.append(top);
+                subCard.append(row);
+            }
+        } else {
+            subCard.append(element("div", "mod-card-sub", "No subtasks yet."));
+        }
+
+        const attCard = element("div", "jira-subcard");
+        const attHead = element("div", "mod-card-head");
+        const uploadBtn = actionButton("📎 Upload File", () => void withBusy("jira-upload", uploadBtn, async () => {
+            const filePath = await invoke("pick_file", { initial: "" }).catch(() => null);
+            if (!filePath) return;
+            show("jira-status", `Uploading attachment to ${detail.key}…`);
+            try {
+                const r = await invoke("jira_action", { action: { kind: "upload_attachment", key: detail.key, file_path: filePath } });
+                show("jira-status", r.message);
+                toast(r.message, "ok");
+                if (r.detail) renderJiraDetail(r.detail);
+            } catch (e) { show("jira-status", String(e)); }
+        }));
+        uploadBtn.className = "console-clear-btn btn-accent-action";
+        attHead.append(element("h4", "mod-subhead", `ATTACHMENTS (${detail.attachments?.length || 0})`), uploadBtn);
+        attCard.append(attHead);
+        if (detail.attachments?.length) {
+            for (const a of detail.attachments) {
+                const row = element("div", "jira-history-item");
+                const top = element("div", "mod-card-head");
+                const info = element("div", "");
+                info.append(
+                    element("div", "", a.filename),
+                    element("div", "mod-card-sub", `${fmtBytes(a.size)} · ${a.author} · ${a.created}`)
+                );
+                top.append(info, actionButton("↗ Open", () => {
+                    if (!a.contentUrl) return;
+                    invoke("jira_action", { action: { kind: "open_attachment", url: a.contentUrl } }).catch((e) => show("jira-status", String(e)));
+                }));
+                row.append(top);
+                attCard.append(row);
+            }
+        } else {
+            attCard.append(element("div", "mod-card-sub", "No attachments."));
+        }
+        grid.append(subCard, attCard);
+        panel.append(grid);
+
+        // Linked Work Items
+        if (detail.links?.length) {
+            const linkCard = element("div", "jira-subcard");
+            linkCard.append(element("h4", "mod-subhead", `LINKED WORK ITEMS (${detail.links.length})`));
+            for (const l of detail.links) {
+                const row = element("div", "jira-history-item");
+                const top = element("div", "mod-card-head");
+                const left = element("div", "panel-actions");
+                left.append(pill(l.relationship, "neutral"), element("span", "mod-mono", l.key), element("span", "", l.summary));
+                const right = element("div", "panel-actions");
+                right.append(
+                    pill(l.status, l.status.toLowerCase().includes("done") ? "ok" : "warn"),
+                    actionButton("Inspect", () => void inspectJiraIssue(l.key))
+                );
+                top.append(left, right);
+                row.append(top);
+                linkCard.append(row);
+            }
+            panel.append(linkCard);
+        }
+
+        // Activity: Inline Comment Composer + Comments & Change History Tabs
+        const actCard = element("div", "jira-subcard");
+        const actHead = element("div", "mod-card-head");
+        const commentsCount = detail.comments?.length || 0;
+        const historyCount = detail.history?.length || 0;
+        actHead.append(element("h4", "mod-subhead", `ACTIVITY (${commentsCount} comments · ${historyCount} changes)`));
+        const actTabs = element("div", "mod-filter-bar");
+        for (const [id, label] of [["all", "All"], ["comments", `Comments (${commentsCount})`], ["history", `History (${historyCount})`]]) {
+            const tabBtn = document.createElement("button");
+            tabBtn.type = "button";
+            tabBtn.className = "mod-filter-pill" + (jiraActivityTab === id ? " active" : "");
+            tabBtn.textContent = label;
+            tabBtn.addEventListener("click", () => {
+                jiraActivityTab = id;
+                renderJiraDetail(detail);
+            });
+            actTabs.append(tabBtn);
+        }
+        actHead.append(actTabs);
+        actCard.append(actHead);
+
+        const composer = document.createElement("div");
+        composer.className = "jira-comment-composer";
+        const commentBox = document.createElement("textarea");
+        commentBox.className = "tab-search-input";
+        commentBox.rows = 4;
+        commentBox.placeholder = `Add a comment to ${detail.key}… (Ctrl+Enter to post)`;
+        const postBtn = document.createElement("button");
+        postBtn.type = "button";
+        postBtn.className = "console-clear-btn btn-accent-action";
+        postBtn.textContent = "💬 Post Comment";
+        const submitInlineComment = () => {
+            const body = commentBox.value.trim();
+            if (!body) { show("jira-status", "Write a comment first."); return; }
+            void withBusy("jira-comment", postBtn, async () => {
+                show("jira-status", `Posting comment to ${detail.key}…`);
+                try {
+                    const r = await invoke("jira_action", { action: { kind: "add_comment", key: detail.key, body } });
+                    show("jira-status", r.message);
+                    toast(r.message, "ok");
+                    if (r.detail) renderJiraDetail(r.detail);
+                } catch (e) { show("jira-status", String(e)); }
+            });
+        };
+        postBtn.addEventListener("click", submitInlineComment);
+        commentBox.addEventListener("keydown", (ev) => {
+            if (ev.key === "Enter" && (ev.ctrlKey || ev.metaKey)) {
+                ev.preventDefault();
+                submitInlineComment();
+            }
+        });
+        composer.append(commentBox, postBtn);
+        actCard.append(composer);
+
+        if (jiraActivityTab === "all" || jiraActivityTab === "comments") {
+            for (const c of (detail.comments || [])) {
                 const item = element("div", "jira-comment-item");
-                item.append(element("div", "mod-card-sub", `${c.author} · ${c.created}`), element("div", "", c.body));
-                panel.append(item);
+                item.append(element("div", "mod-card-sub", `💬 ${c.author} · ${c.created}`), element("div", "", c.body));
+                actCard.append(item);
             }
         }
+        if (jiraActivityTab === "all" || jiraActivityTab === "history") {
+            for (const h of (detail.history || [])) {
+                const item = element("div", "jira-history-item");
+                item.append(element("div", "mod-card-sub", `🕘 ${h.author} · ${h.created}`));
+                for (const ch of h.items) {
+                    item.append(element("div", "", `${ch.field}: ${ch.from} → ${ch.to}`));
+                }
+                actCard.append(item);
+            }
+        }
+        if (!commentsCount && !historyCount) {
+            actCard.append(element("div", "mod-card-sub", "No comments or change history recorded yet."));
+        }
+        panel.append(actCard);
     }
 
     function renderJira(resp, updateFormFields = true) {
-        if (jiraForm && resp.config && updateFormFields) {
-            jiraForm.baseUrl.value = resp.config.baseUrl || "";
-            jiraForm.email.value = resp.config.email || "";
-            jiraForm.jql.value = resp.config.jql || "";
-            jiraForm.apiToken.placeholder = resp.config.hasToken ? "•••••••• (DPAPI encrypted — leave blank to keep)" : "Atlassian API Token / PAT";
+        if (resp?.config) jiraLastConfig = resp.config;
+        const cfg = resp?.config ?? jiraLastConfig;
+        if (jiraForm && cfg && updateFormFields) {
+            jiraForm.baseUrl.value = cfg.baseUrl || "";
+            jiraForm.email.value = cfg.email || "";
+            jiraForm.jql.value = cfg.jql || "";
+            jiraForm.apiToken.placeholder = cfg.hasToken ? "•••••••• (DPAPI encrypted — leave blank to keep)" : "Atlassian API Token / PAT";
             jiraConfigDirty = false;
+            const connDetails = byId("jira-conn-details");
+            if (connDetails) connDetails.open = !cfg.hasToken;
+        }
+        const issues = resp?.issues ?? jiraIssues;
+        const kpi = byId("jira-kpi");
+        if (kpi) {
+            const done = issues.filter((i) => i.status.toLowerCase().includes("done")).length;
+            const inProg = issues.filter((i) => i.status.toLowerCase().includes("progress")).length;
+            const high = issues.filter((i) => /high/i.test(i.priority)).length;
+            kpi.replaceChildren(
+                kpiChip("Issues", issues.length),
+                kpiChip("Open", Math.max(0, issues.length - done), issues.length - done ? "warn" : "ok"),
+                kpiChip("In Progress", inProg),
+                kpiChip("Done", done, done ? "ok" : ""),
+                kpiChip("High Priority", high, high ? "crit" : "")
+            );
         }
         const tbody = byId("jira-rows");
         if (!tbody) return;
         tbody.replaceChildren();
-        const issues = resp.issues ?? jiraIssues;
-        if (!issues.length) {
+        const q = (byId("jira-search")?.value || "").trim().toLowerCase();
+        const visible = issues.filter((i) => !q
+            || i.key.toLowerCase().includes(q)
+            || i.summary.toLowerCase().includes(q)
+            || i.status.toLowerCase().includes(q)
+            || i.priority.toLowerCase().includes(q)
+            || (i.assignee || "").toLowerCase().includes(q)
+            || (i.lastChange || "").toLowerCase().includes(q));
+        if (!visible.length) {
             const tr = document.createElement("tr");
-            const td = element("td", "mod-card-sub", resp.config?.hasToken ? "Click Fetch Issues to query Jira." : "Enter your Jira site URL, email, and API token above to connect.");
+            const td = element("td", "mod-card-sub", issues.length
+                ? "No issues match your filter."
+                : cfg?.hasToken ? "Click Fetch Issues to query Jira." : "Enter your Jira site URL, email, and API token above to connect.");
             td.colSpan = 7;
             tr.append(td);
             tbody.append(tr);
             return;
         }
-        for (const issue of issues) {
+        for (const issue of visible) {
             const tr = document.createElement("tr");
             const acts = element("div", "panel-actions");
-            const inspectBtn = actionButton("Inspect", () => void withBusy("jira", inspectBtn, async () => {
-                show("jira-status", `Loading ${issue.key} details & transitions…`);
-                try {
-                    const r = await invoke("jira_action", { action: { kind: "get_issue_detail", key: issue.key } });
-                    renderJiraDetail(r.detail || null);
-                    show("jira-status", r.message);
-                } catch (e) { show("jira-status", String(e)); }
-            }));
+            const inspectBtn = actionButton("Inspect", () => void inspectJiraIssue(issue.key, inspectBtn));
             inspectBtn.className = "console-clear-btn btn-accent-action";
             const commentBtn = actionButton("Comment", async () => {
-                const body = await askDashboard(`Comment on ${issue.key}`, issue.summary, { label: "Comment", value: "" });
-                if (!body) return;
+                const body = await askDashboard(
+                    `Comment on ${issue.key}`,
+                    issue.summary,
+                    { label: "Comment", value: "", multiline: true, placeholder: "Write a Jira comment…" },
+                    0,
+                    "Post Comment"
+                );
+                if (!body || !body.trim()) return;
                 await withBusy("jira-comment", commentBtn, async () => {
                     try {
                         const r = await invoke("jira_action", { action: { kind: "add_comment", key: issue.key, body } });
                         show("jira-status", r.message);
                         toast(r.message, "ok");
+                        if (r.detail) renderJiraDetail(r.detail);
                     } catch (e) { show("jira-status", String(e)); }
                 });
             });
@@ -1099,12 +1500,14 @@ function createExtraModules(invoke) {
                 (() => { const td = document.createElement("td"); td.append(pill(issue.status, issue.status.toLowerCase().includes("done") ? "ok" : "warn")); return td; })(),
                 element("td", "", issue.priority),
                 element("td", "mod-card-sub", issue.assignee || "—"),
-                element("td", "", issue.updated),
+                element("td", "mod-card-sub", issue.lastChange || issue.updated || "—"),
                 (() => { const td = document.createElement("td"); td.append(acts); return td; })()
             );
             tbody.append(tr);
         }
     }
+
+    byId("jira-search")?.addEventListener("input", () => renderJira(null, false));
 
     async function loadJira() {
         try {

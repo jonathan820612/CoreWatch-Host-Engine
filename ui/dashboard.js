@@ -1163,8 +1163,19 @@ function askDashboard(title, message, field, timeout = 0, confirmLabel = "Apply"
     byId("dialog-field").hidden = !field || Boolean(field.options);
     byId("dialog-options").hidden = !field?.options;
     const input = byId("dialog-input");
+    const textarea = byId("dialog-textarea");
     const select = byId("dialog-select");
-    input.value = field?.value ?? "";
+    const useMultiline = Boolean(field?.multiline && textarea);
+    dialog.classList.toggle("dialog-wide", useMultiline);
+    if (input) {
+        input.hidden = useMultiline;
+        input.value = useMultiline ? "" : (field?.value ?? "");
+    }
+    if (textarea) {
+        textarea.hidden = !useMultiline;
+        textarea.value = useMultiline ? (field?.value ?? "") : "";
+        textarea.placeholder = field?.placeholder ?? "";
+    }
     select.replaceChildren(...(field?.options ?? []).map((plan) => new Option(plan.name, plan.id, plan.active, plan.active)));
     if (field?.options && !select.value) select.selectedIndex = 0;
     if (field?.label) show("dialog-label", field.label);
@@ -1173,10 +1184,12 @@ function askDashboard(title, message, field, timeout = 0, confirmLabel = "Apply"
         let timer;
         dialog.addEventListener("close", () => {
             clearTimeout(timer);
-            resolve(dialog.returnValue === "confirm" ? field?.options ? select.value : field ? input.value : true : null);
+            dialog.classList.remove("dialog-wide");
+            resolve(dialog.returnValue === "confirm" ? field?.options ? select.value : useMultiline ? textarea.value : field ? input.value : true : null);
         }, { once: true });
         dialog.showModal();
-        if (field && !field.options) { input.focus(); input.select(); }
+        if (useMultiline) { textarea.focus(); }
+        else if (field && !field.options) { input.focus(); input.select(); }
         if (timeout > 0) timer = setTimeout(() => dialog.close("cancel"), timeout);
     });
 }

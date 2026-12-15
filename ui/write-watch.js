@@ -21,6 +21,21 @@ function createWriteWatch(invoke) {
     const watchPathEl = byId("ww-watch-path");
     const watchToggleBtn = byId("ww-watch-toggle");
     const watchMetaEl = byId("ww-watcher-meta");
+    const targetSelectEl = byId("ww-target-select");
+    const clearWatchBtn = byId("ww-clear-watch-btn");
+    const watchCardEl = byId("ww-watch-card");
+    const watchTitleEl = byId("ww-watch-title");
+    const watchVerdictEl = byId("ww-watch-verdict");
+    const watchPathLabelEl = byId("ww-watch-path-label");
+    const watchKpisEl = byId("ww-watch-kpis");
+    const watchSparkWriteEl = byId("ww-watch-spark-write");
+    const watchSparkReadEl = byId("ww-watch-spark-read");
+    const watchSparkPeakEl = byId("ww-watch-spark-peak");
+    const watchEventsEl = byId("ww-watch-events");
+    const watchRevealBtn = byId("ww-watch-reveal-btn");
+    const watchIdleBtn = byId("ww-watch-idle-btn");
+    const watchEndBtn = byId("ww-watch-end-btn");
+    const watchStopBtn = byId("ww-watch-stop-btn");
     const filterButtons = [...document.querySelectorAll("[data-ww-filter]")];
 
     let snap = null;
@@ -49,6 +64,110 @@ function createWriteWatch(invoke) {
         if (bps >= 1024) return `${(bps / 1024).toFixed(1)} KiB/s`;
         return `${Math.round(bps)} B/s`;
     };
+
+    const fmtClockMs = (ms) => ms ? new Date(ms).toLocaleTimeString([], { hour12: false }) : "—";
+
+    async function setWatchedPid(pid) {
+        try {
+            const msg = await invoke("writewatch_action", { action: { kind: "watch_pid", pid } });
+            if (pid && !liveActive) {
+                liveActive = true;
+                syncLiveUi();
+                syncPollTimer();
+            }
+            if (msg) window.showToast?.(msg, "info", 1800);
+            await sampleOnce();
+        } catch (err) {
+            window.showToast?.(String(err), "crit", 3000);
+        }
+    }
+
+    function renderWatchedCard() {
+        const watchedPid = snap?.watchedPid || null;
+        if (targetSelectEl) {
+            const curVal = watchedPid ? String(watchedPid) : "";
+            targetSelectEl.replaceChildren(new Option("Watch Process…", ""));
+            for (const p of (snap?.processes || [])) {
+                targetSelectEl.append(new Option(`${p.name} (${p.pid})`, String(p.pid), false, String(p.pid) === curVal));
+            }
+            targetSelectEl.value = curVal;
+        }
+        if (clearWatchBtn) clearWatchBtn.hidden = !watchedPid;
+        if (!watchCardEl) return;
+        const w = snap?.watched;
+        if (!w) {
+            watchCardEl.hidden = true;
+            return;
+        }
+        watchCardEl.hidden = false;
+        if (watchTitleEl) {
+            watchTitleEl.textContent = `🎯 Watching: ${w.name} (PID ${w.pid})${w.alive ? "" : " [Exited]"}`;
+        }
+        if (watchVerdictEl) {
+            watchVerdictEl.className = "diag-pill " + (w.severity === "critical" ? "diag-crit" : w.severity === "warning" ? "diag-warn" : "diag-neutral");
+            watchVerdictEl.textContent = !w.alive ? "Exited" : w.severity === "critical" ? "Heavy Burn" : w.severity === "warning" ? "Constant" : "Normal";
+            watchVerdictEl.title = w.reason || "";
+        }
+        if (watchPathLabelEl) {
+            watchPathLabelEl.textContent = w.exePath || "Protected / System process path";
+            watchPathLabelEl.title = w.exePath || "";
+        }
+        if (watchRevealBtn) watchRevealBtn.hidden = !(w.exePath || w.folder);
+        if (watchIdleBtn) watchIdleBtn.hidden = !w.alive || w.pid <= 4;
+        if (watchEndBtn) watchEndBtn.hidden = !w.alive || w.pid <= 4;
+        if (watchKpisEl) {
+            watchKpisEl.replaceChildren(
+                element("span", "diag-pill diag-ok", `Write: ${fmtRate(w.writeBps)}`),
+                element("span", "diag-pill diag-info", `Read: ${fmtRate(w.readBps)}`),
+                element("span", "diag-pill diag-neutral", `IOPS: ${w.writeOpsSec >= 1 ? w.writeOpsSec.toFixed(0) : "0"}/s`),
+                element("span", "diag-pill diag-neutral", `Session: ${fmtBytes(w.sessionWriteBytes)}`),
+                element("span", "diag-pill diag-neutral", `Lifetime: ${fmtBytes(w.totalWriteBytes)}`),
+                element("span", "diag-pill " + (w.projectedGbDay >= 10 ? "diag-warn" : "diag-neutral"), `Est. ${w.projectedGbDay.toFixed(2)} GB/day`),
+                element("span", "diag-pill diag-neutral", `RAM: ${fmtBytes(w.ramBytes)}`),
+                element("span", "diag-pill diag-neutral", `CPU: ${Number(w.cpuPct || 0).toFixed(1)}%`)
+            );
+        }
+        if (watchSparkWriteEl && watchSparkReadEl) {
+            const wHist = Array.isArray(w.historyWriteBps) ? w.historyWriteBps : [];
+            const rHist = Array.isArray(w.historyReadBps) ? w.historyReadBps : [];
+            const maxV = Math.max(1024, ...wHist, ...rHist);
+            const mkPts = (arr) => {
+                if (arr.length < 2) return "";
+                const step = 280 / (arr.length - 1);
+                return arr.map((v, i) => `${(i * step).toFixed(1)},${(32 - Math.min(1, v / maxV) * 28).toFixed(1)}`).join(" ");
+            };
+            watchSparkWriteEl.setAttribute("points", mkPts(wHist));
+            watchSparkReadEl.setAttribute("points", mkPts(rHist));
+            if (watchSparkPeakEl) {
+                const peakW = wHist.length ? Math.max(...wHist) : 0;
+                watchSparkPeakEl.textContent = `Peak Write ${fmtRate(peakW)}`;
+            }
+        }
+        if (watchEventsEl) {
+            const evs = Array.isArray(w.events) ? w.events : [];
+            if (!evs.length) {
+                const tr = document.createElement("tr");
+                const td = element("td", "driver-text-node", w.alive
+                    ? "Watching target process — waiting for disk write activity…"
+                    : "Target process exited (no write events captured).");
+                td.colSpan = 4;
+                tr.append(td);
+                watchEventsEl.replaceChildren(tr);
+            } else {
+                watchEventsEl.replaceChildren(...evs.slice(0, 40).map((ev) => {
+                    const tr = document.createElement("tr");
+                    const kindLabel = ev.kind === "burst" ? "🔥 Burst" : ev.kind === "exited" ? "✖ Exited" : "✍️ Write";
+                    tr.append(
+                        element("td", "tasks-number", fmtClockMs(ev.timestampMs)),
+                        element("td", "", kindLabel),
+                        element("td", "tasks-number", ev.deltaWriteBytes ? fmtBytes(ev.deltaWriteBytes) : "—"),
+                        element("td", "", `${fmtRate(ev.writeBps)} · ${ev.detail}`)
+                    );
+                    return tr;
+                }));
+            }
+        }
+    }
 
     function syncLiveUi() {
         if (!liveBtn) return;
@@ -176,8 +295,10 @@ function createWriteWatch(invoke) {
             procRowsEl.replaceChildren(tr);
             return;
         }
+        const watchedPid = snap?.watchedPid || null;
         procRowsEl.replaceChildren(...rows.map((p) => {
-            const tr = element("tr", "ww-proc-row" + (p.severity === "critical" ? " is-crit" : p.severity === "warning" ? " is-warn" : ""));
+            const isWatched = watchedPid === p.pid;
+            const tr = element("tr", "ww-proc-row" + (isWatched ? " is-watched" : "") + (p.severity === "critical" ? " is-crit" : p.severity === "warning" ? " is-warn" : ""));
             const nameTd = element("td", "tasks-main-cell");
             nameTd.append(element("strong", "", `${p.name} (${p.pid})`));
             const sub = element("span", "ww-subpath", p.exePath || "Protected / System process path");
@@ -192,6 +313,9 @@ function createWriteWatch(invoke) {
 
             const actTd = document.createElement("td");
             const bar = element("div", "panel-actions tasks-row-actions");
+            const watchBtn = actionButton(isWatched ? "🎯 Watching" : "🎯 Watch", () => void setWatchedPid(isWatched ? null : p.pid));
+            if (isWatched) watchBtn.classList.add("btn-accent-action");
+            bar.append(watchBtn);
             if (p.exePath || p.folder) {
                 bar.append(actionButton("Reveal", () => void runProcessAction("reveal", p)));
             }
@@ -280,6 +404,7 @@ function createWriteWatch(invoke) {
             kpiFlaggedCard.classList.toggle("is-warn", !snap.processes?.some((p) => p.severity === "critical") && snap.flaggedCount > 0);
         }
         renderSparkline(snap.historyBps);
+        renderWatchedCard();
         renderProcesses();
         renderHotFiles();
         if (statusEl) {
@@ -351,6 +476,21 @@ function createWriteWatch(invoke) {
         searchTerm = searchEl.value.trim().toLowerCase();
         renderProcesses();
         renderHotFiles();
+    });
+    targetSelectEl?.addEventListener("change", () => {
+        const pid = Number(targetSelectEl.value || 0);
+        void setWatchedPid(pid > 0 ? pid : null);
+    });
+    clearWatchBtn?.addEventListener("click", () => void setWatchedPid(null));
+    watchStopBtn?.addEventListener("click", () => void setWatchedPid(null));
+    watchRevealBtn?.addEventListener("click", () => {
+        if (snap?.watched) void runProcessAction("reveal", snap.watched);
+    });
+    watchIdleBtn?.addEventListener("click", () => {
+        if (snap?.watched) void runProcessAction("throttle", snap.watched);
+    });
+    watchEndBtn?.addEventListener("click", () => {
+        if (snap?.watched) void runProcessAction("terminate", snap.watched);
     });
     watchScopeEl?.addEventListener("change", () => {
         if (watchPathEl) watchPathEl.hidden = watchScopeEl.value === "noisy";

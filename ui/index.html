@@ -918,8 +918,41 @@
                 <button type="button" class="filter-pill" data-ww-filter="critical" aria-pressed="false">🔥 Heavy Burn</button>
             </div>
             <input id="ww-search" class="tab-search-input" type="search" aria-label="Filter processes or hot paths" placeholder="Filter app name, PID, path, or hot file…">
+            <select id="ww-target-select" class="tab-sort-select" aria-label="Target a specific process to watch"><option value="">Watch Process…</option></select>
+            <button id="ww-clear-watch-btn" type="button" class="console-clear-btn" hidden>✕ Clear Watch</button>
         </div>
         <p id="ww-status" class="sharing-status" role="status">Starting WriteWatch IO profiler…</p>
+        <div id="ww-watch-card" class="ww-watch-card" hidden>
+            <div class="ww-watch-head">
+                <div class="panel-actions">
+                    <strong id="ww-watch-title">🎯 Watching: —</strong>
+                    <span id="ww-watch-verdict" class="diag-pill diag-neutral">Normal</span>
+                    <span id="ww-watch-path-label" class="ww-subpath"></span>
+                </div>
+                <div class="panel-actions">
+                    <button id="ww-watch-reveal-btn" type="button" class="console-clear-btn">Reveal</button>
+                    <button id="ww-watch-idle-btn" type="button" class="console-clear-btn">Idle</button>
+                    <button id="ww-watch-end-btn" type="button" class="console-clear-btn btn-danger">End</button>
+                    <button id="ww-watch-stop-btn" type="button" class="console-clear-btn">Stop Watch</button>
+                </div>
+            </div>
+            <div id="ww-watch-kpis" class="ww-watch-kpis"></div>
+            <div class="ww-watch-grid">
+                <div class="ww-watch-spark-wrap">
+                    <div class="ww-spark-head"><span>Target Write (Teal) / Read (Blue)</span><span id="ww-watch-spark-peak">Sampling…</span></div>
+                    <svg id="ww-watch-spark-svg" class="ww-spark-svg" viewBox="0 0 280 34" preserveAspectRatio="none" aria-hidden="true">
+                        <polyline id="ww-watch-spark-read" fill="none" stroke="#63b3ed" stroke-width="1.3" points=""></polyline>
+                        <polyline id="ww-watch-spark-write" fill="none" stroke="#38b2ac" stroke-width="1.7" points=""></polyline>
+                    </svg>
+                </div>
+                <div class="ww-watch-events-wrap">
+                    <table class="tasks-table">
+                        <thead><tr><th>Time</th><th>Event</th><th>Delta</th><th>Live Rate / Details</th></tr></thead>
+                        <tbody id="ww-watch-events"></tbody>
+                    </table>
+                </div>
+            </div>
+        </div>
         <div class="ww-split">
             <div class="ww-pane">
                 <div class="ww-pane-head">
@@ -1494,11 +1527,13 @@
         <div class="mod-head">
             <h2>📂 SMB SHARING CENTER</h2>
             <div class="mod-toolbar">
+                <input id="sharing-search" class="tab-search-input" aria-label="Filter SMB shares" placeholder="Filter shares, path, or account…">
                 <button id="sharing-refresh-btn" class="console-clear-btn" type="button">↻ Refresh</button>
                 <button id="sharing-fsmgmt-btn" class="console-clear-btn" type="button">fsmgmt.msc</button>
             </div>
         </div>
         <p id="sharing-status" class="mod-status" role="status">Ready.</p>
+        <div id="sharing-kpi" class="mod-kpi-strip"></div>
         <div class="mod-scroll">
             <details class="dashboard-option-group mod-collapsible">
                 <summary>+ Create SMB Share</summary>
@@ -1506,12 +1541,38 @@
                     <label>Share Name<input name="name" class="tab-search-input" placeholder="MediaShare" required></label>
                     <label>Local Folder Path<span class="panel-actions"><input name="path" id="sharing-path-input" class="tab-search-input flex-fill" placeholder="D:\Shared" required><button id="sharing-browse-path" class="console-clear-btn" type="button" aria-label="Browse share folder">…</button></span></label>
                     <label>Description<input name="description" class="tab-search-input" placeholder="Optional note"></label>
-                    <label class="settings-check"><input name="fullAccess" type="checkbox"> Grant Full Access (Everyone)</label>
-                    <button class="console-clear-btn btn-accent-action" type="submit">+ Create SMB Share</button>
+                    <label>Initial Principal<input name="account" class="tab-search-input" value="Everyone" placeholder="Everyone or DOMAIN\User"></label>
+                    <label>Access Level
+                        <select name="access" class="tab-sort-select">
+                            <option value="read" selected>Read (Default)</option>
+                            <option value="change">Change (Read/Write)</option>
+                            <option value="full">Full Control</option>
+                        </select>
+                    </label>
+                    <div class="mod-form-actions">
+                        <button class="console-clear-btn btn-accent-action" type="submit">+ Create SMB Share</button>
+                    </div>
                 </form>
             </details>
+            <div id="sharing-perm-card" class="mod-card" style="margin-bottom:10px;" hidden>
+                <div class="mod-card-head">
+                    <div>
+                        <div id="sharing-perm-title" class="mod-card-title">🔐 Share Permissions</div>
+                        <div id="sharing-perm-sub" class="mod-card-sub">Select an account or enter a Windows user/group to update SMB access.</div>
+                    </div>
+                    <button id="sharing-perm-close" class="console-clear-btn" type="button">✕ Close</button>
+                </div>
+                <div id="sharing-perm-chips" class="mod-toolbar" style="margin:6px 0;"></div>
+                <div class="mod-toolbar">
+                    <input id="sharing-perm-account" class="tab-search-input" value="Everyone" placeholder="Everyone, Users, or HOST\User" style="min-width:210px;">
+                    <button class="console-clear-btn" type="button" data-perm-access="read">Read</button>
+                    <button class="console-clear-btn" type="button" data-perm-access="change">Change</button>
+                    <button class="console-clear-btn btn-accent-action" type="button" data-perm-access="full">Full Control</button>
+                    <button class="console-clear-btn btn-danger" type="button" data-perm-access="revoke">Revoke</button>
+                </div>
+            </div>
             <div class="mod-table-wrap">
-                <table class="mod-table"><thead><tr><th>Share Name</th><th>Type</th><th>Local Path</th><th>Description</th><th>Actions</th></tr></thead><tbody id="sharing-rows"></tbody></table>
+                <table class="mod-table"><thead><tr><th>Share Name</th><th>Type</th><th>Local Path</th><th>Permissions</th><th>Description</th><th>Actions</th></tr></thead><tbody id="sharing-rows"></tbody></table>
             </div>
         </div>
     </section>
@@ -1522,8 +1583,6 @@
         <div class="mod-head">
             <h2 data-abbr="🧩 DEVICES &amp; DRIVERS INSPECTOR|🧩 DEVICES &amp; DRIVERS|🧩 DEVICES">🧩 DEVICES &amp; DRIVERS INSPECTOR</h2>
             <div class="mod-toolbar">
-                <input id="devices-search" class="tab-search-input" aria-label="Search devices" placeholder="Search device, class, or vendor… (/)">
-                <select id="devices-class-filter" class="tab-sort-select" aria-label="Filter by device class"><option value="">All Device Classes</option></select>
                 <button id="devices-refresh-btn" class="console-clear-btn" type="button">↻ Refresh</button>
                 <button id="devices-devmgmt-btn" class="console-clear-btn btn-accent-action" type="button">devmgmt.msc</button>
             </div>
@@ -1531,11 +1590,15 @@
         <p id="devices-status" class="mod-status" role="status">Ready.</p>
         <div id="devices-kpi" class="mod-kpi-strip"></div>
         <div class="mod-toolbar" style="justify-content:space-between;">
-            <div id="devices-filter-bar" class="mod-filter-bar" role="group" aria-label="Filter device health">
-                <button type="button" class="mod-filter-pill active" data-dev-filter="all">All</button>
-                <button type="button" class="mod-filter-pill" data-dev-filter="problems">⚠ Issues</button>
-                <button type="button" class="mod-filter-pill" data-dev-filter="outdated">Aging (&gt;3y)</button>
-                <button type="button" class="mod-filter-pill" data-dev-filter="disabled">Disabled</button>
+            <div class="mod-toolbar">
+                <input id="devices-search" class="tab-search-input" aria-label="Search devices" placeholder="Search device, class, or vendor… (/)">
+                <select id="devices-class-filter" class="tab-sort-select" aria-label="Filter by device class"><option value="">All Device Classes</option></select>
+                <div id="devices-filter-bar" class="mod-filter-bar" role="group" aria-label="Filter device health">
+                    <button type="button" class="mod-filter-pill active" data-dev-filter="all">All</button>
+                    <button type="button" class="mod-filter-pill" data-dev-filter="problems">⚠ Issues</button>
+                    <button type="button" class="mod-filter-pill" data-dev-filter="outdated">Aging (&gt;3y)</button>
+                    <button type="button" class="mod-filter-pill" data-dev-filter="disabled">Disabled</button>
+                </div>
             </div>
             <div class="mod-toolbar">
                 <button class="console-clear-btn" type="button" data-driver-vendor="nvidia">NVIDIA</button>
@@ -1546,7 +1609,7 @@
         </div>
         <div class="mod-scroll">
             <div class="mod-table-wrap">
-                <table class="mod-table" id="devices-table"><thead><tr><th data-sort="name">Device Name</th><th data-sort="class">Class</th><th data-sort="manufacturer">Vendor</th><th data-sort="version">Version</th><th data-sort="date">Driver Date</th><th data-sort="status">Status</th></tr></thead><tbody id="devices-rows"></tbody></table>
+                <table class="mod-table" id="devices-table"><thead><tr><th data-sort="name">Device Name</th><th data-sort="class">Class</th><th data-sort="manufacturer">Vendor</th><th data-sort="version">Version</th><th data-sort="date">Driver Date</th><th data-sort="status">Status</th><th>Actions</th></tr></thead><tbody id="devices-rows"></tbody></table>
             </div>
             <div id="devices-show-all-wrap" class="mod-show-more-bar" hidden></div>
         </div>
@@ -1568,10 +1631,12 @@
             <div class="mod-form">
                 <label>Source Folder<span class="panel-actions"><input id="org-source-input" class="tab-search-input flex-fill" placeholder="C:\Users\Me\Downloads"><button id="org-browse-src" class="console-clear-btn" type="button" aria-label="Browse source folder">…</button></span></label>
                 <label>Destination Root (blank = sort inside source)<span class="panel-actions"><input id="org-dest-input" class="tab-search-input flex-fill" placeholder="C:\Users\Me\Organized"><button id="org-browse-dst" class="console-clear-btn" type="button" aria-label="Browse destination folder">…</button></span></label>
-                <label class="settings-check"><input id="org-recursive" type="checkbox"> Include Subfolders</label>
-                <label class="settings-check"><input id="org-skip-dupes" type="checkbox"> Skip Duplicates</label>
-                <button id="org-preview-btn" class="console-clear-btn" type="button">🔍 Dry-Run Preview</button>
-                <button id="org-apply-btn" class="console-clear-btn btn-accent-action" type="button">⚡ Organize Now</button>
+                <div class="mod-form-actions">
+                    <label class="settings-check"><input id="org-recursive" type="checkbox"> Include Subfolders</label>
+                    <label class="settings-check"><input id="org-skip-dupes" type="checkbox"> Skip Duplicates</label>
+                    <button id="org-preview-btn" class="console-clear-btn" type="button">🔍 Dry-Run Preview</button>
+                    <button id="org-apply-btn" class="console-clear-btn btn-accent-action" type="button">⚡ Organize Now</button>
+                </div>
             </div>
             <pre id="org-preview-pre" class="mod-pre"></pre>
             <details class="dashboard-option-group mod-collapsible">
@@ -1580,7 +1645,9 @@
                     <label>Rule Name<input name="name" class="tab-search-input" placeholder="3D Models" required></label>
                     <label>Subfolder<input name="folder" class="tab-search-input" placeholder="3D" required></label>
                     <label>Extensions (comma)<input name="extensions" class="tab-search-input" placeholder="stl, obj, 3mf" required></label>
-                    <button class="console-clear-btn btn-accent-action" type="submit">+ Add Rule</button>
+                    <div class="mod-form-actions">
+                        <button class="console-clear-btn btn-accent-action" type="submit">+ Add Rule</button>
+                    </div>
                 </form>
             </details>
             <div class="mod-table-wrap">
@@ -1626,24 +1693,33 @@
             </div>
         </div>
         <p id="jira-status" class="mod-status" role="status">Ready.</p>
-        <div id="jira-jql-presets" class="mod-filter-bar" role="group" aria-label="Quick JQL presets">
-            <button type="button" class="mod-filter-pill" data-jql="assignee = currentUser() AND statusCategory != Done ORDER BY updated DESC">My Open</button>
-            <button type="button" class="mod-filter-pill" data-jql="assignee = currentUser() AND statusCategory = &quot;In Progress&quot; ORDER BY updated DESC">In Progress</button>
-            <button type="button" class="mod-filter-pill" data-jql="updated >= -7d ORDER BY updated DESC">Recently Updated (7d)</button>
-            <button type="button" class="mod-filter-pill" data-jql="priority in (Highest, High) AND statusCategory != Done ORDER BY updated DESC">High Priority</button>
-        </div>
-        <div class="mod-scroll">
-            <form id="jira-config-form" class="mod-form">
-                <label>Jira Site URL<input name="baseUrl" class="tab-search-input" placeholder="https://yourteam.atlassian.net" required></label>
-                <label>Email (leave blank for DC PAT)<input name="email" class="tab-search-input" placeholder="you@company.com"></label>
-                <label>API Token / PAT<input name="apiToken" type="password" class="tab-search-input" placeholder="Atlassian API Token"></label>
-                <label>JQL Query<input name="jql" class="tab-search-input" value="assignee = currentUser() ORDER BY updated DESC"></label>
-                <button class="console-clear-btn btn-accent-action" type="submit">Save Connection</button>
-            </form>
-            <div class="mod-table-wrap">
-                <table class="mod-table"><thead><tr><th>Key</th><th>Summary</th><th>Status</th><th>Priority</th><th>Assignee</th><th>Updated</th><th>Actions</th></tr></thead><tbody id="jira-rows"></tbody></table>
+        <div id="jira-kpi" class="mod-kpi-strip"></div>
+        <div class="mod-toolbar" style="justify-content:space-between;">
+            <div id="jira-jql-presets" class="mod-filter-bar" role="group" aria-label="Quick JQL presets">
+                <button type="button" class="mod-filter-pill" data-jql="assignee = currentUser() AND statusCategory != Done ORDER BY updated DESC">My Open</button>
+                <button type="button" class="mod-filter-pill" data-jql="assignee = currentUser() AND statusCategory = &quot;In Progress&quot; ORDER BY updated DESC">In Progress</button>
+                <button type="button" class="mod-filter-pill" data-jql="updated >= -7d ORDER BY updated DESC">Recently Updated (7d)</button>
+                <button type="button" class="mod-filter-pill" data-jql="priority in (Highest, High) AND statusCategory != Done ORDER BY updated DESC">High Priority</button>
             </div>
+            <input id="jira-search" class="tab-search-input" aria-label="Filter loaded Jira issues" placeholder="Filter key, summary, status, assignee…">
+        </div>
+        <div class="mod-scroll" id="jira-scroll">
             <div id="jira-detail-panel" class="jira-detail-card" hidden></div>
+            <details id="jira-conn-details" class="dashboard-option-group mod-collapsible" open>
+                <summary>🔗 Jira Connection &amp; JQL Settings</summary>
+                <form id="jira-config-form" class="mod-form">
+                    <label>Jira Site URL<input name="baseUrl" class="tab-search-input" placeholder="https://yourteam.atlassian.net" required></label>
+                    <label>Email (leave blank for DC PAT)<input name="email" class="tab-search-input" placeholder="you@company.com"></label>
+                    <label>API Token / PAT<input name="apiToken" type="password" class="tab-search-input" placeholder="Atlassian API Token"></label>
+                    <label>JQL Query<input name="jql" class="tab-search-input" value="assignee = currentUser() ORDER BY updated DESC"></label>
+                    <div class="mod-form-actions">
+                        <button class="console-clear-btn btn-accent-action" type="submit">Save Connection</button>
+                    </div>
+                </form>
+            </details>
+            <div class="mod-table-wrap">
+                <table class="mod-table"><thead><tr><th>Key</th><th>Summary</th><th>Status</th><th>Priority</th><th>Assignee</th><th>Last Change</th><th>Actions</th></tr></thead><tbody id="jira-rows"></tbody></table>
+            </div>
         </div>
     </section>
     </template>
@@ -2568,7 +2644,7 @@
             </div>
         </div>
 
-        <div class="mod-toolbar" style="margin-bottom:6px;">
+        <div class="mod-option-bar">
             <span class="mod-card-sub">Mirror Options:</span>
             <label class="settings-check"><input id="pl-opt-awake" type="checkbox" checked> Stay Awake</label>
             <label class="settings-check"><input id="pl-opt-screenoff" type="checkbox"> Turn Phone Screen Off</label>
@@ -2684,6 +2760,7 @@
             <p id="dialog-message"></p>
             <label id="dialog-field" hidden><span id="dialog-label"></span>
                 <input id="dialog-input" class="tab-search-input">
+                <textarea id="dialog-textarea" class="tab-search-input" rows="6" hidden></textarea>
             </label>
             <label id="dialog-options" hidden><span>Available choices</span>
                 <select id="dialog-select" class="tab-sort-select"></select>

@@ -4129,6 +4129,34 @@ async fn pick_folder(
 }
 
 #[tauri::command]
+async fn pick_file(
+    window: tauri::WebviewWindow,
+    dashboard: State<'_, Arc<Dashboard>>,
+    initial: Option<String>,
+) -> Result<Option<String>, String> {
+    if dashboard.smoke_test {
+        return Ok(None);
+    }
+    let owner = window.hwnd().map_err(|e| e.to_string())?.0 as isize;
+    let start = initial
+        .filter(|s| !s.trim().is_empty())
+        .map(std::path::PathBuf::from)
+        .unwrap_or_else(|| {
+            std::env::var_os("USERPROFILE")
+                .map(std::path::PathBuf::from)
+                .unwrap_or_default()
+        });
+    tauri::async_runtime::spawn_blocking(move || {
+        Ok(
+            app_settings::pick(owner, start, app_settings::Picker::AnyFile)?
+                .map(|p| p.to_string_lossy().into_owned()),
+        )
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
 async fn snapshots_export(
     window: tauri::WebviewWindow,
     dashboard: State<'_, Arc<Dashboard>>,
@@ -5355,6 +5383,7 @@ fn main() {
             jira_config,
             jira_action,
             pick_folder,
+            pick_file,
             snapshots_export,
             import_dashboard_preferences,
             set_dashboard_wallpaper,
