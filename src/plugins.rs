@@ -95,21 +95,9 @@ pub struct PluginInfo {
 
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
-pub struct OfficialFeaturePack {
-    pub id: String,
-    pub name: String,
-    pub icon: String,
-    pub description: String,
-    pub built_in_module_id: String,
-    pub installed: bool,
-}
-
-#[derive(Debug, Clone, Serialize)]
-#[serde(rename_all = "camelCase")]
 pub struct PluginsSnapshot {
     pub plugins_dir: String,
     pub plugins: Vec<PluginInfo>,
-    pub official_packs: Vec<OfficialFeaturePack>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -126,9 +114,6 @@ pub enum PluginAction {
     },
     CreateStarter,
     CreateRustStarter,
-    InstallOfficialPack {
-        pack_id: String,
-    },
     UninstallPlugin {
         id: String,
     },
@@ -248,21 +233,8 @@ impl PluginsEngine {
     pub fn snapshot(&self) -> PluginsSnapshot {
         let st = self.state.lock().unwrap_or_else(|e| e.into_inner());
         let outs = self.outputs.lock().unwrap_or_else(|e| e.into_inner());
-        let discovered = self.discover();
-        let installed_ids: std::collections::HashSet<&str> =
-            discovered.iter().map(|(m, _)| m.id.as_str()).collect();
-        let official_packs = official_feature_packs()
-            .iter()
-            .map(|p| OfficialFeaturePack {
-                id: p.id.into(),
-                name: p.name.into(),
-                icon: p.icon.into(),
-                description: p.description.into(),
-                built_in_module_id: p.built_in_module_id.into(),
-                installed: installed_ids.contains(p.id),
-            })
-            .collect();
-        let plugins = discovered
+        let plugins = self
+            .discover()
             .into_iter()
             .map(|(manifest, dir)| {
                 let enabled = !st.disabled.iter().any(|d| d == &manifest.id);
@@ -280,7 +252,6 @@ impl PluginsEngine {
         PluginsSnapshot {
             plugins_dir: self.plugins_dir.to_string_lossy().into_owned(),
             plugins,
-            official_packs,
         }
     }
 
@@ -424,29 +395,6 @@ fn main() {
 }
 "#;
                 self.finish_starter(&starter_dir, "main.rs", rust_src, &manifest_bytes)
-            }
-            PluginAction::InstallOfficialPack { pack_id } => {
-                let pack = official_feature_packs()
-                    .iter()
-                    .find(|p| p.id == pack_id)
-                    .ok_or_else(|| format!("Unknown official feature pack '{pack_id}'."))?;
-                let pack_dir = self.plugins_dir.join(pack.id);
-                let manifest = PluginManifest {
-                    id: pack.id.into(),
-                    name: pack.name.into(),
-                    version: "1.0.0".into(),
-                    author: "RustCoreWatch Official".into(),
-                    description: pack.description.into(),
-                    icon: pack.icon.into(),
-                    entry_command: "main.rs".into(),
-                    args: Vec::new(),
-                    timeout_sec: 20,
-                    permissions: vec!["telemetry_read".into()],
-                    actions: Vec::new(),
-                };
-                let manifest_bytes =
-                    serde_json::to_vec_pretty(&manifest).map_err(|e| e.to_string())?;
-                self.finish_starter(&pack_dir, "main.rs", pack.rust_source, &manifest_bytes)
             }
             PluginAction::UninstallPlugin { id } => {
                 if !sanitize_id(&id) {
@@ -771,88 +719,6 @@ fn run_plugin_process(
     })
 }
 
-struct OfficialPackSpec {
-    id: &'static str,
-    name: &'static str,
-    icon: &'static str,
-    description: &'static str,
-    built_in_module_id: &'static str,
-    rust_source: &'static str,
-}
-
-fn official_feature_packs() -> &'static [OfficialPackSpec] {
-    &[
-        OfficialPackSpec {
-            id: "github-manager",
-            name: "GitHub Manager (SDK Pack)",
-            icon: "🐙",
-            description: "Graduated .rs plugin scanning local GitHub/Documents repos for branch & dirty status.",
-            built_in_module_id: "github",
-            rust_source: r##"use std::{env, fs, path::PathBuf, process::Command};
-
-fn main() {
-    let profile = env::var("USERPROFILE").unwrap_or_default();
-    let roots = [PathBuf::from(&profile).join("GitHub"), PathBuf::from(&profile).join("Documents").join("GitHub")];
-    let mut repos = 0usize;
-    let mut dirty = 0usize;
-    for root in roots.iter().filter(|r| r.is_dir()) {
-        if let Ok(entries) = fs::read_dir(root) {
-            for ent in entries.flatten() {
-                let p = ent.path();
-                if p.join(".git").is_dir() {
-                    repos += 1;
-                    if let Ok(out) = Command::new("git").args(["-C", &p.to_string_lossy(), "status", "--porcelain"]).output() {
-                        if !out.stdout.is_empty() { dirty += 1; }
-                    }
-                }
-            }
-        }
-    }
-    println!(r#"{{"title":"GitHub Manager (SDK)","status":"ok","summary":"Scanned {repos} local git repo(s); {dirty} with uncommitted changes.","metrics":[{{"label":"Local Repos","value":"{repos}","tone":"info"}},{{"label":"Dirty Repos","value":"{dirty}","tone":"warn"}}]}}"#);
-}
-"##,
-        },
-        OfficialPackSpec {
-            id: "jira-manager",
-            name: "Jira Manager (SDK Pack)",
-            icon: "📋",
-            description: "Graduated .rs plugin for lightweight Jira readiness & DPAPI config checks without keeping a heavy tab mounted.",
-            built_in_module_id: "jira",
-            rust_source: r##"use std::{env, path::PathBuf};
-
-fn main() {
-    let local = env::var("LOCALAPPDATA").unwrap_or_default();
-    let cfg = PathBuf::from(&local).join("com.corewatch.rust.dashboard").join("jira-config.json");
-    let configured = cfg.is_file();
-    let status = if configured { "Configured" } else { "Not configured" };
-    println!(r#"{{"title":"Jira Manager (SDK)","status":"ok","summary":"Jira SDK pack ready ({status}).","metrics":[{{"label":"Config State","value":"{status}","tone":"info"}}]}}"#);
-}
-"##,
-        },
-        OfficialPackSpec {
-            id: "file-organizer",
-            name: "File Organizer (SDK Pack)",
-            icon: "🗂️",
-            description: "Graduated .rs plugin auditing %USERPROFILE%\\Downloads file counts without background overhead.",
-            built_in_module_id: "organizer",
-            rust_source: r##"use std::{env, fs, path::PathBuf};
-
-fn main() {
-    let dl = PathBuf::from(env::var("USERPROFILE").unwrap_or_default()).join("Downloads");
-    let mut files = 0usize;
-    let mut dirs = 0usize;
-    if let Ok(entries) = fs::read_dir(&dl) {
-        for ent in entries.flatten() {
-            if ent.path().is_dir() { dirs += 1; } else { files += 1; }
-        }
-    }
-    println!(r#"{{"title":"File Organizer (SDK)","status":"ok","summary":"Downloads contains {files} file(s) across {dirs} folder(s).","metrics":[{{"label":"Downloads Files","value":"{files}","tone":"info"}},{{"label":"Subfolders","value":"{dirs}","tone":"ok"}}]}}"#);
-}
-"##,
-        },
-    ]
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -947,54 +813,37 @@ mod tests {
     }
 
     #[test]
-    fn official_feature_packs_install_and_uninstall_cleanly() {
+    fn uninstall_plugin_removes_user_plugin_and_rejects_traversal() {
         let dir = tempfile::tempdir().unwrap();
         let eng = PluginsEngine::open(Some(dir.path()));
-        let initial = eng.snapshot();
-        assert_eq!(initial.official_packs.len(), 3);
-        assert!(initial.official_packs.iter().all(|p| !p.installed));
-
         let (snap, _) = eng
-            .execute(
-                PluginAction::InstallOfficialPack {
-                    pack_id: "github-manager".into(),
-                },
-                "{}",
-                true,
-            )
+            .execute(PluginAction::CreateRustStarter, "{}", true)
             .unwrap();
         assert!(
-            snap.official_packs
+            snap.plugins
                 .iter()
-                .any(|p| p.id == "github-manager" && p.installed)
-        );
-        assert!(
-            dir.path()
-                .join("plugins")
-                .join("github-manager")
-                .join("main.rs")
-                .is_file()
+                .any(|p| p.manifest.id == "hello-rust-plugin")
         );
 
         let (snap_after, _) = eng
             .execute(
                 PluginAction::UninstallPlugin {
-                    id: "github-manager".into(),
+                    id: "hello-rust-plugin".into(),
                 },
                 "{}",
                 true,
             )
             .unwrap();
         assert!(
-            snap_after
-                .official_packs
+            !snap_after
+                .plugins
                 .iter()
-                .any(|p| p.id == "github-manager" && !p.installed)
+                .any(|p| p.manifest.id == "hello-rust-plugin")
         );
         assert!(
             eng.execute(
-                PluginAction::InstallOfficialPack {
-                    pack_id: "nonexistent".into(),
+                PluginAction::UninstallPlugin {
+                    id: "../escape".into(),
                 },
                 "{}",
                 true,
