@@ -1350,6 +1350,14 @@
                 <input id="updates-search" class="tab-search-input flex-fill" aria-label="Filter updates" placeholder="Filter upgrades by package or ID… (/)">
                 <label class="settings-check"><input id="updates-hide-pinned" type="checkbox"> Hide Pinned</label>
                 <button id="updates-upgrade-selected" class="console-clear-btn btn-accent-action" type="button" disabled>⬆️ Upgrade Selected (0)</button>
+                <button id="updates-cancel-batch" class="console-clear-btn btn-danger" type="button" hidden>⏹ Stop Batch</button>
+            </div>
+            <div id="updates-batch-bar" class="appcenter-batch-bar" hidden>
+                <div class="appcenter-batch-head">
+                    <span id="updates-batch-label">Preparing batch upgrade…</span>
+                    <span id="updates-batch-counts" class="mod-card-sub"></span>
+                </div>
+                <div class="appcenter-batch-track"><div id="updates-batch-fill" class="appcenter-batch-fill" style="width:0%"></div></div>
             </div>
             <div class="mod-scroll">
                 <div id="updates-summary-cards" class="mod-grid"></div>
@@ -1397,8 +1405,10 @@
                 <div class="panel-actions">
                     <strong>📋 App Center Activity Log</strong>
                     <span id="appcenter-log-badge" class="diag-pill diag-neutral">Idle</span>
+                    <span id="appcenter-log-meta" class="mod-card-sub"></span>
                 </div>
                 <div class="panel-actions">
+                    <button id="appcenter-log-copy" class="console-clear-btn" type="button">Copy</button>
                     <button id="appcenter-log-clear" class="console-clear-btn" type="button">Clear</button>
                     <button id="appcenter-log-hide" class="console-clear-btn" type="button">Hide</button>
                 </div>

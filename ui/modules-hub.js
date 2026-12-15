@@ -1700,42 +1700,81 @@ function createModulesHub(invoke, helpers) {
             badge.className = "diag-pill " + (map[tone] || "diag-neutral");
             badge.textContent = text;
         };
+        const setMeta = (text) => {
+            const meta = byId("appcenter-log-meta");
+            if (meta) meta.textContent = text || "";
+        };
         const stamp = () => new Date().toLocaleTimeString([], { hour12: false });
         const append = (text) => {
             const pre = byId("appcenter-log-pre");
             if (!pre || !text) return;
             const clean = String(text).replace(/\r\n/g, "\n").trimEnd();
             if (!clean) return;
-            pre.textContent = pre.textContent ? `${pre.textContent}\n${clean}` : clean;
+            const combined = pre.textContent ? `${pre.textContent}\n${clean}` : clean;
+            const lines = combined.split("\n");
+            pre.textContent = lines.length > 800 ? lines.slice(-800).join("\n") : combined;
             pre.scrollTop = pre.scrollHeight;
         };
         byId("appcenter-log-toggle")?.addEventListener("click", () => {
             const drawer = byId("appcenter-log-drawer");
             setDrawer(Boolean(drawer?.hidden));
         });
+        byId("appcenter-log-copy")?.addEventListener("click", async () => {
+            const pre = byId("appcenter-log-pre");
+            const txt = pre?.textContent?.trim() || "";
+            if (!txt) {
+                toast("Activity log is empty.", "info");
+                return;
+            }
+            try {
+                await navigator.clipboard?.writeText(txt);
+                toast("Copied App Center activity log.", "ok");
+            } catch (e) {
+                toast(String(e), "crit");
+            }
+        });
         byId("appcenter-log-hide")?.addEventListener("click", () => setDrawer(false));
         byId("appcenter-log-clear")?.addEventListener("click", () => {
             const pre = byId("appcenter-log-pre");
             if (pre) pre.textContent = "";
-            if (runningCount === 0) setBadge("Idle", "neutral");
+            if (runningCount === 0) {
+                setBadge("Idle", "neutral");
+                setMeta("");
+            }
         });
         return {
             open: () => setDrawer(true),
+            isOpen: () => Boolean(byId("appcenter-log-drawer") && !byId("appcenter-log-drawer").hidden),
+            setBadge,
+            setMeta,
             start(title) {
                 runningCount++;
                 setDrawer(true);
                 setBadge("⏳ Running…", "warn");
                 append(`[${stamp()}] ▶ ${title}`);
             },
+            info(text) {
+                append(`[${stamp()}] • ${text}`);
+            },
+            step(text) {
+                append(`[${stamp()}] ▸ ${text}`);
+            },
+            stream(text) {
+                if (!text || !String(text).trim()) return;
+                append(`    │ ${String(text).trim()}`);
+            },
             append,
-            finish(title, detail = "", ok = true) {
+            finish(title, detail = "", ok = true, badgeText = null) {
                 runningCount = Math.max(0, runningCount - 1);
                 append(`[${stamp()}] ${ok ? "✅" : "❌"} ${title}`);
                 if (detail && String(detail).trim() && String(detail).trim() !== String(title).trim()) {
                     append(detail);
                 }
                 if (runningCount > 0) setBadge("⏳ Running…", "warn");
-                else setBadge(ok ? "✅ Done" : "❌ Failed", ok ? "ok" : "crit");
+                else {
+                    setBadge(badgeText || (ok ? "✅ Done" : "❌ Failed"), ok ? "ok" : "crit");
+                    setMeta("");
+                }
             }
         };
     })();
@@ -1766,18 +1805,79 @@ function createModulesHub(invoke, helpers) {
     let lastUpdateScan = null;
     const selectedUpgradeIds = new Set();
     const upgradingIds = new Set();
+    const queuedUpgradeIds = new Set();
     const lastUpgradeOutcomes = new Map();
     let batchUpgrading = false;
+    let batchCancelRequested = false;
+    const batchState = {
+        total: 0,
+        done: 0,
+        activeIndex: 0,
+        currentId: "",
+        currentName: "",
+        verified: 0,
+        reboot: 0,
+        unchanged: 0,
+        failed: 0,
+    };
     let updatesScanPromise = null;
     let updatesScanQueued = false;
+
+    const fmtElapsed = (ms) => {
+        const s = Math.max(0, Math.round(ms / 1000));
+        return s >= 60 ? `${Math.floor(s / 60)}m ${s % 60}s` : `${s}s`;
+    };
+    const parseUpgradeOutcomeTag = (msg) => {
+        const m = String(msg || "").match(/^\[(Verified|Restart required|Version unchanged|Version unavailable)\]/);
+        return m ? m[1] : "Verified";
+    };
+
+    if (!window.__cwUpdateProgressListening && window.__TAURI__?.event?.listen) {
+        window.__cwUpdateProgressListening = true;
+        void window.__TAURI__.event.listen("update-center-progress", ({ payload }) => {
+            if (!payload || payload.kind !== "log") return;
+            appCenterLog.stream(payload.message);
+            const prefix = (payload.index && payload.total) ? `[${payload.index}/${payload.total}] ` : "";
+            const label = payload.name || payload.id || "";
+            const statusLine = label ? `${prefix}${label}: ${payload.message}` : `${prefix}${payload.message}`;
+            if (batchUpgrading || upgradingIds.size > 0) {
+                appCenterLog.setMeta(statusLine);
+                show("updates-status", statusLine);
+            }
+        }).catch(() => {});
+    }
 
     function updateBatchUpgradeBtn() {
         const btn = byId("updates-upgrade-selected");
         if (btn) {
-            btn.disabled = selectedUpgradeIds.size === 0 || batchUpgrading;
+            btn.disabled = batchUpgrading || selectedUpgradeIds.size === 0;
             btn.textContent = batchUpgrading
-                ? `⏳ Upgrading Selected (${selectedUpgradeIds.size})…`
+                ? `⏳ Upgrading ${batchState.activeIndex}/${batchState.total}…`
                 : `⬆️ Upgrade Selected (${selectedUpgradeIds.size})`;
+        }
+        const cancelBtn = byId("updates-cancel-batch");
+        if (cancelBtn) {
+            cancelBtn.hidden = !batchUpgrading;
+            cancelBtn.disabled = batchCancelRequested;
+            cancelBtn.textContent = batchCancelRequested ? "⏳ Stopping after current…" : "⏹ Stop Batch";
+        }
+        const scanBtn = byId("updates-scan-btn");
+        if (scanBtn && scanBtn.isConnected) {
+            scanBtn.disabled = Boolean(updatesScanPromise) || batchUpgrading;
+        }
+        const bar = byId("updates-batch-bar");
+        if (bar) {
+            bar.hidden = !batchUpgrading;
+            if (batchUpgrading) {
+                show("updates-batch-label", `Upgrading ${batchState.activeIndex}/${batchState.total}: ${batchState.currentName || batchState.currentId}`);
+                const rebootNote = batchState.reboot ? ` · 🔄 ${batchState.reboot} reboot` : "";
+                show("updates-batch-counts", `${batchState.done}/${batchState.total} done · ✅ ${batchState.verified}${rebootNote} · ⚠ ${batchState.unchanged} · ❌ ${batchState.failed}`);
+                const fill = byId("updates-batch-fill");
+                if (fill) {
+                    const pct = batchState.total > 0 ? Math.max(4, Math.round((batchState.done / batchState.total) * 100)) : 0;
+                    fill.style.width = `${pct}%`;
+                }
+            }
         }
     }
 
@@ -1801,8 +1901,10 @@ function createModulesHub(invoke, helpers) {
         upgradingIds.add(up.id);
         syncUpgradeUiState();
         const label = displayName || up.name;
+        const startedAt = Date.now();
         show(statusTarget, `Upgrading ${label} (${up.id}) via WinGet…`);
-        appCenterLog.start(`Upgrading ${label} (${up.id}) via WinGet…`);
+        appCenterLog.start(`Upgrading ${label} (${up.id}) ${up.version || "?"} → ${up.available || "latest"}…`);
+        appCenterLog.setMeta(label);
         let ok = false;
         try {
             const msg = await invoke("update_center_action", {
@@ -1812,17 +1914,22 @@ function createModulesHub(invoke, helpers) {
                     name: up.name,
                     installed_version: up.version,
                     target_version: up.available,
+                    batch_index: null,
+                    batch_total: null,
                 },
             });
             selectedUpgradeIds.delete(up.id);
-            const tagMatch = String(msg).match(/^\[(Verified|Restart required|Version unchanged|Version unavailable)\]/);
-            const outcome = tagMatch ? tagMatch[1] : "Verified";
+            const outcome = parseUpgradeOutcomeTag(msg);
             const tone = outcome === "Verified" ? "ok" : "warn";
             if (outcome === "Verified") lastUpgradeOutcomes.delete(up.id);
             else lastUpgradeOutcomes.set(up.id, { outcome, tone, msg: String(msg) });
             show(statusTarget, msg);
             if (statusTarget !== "updates-status") show("updates-status", msg);
-            appCenterLog.finish(`Upgrade ${label} (${outcome})`, String(msg), outcome === "Verified" || outcome === "Restart required");
+            appCenterLog.finish(
+                `Upgrade ${label} — ${outcome} (${fmtElapsed(Date.now() - startedAt)})`,
+                String(msg),
+                outcome === "Verified" || outcome === "Restart required"
+            );
             toast(msg, tone, tone === "ok" ? 2800 : 5200);
             ok = true;
         } catch (e) {
@@ -1830,7 +1937,7 @@ function createModulesHub(invoke, helpers) {
             lastUpgradeOutcomes.set(up.id, { outcome: "Failed", tone: "crit", msg: err });
             show(statusTarget, err);
             if (statusTarget !== "updates-status") show("updates-status", err);
-            appCenterLog.finish(`Upgrade failed: ${label}`, err, false);
+            appCenterLog.finish(`Upgrade failed: ${label} (${fmtElapsed(Date.now() - startedAt)})`, err, false);
             toast(err, "warn", 5000);
         } finally {
             upgradingIds.delete(up.id);
@@ -1936,9 +2043,11 @@ function createModulesHub(invoke, helpers) {
             const tr = document.createElement("tr");
             const actionable = isActionableUpgrade(u);
             const isMismatch = !u.ignored && !u.skipped && Boolean(u.likelyFalsePositive);
+            const isUpgrading = upgradingIds.has(u.id);
+            const isQueued = queuedUpgradeIds.has(u.id);
             const cb = document.createElement("input");
             cb.type = "checkbox";
-            cb.disabled = !actionable || upgradingIds.has(u.id) || batchUpgrading;
+            cb.disabled = !actionable || isUpgrading || isQueued || batchUpgrading;
             cb.checked = actionable && selectedUpgradeIds.has(u.id);
             cb.setAttribute("aria-label", `Select ${u.name} for upgrade`);
             cb.addEventListener("change", () => {
@@ -1948,13 +2057,17 @@ function createModulesHub(invoke, helpers) {
             });
             const acts = element("div", "panel-actions");
             if (!u.ignored && !u.skipped) {
-                const isUpgrading = upgradingIds.has(u.id);
+                const upLabel = isUpgrading
+                    ? ((batchUpgrading && batchState.currentId === u.id) ? `⏳ ${batchState.activeIndex}/${batchState.total}…` : "⏳ Upgrading…")
+                    : isQueued
+                        ? "🕒 Queued"
+                        : (isMismatch ? "Force Upgrade" : "Upgrade");
                 const up = actionButton(
-                    isUpgrading ? "⏳ Upgrading…" : (isMismatch ? "Force Upgrade" : "Upgrade"),
+                    upLabel,
                     () => void runPackageUpgrade(u, "updates-status", u.name)
                 );
-                up.disabled = isUpgrading || batchUpgrading;
-                if (actionable) up.className = "console-clear-btn btn-accent-action";
+                up.disabled = isUpgrading || isQueued || batchUpgrading;
+                if (actionable && !isQueued) up.className = "console-clear-btn btn-accent-action";
                 acts.append(up);
 
                 const termBtn = actionButton(">_", (ev) => void runInteractiveUpgrade(u, "updates-status", ev.currentTarget));
@@ -1987,7 +2100,10 @@ function createModulesHub(invoke, helpers) {
             acts.append(pinBtn);
 
             const nameTd = document.createElement("td");
-            nameTd.append(element("div", "", u.name));
+            const nameHead = element("div", "panel-actions");
+            nameHead.append(element("span", "", u.name));
+            if (isQueued) nameHead.append(pill("Queued", "neutral"));
+            nameTd.append(nameHead);
             if (u.falsePositiveReason) {
                 nameTd.append(element("div", "mod-card-sub", `⚠ ${u.falsePositiveReason}`));
             }
@@ -2025,6 +2141,10 @@ function createModulesHub(invoke, helpers) {
     }
 
     async function loadUpdates(forceQueue = false) {
+        if (batchUpgrading) {
+            if (forceQueue) updatesScanQueued = true;
+            return updatesScanPromise;
+        }
         if (updatesScanPromise) {
             if (forceQueue) updatesScanQueued = true;
             return updatesScanPromise;
@@ -2090,15 +2210,16 @@ function createModulesHub(invoke, helpers) {
                 }
 
                 syncUpgradeUiState();
-                show("updates-status", `${data.upgrades.length} WinGet package upgrade(s) found.`);
+                const actionableNow = data.upgrades.filter(isActionableUpgrade).length;
+                const scanMsg = `${data.upgrades.length} WinGet package upgrade(s) found (${actionableNow} actionable).`;
+                show("updates-status", scanMsg);
+                if (appCenterLog.isOpen()) appCenterLog.info(`Rescan complete: ${scanMsg}`);
             } catch (err) {
                 show("updates-status", String(err));
             } finally {
                 updatesScanPromise = null;
-                const currentScanBtn = byId("updates-scan-btn");
-                if (currentScanBtn && currentScanBtn.isConnected) currentScanBtn.disabled = false;
                 updateBatchUpgradeBtn();
-                if (updatesScanQueued) {
+                if (updatesScanQueued && !batchUpgrading) {
                     updatesScanQueued = false;
                     void loadUpdates(false);
                 }
@@ -2124,46 +2245,164 @@ function createModulesHub(invoke, helpers) {
         }
         renderUpdatesTable();
     });
+    byId("updates-cancel-batch")?.addEventListener("click", () => {
+        if (!batchUpgrading || batchCancelRequested) return;
+        batchCancelRequested = true;
+        appCenterLog.info("Stop requested — batch will finish the active installer and cancel remaining queued packages.");
+        updateBatchUpgradeBtn();
+        toast("Stopping batch after current package completes…", "warn");
+    });
     byId("updates-upgrade-selected")?.addEventListener("click", async () => {
         if (batchUpgrading) {
             toast("Batch upgrade is already in progress — please wait.", "info");
             return;
         }
-        const ids = [...selectedUpgradeIds];
-        if (!ids.length) return;
-        batchUpgrading = true;
-        for (const id of ids) upgradingIds.add(id);
-        syncUpgradeUiState();
-        show("updates-status", `Batch upgrading ${ids.length} package(s) via WinGet…`);
-        appCenterLog.start(`Batch upgrading ${ids.length} package(s) via WinGet: ${ids.join(", ")}`);
-        let okBatch = false;
-        try {
-            const msg = await invoke("update_center_action", { action: { kind: "upgrade_batch", ids } });
-            selectedUpgradeIds.clear();
-            show("updates-status", msg);
-            const match = String(msg).match(/(\d+)\/(\d+) (?:succeeded|verified)/);
-            if (match) {
-                const ok = Number(match[1]);
-                const total = Number(match[2]);
-                appCenterLog.finish(`Batch upgrade: ${ok}/${total} verified`, String(msg), ok > 0);
-                toast(`Batch upgrade: ${ok}/${total} verified`, ok === total ? "ok" : ok > 0 ? "warn" : "crit");
-            } else {
-                appCenterLog.finish(`Batch upgraded ${ids.length} package(s)`, String(msg), true);
-                toast(`Batch upgraded ${ids.length} package(s)`, "ok");
+        const scanRows = lastUpdateScan?.upgrades || [];
+        const byIdMap = new Map(scanRows.map((u) => [u.id, u]));
+        const items = scanRows.filter((u) => selectedUpgradeIds.has(u.id));
+        for (const id of selectedUpgradeIds) {
+            if (!items.some((u) => u.id === id)) {
+                items.push(byIdMap.get(id) || { id, name: id, version: "", available: "" });
             }
-            okBatch = true;
-        } catch (err) {
-            show("updates-status", String(err));
-            appCenterLog.finish("Batch upgrade failed", String(err), false);
-            toast(String(err), "crit");
+        }
+        const queue = items.slice(0, 25);
+        if (!queue.length) return;
+        if (items.length > 25) {
+            toast("Batch upgrades are capped at 25 packages per run; remaining items stay selected.", "info", 4000);
+        }
+
+        batchUpgrading = true;
+        batchCancelRequested = false;
+        queuedUpgradeIds.clear();
+        for (const it of queue) {
+            queuedUpgradeIds.add(it.id);
+            lastUpgradeOutcomes.delete(it.id);
+        }
+        Object.assign(batchState, {
+            total: queue.length,
+            done: 0,
+            activeIndex: 1,
+            currentId: queue[0].id,
+            currentName: queue[0].name,
+            verified: 0,
+            reboot: 0,
+            unchanged: 0,
+            failed: 0,
+        });
+
+        const batchStartedAt = Date.now();
+        appCenterLog.start(`Batch upgrade queued (${queue.length} package${queue.length === 1 ? "" : "s"} via WinGet)`);
+        appCenterLog.append(queue.map((it, idx) => `  ${idx + 1}. ${it.name} (${it.id}) ${it.version || "?"} → ${it.available || "latest"}`).join("\n"));
+        syncUpgradeUiState();
+
+        const failedList = [];
+        const unchangedList = [];
+        let cancelledAt = -1;
+
+        try {
+            for (let i = 0; i < queue.length; i++) {
+                if (batchCancelRequested) {
+                    cancelledAt = i;
+                    break;
+                }
+                const item = queue[i];
+                queuedUpgradeIds.delete(item.id);
+                upgradingIds.add(item.id);
+                batchState.activeIndex = i + 1;
+                batchState.currentId = item.id;
+                batchState.currentName = item.name;
+                appCenterLog.setBadge(`⏳ ${i + 1}/${queue.length} · ${item.name}`, "warn");
+                appCenterLog.setMeta(`Starting ${item.id}…`);
+                appCenterLog.step(`[${i + 1}/${queue.length}] Upgrading ${item.name} (${item.id}) ${item.version || "?"} → ${item.available || "latest"}…`);
+                show("updates-status", `[${i + 1}/${queue.length}] Upgrading ${item.name} (${item.id})…`);
+                syncUpgradeUiState();
+
+                const itemStart = Date.now();
+                try {
+                    const msg = await invoke("update_center_action", {
+                        action: {
+                            kind: "upgrade_package",
+                            id: item.id,
+                            name: item.name,
+                            installed_version: item.version || null,
+                            target_version: item.available || null,
+                            batch_index: i + 1,
+                            batch_total: queue.length,
+                        },
+                    });
+                    selectedUpgradeIds.delete(item.id);
+                    const outcome = parseUpgradeOutcomeTag(msg);
+                    const elapsed = fmtElapsed(Date.now() - itemStart);
+                    if (outcome === "Verified") {
+                        batchState.verified++;
+                        lastUpgradeOutcomes.set(item.id, { outcome, tone: "ok", msg: String(msg) });
+                        appCenterLog.info(`[${i + 1}/${queue.length}] ✅ ${item.name} — Verified (${elapsed}) · ${msg}`);
+                    } else if (outcome === "Restart required") {
+                        batchState.reboot++;
+                        lastUpgradeOutcomes.set(item.id, { outcome, tone: "warn", msg: String(msg) });
+                        appCenterLog.info(`[${i + 1}/${queue.length}] 🔄 ${item.name} — Restart required (${elapsed}) · ${msg}`);
+                    } else if (outcome === "Version unchanged") {
+                        batchState.unchanged++;
+                        unchangedList.push(item.id);
+                        lastUpgradeOutcomes.set(item.id, { outcome, tone: "warn", msg: String(msg) });
+                        appCenterLog.info(`[${i + 1}/${queue.length}] ⚠️ ${item.name} — Version unchanged (${elapsed}) · ${msg}`);
+                    } else {
+                        batchState.verified++;
+                        lastUpgradeOutcomes.set(item.id, { outcome, tone: "warn", msg: String(msg) });
+                        appCenterLog.info(`[${i + 1}/${queue.length}] ℹ️ ${item.name} — ${outcome} (${elapsed}) · ${msg}`);
+                    }
+                } catch (err) {
+                    const errStr = String(err);
+                    const elapsed = fmtElapsed(Date.now() - itemStart);
+                    batchState.failed++;
+                    failedList.push(item.id);
+                    selectedUpgradeIds.delete(item.id);
+                    lastUpgradeOutcomes.set(item.id, { outcome: "Failed", tone: "crit", msg: errStr });
+                    appCenterLog.info(`[${i + 1}/${queue.length}] ❌ ${item.name} — Failed (${elapsed}) · ${errStr}`);
+                } finally {
+                    upgradingIds.delete(item.id);
+                    batchState.done++;
+                    syncUpgradeUiState();
+                }
+            }
+
+            if (cancelledAt >= 0) {
+                const skipped = queue.slice(cancelledAt).map((q) => q.id);
+                for (const id of skipped) {
+                    queuedUpgradeIds.delete(id);
+                    selectedUpgradeIds.delete(id);
+                }
+                appCenterLog.info(`⏹ Batch stopped by user; skipped ${skipped.length} remaining package(s): ${skipped.join(", ")}`);
+            }
+
+            const totalElapsed = fmtElapsed(Date.now() - batchStartedAt);
+            const parts = [`${batchState.verified} verified`];
+            if (batchState.reboot) parts.push(`${batchState.reboot} restart required`);
+            if (batchState.unchanged) parts.push(`${batchState.unchanged} unchanged`);
+            if (batchState.failed) parts.push(`${batchState.failed} failed`);
+            const headline = `${cancelledAt >= 0 ? "Batch stopped" : "Batch upgrade complete"} in ${totalElapsed}: ${parts.join(", ")}`;
+            const notes = [];
+            if (failedList.length) notes.push(`Failed (try >_ Terminal or ▶ Launch): ${failedList.join(", ")}`);
+            if (unchangedList.length) notes.push(`Version unchanged: ${unchangedList.join(", ")}`);
+            show("updates-status", headline);
+            const batchOk = batchState.failed === 0 && cancelledAt < 0;
+            const badgeText = batchState.failed > 0
+                ? (batchState.verified > 0 ? "⚠ Partial" : "❌ Failed")
+                : (cancelledAt >= 0 ? "⏹ Stopped" : "✅ Done");
+            appCenterLog.finish(headline, notes.join("\n"), batchOk || batchState.verified > 0, badgeText);
+            toast(headline, batchState.failed === 0 ? (batchState.unchanged === 0 ? "ok" : "warn") : (batchState.verified > 0 ? "warn" : "crit"), 5200);
         } finally {
             batchUpgrading = false;
-            for (const id of ids) upgradingIds.delete(id);
+            batchCancelRequested = false;
+            queuedUpgradeIds.clear();
+            upgradingIds.clear();
+            for (const [id, info] of [...lastUpgradeOutcomes.entries()]) {
+                if (info.outcome === "Verified") lastUpgradeOutcomes.delete(id);
+            }
             syncUpgradeUiState();
         }
-        if (okBatch) {
-            await Promise.all([loadUpdates(true), loadInstalledApps()]);
-        }
+        updatesScanQueued = false;
+        await Promise.all([loadUpdates(false), loadInstalledApps()]);
     });
     byId("updates-winupdate-btn")?.addEventListener("click", () => {
         invoke("update_center_action", { action: { kind: "open_windows_update" } }).catch((e) => show("updates-status", String(e)));

@@ -7,6 +7,7 @@ use std::{
     os::windows::process::CommandExt,
     path::{Path, PathBuf},
     process::{Command, Stdio},
+    sync::Mutex,
     thread,
     time::{Duration, Instant, UNIX_EPOCH},
 };
@@ -44,6 +45,18 @@ pub struct UpdateScan {
     pub corewatch: Option<app_settings::ReleaseStatus>,
 }
 
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct UpdateProgressEvent {
+    pub kind: &'static str, // "log" | "package_start" | "package_done" | "batch_done"
+    pub id: Option<String>,
+    pub name: Option<String>,
+    pub index: Option<usize>,
+    pub total: Option<usize>,
+    pub outcome: Option<String>,
+    pub message: String,
+}
+
 #[derive(Debug, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum UpdateAction {
@@ -55,6 +68,10 @@ pub enum UpdateAction {
         installed_version: Option<String>,
         #[serde(default)]
         target_version: Option<String>,
+        #[serde(default)]
+        batch_index: Option<usize>,
+        #[serde(default)]
+        batch_total: Option<usize>,
     },
     UpgradeInteractive {
         id: String,
@@ -478,6 +495,211 @@ struct TimedOutput {
     timed_out: bool,
 }
 
+pub fn clean_winget_stream_line(raw: &str) -> Option<String> {
+    let cleaned = strip_ansi_and_progress(raw);
+    let no_eol = cleaned.trim_end_matches(['\r', '\n']);
+    let tail = no_eol.rsplit('\r').next().unwrap_or(no_eol);
+    let mut normalized = String::with_capacity(tail.len());
+    let mut prev_space = false;
+    for ch in tail.chars() {
+        if matches!(
+            ch,
+            '█' | '▓'
+                | '▒'
+                | '░'
+                | '▀'
+                | '▄'
+                | '■'
+                | '▉'
+                | '▊'
+                | '▋'
+                | '▌'
+                | '▍'
+                | '▎'
+                | '▏'
+        ) {
+            if !prev_space && !normalized.is_empty() {
+                normalized.push(' ');
+                prev_space = true;
+            }
+            continue;
+        }
+        if ch.is_whitespace() {
+            if !prev_space && !normalized.is_empty() {
+                normalized.push(' ');
+                prev_space = true;
+            }
+        } else {
+            normalized.push(ch);
+            prev_space = false;
+        }
+    }
+    let trimmed = normalized.trim();
+    if trimmed.len() <= 2 || !trimmed.chars().any(|c| c.is_ascii_alphanumeric()) {
+        return None;
+    }
+    Some(trimmed.to_owned())
+}
+
+fn is_winget_progress_meter_line(line: &str) -> bool {
+    line.contains(" KB / ")
+        || line.contains(" MB / ")
+        || line.contains(" GB / ")
+        || line.contains(" B / ")
+        || (line.ends_with('%') && line.len() <= 8)
+}
+
+struct StreamState {
+    last_emit: Instant,
+    last_line: String,
+    last_meter_at: Option<Instant>,
+}
+
+fn read_stream_chunks<R: Read>(mut reader: R, on_line: &(dyn Fn(&str) + Sync)) -> String {
+    let mut raw = Vec::new();
+    let mut pending = Vec::new();
+    let mut buf = [0u8; 4096];
+    loop {
+        match reader.read(&mut buf) {
+            Ok(0) | Err(_) => break,
+            Ok(n) => {
+                let chunk = &buf[..n];
+                raw.extend_from_slice(chunk);
+                for &b in chunk {
+                    if b == b'\n' || b == b'\r' {
+                        if !pending.is_empty() {
+                            let s = String::from_utf8_lossy(&pending);
+                            on_line(&s);
+                            pending.clear();
+                        }
+                    } else {
+                        pending.push(b);
+                    }
+                }
+            }
+        }
+    }
+    if !pending.is_empty() {
+        let s = String::from_utf8_lossy(&pending);
+        on_line(&s);
+    }
+    String::from_utf8_lossy(&raw).into_owned()
+}
+
+fn run_winget_streaming(
+    args: &[&str],
+    timeout: Duration,
+    heartbeat_label: &str,
+    on_line: &(dyn Fn(&str) + Sync),
+) -> Result<TimedOutput, String> {
+    let mut cmd = Command::new("winget.exe");
+    cmd.args(args)
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .creation_flags(CREATE_NO_WINDOW);
+    let mut child = cmd
+        .spawn()
+        .map_err(|e| format!("Failed launching WinGet CLI: {e}"))?;
+    let stdout_pipe = child.stdout.take();
+    let stderr_pipe = child.stderr.take();
+    let state = Mutex::new(StreamState {
+        last_emit: Instant::now(),
+        last_line: String::new(),
+        last_meter_at: None,
+    });
+    let emit_clean = |raw_line: &str| {
+        let Some(cleaned) = clean_winget_stream_line(raw_line) else {
+            return;
+        };
+        let should_emit = {
+            let mut guard = state.lock().unwrap_or_else(|e| e.into_inner());
+            let throttled = guard.last_line == cleaned
+                || (is_winget_progress_meter_line(&cleaned)
+                    && guard
+                        .last_meter_at
+                        .is_some_and(|t| t.elapsed() < Duration::from_millis(2500)));
+            if throttled {
+                false
+            } else {
+                guard.last_emit = Instant::now();
+                if is_winget_progress_meter_line(&cleaned) {
+                    guard.last_meter_at = Some(Instant::now());
+                }
+                guard.last_line = cleaned.clone();
+                true
+            }
+        };
+        if should_emit {
+            on_line(&cleaned);
+        }
+    };
+
+    let start = Instant::now();
+    let mut timed_out = false;
+    let mut status = None;
+    let (stdout, stderr) = thread::scope(|s| {
+        let h_out = s.spawn(|| match stdout_pipe {
+            Some(r) => read_stream_chunks(r, &emit_clean),
+            None => String::new(),
+        });
+        let h_err = s.spawn(|| match stderr_pipe {
+            Some(r) => read_stream_chunks(r, &emit_clean),
+            None => String::new(),
+        });
+
+        loop {
+            match child.try_wait() {
+                Ok(Some(st)) => {
+                    status = Some(st);
+                    break;
+                }
+                Ok(None) => {
+                    if start.elapsed() >= timeout {
+                        let _ = child.kill();
+                        let _ = child.wait();
+                        timed_out = true;
+                        break;
+                    }
+                    let need_heartbeat = {
+                        let mut guard = state.lock().unwrap_or_else(|e| e.into_inner());
+                        if guard.last_emit.elapsed() >= Duration::from_secs(30) {
+                            guard.last_emit = Instant::now();
+                            true
+                        } else {
+                            false
+                        }
+                    };
+                    if need_heartbeat {
+                        on_line(&format!(
+                            "Still running {heartbeat_label} ({}s elapsed)…",
+                            start.elapsed().as_secs()
+                        ));
+                    }
+                    thread::sleep(Duration::from_millis(120));
+                }
+                Err(e) => {
+                    let _ = child.kill();
+                    let _ = h_out.join();
+                    let _ = h_err.join();
+                    return Err(format!("WinGet wait error: {e}"));
+                }
+            }
+        }
+        Ok((
+            h_out.join().unwrap_or_default(),
+            h_err.join().unwrap_or_default(),
+        ))
+    })?;
+
+    Ok(TimedOutput {
+        code: status.and_then(|s| s.code()),
+        success: status.is_some_and(|s| s.success()),
+        stdout,
+        stderr,
+        timed_out,
+    })
+}
+
 fn run_winget_with_timeout(args: &[&str], timeout: Duration) -> Result<TimedOutput, String> {
     let mut cmd = Command::new("winget.exe");
     cmd.args(args)
@@ -679,8 +901,15 @@ fn classify_winget_upgrade_result(
     stderr: &str,
 ) -> Result<String, String> {
     const EXIT_REBOOT_3010: i32 = 3010;
+    const EXIT_MSI_CANCELED_1602: i32 = 1602;
+    const EXIT_MSI_FATAL_1603: i32 = 1603;
+    const EXIT_MSI_BUSY_1618: i32 = 1618;
     const WINGET_REBOOT_REQUIRED: i32 = -1978334962; // 0x8A15010E
     const WINGET_UPDATE_NOT_APPLICABLE: i32 = -1978335189; // 0x8A15002B
+    const WINGET_NO_APPLICABLE_INSTALLER: i32 = -1978335212; // 0x8A150014
+    const WINGET_INSTALLER_HASH_MISMATCH: i32 = -1978335188; // 0x8A15002C
+    const WINGET_ALREADY_INSTALLED: i32 = -1978335135; // 0x8A150061
+    const WINGET_VERSION_NOT_NEWER: i32 = -1978334955; // 0x8A150115
     const WINGET_INSTALLER_FAIL: i32 = -1978335207; // 0x8A150019
     const WINGET_APP_IN_USE: i32 = -1978334963; // 0x8A15010D
     const WINGET_NEEDS_ADMIN: i32 = -1978335146; // 0x8A150056
@@ -688,11 +917,29 @@ fn classify_winget_upgrade_result(
 
     match code {
         Some(0) => Ok(format!("Upgraded {clean_id} via WinGet.")),
+        Some(WINGET_ALREADY_INSTALLED | WINGET_VERSION_NOT_NEWER) => {
+            Ok(format!("WinGet reports {clean_id} is already up to date."))
+        }
         Some(EXIT_REBOOT_3010 | WINGET_REBOOT_REQUIRED) => Ok(format!(
             "Upgraded {clean_id} via WinGet (reboot required to finish)."
         )),
+        Some(EXIT_MSI_CANCELED_1602) => Err(format!(
+            "Upgrade for {clean_id} was canceled (exit code 1602)."
+        )),
+        Some(EXIT_MSI_FATAL_1603) => Err(format!(
+            "{clean_id} installer exited with fatal error 1603 (app may still be running or a Windows reboot is pending) — close the app or use >_ Terminal."
+        )),
+        Some(EXIT_MSI_BUSY_1618) => Err(format!(
+            "Another Windows Installer (MSI) setup was in progress while upgrading {clean_id} (code 1618) — retry after it finishes."
+        )),
         Some(WINGET_UPDATE_NOT_APPLICABLE) => Err(format!(
             "WinGet reports no applicable silent upgrade for {clean_id} (this app likely self-updates — click ▶ Launch to update inside the app, or use >_ Terminal)."
+        )),
+        Some(WINGET_NO_APPLICABLE_INSTALLER) => Err(format!(
+            "WinGet found no compatible silent installer for {clean_id} — try >_ Terminal or ▶ Launch."
+        )),
+        Some(WINGET_INSTALLER_HASH_MISMATCH) => Err(format!(
+            "{clean_id} failed WinGet SHA-256 hash check (vendor updated installer ahead of WinGet manifest) — try ▶ Launch or retry later."
         )),
         Some(WINGET_INSTALLER_FAIL | WINGET_APP_IN_USE) => {
             let detail = clean_winget_tail(stdout);
@@ -853,48 +1100,126 @@ pub fn classify_post_upgrade_outcome(
     )
 }
 
-fn upgrade_one(
+#[allow(clippy::too_many_arguments)]
+fn upgrade_one_streaming(
     clean: &str,
     name_hint: Option<&str>,
     prev_ver: Option<&str>,
     target_ver: Option<&str>,
+    batch_index: Option<usize>,
+    batch_total: Option<usize>,
+    emit: &(dyn Fn(UpdateProgressEvent) + Sync),
 ) -> Result<String, String> {
     if !valid_winget_id(clean) {
         return Err(format!("Invalid WinGet package identifier: {clean}"));
     }
+    let started = Instant::now();
+    let display = name_hint
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .unwrap_or(clean);
+    let prefix = match (batch_index, batch_total) {
+        (Some(idx), Some(tot)) if tot > 0 => format!("[{idx}/{tot}] "),
+        _ => String::new(),
+    };
+    let ver_span = match (prev_ver, target_ver) {
+        (Some(a), Some(b)) => format!(" {a} → {b}"),
+        _ => String::new(),
+    };
+    emit(UpdateProgressEvent {
+        kind: "package_start",
+        id: Some(clean.to_owned()),
+        name: Some(display.to_owned()),
+        index: batch_index,
+        total: batch_total,
+        outcome: None,
+        message: format!("{prefix}Upgrading {display} ({clean}){ver_span}…"),
+    });
+
     let baseline_ver = prev_ver
         .map(str::to_owned)
         .or_else(|| read_installed_version_for_package(clean, name_hint));
-    let out = run_winget_with_timeout(
-        &[
-            "upgrade",
-            "--id",
-            clean,
-            "--exact",
-            "--source",
-            "winget",
-            "--silent",
-            "--accept-package-agreements",
-            "--accept-source-agreements",
-            "--disable-interactivity",
-        ],
-        Duration::from_secs(180),
-    )?;
-    if out.timed_out {
-        return Err(format!(
-            "Silent WinGet upgrade for {clean} timed out after 180s (installer may be waiting on a prompt or open app — close the app or use >_ Terminal)."
-        ));
+
+    let args = [
+        "upgrade",
+        "--id",
+        clean,
+        "--exact",
+        "--source",
+        "winget",
+        "--silent",
+        "--accept-package-agreements",
+        "--accept-source-agreements",
+        "--disable-interactivity",
+    ];
+    let emit_line = |line: &str| {
+        emit(UpdateProgressEvent {
+            kind: "log",
+            id: Some(clean.to_owned()),
+            name: Some(display.to_owned()),
+            index: batch_index,
+            total: batch_total,
+            outcome: None,
+            message: line.to_owned(),
+        });
+    };
+
+    let mut out = run_winget_streaming(&args, Duration::from_secs(600), display, &emit_line)?;
+    if out.code == Some(1618) {
+        emit_line("Windows Installer busy (code 1618) — waiting 4s and retrying once…");
+        thread::sleep(Duration::from_secs(4));
+        out = run_winget_streaming(&args, Duration::from_secs(600), display, &emit_line)?;
     }
-    let _msg = classify_winget_upgrade_result(clean, out.code, &out.stdout, &out.stderr)?;
+
+    let elapsed_s = started.elapsed().as_secs();
+    if out.timed_out {
+        let msg = format!(
+            "Silent WinGet upgrade for {clean} timed out after 600s (installer may be waiting on a prompt or open app — close the app or use >_ Terminal)."
+        );
+        emit(UpdateProgressEvent {
+            kind: "package_done",
+            id: Some(clean.to_owned()),
+            name: Some(display.to_owned()),
+            index: batch_index,
+            total: batch_total,
+            outcome: Some("Failed".into()),
+            message: format!("{prefix}Failed {display} ({elapsed_s}s): {msg}"),
+        });
+        return Err(msg);
+    }
+
+    if let Err(err) = classify_winget_upgrade_result(clean, out.code, &out.stdout, &out.stderr) {
+        emit(UpdateProgressEvent {
+            kind: "package_done",
+            id: Some(clean.to_owned()),
+            name: Some(display.to_owned()),
+            index: batch_index,
+            total: batch_total,
+            outcome: Some("Failed".into()),
+            message: format!("{prefix}Failed {display} ({elapsed_s}s): {err}"),
+        });
+        return Err(err);
+    }
+
+    emit_line(&format!("Verifying installed version for {clean}…"));
     let reboot_required = matches!(out.code, Some(3010 | -1978334962));
     let after_ver = read_installed_version_for_package(clean, name_hint);
-    let (_code, verified_msg) = classify_post_upgrade_outcome(
+    let (outcome, verified_msg) = classify_post_upgrade_outcome(
         clean,
         baseline_ver.as_deref(),
         after_ver.as_deref(),
         target_ver,
         reboot_required,
     );
+    emit(UpdateProgressEvent {
+        kind: "package_done",
+        id: Some(clean.to_owned()),
+        name: Some(display.to_owned()),
+        index: batch_index,
+        total: batch_total,
+        outcome: Some(outcome.to_owned()),
+        message: format!("{prefix}{verified_msg} ({elapsed_s}s)"),
+    });
     Ok(verified_msg)
 }
 
@@ -936,29 +1261,47 @@ fn upgrade_interactive(clean: &str) -> Result<String, String> {
     ))
 }
 
-pub fn execute(dir: Option<&Path>, action: UpdateAction) -> Result<String, String> {
+pub fn execute_with_progress(
+    dir: Option<&Path>,
+    action: UpdateAction,
+    emit: &(dyn Fn(UpdateProgressEvent) + Sync),
+) -> Result<String, String> {
     match action {
         UpdateAction::UpgradePackage {
             id,
             name,
             installed_version,
             target_version,
-        } => upgrade_one(
+            batch_index,
+            batch_total,
+        } => upgrade_one_streaming(
             id.trim(),
             name.as_deref(),
             installed_version.as_deref(),
             target_version.as_deref(),
+            batch_index,
+            batch_total,
+            emit,
         ),
         UpdateAction::UpgradeInteractive { id } => upgrade_interactive(id.trim()),
         UpdateAction::UpgradeBatch { ids } => {
             if ids.is_empty() {
                 return Err("Select at least one package to upgrade.".into());
             }
+            let total = ids.len().min(25);
             let mut ok = 0usize;
             let mut lines = Vec::new();
-            for id in ids.iter().take(25) {
+            for (idx, id) in ids.iter().take(25).enumerate() {
                 let clean = id.trim();
-                match upgrade_one(clean, None, None, None) {
+                match upgrade_one_streaming(
+                    clean,
+                    None,
+                    None,
+                    None,
+                    Some(idx + 1),
+                    Some(total),
+                    emit,
+                ) {
                     Ok(msg) => {
                         if !msg.starts_with("[Version unchanged]") {
                             ok += 1;
@@ -968,11 +1311,20 @@ pub fn execute(dir: Option<&Path>, action: UpdateAction) -> Result<String, Strin
                     Err(e) => lines.push(format!("[FAIL] {clean}: {e}")),
                 }
             }
-            Ok(format!(
-                "Batch upgrade complete: {ok}/{} verified.\n{}",
-                ids.len().min(25),
+            let summary = format!(
+                "Batch upgrade complete: {ok}/{total} verified.\n{}",
                 lines.join("\n")
-            ))
+            );
+            emit(UpdateProgressEvent {
+                kind: "batch_done",
+                id: None,
+                name: None,
+                index: Some(total),
+                total: Some(total),
+                outcome: Some(if ok == total { "Verified" } else { "Partial" }.into()),
+                message: format!("Batch upgrade complete: {ok}/{total} verified."),
+            });
+            Ok(summary)
         }
         UpdateAction::ToggleIgnore { id, ignored } => {
             let mut set = load_ignored(dir);
@@ -1054,6 +1406,37 @@ Long Truncated Name… Foo.Bar.Pkg         1.0.0    1.1.0      winget
             classify_winget_upgrade_result("Microsoft.PowerShell", Some(-1978334967), "", "")
                 .unwrap_err();
         assert!(admin.contains("Administrator"));
+
+        let already = classify_winget_upgrade_result("Git.Git", Some(-1978335135), "", "").unwrap();
+        assert!(already.contains("already up to date"));
+
+        let hash_err =
+            classify_winget_upgrade_result("Vendor.App", Some(-1978335188), "", "").unwrap_err();
+        assert!(hash_err.contains("hash check"));
+
+        let fatal = classify_winget_upgrade_result("App.X", Some(1603), "", "").unwrap_err();
+        assert!(fatal.contains("1603"));
+
+        let busy = classify_winget_upgrade_result("App.Y", Some(1618), "", "").unwrap_err();
+        assert!(busy.contains("1618"));
+    }
+
+    #[test]
+    fn cleans_winget_stream_lines_and_filters_spinner_noise() {
+        assert_eq!(clean_winget_stream_line("   - \r   \\ \r  "), None);
+        assert_eq!(clean_winget_stream_line("████████████████"), None);
+        assert_eq!(
+            clean_winget_stream_line("\x1b[0m  ██████░░░░░░  12.4 MB / 48.0 MB\r\n"),
+            Some("12.4 MB / 48.0 MB".into())
+        );
+        assert_eq!(
+            clean_winget_stream_line("Found GitHub Desktop [GitHub.GitHubDesktop] Version 4.0.0"),
+            Some("Found GitHub Desktop [GitHub.GitHubDesktop] Version 4.0.0".into())
+        );
+        assert!(is_winget_progress_meter_line("12.4 MB / 48.0 MB"));
+        assert!(!is_winget_progress_meter_line(
+            "Successfully verified installer hash"
+        ));
     }
 
     #[test]

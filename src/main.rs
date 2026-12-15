@@ -3924,13 +3924,18 @@ async fn update_center_scan(
 
 #[tauri::command]
 async fn update_center_action(
+    app: tauri::AppHandle,
     store: State<'_, Arc<preferences::Store>>,
     action: update_center::UpdateAction,
 ) -> Result<String, String> {
     let dir = store.directory().map(std::path::Path::to_path_buf);
-    tauri::async_runtime::spawn_blocking(move || update_center::execute(dir.as_deref(), action))
-        .await
-        .map_err(|e| e.to_string())?
+    tauri::async_runtime::spawn_blocking(move || {
+        update_center::execute_with_progress(dir.as_deref(), action, &move |ev| {
+            let _ = tauri::Emitter::emit(&app, "update-center-progress", &ev);
+        })
+    })
+    .await
+    .map_err(|e| e.to_string())?
 }
 
 #[tauri::command]
