@@ -1795,24 +1795,24 @@ html[data-streamer-mode="on"] .nav-menu-item[data-streamer-sensitive="true"]::af
    (Placed after base grid & card rules so overrides win cleanly)
    ========================================================================= */
 .dashboard-card[data-card-family="custom"],
-.dashboard-card[data-card-family="custom"] * {
+.dashboard-card[data-card-family="custom"] *:not(.ctrl-collapse) {
     font-family: var(--cw-card-font-family) !important;
     font-variant-numeric: tabular-nums;
 }
 .dashboard-card[data-card-font="mono"]:not([data-card-family="custom"]),
-.dashboard-card[data-card-font="mono"]:not([data-card-family="custom"]) * {
+.dashboard-card[data-card-font="mono"]:not([data-card-family="custom"]) *:not(.ctrl-collapse) {
     font-family: "Cascadia Mono", Consolas, "Courier New", monospace !important;
     font-variant-numeric: tabular-nums;
 }
 .dashboard-card[data-card-font="condensed"],
-.dashboard-card[data-card-font="condensed"] * {
+.dashboard-card[data-card-font="condensed"] *:not(.ctrl-collapse) {
     font-stretch: condensed;
     letter-spacing: -0.02em;
 }
 .dashboard-card[data-card-font="bold"] {
     font-weight: 600;
 }
-.dashboard-card[data-card-font="bold"] :is(.metric-label, .metric-value, .metric-metadata, .data-field, .data-field-split, .net-node, .video-metric-item, td, span, strong, button) {
+.dashboard-card[data-card-font="bold"] :is(.metric-label, .metric-value, .metric-metadata, .data-field, .data-field-split, .net-node, .video-metric-item, td, span, strong, button:not(.ctrl-collapse)) {
     font-weight: 700;
 }
 .dashboard-card[data-card-font="italic"],
@@ -1991,7 +1991,7 @@ html[data-streamer-mode="on"] .nav-menu-item[data-streamer-sensitive="true"]::af
     margin: 0 !important;
     padding: 0 !important;
 }
-.dashboard-card[data-card-header="compact"] > :is(.card-header-bar, .console-header-row) .card-ctrl-btn {
+.dashboard-card[data-card-header="compact"] > :is(.card-header-bar, .console-header-row) .card-ctrl-btn:not(.ctrl-collapse) {
     padding: 0 3px !important;
     min-width: 14px !important;
     font-size: calc(9px * var(--cw-font-scale, 1)) !important;
@@ -2001,6 +2001,27 @@ html[data-streamer-mode="on"] .nav-menu-item[data-streamer-sensitive="true"]::af
     padding: 0 5px !important;
     font-size: calc(9px * var(--cw-font-scale, 1)) !important;
     line-height: 1.1 !important;
+}
+/* Keep collapse/expand toggles (+ / -) fixed regardless of font scale, family, density, or header mode */
+.dashboard-card .card-ctrl-btn.ctrl-collapse,
+#dock-cards .card-ctrl-btn.ctrl-collapse {
+    width: 18px !important;
+    min-width: 18px !important;
+    max-width: 18px !important;
+    height: 18px !important;
+    min-height: 18px !important;
+    max-height: 18px !important;
+    padding: 0 !important;
+    margin: 0 !important;
+    box-sizing: border-box !important;
+    flex: 0 0 18px !important;
+    font-family: 'Consolas', monospace !important;
+    font-size: 11px !important;
+    font-weight: 800 !important;
+    font-style: normal !important;
+    font-stretch: normal !important;
+    letter-spacing: 0 !important;
+    line-height: 1 !important;
 }
 #tabViewHost { position: relative; z-index: 1; display: flex; flex-direction: column; flex: 1 1 auto; min-height: 0; min-width: 0; }
 #tabViewHost:empty { display: none; }

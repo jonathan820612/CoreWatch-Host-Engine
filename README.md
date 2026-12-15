@@ -11,7 +11,7 @@ Built in **native Rust**, **Tauri v2**, **WebView2**, and direct **Win32 / PawnI
 [![Latest Release](https://img.shields.io/github/v/release/jonathan820612/CoreWatch-Host-Engine?include_prereleases&style=flat-square&color=3b82f6)](https://github.com/jonathan820612/CoreWatch-Host-Engine/releases)
 [![Engine](https://img.shields.io/badge/Engine-Rust%20%2B%20Tauri%20v2-DEA584?style=flat-square)](Cargo.toml)
 [![Platform](https://img.shields.io/badge/Platform-Windows%2010%20%2F%2011%20(x64)-0078D6?style=flat-square)](https://github.com/jonathan820612/CoreWatch-Host-Engine/releases)
-[![Wiki](https://img.shields.io/badge/Docs-Official%20Wiki-2ea44f?style=flat-square)](docs/wiki/Home.md)
+[![Wiki](https://img.shields.io/badge/Docs-Official%20Wiki-2ea44f?style=flat-square)](https://github.com/jonathan820612/RustCoreWatch-Host-Engine/wiki)
 [![Support RustCoreWatch on Ko-fi](https://img.shields.io/badge/Ko--fi-Support%20the%20developer-FF6433?style=flat-square&logo=kofi&logoColor=white)](https://ko-fi.com/rustcorewatch)
 
 <br />
@@ -67,7 +67,7 @@ If RustCoreWatch helps you, please consider supporting development on [Ko-fi](ht
 - **WinGet**: `winget install rustcorewatch` *(pending `microsoft/winget-pkgs` merge; local manifest in [`manifests/winget/`](manifests/winget/))*.
 
 > [!TIP]
-> **SHA-256 & Signature Verification:** See the **[Building, Signing & Verification Wiki](docs/wiki/Building-and-Verification.md)** for release checksum verification, Authenticode publisher details, and Defender audit info.
+> **SHA-256 & Signature Verification:** See the **[Building, Signing & Verification Wiki](https://github.com/jonathan820612/RustCoreWatch-Host-Engine/wiki/Building-and-Verification)** for release checksum verification, Authenticode publisher details, and Defender audit info.
 
 ---
 
@@ -82,23 +82,23 @@ If RustCoreWatch helps you, please consider supporting development on [Ko-fi](ht
 - **🛡️ Anti-Cheat Guardrails**: Automatic **Anti-Cheat Safe Mode** in Game Profiles, protected process/service denylists for **Riot Vanguard / EAC / BattlEye / EA Javelin / FACEIT**, and build-time `Test-AntiCheatAudit.ps1` verification.
 
 > [!NOTE]
-> **🛡️ Anti-Cheat Safe by Design:** RustCoreWatch uses zero DLL injection, zero game memory hooks, and ETW-based Micro-HUD FPS (`Microsoft-Windows-DXGI`). See the **[Anti-Cheat Safety & Guardrails Wiki](docs/wiki/Anti-Cheat-Safety.md)** for PawnIO vs. legacy WinRing0 and ViGEmBus guidance.
+> **🛡️ Anti-Cheat Safe by Design:** RustCoreWatch uses zero DLL injection, zero game memory hooks, and ETW-based Micro-HUD FPS (`Microsoft-Windows-DXGI`). See the **[Anti-Cheat Safety & Guardrails Wiki](https://github.com/jonathan820612/RustCoreWatch-Host-Engine/wiki/Anti-Cheat-Safety)** for PawnIO vs. legacy WinRing0 and ViGEmBus guidance.
 
-For full changelogs (`v2.4.0-beta.2` → `v2.2`), see **[Release Notes](docs/wiki/Release-Notes.md)**.
+For full changelogs (`v2.4.0-beta.2` → `v2.2`), see **[Release Notes](https://github.com/jonathan820612/RustCoreWatch-Host-Engine/wiki/Release-Notes)**.
 
 ---
 
 ## Core Modules & Documentation Wiki
 
-Every module in RustCoreWatch has a dedicated guide in the **[Official Wiki](docs/wiki/Home.md)** (`docs/wiki/`):
+Every module in RustCoreWatch has a dedicated guide in the **[Official Wiki](https://github.com/jonathan820612/RustCoreWatch-Host-Engine/wiki)** (`docs/wiki/`):
 
 | Category | Modules & Wiki Guides |
 | --- | --- |
-| **Core Telemetry** | [📟 Dashboard](docs/wiki/Dashboard.md) · [🩺 Quick Health Check](docs/wiki/Quick-Health-Check.md) · [📡 Network](docs/wiki/Network.md) · [🧭 Tasks & Ports](docs/wiki/Tasks-and-Ports.md) · [🩺 UltimaDiagX](docs/wiki/UltimaDiagX.md) |
-| **🎮 Gaming** | [🎲 Steam Profile & Library](docs/wiki/Steam-Profile-and-Library.md) · [🕹️ Input & HID Lab](docs/wiki/Gamepad-and-Controller-Lab.md) · [📡 Bluetooth Devices](docs/wiki/Gaming-and-Wireless-Devices.md) · [🌈 RGB Lighting Studio](docs/wiki/RGB-Lighting-Studio.md) · [🛡️ Anti-Cheat Safety](docs/wiki/Anti-Cheat-Safety.md) |
-| **🛡️ Ops & Guard** | [📱 Phone Link (Android Hub)](docs/wiki/Phone-Link.md) · [🔔 Smart Alerts](docs/wiki/Smart-Alerts.md) · [📸 Snapshots & Diff](docs/wiki/System-Snapshots-and-Diff.md) · [💾 Backup & Sync](docs/wiki/Backup-and-Folder-Sync.md) · [🔋 Battery](docs/wiki/Battery-and-Peripherals.md) · [🛡️ Security & Repair](docs/wiki/Security-and-Repair.md) |
-| **🧰 System** | [🌡️ Thermal & Cooling Lab](docs/wiki/Thermal-and-Cooling-Lab.md) · [📦 App & Install Center](docs/wiki/App-Center.md) · [🗺️ Disk Map & Partitioner](docs/wiki/Disk-Map.md) · [✍️ WriteWatch](docs/wiki/WriteWatch.md) · [⚡ Profiles & Scenes](docs/wiki/System-Profiles-and-Modes.md) · [🚀 Startup](docs/wiki/Startup-Apps.md) · [🧩 Devices & Drivers](docs/wiki/Devices-and-Drivers.md) |
-| **💻 Dev & SDK** | [🐙 GitHub](docs/wiki/GitHub-Manager.md) · [📋 Jira](docs/wiki/Jira-Manager.md) · [🐧 WSL](docs/wiki/WSL-Manager.md) · [🐳 Docker](docs/wiki/Docker-and-Dev-Services.md) · [🔐 SSH](docs/wiki/SSH-and-Certificates.md) · [🌐 Homelab](docs/wiki/Multi-PC-Homelab.md) · [🧩 Plugins & SDK](docs/wiki/Plugins-and-Extension-SDK.md) |
+| **Core Telemetry** | [📟 Dashboard](https://github.com/jonathan820612/RustCoreWatch-Host-Engine/wiki/Dashboard) · [🩺 Quick Health Check](https://github.com/jonathan820612/RustCoreWatch-Host-Engine/wiki/Quick-Health-Check) · [📡 Network](https://github.com/jonathan820612/RustCoreWatch-Host-Engine/wiki/Network) · [🧭 Tasks & Ports](https://github.com/jonathan820612/RustCoreWatch-Host-Engine/wiki/Tasks-and-Ports) · [🩺 UltimaDiagX](https://github.com/jonathan820612/RustCoreWatch-Host-Engine/wiki/UltimaDiagX) |
+| **🎮 Gaming** | [🎲 Steam Profile & Library](https://github.com/jonathan820612/RustCoreWatch-Host-Engine/wiki/Steam-Profile-and-Library) · [🕹️ Input & HID Lab](https://github.com/jonathan820612/RustCoreWatch-Host-Engine/wiki/Gamepad-and-Controller-Lab) · [📡 Bluetooth Devices](https://github.com/jonathan820612/RustCoreWatch-Host-Engine/wiki/Gaming-and-Wireless-Devices) · [🌈 RGB Lighting Studio](https://github.com/jonathan820612/RustCoreWatch-Host-Engine/wiki/RGB-Lighting-Studio) · [🛡️ Anti-Cheat Safety](https://github.com/jonathan820612/RustCoreWatch-Host-Engine/wiki/Anti-Cheat-Safety) |
+| **🛡️ Ops & Guard** | [📱 Phone Link (Android Hub)](https://github.com/jonathan820612/RustCoreWatch-Host-Engine/wiki/Phone-Link) · [🔔 Smart Alerts](https://github.com/jonathan820612/RustCoreWatch-Host-Engine/wiki/Smart-Alerts) · [📸 Snapshots & Diff](https://github.com/jonathan820612/RustCoreWatch-Host-Engine/wiki/System-Snapshots-and-Diff) · [💾 Backup & Sync](https://github.com/jonathan820612/RustCoreWatch-Host-Engine/wiki/Backup-and-Folder-Sync) · [🔋 Battery](https://github.com/jonathan820612/RustCoreWatch-Host-Engine/wiki/Battery-and-Peripherals) · [🛡️ Security & Repair](https://github.com/jonathan820612/RustCoreWatch-Host-Engine/wiki/Security-and-Repair) |
+| **🧰 System** | [🌡️ Thermal & Cooling Lab](https://github.com/jonathan820612/RustCoreWatch-Host-Engine/wiki/Thermal-and-Cooling-Lab) · [📦 App & Install Center](https://github.com/jonathan820612/RustCoreWatch-Host-Engine/wiki/App-Center) · [🗺️ Disk Map & Partitioner](https://github.com/jonathan820612/RustCoreWatch-Host-Engine/wiki/Disk-Map) · [✍️ WriteWatch](https://github.com/jonathan820612/RustCoreWatch-Host-Engine/wiki/WriteWatch) · [⚡ Profiles & Scenes](https://github.com/jonathan820612/RustCoreWatch-Host-Engine/wiki/System-Profiles-and-Modes) · [🚀 Startup](https://github.com/jonathan820612/RustCoreWatch-Host-Engine/wiki/Startup-Apps) · [🧩 Devices & Drivers](https://github.com/jonathan820612/RustCoreWatch-Host-Engine/wiki/Devices-and-Drivers) |
+| **💻 Dev & SDK** | [🐙 GitHub](https://github.com/jonathan820612/RustCoreWatch-Host-Engine/wiki/GitHub-Manager) · [📋 Jira](https://github.com/jonathan820612/RustCoreWatch-Host-Engine/wiki/Jira-Manager) · [🐧 WSL](https://github.com/jonathan820612/RustCoreWatch-Host-Engine/wiki/WSL-Manager) · [🐳 Docker](https://github.com/jonathan820612/RustCoreWatch-Host-Engine/wiki/Docker-and-Dev-Services) · [🔐 SSH](https://github.com/jonathan820612/RustCoreWatch-Host-Engine/wiki/SSH-and-Certificates) · [🌐 Homelab](https://github.com/jonathan820612/RustCoreWatch-Host-Engine/wiki/Multi-PC-Homelab) · [🧩 Plugins & SDK](https://github.com/jonathan820612/RustCoreWatch-Host-Engine/wiki/Plugins-and-Extension-SDK) |
 
 ---
 
@@ -109,7 +109,7 @@ Every module in RustCoreWatch has a dedicated guide in the **[Official Wiki](doc
 .\build\Build-Beta.ps1 -SkipInstaller
 ```
 
-- **[Wiki Home](docs/wiki/Home.md)** — Full module-by-module documentation (`docs/wiki/`)
-- **[Building, Signing & Verification](docs/wiki/Building-and-Verification.md)** — Prerequisites, manual `cargo` commands, CLI flags & SHA-256 verification
+- **[Wiki Home](https://github.com/jonathan820612/RustCoreWatch-Host-Engine/wiki)** — Full module-by-module documentation (`docs/wiki/`)
+- **[Building, Signing & Verification](https://github.com/jonathan820612/RustCoreWatch-Host-Engine/wiki/Building-and-Verification)** — Prerequisites, manual `cargo` commands, CLI flags & SHA-256 verification
 - **[Plugin SDK Guide](docs/PLUGIN-SDK.md)** — Build custom PowerShell, Python, Node, or auto-compiled Rust `.rs` plugins
 - **[Roadmap](ROADMAP.md)** · **[Security Policy](SECURITY.md)** · **[Privacy Policy](PRIVACY.md)** · **[Windows CI](https://github.com/jonathan820612/CoreWatch-Host-Engine/actions/workflows/windows.yml)**
