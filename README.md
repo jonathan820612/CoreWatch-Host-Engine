@@ -16,7 +16,34 @@ Built in **native Rust**, **Tauri v2**, **WebView2**, and direct **Win32 / PawnI
 
 <br />
 
-![RustCoreWatch Live Dashboard](images/dashboard-cover.jpg)
+<a href="images/dashboard-cover.jpg">
+  <img src="images/dashboard-cover.jpg" alt="RustCoreWatch Live Dashboard — Blossom Pulse Theme" width="760" />
+</a>
+
+<p><sub><b>Default Theme:</b> Blossom Pulse &nbsp;·&nbsp; Click any alternate theme below to view full size</sub></p>
+
+<table>
+  <tr>
+    <td align="center" width="33%">
+      <a href="images/theme-cyberpunk-neon.jpg">
+        <img src="images/theme-cyberpunk-neon.jpg" alt="Cyberpunk Neon Theme" width="240" />
+      </a><br />
+      <sub><b>Cyberpunk Neon</b></sub>
+    </td>
+    <td align="center" width="33%">
+      <a href="images/theme-daylight-slate.jpg">
+        <img src="images/theme-daylight-slate.jpg" alt="Daylight Slate Theme" width="240" />
+      </a><br />
+      <sub><b>Daylight Slate (Light)</b></sub>
+    </td>
+    <td align="center" width="33%">
+      <a href="images/theme-synthwave-sunset.jpg">
+        <img src="images/theme-synthwave-sunset.jpg" alt="Synthwave Sunset Theme" width="240" />
+      </a><br />
+      <sub><b>Synthwave Sunset</b></sub>
+    </td>
+  </tr>
+</table>
 
 </div>
 
