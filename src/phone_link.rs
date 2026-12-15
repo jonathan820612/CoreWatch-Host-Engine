@@ -316,7 +316,11 @@ pub fn snapshot() -> PhoneLinkSnapshot {
         };
 
         let mut android_version = String::new();
-        let mut ip_address = serial.split(':').next().filter(|_| serial.contains(':')).map(str::to_owned);
+        let mut ip_address = serial
+            .split(':')
+            .next()
+            .filter(|_| serial.contains(':'))
+            .map(str::to_owned);
         let mut battery_percent = None;
         let mut battery_temp_c = None;
         let mut charging = false;
@@ -328,7 +332,8 @@ pub fn snapshot() -> PhoneLinkSnapshot {
             {
                 model = m.trim().to_owned();
             }
-            if let Some(ver) = adb_shell(adb_path, &serial, &["getprop", "ro.build.version.release"])
+            if let Some(ver) =
+                adb_shell(adb_path, &serial, &["getprop", "ro.build.version.release"])
             {
                 android_version = ver.trim().to_owned();
             }
@@ -528,8 +533,7 @@ pub fn execute(action: PhoneLinkAction) -> Result<String, String> {
                 .map(|d| d.as_secs())
                 .unwrap_or(0);
             let dest = pics.join(format!("CoreWatch-Phone-{ts}.png"));
-            fs::write(&dest, &out.stdout)
-                .map_err(|e| format!("Failed saving screenshot: {e}"))?;
+            fs::write(&dest, &out.stdout).map_err(|e| format!("Failed saving screenshot: {e}"))?;
             let _ = dashboard_actions::shell_open(&dest.to_string_lossy(), None, false);
             Ok(format!("Saved & opened screenshot: {}", dest.display()))
         }
@@ -612,7 +616,13 @@ fn download_and_extract_zip(url: &str, dest_dir: &Path, zip_name: &str) -> Resul
          Remove-Item -LiteralPath '{zip_str}' -Force -ErrorAction SilentlyContinue"
     );
     let out = Command::new(ps)
-        .args(["-NoProfile", "-ExecutionPolicy", "Bypass", "-Command", &script])
+        .args([
+            "-NoProfile",
+            "-ExecutionPolicy",
+            "Bypass",
+            "-Command",
+            &script,
+        ])
         .creation_flags(CREATE_NO_WINDOW)
         .output()
         .map_err(|e| format!("Failed launching PowerShell downloader: {e}"))?;
@@ -630,8 +640,8 @@ fn download_and_extract_zip(url: &str, dest_dir: &Path, zip_name: &str) -> Resul
 }
 
 fn install_phone_tool(tool: &str) -> Result<String, String> {
-    let tools_dir = corewatch_tools_dir()
-        .ok_or("Could not resolve %LOCALAPPDATA% for CoreWatch tools.")?;
+    let tools_dir =
+        corewatch_tools_dir().ok_or("Could not resolve %LOCALAPPDATA% for CoreWatch tools.")?;
 
     match tool.trim().to_ascii_lowercase().as_str() {
         "adb" => {
@@ -642,7 +652,10 @@ fn install_phone_tool(tool: &str) -> Result<String, String> {
             )?;
             let exe = adb_executable()
                 .ok_or("Extracted platform-tools ZIP, but adb.exe was not found.")?;
-            Ok(format!("Installed ADB (Android Platform-Tools) to {}.", exe.display()))
+            Ok(format!(
+                "Installed ADB (Android Platform-Tools) to {}.",
+                exe.display()
+            ))
         }
         "scrcpy" => {
             let resp = crate::secrets::http_request(
@@ -655,7 +668,10 @@ fn install_phone_tool(tool: &str) -> Result<String, String> {
                 512 * 1024,
             )?;
             if !(200..300).contains(&resp.status) {
-                return Err(format!("GitHub scrcpy release lookup returned HTTP {}.", resp.status));
+                return Err(format!(
+                    "GitHub scrcpy release lookup returned HTTP {}.",
+                    resp.status
+                ));
             }
             let val: serde_json::Value = serde_json::from_slice(&resp.body)
                 .map_err(|e| format!("Failed parsing scrcpy release metadata: {e}"))?;
@@ -673,8 +689,8 @@ fn install_phone_tool(tool: &str) -> Result<String, String> {
 
             let sc_dir = tools_dir.join("scrcpy");
             download_and_extract_zip(&zip_url, &sc_dir, "cw-scrcpy.zip")?;
-            let exe = scrcpy_executable()
-                .ok_or("Extracted scrcpy ZIP, but scrcpy.exe was not found.")?;
+            let exe =
+                scrcpy_executable().ok_or("Extracted scrcpy ZIP, but scrcpy.exe was not found.")?;
             Ok(format!("Installed scrcpy to {}.", exe.display()))
         }
         other => Err(format!("Unsupported tool: {other}")),

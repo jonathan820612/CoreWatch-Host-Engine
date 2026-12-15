@@ -3072,6 +3072,7 @@ async function start() {
         // Sub-view deep links
         { cat: "View", label: "🔌 Network: Adapters & IP", hint: "IPv4, DNS presets & link status", hidden: () => hiddenModules.includes("netmanager"), run: () => void selectView("network", "adapters") },
         { cat: "View", label: "🧪 Network: Active Diagnostics", hint: "Ordered 4-stage check, Dropout Recorder, Ping & DNS", hidden: () => hiddenModules.includes("netmanager"), run: () => void selectView("network", "diagnostics") },
+        { cat: "View", label: "📊 Network: App Traffic & Connections", hint: "Monitor per-app incoming/outgoing traffic, process watch & firewall blocks", hidden: () => hiddenModules.includes("netmanager"), run: () => void selectView("network", "traffic") },
         { cat: "Check", label: "🐢 Why is my PC slow? (Slowdown Check)", hint: "Live telemetry, 24h Historian spikes, tasks, startup & throttling + Before/After diff", run: () => void openSlowdownCheck(false) },
         { cat: "Check", label: "⚙️ Run Config Doctor (XMP / 60 Hz / ReBAR / PCIe)", hint: "On-demand silent misconfiguration check", run: () => void openConfigDoctor() },
         { cat: "Action", label: "📋 Copy Redacted Diagnostic Summary", hint: "Copy anonymized version, privilege, backend & alert brief", run: () => void copyRedactedDiagnosticSummary() },

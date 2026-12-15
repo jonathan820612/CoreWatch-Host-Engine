@@ -34,6 +34,7 @@ mod installed_apps;
 mod jira;
 mod module_access;
 mod native;
+mod net_traffic;
 mod network;
 mod network_test;
 mod night_light;
@@ -240,6 +241,7 @@ struct Dashboard {
     disk_scan: Arc<disk_map::State>,
     write_watch: Arc<write_watch::WriteWatchState>,
     dropout_recorder: Arc<network_test::DropoutRecorder>,
+    net_traffic: Arc<net_traffic::NetTrafficMonitor>,
     diagnostics_report: Mutex<Option<Arc<diagnostics::Report>>>,
     window_lock_mode: Mutex<preferences::WindowLockMode>,
     locked_position: Mutex<Option<tauri::PhysicalPosition<i32>>>,
@@ -2027,6 +2029,7 @@ pub(crate) fn perform_safe_shutdown(app: &tauri::AppHandle) {
                 d.sensors.stop();
                 d.write_watch.stop_watcher();
                 d.dropout_recorder.stop();
+                d.net_traffic.stop();
             }
             crate::gamepad::stop_all_rumble();
             crate::input_lab::stop_if_running();
@@ -2212,6 +2215,135 @@ fn network_dropout_export(state: State<'_, Arc<Dashboard>>, redacted: Option<boo
     state
         .dropout_recorder
         .export_report(redacted.unwrap_or(true))
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct NetTrafficActionResult {
+    snapshot: Option<net_traffic::NetTrafficSnapshot>,
+    message: String,
+    report: Option<String>,
+}
+
+#[tauri::command]
+async fn network_traffic_sample(
+    state: State<'_, Arc<Dashboard>>,
+) -> Result<net_traffic::NetTrafficSnapshot, String> {
+    let mon = state.net_traffic.clone();
+    tauri::async_runtime::spawn_blocking(move || mon.sample())
+        .await
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+async fn network_traffic_action(
+    state: State<'_, Arc<Dashboard>>,
+    action: net_traffic::NetTrafficAction,
+) -> Result<NetTrafficActionResult, String> {
+    if state.smoke_test {
+        let mon = state.net_traffic.clone();
+        return tauri::async_runtime::spawn_blocking(move || NetTrafficActionResult {
+            snapshot: Some(mon.sample()),
+            message: "Skipped action in smoke test mode.".into(),
+            report: None,
+        })
+        .await
+        .map_err(|e| e.to_string());
+    }
+    let mon = state.net_traffic.clone();
+    tauri::async_runtime::spawn_blocking(move || match action {
+        net_traffic::NetTrafficAction::Start => {
+            mon.start()?;
+            let snap = mon.sample();
+            Ok(NetTrafficActionResult {
+                message: if snap.etw_active {
+                    "App Traffic Monitor started (Admin ETW Kernel-Network live bytes).".into()
+                } else {
+                    "App Traffic Monitor started (Standard User endpoint mode).".into()
+                },
+                snapshot: Some(snap),
+                report: None,
+            })
+        }
+        net_traffic::NetTrafficAction::Stop => {
+            mon.stop();
+            Ok(NetTrafficActionResult {
+                snapshot: Some(mon.sample()),
+                message: "App Traffic Monitor stopped (zero idle overhead).".into(),
+                report: None,
+            })
+        }
+        net_traffic::NetTrafficAction::Reset => {
+            mon.reset();
+            Ok(NetTrafficActionResult {
+                snapshot: Some(mon.sample()),
+                message: "Cleared session traffic counters & endpoint history.".into(),
+                report: None,
+            })
+        }
+        net_traffic::NetTrafficAction::WatchPid { pid } => {
+            if pid.is_some() && !mon.is_running() {
+                let _ = mon.start();
+            }
+            mon.set_watched_pid(pid);
+            let msg = match pid {
+                Some(p) => format!("Watching process PID {p} (live monitor active)."),
+                None => "Cleared focused process watch.".into(),
+            };
+            Ok(NetTrafficActionResult {
+                snapshot: Some(mon.sample()),
+                message: msg,
+                report: None,
+            })
+        }
+        net_traffic::NetTrafficAction::SetResolveDns { enabled } => {
+            mon.set_resolve_dns(enabled);
+            Ok(NetTrafficActionResult {
+                snapshot: Some(mon.sample()),
+                message: if enabled {
+                    "Async hostname resolution (PTR) enabled.".into()
+                } else {
+                    "Async hostname resolution disabled.".into()
+                },
+                report: None,
+            })
+        }
+        net_traffic::NetTrafficAction::BlockApp { exe_path, block } => {
+            let msg = net_traffic::set_app_firewall_block(&exe_path, block)?;
+            mon.invalidate_firewall_cache();
+            Ok(NetTrafficActionResult {
+                snapshot: Some(mon.sample()),
+                message: msg,
+                report: None,
+            })
+        }
+        net_traffic::NetTrafficAction::RevealExe { path } => {
+            dashboard_actions::reveal_in_explorer(std::path::Path::new(&path))?;
+            Ok(NetTrafficActionResult {
+                snapshot: None,
+                message: format!("Revealed {path}"),
+                report: None,
+            })
+        }
+        net_traffic::NetTrafficAction::EndProcess { pid } => {
+            let msg = write_watch::terminate_process(pid)?;
+            Ok(NetTrafficActionResult {
+                snapshot: Some(mon.sample()),
+                message: msg,
+                report: None,
+            })
+        }
+        net_traffic::NetTrafficAction::ExportReport { redacted } => {
+            let report = mon.export_markdown(redacted);
+            Ok(NetTrafficActionResult {
+                snapshot: None,
+                message: "Copied App Traffic report.".into(),
+                report: Some(report),
+            })
+        }
+    })
+    .await
+    .map_err(|e| e.to_string())?
 }
 
 #[tauri::command]
@@ -3699,9 +3831,11 @@ async fn steam_profile_load(
         });
     }
     let dir = store.directory().map(std::path::Path::to_path_buf);
-    tauri::async_runtime::spawn_blocking(move || steam_profile::load_snapshot(dir.as_deref(), query.as_deref()))
-        .await
-        .map_err(|e| e.to_string())
+    tauri::async_runtime::spawn_blocking(move || {
+        steam_profile::load_snapshot(dir.as_deref(), query.as_deref())
+    })
+    .await
+    .map_err(|e| e.to_string())
 }
 
 #[tauri::command]
@@ -5212,6 +5346,8 @@ fn main() {
             network_dropout_stop,
             network_dropout_status,
             network_dropout_export,
+            network_traffic_sample,
+            network_traffic_action,
             network_adapters,
             network_tables,
             run_network_diagnostic,

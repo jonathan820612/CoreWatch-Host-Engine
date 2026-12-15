@@ -47,7 +47,9 @@ impl HardwareModules {
             app.state::<Arc<Dashboard>>().write_watch.stop_watcher();
         }
         if !modules.available("netmanager") {
-            app.state::<Arc<Dashboard>>().dropout_recorder.stop();
+            let dash = app.state::<Arc<Dashboard>>();
+            dash.dropout_recorder.stop();
+            dash.net_traffic.stop();
         }
         if !modules.available("gameblackbox") {
             app.state::<Arc<crate::game_blackbox::BlackboxEngine>>()
@@ -77,6 +79,7 @@ fn command_module(command: &str) -> Option<&'static str> {
         ("diagnostics_", "diagx"),
         ("tasks_", "tasksports"),
         ("network_dropout_", "netmanager"),
+        ("network_traffic_", "netmanager"),
         ("disk_map_", "diskmap"),
         ("writewatch_", "writewatch"),
         ("dp_", "diskmap"),

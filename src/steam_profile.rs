@@ -288,7 +288,11 @@ pub fn parse_login_users(steam_path: &Path) -> Vec<SteamLocalAccount> {
         }
     }
 
-    out.sort_by(|a, b| b.most_recent.cmp(&a.most_recent).then(a.persona_name.cmp(&b.persona_name)));
+    out.sort_by(|a, b| {
+        b.most_recent
+            .cmp(&a.most_recent)
+            .then(a.persona_name.cmp(&b.persona_name))
+    });
     out
 }
 
@@ -455,7 +459,15 @@ pub fn normalize_steam_query(raw: &str) -> (Option<String>, Option<String>) {
 }
 
 fn http_get_text(url: &str) -> Result<String, String> {
-    let resp = secrets::http_request("GET", url, &[], None, HTTP_TIMEOUT_MS, false, MAX_HTTP_BYTES)?;
+    let resp = secrets::http_request(
+        "GET",
+        url,
+        &[],
+        None,
+        HTTP_TIMEOUT_MS,
+        false,
+        MAX_HTTP_BYTES,
+    )?;
     if !(200..300).contains(&resp.status) {
         return Err(format!("Steam returned HTTP {}", resp.status));
     }
@@ -583,10 +595,7 @@ fn fetch_via_api_key(
         .and_then(|t| serde_json::from_str::<serde_json::Value>(&t).ok())
         .and_then(|v| {
             let b = v["players"].as_array()?.first()?.clone();
-            Some((
-                b["VACBanned"].as_bool(),
-                b["CommunityBanned"].as_bool(),
-            ))
+            Some((b["VACBanned"].as_bool(), b["CommunityBanned"].as_bool()))
         })
         .unwrap_or((None, None));
 
@@ -898,7 +907,11 @@ pub fn load_snapshot(dir: Option<&Path>, query: Option<&str>) -> SteamSnapshot {
         b.playtime_minutes
             .cmp(&a.playtime_minutes)
             .then(b.installed.cmp(&a.installed))
-            .then_with(|| a.name.to_ascii_lowercase().cmp(&b.name.to_ascii_lowercase()))
+            .then_with(|| {
+                a.name
+                    .to_ascii_lowercase()
+                    .cmp(&b.name.to_ascii_lowercase())
+            })
     });
 
     let now_secs = SystemTime::now()
@@ -914,8 +927,7 @@ pub fn load_snapshot(dir: Option<&Path>, query: Option<&str>) -> SteamSnapshot {
     } else {
         0.0
     };
-    let total_playtime_hours =
-        games.iter().map(|g| g.playtime_minutes).sum::<u64>() as f64 / 60.0;
+    let total_playtime_hours = games.iter().map(|g| g.playtime_minutes).sum::<u64>() as f64 / 60.0;
     let recent_2weeks_hours =
         games.iter().map(|g| g.playtime_2weeks_minutes).sum::<u64>() as f64 / 60.0;
     let total_installed_bytes = games
@@ -946,7 +958,9 @@ pub fn load_snapshot(dir: Option<&Path>, query: Option<&str>) -> SteamSnapshot {
         total_installed_bytes,
         stale_installed_count,
         stale_installed_bytes,
-        most_played_name: most_played.filter(|g| g.playtime_minutes > 0).map(|g| g.name.clone()),
+        most_played_name: most_played
+            .filter(|g| g.playtime_minutes > 0)
+            .map(|g| g.name.clone()),
         most_played_hours: most_played
             .map(|g| ((g.playtime_minutes as f64 / 60.0) * 10.0).round() / 10.0)
             .unwrap_or(0.0),
@@ -972,7 +986,9 @@ pub fn execute(dir: Option<&Path>, action: SteamAction) -> Result<String, String
         SteamAction::SaveApiKey { api_key } => {
             let trimmed = api_key.trim();
             if trimmed.len() < 16 || !trimmed.chars().all(|c| c.is_ascii_alphanumeric()) {
-                return Err("Enter a valid Steam Web API key (32-character alphanumeric string).".into());
+                return Err(
+                    "Enter a valid Steam Web API key (32-character alphanumeric string).".into(),
+                );
             }
             let mut cfg = load_config(dir);
             cfg.api_key = trimmed.to_owned();
@@ -1039,10 +1055,17 @@ pub fn execute(dir: Option<&Path>, action: SteamAction) -> Result<String, String
                 return Err("Invalid SteamID64 for bookmark.".into());
             }
             let mut cfg = load_config(dir);
-            if let Some(idx) = cfg.bookmarks.iter().position(|b| b.steam_id == steam_id.trim()) {
+            if let Some(idx) = cfg
+                .bookmarks
+                .iter()
+                .position(|b| b.steam_id == steam_id.trim())
+            {
                 cfg.bookmarks.remove(idx);
                 save_config(dir, &cfg)?;
-                Ok(format!("Removed {} from saved Steam accounts.", label.trim()))
+                Ok(format!(
+                    "Removed {} from saved Steam accounts.",
+                    label.trim()
+                ))
             } else {
                 cfg.bookmarks.push(SteamBookmark {
                     steam_id: steam_id.trim().to_owned(),

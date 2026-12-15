@@ -893,7 +893,7 @@ fn process_name_for_pid(pid: u32) -> Option<String> {
         .map(|p| p.name().to_string_lossy().into_owned())
 }
 
-fn is_protected_process_name(name: &str) -> bool {
+pub(crate) fn is_protected_process_name(name: &str) -> bool {
     matches!(
         name.to_ascii_lowercase().as_str(),
         "system"
@@ -947,7 +947,7 @@ fn throttle_process(pid: u32) -> Result<String, String> {
     ))
 }
 
-fn terminate_process(pid: u32) -> Result<String, String> {
+pub(crate) fn terminate_process(pid: u32) -> Result<String, String> {
     if pid <= 4 || pid == std::process::id() {
         return Err("Refusing to end a critical system process or CoreWatch itself.".into());
     }

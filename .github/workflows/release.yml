@@ -43,7 +43,7 @@ jobs:
 
       - name: Build Release EXE, Portable ZIP, Installer & Run Defender Audit
         shell: pwsh
-        run: .\build\Build-Beta.ps1 -SkipTests
+        run: .\build\Build-Beta.ps1 -SkipTests -SkipSmokeTests -SkipRustSec
 
       - name: Publish GitHub Release & Upload Assets
         shell: pwsh

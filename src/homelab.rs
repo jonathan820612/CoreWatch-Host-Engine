@@ -36,14 +36,26 @@ pub struct HomelabNode {
 #[derive(Debug, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum HomelabAction {
-    SaveNode { node: Box<HomelabNode> },
-    DeleteNode { id: String },
+    SaveNode {
+        node: Box<HomelabNode>,
+    },
+    DeleteNode {
+        id: String,
+    },
     ProbeAll,
-    ProbeOne { id: String },
+    ProbeOne {
+        id: String,
+    },
     ImportSshConfig,
-    LaunchSsh { id: String },
-    LaunchRdp { id: String },
-    OpenWeb { id: String },
+    LaunchSsh {
+        id: String,
+    },
+    LaunchRdp {
+        id: String,
+    },
+    OpenWeb {
+        id: String,
+    },
     ProxmoxGuestControl {
         id: String,
         pve_node: String,
@@ -198,7 +210,10 @@ impl HomelabManager {
                     n.agent_telemetry = agent_tel;
                 }
                 self.persist(&guard);
-                Ok((sanitize_for_ui(&guard), format!("{}: {detail}", target.name)))
+                Ok((
+                    sanitize_for_ui(&guard),
+                    format!("{}: {detail}", target.name),
+                ))
             }
             HomelabAction::ProbeAll => {
                 let snapshot = self.list();
@@ -328,7 +343,9 @@ impl HomelabManager {
                 let guest_type = match guest_type.trim().to_ascii_lowercase().as_str() {
                     "qemu" => "qemu",
                     "lxc" => "lxc",
-                    _ => return Err("Unsupported Proxmox guest type (expected qemu or lxc).".into()),
+                    _ => {
+                        return Err("Unsupported Proxmox guest type (expected qemu or lxc).".into());
+                    }
                 };
                 let cmd = match command.trim().to_ascii_lowercase().as_str() {
                     "start" => "start",
@@ -337,8 +354,9 @@ impl HomelabManager {
                     "stop" => "stop",
                     _ => return Err("Unsupported Proxmox power command.".into()),
                 };
-                let raw_tok = decrypt_node_token(&target)
-                    .ok_or("Add a Proxmox API Token (user@pam!tokenid=secret) to control guests.")?;
+                let raw_tok = decrypt_node_token(&target).ok_or(
+                    "Add a Proxmox API Token (user@pam!tokenid=secret) to control guests.",
+                )?;
                 let auth_val = format!("PVEAPIToken={}", normalize_pve_token(&raw_tok));
                 let port = if target.port > 0 { target.port } else { 8006 };
                 let url = format!(
@@ -387,10 +405,7 @@ fn sanitize_for_ui(list: &[HomelabNode]) -> Vec<HomelabNode> {
     list.iter()
         .map(|n| {
             let mut copy = n.clone();
-            copy.has_token = copy
-                .token
-                .as_deref()
-                .is_some_and(|t| !t.trim().is_empty());
+            copy.has_token = copy.token.as_deref().is_some_and(|t| !t.trim().is_empty());
             copy.token = None;
             copy
         })
@@ -651,7 +666,10 @@ fn probe_proxmox(node: &HomelabNode) -> (bool, Option<u64>, String, Option<serde
         Ok(resp) if resp.status == 401 || resp.status == 403 => (
             false,
             Some(resp.elapsed_ms),
-            format!("Proxmox Auth Failed (HTTP {}) — check API token", resp.status),
+            format!(
+                "Proxmox Auth Failed (HTTP {}) — check API token",
+                resp.status
+            ),
             None,
         ),
         Ok(resp) => (

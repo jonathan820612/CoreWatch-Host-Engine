@@ -311,9 +311,8 @@ pub fn bluetooth_audio_control(
             .unwrap_or_default()
             .to_ascii_uppercase();
         let adapter_upper = adapter_id_str.to_ascii_uppercase();
-        let norm_hex = |s: &str| -> String {
-            s.chars().filter(|c| c.is_ascii_alphanumeric()).collect()
-        };
+        let norm_hex =
+            |s: &str| -> String { s.chars().filter(|c| c.is_ascii_alphanumeric()).collect() };
         let inst_compact = norm_hex(&inst_id);
         let ep_compact = norm_hex(&ep_inst_id);
         let adapter_compact = norm_hex(&adapter_upper);
@@ -670,7 +669,10 @@ pub fn check_gpu_driver_update(
     let raw_trim = installed_raw.trim().to_owned();
     let low = name_trim.to_ascii_lowercase();
 
-    if low.contains("nvidia") || low.contains("geforce") || low.contains("rtx") || low.contains("gtx")
+    if low.contains("nvidia")
+        || low.contains("geforce")
+        || low.contains("rtx")
+        || low.contains("gtx")
     {
         let installed_display =
             format_nvidia_wddm_version(&raw_trim).unwrap_or_else(|| raw_trim.clone());
@@ -706,7 +708,10 @@ pub fn check_gpu_driver_update(
         );
         let resp = crate::secrets::http_request("GET", &url, &[], None, 8000, false, 512 * 1024)?;
         if !(200..300).contains(&resp.status) {
-            return Err(format!("NVIDIA driver lookup returned HTTP {}.", resp.status));
+            return Err(format!(
+                "NVIDIA driver lookup returned HTTP {}.",
+                resp.status
+            ));
         }
         let body = String::from_utf8_lossy(&resp.body);
         let val: serde_json::Value = serde_json::from_str(&body)
@@ -729,7 +734,10 @@ pub fn check_gpu_driver_update(
             .unwrap_or("https://www.nvidia.com/en-us/drivers/")
             .to_owned();
 
-        let update_available = match (parse_ver_pair(&installed_display), latest.as_deref().and_then(parse_ver_pair)) {
+        let update_available = match (
+            parse_ver_pair(&installed_display),
+            latest.as_deref().and_then(parse_ver_pair),
+        ) {
             (Some(inst), Some(lat)) => lat > inst,
             _ => false,
         };
@@ -764,7 +772,9 @@ pub fn check_gpu_driver_update(
             latest_version: None,
             release_date: None,
             update_available: false,
-            status_text: format!("Installed Adrenalin {installed_display} — click to check amd.com."),
+            status_text: format!(
+                "Installed Adrenalin {installed_display} — click to check amd.com."
+            ),
             download_url: "https://www.amd.com/en/support/download/drivers.html".into(),
         });
     }
@@ -852,7 +862,13 @@ pub fn install_gpu_driver(url: &str, version: &str) -> Result<String, String> {
                 dest_str.replace('\'', "''")
             );
             let out = Command::new(ps)
-                .args(["-NoProfile", "-ExecutionPolicy", "Bypass", "-Command", &script])
+                .args([
+                    "-NoProfile",
+                    "-ExecutionPolicy",
+                    "Bypass",
+                    "-Command",
+                    &script,
+                ])
                 .creation_flags(CREATE_NO_WINDOW)
                 .output()
                 .map_err(|e| format!("Failed launching PowerShell to download driver: {e}"))?;

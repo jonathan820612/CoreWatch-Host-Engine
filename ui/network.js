@@ -3,7 +3,7 @@
 function createNetworkView(invoke) {
     const view = byId("viewNetworkManagerPanel");
     const status = (message) => show("netManagerStatus", message);
-    const panes = { adapters: "netSubAdapters", diagnostics: "netSubDiagnostics", wifiroutes: "netSubWifiRoutes" };
+    const panes = { adapters: "netSubAdapters", diagnostics: "netSubDiagnostics", wifiroutes: "netSubWifiRoutes", traffic: "netSubTraffic" };
     const subTabs = [...view.querySelectorAll("[data-netview]")];
     const probes = [...view.querySelectorAll("[data-diagnostic]")];
     const cards = byId("adapterInterfaceContainer");
@@ -33,6 +33,12 @@ function createNetworkView(invoke) {
         }
         if (name === "adapters" && !adaptersLoaded || name === "wifiroutes" && !tablesLoaded) await refresh();
         if (name === "diagnostics") void refreshDropoutStatus();
+        if (name === "traffic") {
+            void refreshTraffic();
+            startTrafficPoll();
+        } else {
+            stopTrafficPoll();
+        }
     }
 
     async function refresh() {
@@ -567,12 +573,375 @@ function createNetworkView(invoke) {
         }
     });
 
+    // =========================================================================
+    // SUB-VIEW D: APP TRAFFIC & CONNECTION MONITOR
+    // =========================================================================
+    let trafficSnap = null;
+    let trafficTimer = 0;
+    let trafficInFlight = false;
+    let trafficFilter = "all";
+    let trafficSearch = "";
+    const expandedTrafficPids = new Set();
+
+    const fmtNetBytes = (b) => {
+        if (!Number.isFinite(b) || b <= 0) return "0 B";
+        const u = ["B", "KiB", "MiB", "GiB", "TiB"];
+        let i = 0, v = b;
+        while (v >= 1024 && i < u.length - 1) { v /= 1024; i++; }
+        return `${v.toFixed(i === 0 ? 0 : 1)} ${u[i]}`;
+    };
+    const fmtNetRate = (bps) => {
+        if (!Number.isFinite(bps) || bps <= 0) return "0 B/s";
+        if (bps >= 1024 * 1024) return `${(bps / (1024 * 1024)).toFixed(2)} MiB/s`;
+        if (bps >= 1024) return `${(bps / 1024).toFixed(1)} KiB/s`;
+        return `${Math.round(bps)} B/s`;
+    };
+    const fmtClockMs = (ms) => ms ? new Date(ms).toLocaleTimeString([], { hour12: false }) : "—";
+
+    function stopTrafficPoll() {
+        if (trafficTimer) { clearInterval(trafficTimer); trafficTimer = 0; }
+    }
+    function startTrafficPoll() {
+        if (trafficTimer) return;
+        trafficTimer = setInterval(() => {
+            if (netTabVisible && selected === "traffic" && !document.hidden) void refreshTraffic();
+        }, 1500);
+    }
+
+    function renderTrafficSparkline(rxHist, txHist) {
+        const rxLine = byId("netTrafficRxLine");
+        const txLine = byId("netTrafficTxLine");
+        if (!rxLine || !txLine) return;
+        const maxV = Math.max(1024, ...(rxHist || []), ...(txHist || []));
+        const mkPts = (arr) => {
+            if (!arr || arr.length < 2) return "";
+            const step = 360 / (arr.length - 1);
+            return arr.map((v, i) => `${(i * step).toFixed(1)},${(34 - Math.min(1, v / maxV) * 30).toFixed(1)}`).join(" ");
+        };
+        rxLine.setAttribute("points", mkPts(rxHist));
+        txLine.setAttribute("points", mkPts(txHist));
+    }
+
+    async function runTrafficAction(action, confirmTitle = null, confirmBody = null, confirmVerb = "Confirm") {
+        if (confirmTitle) {
+            const ok = await confirmDashboardAction(confirmTitle, confirmBody, confirmVerb);
+            if (!ok) return;
+        }
+        try {
+            const res = await invoke("network_traffic_action", { action });
+            if (res.report) {
+                await navigator.clipboard?.writeText(res.report);
+                window.showToast?.("Copied redacted App Traffic report", "ok", 2200);
+                return;
+            }
+            if (res.snapshot) {
+                trafficSnap = res.snapshot;
+                renderTraffic();
+            }
+            if (res.message) status(res.message);
+        } catch (err) {
+            status(String(err));
+            window.showToast?.(String(err), "crit", 3200);
+        }
+    }
+
+    function renderTraffic() {
+        if (!trafficSnap) return;
+        const s = trafficSnap;
+        const pill = byId("netTrafficModePill");
+        const togBtn = byId("netTrafficToggleBtn");
+        const dnsCb = byId("netTrafficDnsToggle");
+        if (pill) {
+            pill.textContent = !s.running
+                ? (s.elevated ? "Stopped · Admin ready" : "Stopped · Standard User")
+                : s.etwActive
+                    ? `ETW Live Bytes · ${s.sessionSecs}s`
+                    : `Endpoints Mode · ${s.sessionSecs}s`;
+            pill.className = "diag-pill " + (s.etwActive ? "diag-ok" : s.running ? "diag-warn" : "diag-neutral");
+        }
+        if (togBtn) {
+            togBtn.textContent = s.running ? "■ Stop Monitor" : "● Start Monitor";
+            togBtn.classList.toggle("btn-danger", s.running);
+            togBtn.classList.toggle("btn-accent-action", !s.running);
+        }
+        if (dnsCb) dnsCb.checked = Boolean(s.resolveDns);
+        show("netTrafficNote", s.note);
+
+        const kpis = byId("netTrafficKpis");
+        if (kpis) {
+            kpis.replaceChildren(
+                element("span", "diag-pill diag-ok", `↓ In: ${fmtNetRate(s.totalRxBps)}`),
+                element("span", "diag-pill diag-info", `↑ Out: ${fmtNetRate(s.totalTxBps)}`),
+                element("span", "diag-pill diag-neutral", `Session In: ${fmtNetBytes(s.totalRxBytes)}`),
+                element("span", "diag-pill diag-neutral", `Session Out: ${fmtNetBytes(s.totalTxBytes)}`),
+                element("span", "diag-pill diag-neutral", `Active Apps: ${s.apps.length}`),
+                element("span", "diag-pill " + (s.blockedApps.length ? "diag-warn" : "diag-neutral"), `Blocked: ${s.blockedApps.length}`)
+            );
+        }
+        renderTrafficSparkline(s.historyRxBps, s.historyTxBps);
+
+        // Update Watch Process dropdown preserving selection
+        const watchSel = byId("netTrafficWatchSelect");
+        const clearWatchBtn = byId("netTrafficClearWatchBtn");
+        if (watchSel) {
+            const curVal = s.watchedPid ? String(s.watchedPid) : "";
+            watchSel.replaceChildren(new Option("Watch Process…", ""));
+            for (const app of s.apps) {
+                watchSel.append(new Option(`${app.name} (${app.pid})`, String(app.pid), false, String(app.pid) === curVal));
+            }
+            watchSel.value = curVal;
+        }
+        if (clearWatchBtn) clearWatchBtn.hidden = !s.watchedPid;
+
+        // Focused Process Watch card
+        const watchCard = byId("netTrafficWatchCard");
+        if (watchCard) {
+            if (!s.watched) {
+                watchCard.hidden = true;
+            } else {
+                const w = s.watched;
+                watchCard.hidden = false;
+                show("netTrafficWatchTitle", `🎯 Watching: ${w.name} (PID ${w.pid})${w.alive ? "" : " [Exited]"}`);
+                const wBadge = byId("netTrafficWatchBadge");
+                if (wBadge) {
+                    wBadge.textContent = w.signed ? `✓ ${w.publisher || "Signed"}` : w.isOsFile ? "Windows OS" : "Unsigned";
+                    wBadge.className = "diag-pill " + (w.signed || w.isOsFile ? "diag-ok" : "diag-warn");
+                    wBadge.title = w.exePath || "";
+                }
+                const wKpis = byId("netTrafficWatchKpis");
+                if (wKpis) {
+                    wKpis.replaceChildren(
+                        element("span", "diag-pill diag-ok", `↓ In: ${fmtNetRate(w.rxBps)}`),
+                        element("span", "diag-pill diag-info", `↑ Out: ${fmtNetRate(w.txBps)}`),
+                        element("span", "diag-pill diag-neutral", `Total In: ${fmtNetBytes(w.rxBytes)}`),
+                        element("span", "diag-pill diag-neutral", `Total Out: ${fmtNetBytes(w.txBytes)}`),
+                        element("span", "diag-pill diag-neutral", `Endpoints: ${w.endpoints.length}`)
+                    );
+                }
+                const wEpRows = byId("netTrafficWatchEndpoints");
+                if (wEpRows) {
+                    if (!w.endpoints.length) {
+                        const tr = document.createElement("tr");
+                        const td = element("td", "driver-text-node", "No remote endpoints observed yet for this process.");
+                        td.colSpan = 5; tr.append(td); wEpRows.replaceChildren(tr);
+                    } else {
+                        wEpRows.replaceChildren(...w.endpoints.slice(0, 40).map((ep) => {
+                            const tr = document.createElement("tr");
+                            const hostLabel = ep.hostname ? `${ep.hostname} (${ep.remoteIp})` : ep.remoteIp;
+                            tr.append(
+                                element("td", "", `${hostLabel}:${ep.remotePort}`),
+                                element("td", "", `${ep.protocol} · ${ep.service}`),
+                                element("td", "tasks-number", fmtNetBytes(ep.rxBytes)),
+                                element("td", "tasks-number", fmtNetBytes(ep.txBytes)),
+                                element("td", "", ep.state || "Active")
+                            );
+                            return tr;
+                        }));
+                    }
+                }
+                const wEvRows = byId("netTrafficWatchEvents");
+                if (wEvRows) {
+                    if (!w.events.length) {
+                        const tr = document.createElement("tr");
+                        const emptyMsg = !s.running
+                            ? "Monitor is stopped — click 'Start Monitor' above to capture live connection & data events."
+                            : s.etwActive
+                                ? "Waiting for connection or ≥512 B data events…"
+                                : !s.elevated
+                                    ? "ETW connection log requires Administrator mode."
+                                    : (s.note || "ETW session unavailable.");
+                        const td = element("td", "driver-text-node", emptyMsg);
+                        td.colSpan = 3; tr.append(td); wEvRows.replaceChildren(tr);
+                    } else {
+                        wEvRows.replaceChildren(...w.events.slice(0, 50).map((ev) => {
+                            const tr = document.createElement("tr");
+                            const dirLabel = ev.direction === "in" ? "↓ In" : ev.direction === "out" ? "↑ Out" : ev.direction === "conn" ? "🔗 Open" : "✖ Close";
+                            tr.append(
+                                element("td", "tasks-number", fmtClockMs(ev.timestampMs)),
+                                element("td", "", dirLabel),
+                                element("td", "", `${ev.detail} (${ev.protocol} · ${ev.service})`)
+                            );
+                            return tr;
+                        }));
+                    }
+                }
+            }
+        }
+
+        // Communicating Apps table
+        const rowsHost = byId("netTrafficAppRows");
+        const filtered = (s.apps || []).filter((a) => {
+            if (trafficFilter === "active_io" && a.rxBps <= 0 && a.txBps <= 0) return false;
+            if (trafficFilter === "unsigned" && (a.signed || a.isOsFile)) return false;
+            if (trafficFilter === "blocked" && !a.blocked) return false;
+            if (trafficSearch) {
+                const hay = `${a.name} ${a.pid} ${a.exePath || ""} ${a.topRemote || ""} ${(a.endpoints || []).map((e) => `${e.remoteIp}:${e.remotePort} ${e.hostname || ""}`).join(" ")}`.toLowerCase();
+                if (!hay.includes(trafficSearch)) return false;
+            }
+            return true;
+        });
+        show("netTrafficAppsCount", `${filtered.length} shown / ${s.apps.length} total`);
+        if (rowsHost) {
+            if (!filtered.length) {
+                const tr = document.createElement("tr");
+                const td = element("td", "driver-text-node", s.running ? "No matching communicating processes yet." : "Click 'Start Monitor' above to monitor live app traffic and connections.");
+                td.colSpan = 7; tr.append(td); rowsHost.replaceChildren(tr);
+            } else {
+                const nodes = [];
+                for (const a of filtered) {
+                    const expanded = expandedTrafficPids.has(a.pid);
+                    const tr = document.createElement("tr");
+                    tr.style.cursor = "pointer";
+                    if (s.watchedPid === a.pid) tr.classList.add("is-selected");
+
+                    const nameTd = element("td", "tasks-main-cell");
+                    const titleRow = element("div", "panel-actions");
+                    titleRow.append(element("strong", "", `${expanded ? "▾" : "▸"} ${a.name} (${a.pid})`));
+                    if (a.isNew) titleRow.append(element("span", "diag-pill diag-info", "New"));
+                    if (a.blocked) titleRow.append(element("span", "diag-pill diag-crit", "Blocked"));
+                    const sigLabel = a.signed ? `✓ ${a.publisher || "Signed"}` : a.isOsFile ? "Windows OS" : "Unsigned";
+                    const sigCls = a.signed || a.isOsFile ? "diag-ok" : "diag-warn";
+                    titleRow.append(element("span", `diag-pill ${sigCls}`, sigLabel));
+                    nameTd.append(titleRow);
+                    const sub = element("small", "", a.exePath || "Protected / system executable path");
+                    sub.title = a.exePath || "";
+                    nameTd.append(sub);
+
+                    const connTxt = `${a.activeConns} conn${a.activeConns === 1 ? "" : "s"}${a.topRemote ? ` · ${a.topRemote}` : ""}`;
+                    const actTd = document.createElement("td");
+                    const bar = element("div", "panel-actions tasks-row-actions");
+                    const watchBtn = actionButton(s.watchedPid === a.pid ? "🎯 Watching" : "🎯 Watch", () => {
+                        void runTrafficAction({ kind: "watch_pid", pid: s.watchedPid === a.pid ? null : a.pid });
+                    });
+                    if (s.watchedPid === a.pid) watchBtn.classList.add("btn-accent-action");
+                    bar.append(watchBtn);
+
+                    if (a.exePath && !a.protected) {
+                        const blkBtn = actionButton(a.blocked ? "✓ Unblock" : "🧱 Block", () => {
+                            if (!s.elevated) {
+                                window.showToast?.("Run RustCoreWatch as Administrator to add/remove Windows Firewall rules.", "warn", 3000);
+                                return;
+                            }
+                            const title = a.blocked ? `Unblock '${a.name}' in Windows Firewall?` : `Block '${a.name}' in Windows Firewall?`;
+                            const body = a.blocked
+                                ? `Removes the CoreWatch Outbound & Inbound block rules for:\n${a.exePath}`
+                                : `Creates reversible Windows Firewall Outbound & Inbound block rules strictly for:\n${a.exePath}`;
+                            void runTrafficAction({ kind: "block_app", exe_path: a.exePath, block: !a.blocked }, title, body, a.blocked ? "Unblock App" : "Block App");
+                        }, a.blocked ? "btn-accent-action" : "btn-danger");
+                        if (!s.elevated) blkBtn.title = "Requires Administrator privileges to edit Windows Firewall rules";
+                        bar.append(blkBtn);
+                    }
+                    if (a.exePath) {
+                        bar.append(actionButton("Reveal", () => void runTrafficAction({ kind: "reveal_exe", path: a.exePath })));
+                    }
+                    if (!a.protected && a.pid > 4) {
+                        bar.append(actionButton("End", () => {
+                            void runTrafficAction({ kind: "end_process", pid: a.pid }, `End process ${a.name}?`, `PID ${a.pid}\n${a.exePath || ""}\n\nTerminating this process stops all active connections immediately.`, "End Process");
+                        }, "btn-danger"));
+                    }
+                    actTd.append(bar);
+
+                    tr.addEventListener("click", (ev) => {
+                        if (ev.target.closest("button")) return;
+                        if (expandedTrafficPids.has(a.pid)) expandedTrafficPids.delete(a.pid);
+                        else expandedTrafficPids.add(a.pid);
+                        renderTraffic();
+                    });
+                    tr.append(
+                        nameTd,
+                        element("td", "tasks-number", fmtNetRate(a.rxBps)),
+                        element("td", "tasks-number", fmtNetRate(a.txBps)),
+                        element("td", "tasks-number", fmtNetBytes(a.rxBytes)),
+                        element("td", "tasks-number", fmtNetBytes(a.txBytes)),
+                        element("td", "", connTxt),
+                        actTd
+                    );
+                    nodes.push(tr);
+
+                    if (expanded && a.endpoints?.length) {
+                        const subTr = document.createElement("tr");
+                        const subTd = document.createElement("td");
+                        subTd.colSpan = 7;
+                        subTd.style.padding = "6px 12px";
+                        const list = element("div", "panel-actions");
+                        list.style.flexWrap = "wrap";
+                        for (const ep of a.endpoints.slice(0, 16)) {
+                            const host = ep.hostname ? `${ep.hostname} (${ep.remoteIp})` : ep.remoteIp;
+                            const tag = element("span", "diag-pill diag-neutral", `${ep.protocol} ${host}:${ep.remotePort} (${ep.service}) · ↓${fmtNetBytes(ep.rxBytes)} ↑${fmtNetBytes(ep.txBytes)} [${ep.state}]`);
+                            list.append(tag);
+                        }
+                        subTd.append(list);
+                        subTr.append(subTd);
+                        nodes.push(subTr);
+                    }
+                }
+                rowsHost.replaceChildren(...nodes);
+            }
+        }
+
+        // Blocked apps strip
+        const blkBox = byId("netTrafficBlockedBox");
+        const blkList = byId("netTrafficBlockedList");
+        if (blkBox && blkList) {
+            blkBox.hidden = !s.blockedApps?.length;
+            show("netTrafficBlockedCount", `${s.blockedApps?.length || 0} app(s) blocked`);
+            blkList.replaceChildren(...(s.blockedApps || []).map((b) => {
+                const chip = element("span", "diag-pill diag-crit", `🧱 ${b.appName}`);
+                chip.title = b.exePath;
+                const unblk = actionButton("Unblock", () => void runTrafficAction({ kind: "block_app", exe_path: b.exePath, block: false }));
+                unblk.className = "card-ctrl-btn";
+                chip.append(" ", unblk);
+                return chip;
+            }));
+        }
+    }
+
+    async function refreshTraffic() {
+        if (trafficInFlight) return;
+        trafficInFlight = true;
+        try {
+            trafficSnap = await invoke("network_traffic_sample");
+            renderTraffic();
+        } catch (err) {
+            status(String(err));
+        } finally {
+            trafficInFlight = false;
+        }
+    }
+
+    byId("netTrafficToggleBtn")?.addEventListener("click", () => {
+        const nextKind = trafficSnap?.running ? "stop" : "start";
+        void runTrafficAction({ kind: nextKind });
+    });
+    byId("netTrafficResetBtn")?.addEventListener("click", () => void runTrafficAction({ kind: "reset" }));
+    byId("netTrafficDnsToggle")?.addEventListener("change", (ev) => {
+        void runTrafficAction({ kind: "set_resolve_dns", enabled: Boolean(ev.currentTarget.checked) });
+    });
+    byId("netTrafficExportBtn")?.addEventListener("click", () => void runTrafficAction({ kind: "export_report", redacted: true }));
+    byId("netTrafficSearch")?.addEventListener("input", (ev) => {
+        trafficSearch = ev.currentTarget.value.trim().toLowerCase();
+        renderTraffic();
+    });
+    byId("netTrafficWatchSelect")?.addEventListener("change", (ev) => {
+        const v = Number(ev.currentTarget.value || 0);
+        void runTrafficAction({ kind: "watch_pid", pid: v > 0 ? v : null });
+    });
+    byId("netTrafficClearWatchBtn")?.addEventListener("click", () => void runTrafficAction({ kind: "watch_pid", pid: null }));
+    byId("netTrafficWatchStopBtn")?.addEventListener("click", () => void runTrafficAction({ kind: "watch_pid", pid: null }));
+    for (const pillBtn of view.querySelectorAll("[data-nt-filter]")) {
+        pillBtn.addEventListener("click", () => {
+            trafficFilter = pillBtn.dataset.ntFilter || "all";
+            for (const b of view.querySelectorAll("[data-nt-filter]")) b.classList.toggle("active", b === pillBtn);
+            renderTraffic();
+        });
+    }
+
     return {
         select,
         refresh,
         runOrderedCheck,
         setGateway: (value) => { gateway = value ?? ""; },
-        leave: () => { netTabVisible = false; stopDropoutPoll(); }
+        leave: () => { netTabVisible = false; stopDropoutPoll(); stopTrafficPoll(); }
     };
 }
 

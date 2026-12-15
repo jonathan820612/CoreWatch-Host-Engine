@@ -482,12 +482,7 @@ pub fn identify_controller(
     let low = product_name.to_ascii_lowercase();
     match vid {
         0x054C => match pid {
-            0x0CE6 => (
-                "PlayStation 5 DualSense".into(),
-                "playstation",
-                "ps5",
-                true,
-            ),
+            0x0CE6 => ("PlayStation 5 DualSense".into(), "playstation", "ps5", true),
             0x0DF2 => (
                 "PlayStation 5 DualSense Edge".into(),
                 "playstation",
@@ -527,12 +522,30 @@ pub fn identify_controller(
             _ => {
                 if low.contains("dualsense") || low.contains("ps5") {
                     ("PlayStation 5 DualSense".into(), "playstation", "ps5", true)
-                } else if low.contains("dualshock 3") || low.contains("ps3") || low.contains("sixaxis") {
-                    ("PlayStation 3 DualShock 3".into(), "playstation", "ps3", false)
+                } else if low.contains("dualshock 3")
+                    || low.contains("ps3")
+                    || low.contains("sixaxis")
+                {
+                    (
+                        "PlayStation 3 DualShock 3".into(),
+                        "playstation",
+                        "ps3",
+                        false,
+                    )
                 } else if low.contains("dualshock 2") || low.contains("ps2") {
-                    ("PlayStation 2 DualShock 2".into(), "playstation", "ps2", false)
+                    (
+                        "PlayStation 2 DualShock 2".into(),
+                        "playstation",
+                        "ps2",
+                        false,
+                    )
                 } else if low.contains("ps1") || low.contains("psone") || low.contains("classic") {
-                    ("PlayStation 1 Controller".into(), "playstation", "ps1", false)
+                    (
+                        "PlayStation 1 Controller".into(),
+                        "playstation",
+                        "ps1",
+                        false,
+                    )
                 } else {
                     (
                         "PlayStation 4 DualShock 4".into(),
@@ -577,13 +590,33 @@ pub fn identify_controller(
             if low.contains("dualsense") {
                 ("PlayStation 5 DualSense".into(), "playstation", "ps5", true)
             } else if low.contains("dualshock 4") || low.contains("ps4") {
-                ("PlayStation 4 DualShock 4".into(), "playstation", "ps4", true)
+                (
+                    "PlayStation 4 DualShock 4".into(),
+                    "playstation",
+                    "ps4",
+                    true,
+                )
             } else if low.contains("dualshock 3") || low.contains("ps3") {
-                ("PlayStation 3 DualShock 3".into(), "playstation", "ps3", false)
+                (
+                    "PlayStation 3 DualShock 3".into(),
+                    "playstation",
+                    "ps3",
+                    false,
+                )
             } else if low.contains("dualshock 2") || low.contains("ps2") {
-                ("PlayStation 2 DualShock 2".into(), "playstation", "ps2", false)
+                (
+                    "PlayStation 2 DualShock 2".into(),
+                    "playstation",
+                    "ps2",
+                    false,
+                )
             } else if low.contains("switch") || low.contains("joy-con") {
-                ("Nintendo Switch Controller".into(), "nintendo", "switch", false)
+                (
+                    "Nintendo Switch Controller".into(),
+                    "nintendo",
+                    "switch",
+                    false,
+                )
             } else if low.contains("xbox") {
                 ("Xbox Controller".into(), "xbox", "xbox", false)
             } else {
@@ -742,11 +775,12 @@ fn scan_hid_controllers() -> Vec<HidControllerInfo> {
                     let vendor = vendor_name_from_vid(attrs.VendorID);
                     let (model, family, shell_style, has_touchpad) =
                         identify_controller(attrs.VendorID, attrs.ProductID, &prod);
-                    let name = if prod.is_empty() || prod.eq_ignore_ascii_case("wireless controller") {
-                        model.clone()
-                    } else {
-                        prod
-                    };
+                    let name =
+                        if prod.is_empty() || prod.eq_ignore_ascii_case("wireless controller") {
+                            model.clone()
+                        } else {
+                            prod
+                        };
                     found.push(HidControllerInfo {
                         name,
                         vendor: vendor.into(),
@@ -1066,7 +1100,9 @@ fn query_bluetooth_winrt_paired() -> HashMap<String, BtDeviceLiveState> {
                 continue;
             };
             let addr_raw = winrt_prop_string(&props, "System.Devices.Aep.DeviceAddress")
-                .or_else(|| extract_bt_address(&dev.Id().map(|s| s.to_string()).unwrap_or_default()))
+                .or_else(|| {
+                    extract_bt_address(&dev.Id().map(|s| s.to_string()).unwrap_or_default())
+                })
                 .unwrap_or_default();
             let clean: String = addr_raw
                 .chars()
@@ -1076,7 +1112,8 @@ fn query_bluetooth_winrt_paired() -> HashMap<String, BtDeviceLiveState> {
             if clean.len() != 12 {
                 continue;
             }
-            let connected = winrt_prop_bool(&props, "System.Devices.Aep.IsConnected").unwrap_or(false);
+            let connected =
+                winrt_prop_bool(&props, "System.Devices.Aep.IsConnected").unwrap_or(false);
             map.entry(clean.clone())
                 .and_modify(|e: &mut BtDeviceLiveState| {
                     e.connected |= connected;
@@ -1127,7 +1164,9 @@ fn query_bluetooth_devices_native() -> HashMap<String, BtDeviceLiveState> {
                         .iter()
                         .position(|&c| c == 0)
                         .unwrap_or(info.szName.len());
-                    let name = String::from_utf16_lossy(&info.szName[..end]).trim().to_owned();
+                    let name = String::from_utf16_lossy(&info.szName[..end])
+                        .trim()
+                        .to_owned();
                     map.insert(
                         hex.clone(),
                         BtDeviceLiveState {
@@ -1196,7 +1235,8 @@ fn toggle_bluetooth_services_native(addr_u64: u64) -> usize {
             let _ = BluetoothGetDeviceInfo(radio, &mut info);
             let mut guids = [GUID::from_u128(0); 16];
             let mut count = guids.len() as u32;
-            let rc = BluetoothEnumerateInstalledServices(radio, &info, &mut count, guids.as_mut_ptr());
+            let rc =
+                BluetoothEnumerateInstalledServices(radio, &info, &mut count, guids.as_mut_ptr());
             let list: &[GUID] = if rc == 0 && count > 0 {
                 &guids[..(count as usize).min(guids.len())]
             } else {
@@ -1212,7 +1252,8 @@ fn toggle_bluetooth_services_native(addr_u64: u64) -> usize {
                         BluetoothSetServiceState(radio, &info, guid, BLUETOOTH_SERVICE_DISABLE);
                     if dis_rc == 0 {
                         thread::sleep(Duration::from_millis(200));
-                        if BluetoothSetServiceState(radio, &info, guid, BLUETOOTH_SERVICE_ENABLE) == 0
+                        if BluetoothSetServiceState(radio, &info, guid, BLUETOOTH_SERVICE_ENABLE)
+                            == 0
                         {
                             enabled_count += 1;
                         }
@@ -1297,14 +1338,19 @@ fn winrt_page_bt_device(addr_u64: u64) -> bool {
     paged
 }
 
-fn connect_bluetooth_device_native(address_hex: &str, name: Option<&str>) -> Result<String, String> {
+fn connect_bluetooth_device_native(
+    address_hex: &str,
+    name: Option<&str>,
+) -> Result<String, String> {
     let (clean, addr_u64) = clean_bt_mac(address_hex)?;
     let label = name
         .map(str::trim)
         .filter(|s| !s.is_empty())
         .unwrap_or(&clean);
 
-    if check_bt_connected_now(addr_u64) == Some(true) || winrt_is_bt_connected(addr_u64) == Some(true) {
+    if check_bt_connected_now(addr_u64) == Some(true)
+        || winrt_is_bt_connected(addr_u64) == Some(true)
+    {
         return Ok(format!("{label} ({clean}) is already connected."));
     }
 
@@ -1526,7 +1572,9 @@ pub fn scan_nearby_bluetooth_devices() -> Vec<NearbyBluetoothDevice> {
                         .iter()
                         .position(|&c| c == 0)
                         .unwrap_or(info.szName.len());
-                    let name = String::from_utf16_lossy(&info.szName[..end]).trim().to_owned();
+                    let name = String::from_utf16_lossy(&info.szName[..end])
+                        .trim()
+                        .to_owned();
                     let label = if name.is_empty() {
                         format!("Bluetooth Device ({hex})")
                     } else {
@@ -1573,7 +1621,10 @@ fn pair_bluetooth_device_native(
         .or(address_hex)
         .unwrap_or("Bluetooth device");
 
-    if let Some(id) = device_id.map(str::trim).filter(|s| !s.is_empty() && !s.starts_with("BTH_MAC_")) {
+    if let Some(id) = device_id
+        .map(str::trim)
+        .filter(|s| !s.is_empty() && !s.starts_with("BTH_MAC_"))
+    {
         let _com = devices::ComApartment::enter();
         if let Ok(op) = DeviceInformation::CreateFromIdAsync(&HSTRING::from(id))
             && let Ok(dev) = op.join()
@@ -2110,7 +2161,8 @@ pub fn gaming_devices_snapshot() -> GamingDevicesSnapshot {
                 (connection == "Bluetooth").then(|| {
                     bt_live_map.values().find(|b| {
                         let bn = b.name.to_ascii_lowercase();
-                        !bn.is_empty() && (low == bn || low.contains(&bn) || bn.contains(low.as_str()))
+                        !bn.is_empty()
+                            && (low == bn || low.contains(&bn) || bn.contains(low.as_str()))
                     })
                 })?
             });
@@ -2195,8 +2247,8 @@ pub fn gaming_devices_snapshot() -> GamingDevicesSnapshot {
         if !seen_names.insert(low) {
             continue;
         }
-        let cat = classify_device_category(&bt.name, "Bluetooth", "BTHENUM\\DEV_")
-            .unwrap_or("bluetooth");
+        let cat =
+            classify_device_category(&bt.name, "Bluetooth", "BTHENUM\\DEV_").unwrap_or("bluetooth");
         devices_list.push(GamingWirelessDevice {
             id: format!("BTHENUM\\DEV_{}", bt.address_hex),
             name: bt.name.clone(),
@@ -2521,22 +2573,38 @@ mod tests {
 
     #[test]
     fn identifies_playstation_generations_and_bluetooth_hid_paths() {
-        assert_eq!(identify_controller(0x054C, 0x0CE6, "Wireless Controller").2, "ps5");
+        assert_eq!(
+            identify_controller(0x054C, 0x0CE6, "Wireless Controller").2,
+            "ps5"
+        );
         assert!(identify_controller(0x054C, 0x0CE6, "Wireless Controller").3);
-        assert_eq!(identify_controller(0x054C, 0x09CC, "Wireless Controller").2, "ps4");
+        assert_eq!(
+            identify_controller(0x054C, 0x09CC, "Wireless Controller").2,
+            "ps4"
+        );
         assert!(identify_controller(0x054C, 0x05C4, "Wireless Controller").3);
-        assert_eq!(identify_controller(0x054C, 0x0268, "PLAYSTATION(R)3 Controller").2, "ps3");
+        assert_eq!(
+            identify_controller(0x054C, 0x0268, "PLAYSTATION(R)3 Controller").2,
+            "ps3"
+        );
         assert!(!identify_controller(0x054C, 0x0268, "").3);
         assert_eq!(identify_controller(0x0810, 0x0001, "").2, "ps2");
         assert_eq!(identify_controller(0x054C, 0x0CDA, "").2, "ps1");
         assert_eq!(identify_controller(0x045E, 0x0B12, "").2, "xbox");
         assert_eq!(identify_controller(0x057E, 0x2009, "").2, "switch");
 
-        let bt_ps4_path = r"\\?\hid#{00001124-0000-1000-8000-00805f9b34fb}_vid&0002054c_pid&09cc#8&1234";
+        let bt_ps4_path =
+            r"\\?\hid#{00001124-0000-1000-8000-00805f9b34fb}_vid&0002054c_pid&09cc#8&1234";
         assert!(is_known_controller_hid_path(bt_ps4_path));
-        assert_eq!(hid_transport_from_path(bt_ps4_path, 0x054C, 0x09CC), "Bluetooth (Classic)");
+        assert_eq!(
+            hid_transport_from_path(bt_ps4_path, 0x054C, 0x09CC),
+            "Bluetooth (Classic)"
+        );
         let usb_ps4_path = r"\\?\hid#vid_054c&pid_09cc#7&abcd";
         assert!(is_known_controller_hid_path(usb_ps4_path));
-        assert_eq!(hid_transport_from_path(usb_ps4_path, 0x054C, 0x09CC), "USB (Wired)");
+        assert_eq!(
+            hid_transport_from_path(usb_ps4_path, 0x054C, 0x09CC),
+            "USB (Wired)"
+        );
     }
 }

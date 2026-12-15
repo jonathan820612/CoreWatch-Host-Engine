@@ -1625,10 +1625,16 @@ fn decode_normalized_gamepad(
     axes: &[HidAxisValue],
     hat: Option<&HidHatValue>,
 ) -> Option<NormalizedHidGamepad> {
-    let vid = u16::from_str_radix(vid_hex.trim_start_matches("0x").trim_start_matches("0X"), 16)
-        .unwrap_or(0);
-    let pid = u16::from_str_radix(pid_hex.trim_start_matches("0x").trim_start_matches("0X"), 16)
-        .unwrap_or(0);
+    let vid = u16::from_str_radix(
+        vid_hex.trim_start_matches("0x").trim_start_matches("0X"),
+        16,
+    )
+    .unwrap_or(0);
+    let pid = u16::from_str_radix(
+        pid_hex.trim_start_matches("0x").trim_start_matches("0X"),
+        16,
+    )
+    .unwrap_or(0);
     let low_name = name.to_ascii_lowercase();
     if vid == 0x045E || low_name.contains("xbox") || low_name.contains("xinput") {
         return None;
@@ -1650,20 +1656,48 @@ fn decode_normalized_gamepad(
             let b1 = report[o + 5];
             let b2 = report[o + 6];
             let mut mask = dpad_nibble_bits(b0);
-            if (b0 & 0x10) != 0 { mask |= 1 << 2; } // Square
-            if (b0 & 0x20) != 0 { mask |= 1 << 0; } // Cross
-            if (b0 & 0x40) != 0 { mask |= 1 << 1; } // Circle
-            if (b0 & 0x80) != 0 { mask |= 1 << 3; } // Triangle
-            if (b1 & 0x01) != 0 { mask |= 1 << 4; } // L1
-            if (b1 & 0x02) != 0 { mask |= 1 << 5; } // R1
-            if (b1 & 0x04) != 0 { mask |= 1 << 6; } // L2
-            if (b1 & 0x08) != 0 { mask |= 1 << 7; } // R2
-            if (b1 & 0x10) != 0 { mask |= 1 << 8; } // Share
-            if (b1 & 0x20) != 0 { mask |= 1 << 9; } // Options
-            if (b1 & 0x40) != 0 { mask |= 1 << 10; } // L3
-            if (b1 & 0x80) != 0 { mask |= 1 << 11; } // R3
-            if (b2 & 0x01) != 0 { mask |= 1 << 16; } // PS
-            if (b2 & 0x02) != 0 { mask |= 1 << 17; } // Touchpad Click
+            if (b0 & 0x10) != 0 {
+                mask |= 1 << 2;
+            } // Square
+            if (b0 & 0x20) != 0 {
+                mask |= 1 << 0;
+            } // Cross
+            if (b0 & 0x40) != 0 {
+                mask |= 1 << 1;
+            } // Circle
+            if (b0 & 0x80) != 0 {
+                mask |= 1 << 3;
+            } // Triangle
+            if (b1 & 0x01) != 0 {
+                mask |= 1 << 4;
+            } // L1
+            if (b1 & 0x02) != 0 {
+                mask |= 1 << 5;
+            } // R1
+            if (b1 & 0x04) != 0 {
+                mask |= 1 << 6;
+            } // L2
+            if (b1 & 0x08) != 0 {
+                mask |= 1 << 7;
+            } // R2
+            if (b1 & 0x10) != 0 {
+                mask |= 1 << 8;
+            } // Share
+            if (b1 & 0x20) != 0 {
+                mask |= 1 << 9;
+            } // Options
+            if (b1 & 0x40) != 0 {
+                mask |= 1 << 10;
+            } // L3
+            if (b1 & 0x80) != 0 {
+                mask |= 1 << 11;
+            } // R3
+            if (b2 & 0x01) != 0 {
+                mask |= 1 << 16;
+            } // PS
+            if (b2 & 0x02) != 0 {
+                mask |= 1 << 17;
+            } // Touchpad Click
             return Some(NormalizedHidGamepad {
                 lx: norm_u8_axis(report[o]),
                 ly: norm_u8_axis(report[o + 1]),
@@ -1686,20 +1720,48 @@ fn decode_normalized_gamepad(
             let b1 = report[6];
             let b2 = report[7];
             let mut mask = dpad_nibble_bits(b0);
-            if (b0 & 0x10) != 0 { mask |= 1 << 2; }
-            if (b0 & 0x20) != 0 { mask |= 1 << 0; }
-            if (b0 & 0x40) != 0 { mask |= 1 << 1; }
-            if (b0 & 0x80) != 0 { mask |= 1 << 3; }
-            if (b1 & 0x01) != 0 { mask |= 1 << 4; }
-            if (b1 & 0x02) != 0 { mask |= 1 << 5; }
-            if (b1 & 0x04) != 0 { mask |= 1 << 6; }
-            if (b1 & 0x08) != 0 { mask |= 1 << 7; }
-            if (b1 & 0x10) != 0 { mask |= 1 << 8; }
-            if (b1 & 0x20) != 0 { mask |= 1 << 9; }
-            if (b1 & 0x40) != 0 { mask |= 1 << 10; }
-            if (b1 & 0x80) != 0 { mask |= 1 << 11; }
-            if (b2 & 0x01) != 0 { mask |= 1 << 16; }
-            if (b2 & 0x02) != 0 { mask |= 1 << 17; }
+            if (b0 & 0x10) != 0 {
+                mask |= 1 << 2;
+            }
+            if (b0 & 0x20) != 0 {
+                mask |= 1 << 0;
+            }
+            if (b0 & 0x40) != 0 {
+                mask |= 1 << 1;
+            }
+            if (b0 & 0x80) != 0 {
+                mask |= 1 << 3;
+            }
+            if (b1 & 0x01) != 0 {
+                mask |= 1 << 4;
+            }
+            if (b1 & 0x02) != 0 {
+                mask |= 1 << 5;
+            }
+            if (b1 & 0x04) != 0 {
+                mask |= 1 << 6;
+            }
+            if (b1 & 0x08) != 0 {
+                mask |= 1 << 7;
+            }
+            if (b1 & 0x10) != 0 {
+                mask |= 1 << 8;
+            }
+            if (b1 & 0x20) != 0 {
+                mask |= 1 << 9;
+            }
+            if (b1 & 0x40) != 0 {
+                mask |= 1 << 10;
+            }
+            if (b1 & 0x80) != 0 {
+                mask |= 1 << 11;
+            }
+            if (b2 & 0x01) != 0 {
+                mask |= 1 << 16;
+            }
+            if (b2 & 0x02) != 0 {
+                mask |= 1 << 17;
+            }
             return Some(NormalizedHidGamepad {
                 lx: norm_u8_axis(report[1]),
                 ly: norm_u8_axis(report[2]),
@@ -1725,21 +1787,51 @@ fn decode_normalized_gamepad(
             let b1 = report[o + 8];
             let b2 = report[o + 9];
             let mut mask = dpad_nibble_bits(b0);
-            if (b0 & 0x10) != 0 { mask |= 1 << 2; }
-            if (b0 & 0x20) != 0 { mask |= 1 << 0; }
-            if (b0 & 0x40) != 0 { mask |= 1 << 1; }
-            if (b0 & 0x80) != 0 { mask |= 1 << 3; }
-            if (b1 & 0x01) != 0 { mask |= 1 << 4; }
-            if (b1 & 0x02) != 0 { mask |= 1 << 5; }
-            if (b1 & 0x04) != 0 { mask |= 1 << 6; }
-            if (b1 & 0x08) != 0 { mask |= 1 << 7; }
-            if (b1 & 0x10) != 0 { mask |= 1 << 8; }
-            if (b1 & 0x20) != 0 { mask |= 1 << 9; }
-            if (b1 & 0x40) != 0 { mask |= 1 << 10; }
-            if (b1 & 0x80) != 0 { mask |= 1 << 11; }
-            if (b2 & 0x01) != 0 { mask |= 1 << 16; } // PS
-            if (b2 & 0x02) != 0 { mask |= 1 << 17; } // Touchpad
-            if (b2 & 0x04) != 0 { mask |= 1 << 18; } // Mic Mute
+            if (b0 & 0x10) != 0 {
+                mask |= 1 << 2;
+            }
+            if (b0 & 0x20) != 0 {
+                mask |= 1 << 0;
+            }
+            if (b0 & 0x40) != 0 {
+                mask |= 1 << 1;
+            }
+            if (b0 & 0x80) != 0 {
+                mask |= 1 << 3;
+            }
+            if (b1 & 0x01) != 0 {
+                mask |= 1 << 4;
+            }
+            if (b1 & 0x02) != 0 {
+                mask |= 1 << 5;
+            }
+            if (b1 & 0x04) != 0 {
+                mask |= 1 << 6;
+            }
+            if (b1 & 0x08) != 0 {
+                mask |= 1 << 7;
+            }
+            if (b1 & 0x10) != 0 {
+                mask |= 1 << 8;
+            }
+            if (b1 & 0x20) != 0 {
+                mask |= 1 << 9;
+            }
+            if (b1 & 0x40) != 0 {
+                mask |= 1 << 10;
+            }
+            if (b1 & 0x80) != 0 {
+                mask |= 1 << 11;
+            }
+            if (b2 & 0x01) != 0 {
+                mask |= 1 << 16;
+            } // PS
+            if (b2 & 0x02) != 0 {
+                mask |= 1 << 17;
+            } // Touchpad
+            if (b2 & 0x04) != 0 {
+                mask |= 1 << 18;
+            } // Mic Mute
             return Some(NormalizedHidGamepad {
                 lx: norm_u8_axis(report[o]),
                 ly: norm_u8_axis(report[o + 1]),

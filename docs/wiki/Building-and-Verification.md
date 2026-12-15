@@ -14,17 +14,20 @@ This guide covers building **RustCoreWatch** from source, running automated qual
 
 ## All-in-One Beta & Release Pipeline (`Build-Beta.ps1`)
 
-The automated build script runs Clippy (`-D warnings`), unit tests, Release compilation, Portable ZIP packaging, Inno Setup installer compilation, SHA-256 checksums, [Test-AntiCheatAudit.ps1](../../build/Test-AntiCheatAudit.ps1), and [Test-DefenderAudit.ps1](../../build/Test-DefenderAudit.ps1):
+The automated build script runs the full 8-step verification and packaging pipeline: [Test-AntiCheatAudit.ps1](../../build/Test-AntiCheatAudit.ps1), `rustfmt --edition 2024 --check`, bundled UI JavaScript syntax checks (`node --check` when available), RustSec (`cargo audit`), Clippy (`-D warnings`), Rust unit tests, Release compilation, live GUI smoke tests (`default`, `--narrow`, `--maximized`), Portable ZIP packaging, Inno Setup installer compilation, SHA-256 checksums, and [Test-DefenderAudit.ps1](../../build/Test-DefenderAudit.ps1):
 
 ```powershell
-# Build Release .exe + Portable ZIP + Defender Audit (skips Inno Setup)
-.\build\Build-Beta.ps1 -SkipInstaller
-
-# Build full Installer + Portable ZIP + Defender Audit
+# Run all audits, tests, Release build, smoke tests, Portable ZIP, Installer & Defender Audit
 .\build\Build-Beta.ps1
+
+# Build Release .exe + Portable ZIP + audits/smoke tests (skips Inno Setup)
+.\build\Build-Beta.ps1 -SkipInstaller
 
 # Bump version (beta | patch | minor | major) across Cargo.toml, Cargo.lock & tauri.conf.json
 .\build\Build-Beta.ps1 -Bump beta
+
+# Optional skip switches for fast local iteration:
+# -SkipRustSec  -SkipSmokeTests  -SkipTests  -SkipDefenderAudit
 ```
 
 Unsigned local builds write to `dist/dev/`:

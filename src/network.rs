@@ -860,7 +860,7 @@ pub(crate) fn resolve_ipv4(target: &str) -> Result<Ipv4Addr, String> {
         .ok_or_else(|| "The target did not resolve to IPv4.".into())
 }
 
-fn reverse_dns_ipv4(ip: Ipv4Addr) -> Option<String> {
+pub(crate) fn reverse_dns_ipv4(ip: Ipv4Addr) -> Option<String> {
     use windows_sys::Win32::Networking::WinSock::{
         AF_INET, GetNameInfoW, IN_ADDR, IN_ADDR_0, NI_NAMEREQD, SOCKADDR_IN,
     };

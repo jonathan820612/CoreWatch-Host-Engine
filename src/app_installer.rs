@@ -1253,7 +1253,13 @@ pub fn install_manager(manager: &str) -> Result<String, String> {
                  Invoke-RestMethod -Uri 'https://get.scoop.sh' | Invoke-Expression"
             };
             let out = Command::new(&ps)
-                .args(["-NoProfile", "-ExecutionPolicy", "Bypass", "-Command", script])
+                .args([
+                    "-NoProfile",
+                    "-ExecutionPolicy",
+                    "Bypass",
+                    "-Command",
+                    script,
+                ])
                 .creation_flags(CREATE_NO_WINDOW)
                 .output()
                 .map_err(|e| format!("Failed launching PowerShell to install Scoop: {e}"))?;
@@ -1268,13 +1274,21 @@ pub fn install_manager(manager: &str) -> Result<String, String> {
             if out.status.success() || scoop_path.is_file() {
                 Ok(format!(
                     "Installed Scoop cleanly.\n{}",
-                    if log.is_empty() { "Scoop shim verified.".into() } else { log }
+                    if log.is_empty() {
+                        "Scoop shim verified.".into()
+                    } else {
+                        log
+                    }
                 ))
             } else {
                 Err(format!(
                     "Scoop installation failed ({}):\n{}",
                     out.status,
-                    if log.is_empty() { "Check internet access and PowerShell execution policy.".into() } else { log }
+                    if log.is_empty() {
+                        "Check internet access and PowerShell execution policy.".into()
+                    } else {
+                        log
+                    }
                 ))
             }
         }
@@ -1283,7 +1297,13 @@ pub fn install_manager(manager: &str) -> Result<String, String> {
             let script = "[System.Net.ServicePointManager]::SecurityProtocol = [System.Net.ServicePointManager]::SecurityProtocol -bor 3072; \
                           iex ((New-Object System.Net.WebClient).DownloadString('https://community.chocolatey.org/install.ps1'))";
             let out = Command::new(&ps)
-                .args(["-NoProfile", "-ExecutionPolicy", "Bypass", "-Command", script])
+                .args([
+                    "-NoProfile",
+                    "-ExecutionPolicy",
+                    "Bypass",
+                    "-Command",
+                    script,
+                ])
                 .creation_flags(CREATE_NO_WINDOW)
                 .output()
                 .map_err(|e| format!("Failed launching PowerShell to install Chocolatey: {e}"))?;
@@ -1298,13 +1318,21 @@ pub fn install_manager(manager: &str) -> Result<String, String> {
             if out.status.success() || choco_path.is_file() {
                 Ok(format!(
                     "Installed Chocolatey cleanly.\n{}",
-                    if log.is_empty() { "choco.exe verified.".into() } else { log }
+                    if log.is_empty() {
+                        "choco.exe verified.".into()
+                    } else {
+                        log
+                    }
                 ))
             } else {
                 Err(format!(
                     "Chocolatey installation failed ({}):\n{}",
                     out.status,
-                    if log.is_empty() { "Check internet access and Administrator privileges.".into() } else { log }
+                    if log.is_empty() {
+                        "Check internet access and Administrator privileges.".into()
+                    } else {
+                        log
+                    }
                 ))
             }
         }
@@ -1315,7 +1343,13 @@ pub fn install_manager(manager: &str) -> Result<String, String> {
                           Remove-Item -LiteralPath $bundle -Force -ErrorAction SilentlyContinue } \
                           catch { if (Get-Command Repair-WinGetPackageManager -ErrorAction SilentlyContinue) { Repair-WinGetPackageManager -Force } else { throw } }";
             let out = Command::new(&ps)
-                .args(["-NoProfile", "-ExecutionPolicy", "Bypass", "-Command", script])
+                .args([
+                    "-NoProfile",
+                    "-ExecutionPolicy",
+                    "Bypass",
+                    "-Command",
+                    script,
+                ])
                 .creation_flags(CREATE_NO_WINDOW)
                 .output()
                 .map_err(|e| format!("Failed launching PowerShell to install WinGet: {e}"))?;
@@ -1330,13 +1364,22 @@ pub fn install_manager(manager: &str) -> Result<String, String> {
             if out.status.success() || winget_path.is_file() {
                 Ok(format!(
                     "Installed WinGet (App Installer) cleanly.\n{}",
-                    if log.is_empty() { "winget.exe verified.".into() } else { log }
+                    if log.is_empty() {
+                        "winget.exe verified.".into()
+                    } else {
+                        log
+                    }
                 ))
             } else {
                 Err(format!(
                     "WinGet installation failed ({}):\n{}",
                     out.status,
-                    if log.is_empty() { "Install 'App Installer' from Microsoft Store or check internet access.".into() } else { log }
+                    if log.is_empty() {
+                        "Install 'App Installer' from Microsoft Store or check internet access."
+                            .into()
+                    } else {
+                        log
+                    }
                 ))
             }
         }

@@ -487,6 +487,7 @@
             <button type="button" class="filter-pill active" data-netview="adapters" >🔌 Adapters &amp; IP</button>
             <button type="button" class="filter-pill" data-netview="diagnostics" >🧪 Active Diagnostics</button>
             <button type="button" class="filter-pill" data-netview="wifiroutes" >📶 Wi-Fi &amp; Routing</button>
+            <button type="button" class="filter-pill" data-netview="traffic" >📊 App Traffic</button>
         </div>
 
         <div id="netManagerStatus" class="sharing-status" role="status">Evaluating connected network interfaces...</div>
@@ -640,6 +641,93 @@
                         <div class="driver-text-node" style="padding: 8px;">Loading ARP neighbors...</div>
                     </div>
                 </div>
+            </div>
+        </div>
+
+        <!-- SUB-VIEW D: PER-APP TRAFFIC & CONNECTION MONITOR -->
+        <div id="netSubTraffic" class="organizer-scroll-area" hidden>
+            <div class="organizer-section">
+                <div class="organizer-section-header">
+                    <h3>📊 Live App Traffic &amp; Connections</h3>
+                    <div class="panel-actions">
+                        <span id="netTrafficModePill" class="diag-pill diag-neutral">Stopped</span>
+                        <label class="settings-check" title="Resolve remote IP addresses to hostnames asynchronously in the background"><input id="netTrafficDnsToggle" type="checkbox"> Resolve Hostnames</label>
+                        <button id="netTrafficToggleBtn" type="button" class="console-clear-btn btn-accent-action">● Start Monitor</button>
+                        <button id="netTrafficResetBtn" type="button" class="console-clear-btn">Reset</button>
+                        <button id="netTrafficExportBtn" type="button" class="console-clear-btn">📋 Copy Report</button>
+                    </div>
+                </div>
+                <p id="netTrafficNote" class="dashboard-hint" style="margin: 2px 0 6px;">Passive zero-driver monitor. Start Monitor to track per-app incoming &amp; outgoing data rates and endpoints.</p>
+                <div class="net-stat-strip" id="netTrafficKpis"></div>
+                <div style="margin-top:6px;">
+                    <svg id="netTrafficSpark" viewBox="0 0 360 36" preserveAspectRatio="none" style="width:100%;height:36px;display:block;border-radius:6px;background:rgba(15,23,42,0.35);" aria-hidden="true">
+                        <polyline id="netTrafficRxLine" fill="none" stroke="#38b2ac" stroke-width="1.8" points=""></polyline>
+                        <polyline id="netTrafficTxLine" fill="none" stroke="#9f7aea" stroke-width="1.6" points=""></polyline>
+                    </svg>
+                    <div class="dashboard-hint" style="display:flex;gap:12px;margin-top:3px;"><span style="color:#38b2ac;">▬ Download (In)</span><span style="color:#9f7aea;">▬ Upload (Out)</span></div>
+                </div>
+            </div>
+
+            <div class="organizer-section">
+                <div class="organizer-section-header" style="flex-wrap:wrap;gap:6px;">
+                    <div class="panel-actions" aria-label="Filter communicating apps">
+                        <button type="button" class="filter-pill active" data-nt-filter="all">All Active</button>
+                        <button type="button" class="filter-pill" data-nt-filter="active_io">Active I/O</button>
+                        <button type="button" class="filter-pill" data-nt-filter="unsigned">Unsigned</button>
+                        <button type="button" class="filter-pill" data-nt-filter="blocked">Blocked</button>
+                    </div>
+                    <div class="panel-actions" style="flex:1;justify-content:flex-end;flex-wrap:wrap;">
+                        <input id="netTrafficSearch" type="search" class="tab-search-input" style="max-width:220px;" placeholder="Filter app, PID, IP, or port…">
+                        <select id="netTrafficWatchSelect" class="tab-sort-select" aria-label="Watch specific process"><option value="">Watch Process…</option></select>
+                        <button id="netTrafficClearWatchBtn" type="button" class="console-clear-btn" hidden>✕ Clear Watch</button>
+                    </div>
+                </div>
+            </div>
+
+            <div class="organizer-section" id="netTrafficWatchCard" hidden>
+                <div class="organizer-section-header">
+                    <h3 id="netTrafficWatchTitle">🎯 Focused Process Watch</h3>
+                    <div class="panel-actions">
+                        <span id="netTrafficWatchBadge" class="diag-pill diag-ok">Watching</span>
+                        <button id="netTrafficWatchStopBtn" type="button" class="console-clear-btn">Stop Watch</button>
+                    </div>
+                </div>
+                <div id="netTrafficWatchKpis" class="net-stat-strip" style="margin-bottom:6px;"></div>
+                <div class="diagx-two-col-row">
+                    <div class="tp-table-scroll" style="max-height:200px;">
+                        <table class="tp-data-table">
+                            <thead><tr><th>Remote Endpoint</th><th>Proto / Svc</th><th>In</th><th>Out</th><th>State</th></tr></thead>
+                            <tbody id="netTrafficWatchEndpoints"></tbody>
+                        </table>
+                    </div>
+                    <div class="tp-table-scroll" style="max-height:200px;">
+                        <table class="tp-data-table">
+                            <thead><tr><th>Time</th><th>Dir</th><th>Connection / Data Event</th></tr></thead>
+                            <tbody id="netTrafficWatchEvents"></tbody>
+                        </table>
+                    </div>
+                </div>
+            </div>
+
+            <div class="organizer-section section-flex-fill">
+                <div class="organizer-section-header">
+                    <h3>📡 Communicating Applications (Click row to inspect endpoints)</h3>
+                    <span id="netTrafficAppsCount" class="diagx-stamp-text">0 apps</span>
+                </div>
+                <div class="tp-table-scroll" style="max-height:360px;">
+                    <table class="tp-data-table">
+                        <thead><tr><th>Application / Signer</th><th>In Rate</th><th>Out Rate</th><th>Session In</th><th>Session Out</th><th>Conns / Top Remote</th><th>Actions</th></tr></thead>
+                        <tbody id="netTrafficAppRows"></tbody>
+                    </table>
+                </div>
+            </div>
+
+            <div class="organizer-section" id="netTrafficBlockedBox" hidden>
+                <div class="organizer-section-header">
+                    <h3>🧱 CoreWatch Windows Firewall Blocks</h3>
+                    <span id="netTrafficBlockedCount" class="diagx-stamp-text">0 blocked</span>
+                </div>
+                <div id="netTrafficBlockedList" class="net-stat-strip"></div>
             </div>
         </div>
     </section>
