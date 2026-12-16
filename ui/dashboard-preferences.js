@@ -34,7 +34,9 @@ function createDashboardPreferences(core, nativeWindow, temperatureChanged, modu
             setupWizardLoading = (async () => {
                 if (typeof createSetupWizard !== "function" && window.cwAssets) {
                     await Promise.all([
+                        window.cwAssets.ensureStyle("module-hub.css"),
                         window.cwAssets.ensureStyle("setup-wizard.css"),
+                        window.cwAssets.ensureScript("module-hub.js"),
                         window.cwAssets.ensureScript("setup-wizard.js")
                     ]);
                 }
@@ -515,6 +517,22 @@ function createDashboardPreferences(core, nativeWindow, temperatureChanged, modu
         toggleDock: () => layout.toggleDock(),
         applyThemePreset: (id) => appearance.applyPresetById(id),
         setFontSize: (size) => settingsPanel.setFontSize(size),
+        getModuleState: () => {
+            const m = settingsPanel.getSettings()?.modules;
+            return {
+                disabled: Array.isArray(m?.disabled) ? [...m.disabled] : [],
+                uninstalled: Array.isArray(m?.uninstalled) ? [...m.uninstalled] : []
+            };
+        },
+        setDisabledModules: async (disabledModules, uninstalledModules = null) => {
+            const cur = settingsPanel.getSettings()?.modules || { disabled: [], uninstalled: [] };
+            const nextDisabled = Array.isArray(disabledModules) ? [...new Set(disabledModules.map(String))] : (cur.disabled || []);
+            const nextUninstalled = Array.isArray(uninstalledModules) ? [...new Set(uninstalledModules.map(String))] : (cur.uninstalled || []);
+            const saved = await save({ modules: { disabled: nextDisabled, uninstalled: nextUninstalled } });
+            apply(saved);
+            settingsPanel.apply(saved);
+            return saved;
+        },
         settled: async () => { await settingsPanel.settled(); await pending; },
         async flush() {
             try { appearance.commit(); } catch { /* Do not block shutdown on appearance commit errors. */ }
@@ -938,28 +956,29 @@ async function verifyDashboardPreferences(core, preferences, events, maximized) 
     require(confirmDestructiveActions, "Confirmation settings did not restore.");
     byId("settings-tab-directories").click();
     require(!byId("settings-pane-directories").hidden && document.querySelectorAll("[data-directory]").length === 5, "Directory settings did not open.");
-    byId("settings-tab-modules").click();
-    const catalog = await core.invoke("settings_action", { action: { kind: "catalog" } });
-    require(!byId("settings-pane-modules").hidden && byId("settings-modules").querySelectorAll(".settings-module-row").length === catalog.modules.length && !byId("settings-modules").textContent.includes("Uninstalled"),
-        "Module catalog did not render all installed RustCoreWatch modules.");
-    const taskModule = () => document.querySelector('[data-module="tasksports"]');
-    require(taskModule(), "Tasks & Ports was missing from Modules & Tabs.");
+    byId("preferences-toggle").click();
+    byId("btnHeaderModuleHub").click();
+    for (let i = 0; !document.querySelector('[data-mhub-toggle="tasksports"]') && i < 150; i++) await new Promise((resolve) => setTimeout(resolve, 20));
+    const taskModule = () => document.querySelector('[data-mhub-toggle="tasksports"]');
+    require(taskModule(), "Tasks & Ports was missing from Module Hub.");
     taskModule().click();
     for (let i = 0; !byId("tabTasksPorts").hidden && i < 100; i++) await new Promise((resolve) => setTimeout(resolve, 20));
-    require(byId("tabTasksPorts").hidden && taskModule().textContent === "Show", "Hiding Tasks & Ports did not update navigation.");
+    require(byId("tabTasksPorts").hidden && taskModule().textContent.includes("Show"), "Hiding Tasks & Ports in Module Hub did not update navigation.");
     taskModule().click();
     for (let i = 0; byId("tabTasksPorts").hidden && i < 100; i++) await new Promise((resolve) => setTimeout(resolve, 20));
-    require(!byId("tabTasksPorts").hidden, "Showing Tasks & Ports did not update navigation.");
-    taskModule().closest(".settings-module-row").querySelector('button[aria-label^="Uninstall "]').click();
+    require(!byId("tabTasksPorts").hidden, "Showing Tasks & Ports in Module Hub did not update navigation.");
+    document.querySelector('[data-mhub-uninstall="tasksports"]').click();
     byId("dashboard-dialog").close("confirm");
-    for (let i = 0; taskModule().textContent !== "Install" && i < 100; i++) await new Promise((resolve) => setTimeout(resolve, 20));
-    require(byId("tabTasksPorts").hidden && taskModule().textContent === "Install", "Uninstall did not replace Tasks & Ports with an install control.");
+    for (let i = 0; !taskModule().textContent.includes("Install") && i < 100; i++) await new Promise((resolve) => setTimeout(resolve, 20));
+    require(byId("tabTasksPorts").hidden && taskModule().textContent.includes("Install"), "Uninstall did not replace Tasks & Ports with an install control.");
     const gated = await core.invoke("tasks_snapshot").then(() => false, (error) => String(error).includes("Install this module"));
     require(gated, "An uninstalled Tasks & Ports module still accepted commands.");
     taskModule().click();
     for (let i = 0; byId("tabTasksPorts").hidden && i < 100; i++) await new Promise((resolve) => setTimeout(resolve, 20));
     require(!byId("tabTasksPorts").hidden, "Reinstall did not restore Tasks & Ports.");
     await core.invoke("tasks_snapshot");
+    byId("moduleHubModal")?.close();
+    byId("preferences-toggle").click();
     byId("settings-tab-privacy").click();
     const ipLookup = document.querySelector('[data-privacy-setting="autoPublicIp"]');
     const record = document.querySelector('[data-privacy-setting="recordHistory"]');

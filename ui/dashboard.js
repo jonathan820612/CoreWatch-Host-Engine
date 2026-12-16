@@ -1789,6 +1789,26 @@ async function start() {
         return extraModules;
     });
 
+    let moduleHubCtrl = null;
+    const ensureModuleHub = () => moduleHubCtrl ? Promise.resolve(moduleHubCtrl) : loadOnce("modulehub", async () => {
+        await Promise.all([ensureStyle("module-hub.css"), ensureScript("module-hub.js")]);
+        moduleHubCtrl = typeof createModuleHub === "function"
+            ? createModuleHub({
+                invoke,
+                getModuleState: () => preferences.getModuleState(),
+                setModuleState: (disabled, uninstalled) => preferences.setDisabledModules(disabled, uninstalled),
+                quickRunModule: (viewName) => void selectView(viewName, null, false, true),
+                confirmAction: confirmDashboardAction,
+                showToast
+            })
+            : null;
+        return moduleHubCtrl;
+    });
+    byId("btnHeaderModuleHub")?.addEventListener("click", () => {
+        closeDropdowns();
+        void ensureModuleHub().then((mh) => mh?.open?.());
+    });
+
     // Lightweight header-bar bindings (Mode Pill, Alert Bell, '/' search shortcut) so modules-hub.js stays lazy on boot.
     let lastAlertBellCount = 0;
     function updateHeaderAlertBell(count) {
@@ -2389,6 +2409,32 @@ async function start() {
     }
 
     let viewSeq = 0;
+    let quickRunView = null;
+    let quickRunModuleId = null;
+    const updateQuickRunBanner = () => {
+        const banner = byId("quickRunBanner");
+        if (!banner) return;
+        const active = Boolean(quickRunView && currentView === quickRunView);
+        banner.hidden = !active;
+        if (active) {
+            const label = viewLabel(quickRunView);
+            show("quickRunBannerText", `⚡ Quick Run: ${label} — stays hidden from your top bar and unmounts when closed.`);
+        }
+    };
+    byId("btnQuickRunClose")?.addEventListener("click", () => {
+        void selectView("dashboard");
+    });
+    byId("btnQuickRunPin")?.addEventListener("click", async () => {
+        if (!quickRunModuleId) return;
+        const modId = quickRunModuleId;
+        const nextDisabled = hiddenModules.filter((id) => id !== modId);
+        await preferences.setDisabledModules(nextDisabled);
+        quickRunView = null;
+        quickRunModuleId = null;
+        void invoke("set_quick_run_module", { module: null }).catch(() => {});
+        updateQuickRunBanner();
+        showToast(`${viewLabel(currentView)} pinned to navigation.`, "ok");
+    });
     async function popoutTab(name, subview, skipStreamerCheck = false) {
         const view = views.find(([id]) => id === name);
         if (!view?.[3]) return;
@@ -2403,9 +2449,15 @@ async function start() {
         void popoutTab(currentView);
     });
 
-    async function selectView(name, subview, inline = false) {
-        if (!views.some(([view]) => view === name)) return;
-        if (views.some(([view, , , module]) => view === name && hiddenModules.includes(module))) return;
+    async function selectView(name, subview, inline = false, quickRun = false) {
+        const targetEntry = views.find(([view]) => view === name);
+        if (!targetEntry) return;
+        const targetMod = targetEntry[3];
+        if (!quickRun && targetMod && hiddenModules.includes(targetMod)) return;
+        if (quickRun && (targetMod === "rgbstudio" || targetMod === "thermal")) {
+            showToast("Hardware engines (RGB Studio / Thermal Lab) must be enabled in Module Hub so their background driver bus can initialize.", "warn", 3200);
+            return;
+        }
         if (panels.kind && (panels.tab || "dashboard") !== name) {
             await invoke("navigate_main_dashboard", { view: name, subview }).catch((error) => showToast(String(error), "warn"));
             return;
@@ -2416,6 +2468,15 @@ async function start() {
         }
         if (name !== currentView && needsStreamerConfirm(name)) {
             if (!(await confirmStreamerSensitiveTab(name, false))) return;
+        }
+        if (quickRun && targetMod && hiddenModules.includes(targetMod)) {
+            quickRunView = name;
+            quickRunModuleId = targetMod;
+            await invoke("set_quick_run_module", { module: targetMod }).catch(() => {});
+        } else if (quickRunView && name !== quickRunView) {
+            quickRunView = null;
+            quickRunModuleId = null;
+            void invoke("set_quick_run_module", { module: null }).catch(() => {});
         }
         const seq = ++viewSeq;
         const prevView = currentView;
@@ -2442,6 +2503,7 @@ async function start() {
             }
         }
         currentView = name;
+        updateQuickRunBanner();
         const attBar = byId("dashboard-attention-bar");
         if (attBar) attBar.hidden = name !== "dashboard" || (lastAttentionCount === 0 && !isQuickHealthPresetActive());
         byId("popout-active-tab").hidden = Boolean(panels.kind) || name === "dashboard";
@@ -3142,6 +3204,7 @@ async function start() {
         { cat: "Action", label: "🔄 Scan All Updates (WinGet + PS)", hint: "Open App Center Updates and scan", hidden: () => hiddenModules.includes("apps"), run: () => void selectView("updates") },
         { cat: "Action", label: "🌐 Probe All Homelab Nodes", hint: "Check reachability across all hosts", hidden: () => hiddenModules.includes("homelab"), run: () => void selectView("homelab").then(() => byId("homelab-probe-all")?.click()) },
         // Window & Layout
+        { cat: "Window", label: "🧩 Open Module Hub (Bundles, Quick Run & Stack Codes)", hint: "Hardware recommendations, role presets & shareable stack codes", run: () => void ensureModuleHub().then((mh) => mh?.open?.()) },
         { cat: "Window", label: "✨ First-Launch Setup Wizard", hint: "Theme, Layout, Telemetry, Privilege Mode & Tabs", run: () => preferences.openSetupWizard(0) },
         { cat: "Window", label: "⚙️ Application Settings (Ctrl+,)", hint: "General, Font Size, Directories, Modules", run: () => preferences.openPanel("preferences") },
         { cat: "Window", label: "🎨 Theme & Appearance Studio", hint: "Presets, Colors, Wallpaper", run: () => preferences.openPanel("appearance") },

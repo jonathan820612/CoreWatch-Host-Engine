@@ -240,58 +240,41 @@ function createSetupWizard(core, callbacks) {
         byId("cwWizardMinTrayClose").checked = Boolean(draft.general.minimizeToTrayOnClose);
     }
 
-    function renderStep4Modules() {
-        const uninstalled = new Set(draft.modules.uninstalled || []);
-        const modules = (catalog?.modules || []).filter((module) => !uninstalled.has(module.id));
-        const disabled = new Set(draft.modules.disabled || []);
-        const enabledCount = modules.filter((m) => !disabled.has(m.id)).length;
+    let wizardHubCtrl = null;
+    function syncWizardModCount() {
+        const total = wizardHubCtrl?.totalCount || (catalog?.modules || []).length;
+        const hidden = new Set([...(draft.modules.disabled || []), ...(draft.modules.uninstalled || [])]);
+        const enabledCount = Math.max(0, total - hidden.size);
         const countEl = byId("cwWizardModCount");
-        if (countEl) countEl.textContent = `${enabledCount} of ${modules.length} installed tabs shown. Restore uninstalled modules in Settings.`;
+        if (countEl) countEl.textContent = `${enabledCount} of ${total} modules enabled`;
+    }
 
-        const groups = new Map();
-        for (const mod of modules) {
-            const g = mod.group || "Other";
-            if (!groups.has(g)) groups.set(g, []);
-            groups.get(g).push(mod);
-        }
+    function renderStep4Modules() {
         const container = byId("cwWizardModGroups");
-        const groupNodes = [];
-        for (const [groupName, items] of groups) {
-            const box = element("div", "cw-wizard-mod-group");
-            const allOn = items.every((m) => !disabled.has(m.id));
-            const head = element("div", "cw-wizard-mod-group-head");
-            const toggleAllBtn = actionButton(allOn ? "Hide group" : "Show all", () => {
-                const nextDisabled = new Set(draft.modules.disabled);
-                for (const m of items) {
-                    if (allOn) nextDisabled.add(m.id);
-                    else nextDisabled.delete(m.id);
-                }
-                draft.modules.disabled = [...nextDisabled];
-                renderStep4Modules();
+        if (!container) return;
+        if (!wizardHubCtrl && typeof createModuleHubView === "function") {
+            wizardHubCtrl = createModuleHubView({
+                container,
+                invoke: (cmd, args) => core.invoke(cmd, args),
+                getModuleState: () => ({
+                    disabled: Array.isArray(draft?.modules?.disabled) ? [...draft.modules.disabled] : [],
+                    uninstalled: Array.isArray(draft?.modules?.uninstalled) ? [...draft.modules.uninstalled] : []
+                }),
+                setModuleState: async (nextDisabled, nextUninstalled) => {
+                    if (!draft) return;
+                    draft.modules = {
+                        disabled: [...nextDisabled],
+                        uninstalled: [...nextUninstalled]
+                    };
+                    syncWizardModCount();
+                },
+                showToast: (msg, tone) => window.showToast?.(msg, tone),
+                toggleAttrName: "wizardModule"
             });
-            toggleAllBtn.className = "card-ctrl-btn";
-            head.append(element("strong", "", `${groupName} (${items.filter((m) => !disabled.has(m.id)).length}/${items.length})`), toggleAllBtn);
-            box.append(head);
-
-            for (const mod of items) {
-                const label = element("label", "cw-wizard-mod-item");
-                const cb = document.createElement("input");
-                cb.type = "checkbox";
-                cb.dataset.wizardModule = mod.id;
-                cb.checked = !disabled.has(mod.id);
-                cb.addEventListener("change", () => {
-                    const nextDisabled = new Set(draft.modules.disabled);
-                    if (cb.checked) nextDisabled.delete(mod.id);
-                    else nextDisabled.add(mod.id);
-                    draft.modules.disabled = [...nextDisabled];
-                    renderStep4Modules();
-                });
-                label.append(cb, document.createTextNode(`${mod.icon} ${mod.shortName}`));
-                box.append(label);
-            }
-            groupNodes.push(box);
+            void wizardHubCtrl.loadRecommendations();
         }
-        container.replaceChildren(...groupNodes);
+        wizardHubCtrl?.render?.();
+        syncWizardModCount();
     }
 
     function renderAll() {

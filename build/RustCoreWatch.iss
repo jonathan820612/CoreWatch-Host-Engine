@@ -103,11 +103,13 @@ Name: "tabs\ops\alerts"; Description: "Smart Alerts & Watchdog Rules"; Types: fu
 Name: "tabs\ops\snapshots"; Description: "System Snapshots & Diff"; Types: full essentials itpro
 Name: "tabs\ops\backupsync"; Description: "Backup & Folder Sync Manager"; Types: full essentials developer itpro
 Name: "tabs\ops\battery"; Description: "Battery & Wireless Peripherals"; Types: full essentials
+Name: "tabs\ops\phonelink"; Description: "Phone Link (Android Hub via ADB & scrcpy)"; Types: full essentials developer
 Name: "tabs\ops\security"; Description: "Security & Repair Toolkit"; Types: full essentials itpro
 
 Name: "tabs\gaming"; Description: "Gaming & RGB"; Types: full essentials gamer developer
 Name: "tabs\gaming\gameblackbox"; Description: "Gaming Capture & Compare (90s Rolling Buffer & A/B Compare)"; Types: full essentials gamer developer
 Name: "tabs\gaming\gameprofiles"; Description: "Per-Game Performance & Telemetry Profiles (Hybrid/X3D Routing & Proof Mode)"; Types: full essentials gamer developer
+Name: "tabs\gaming\steamprofile"; Description: "Steam Profile & Game Roulette (Owned vs Installed Library & 1-Click Install)"; Types: full essentials gamer
 Name: "tabs\gaming\gamepad"; Description: "Input & HID Diagnostics Lab (Gamepad, ANSI Keyboard, Mouse & Generic HID)"; Types: full essentials gamer developer
 Name: "tabs\gaming\gamingdevices"; Description: "Gaming & Wireless Device Manager (Controllers, Earbuds, Phones)"; Types: full essentials gamer developer
 Name: "tabs\gaming\rgbstudio"; Description: "RGB Lighting Studio (Direct USB HID / NVAPI / SMBus)"; Types: full essentials gamer developer
@@ -421,6 +423,7 @@ begin
     AppendModuleIfSelected('tabs\ops\snapshots', 'snapshots', ModList, NotFirst);
     AppendModuleIfSelected('tabs\ops\backupsync', 'backupsync', ModList, NotFirst);
     AppendModuleIfSelected('tabs\ops\battery', 'battery', ModList, NotFirst);
+    AppendModuleIfSelected('tabs\ops\phonelink', 'phonelink', ModList, NotFirst);
     AppendModuleIfSelected('tabs\ops\security', 'security', ModList, NotFirst);
 
     AppendModuleIfSelected('tabs\system\profiles', 'profiles', ModList, NotFirst);
@@ -433,6 +436,7 @@ begin
     AppendModuleIfSelected('tabs\system\writewatch', 'writewatch', ModList, NotFirst);
     AppendModuleIfSelected('tabs\gaming\gameblackbox', 'gameblackbox', ModList, NotFirst);
     AppendModuleIfSelected('tabs\gaming\gameprofiles', 'gameprofiles', ModList, NotFirst);
+    AppendModuleIfSelected('tabs\gaming\steamprofile', 'steamprofile', ModList, NotFirst);
     AppendModuleIfSelected('tabs\gaming\gamepad', 'gamepad', ModList, NotFirst);
     AppendModuleIfSelected('tabs\gaming\gamingdevices', 'gamingdevices', ModList, NotFirst);
     AppendModuleIfSelected('tabs\gaming\rgbstudio', 'rgbstudio', ModList, NotFirst);

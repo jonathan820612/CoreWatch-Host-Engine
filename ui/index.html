@@ -105,6 +105,7 @@
         <div class="header-right-group">
             <button id="status" type="button" role="status" title="Left-click: Cycle Telemetry (Live → Paused → Off) · Right-click: Choose mode directly">Starting telemetry…</button>
             <button id="btnHeaderAntiCheatSafe" class="tab-btn nav-anticheat-pill" type="button" hidden title="Anti-Cheat Safe Mode active">🛡️<span class="nav-btn-label"> AC Safe</span></button>
+            <button id="btnHeaderModuleHub" class="tab-btn nav-util-btn" type="button" title="Module Hub — Smart Recommendations, Role Bundles, Quick Run &amp; Stack Codes">🧩<span class="nav-btn-label"> Modules</span></button>
             <button id="btnHeaderAlertsBell" class="tab-btn nav-alert-btn" type="button" aria-label="Smart Alerts &amp; Watchdog Rules" title="Smart Alerts &amp; Watchdog Rules">🔔<span id="lblHeaderAlertsCount" class="nav-alert-count" hidden>0</span></button>
             <span class="header-sep" aria-hidden="true"></span>
             <span id="headerQuickSlot" class="header-quick-slot"><div class="nav-dropdown nav-mode-dropdown" id="navModePillDropdown">
@@ -468,6 +469,13 @@
                 </div>
             </div>
             <div id="console-box" class="console-box"></div>
+        </div>
+    </div>
+    <div id="quickRunBanner" class="quick-run-banner" hidden>
+        <span id="quickRunBannerText">⚡ Quick Run (Ephemeral) — this module stays hidden from your top bar and frees memory when closed.</span>
+        <div class="quick-run-actions">
+            <button id="btnQuickRunPin" class="console-clear-btn btn-accent-action" type="button">📌 Keep Enabled</button>
+            <button id="btnQuickRunClose" class="console-clear-btn" type="button">✕ Close</button>
         </div>
     </div>
     <div id="tabViewHost"></div>
@@ -2857,7 +2865,6 @@
             <button id="settings-tab-directories" type="button" class="filter-pill" role="tab" aria-controls="settings-pane-directories" data-settings-tab="directories">📁 Directories</button>
             <button id="settings-tab-telemetry" type="button" class="filter-pill" role="tab" aria-controls="settings-pane-telemetry" data-settings-tab="telemetry">⚡ Telemetry</button>
             <button id="settings-tab-privacy" type="button" class="filter-pill" role="tab" aria-controls="settings-pane-privacy" data-settings-tab="privacy">🔒 Privacy</button>
-            <button id="settings-tab-modules" type="button" class="filter-pill" role="tab" aria-controls="settings-pane-modules" data-settings-tab="modules">🧩 Modules &amp; Tabs</button>
         </nav>
         <div class="dashboard-panel-body" id="settings-pane-general" role="tabpanel" aria-labelledby="settings-tab-general">
             <fieldset class="dashboard-option-group">
@@ -2947,14 +2954,6 @@
                     <button id="settings-privacy-data" class="console-clear-btn" type="button">Open local data folder</button>
                 </div>
             </fieldset>
-        </div>
-        <div class="dashboard-panel-body" id="settings-pane-modules" role="tabpanel" aria-labelledby="settings-tab-modules" hidden>
-            <div class="mod-toolbar">
-                <input id="settings-modules-search" class="tab-search-input" type="search" placeholder="Filter modules by name or group…" aria-label="Filter modules">
-                <button id="settings-modules-enable-all" class="console-clear-btn" type="button">Show Installed</button>
-            </div>
-            <p class="dashboard-hint">Hide keeps a module available and removes its tab. Uninstall disables the module and keeps its settings for reinstall. Built-in code is part of RustCoreWatch.exe. Change physical add-ons by rerunning Setup.</p>
-            <div id="settings-modules" class="settings-modules"></div>
         </div>
         <footer class="dashboard-panel-footer">
             <span id="preferences-save-status" class="dashboard-hint" role="status"></span>
@@ -3078,21 +3077,13 @@
                     <label class="cw-wizard-toggle"><input id="cwWizardMinTrayClose" type="checkbox"><span><strong>Minimize to tray on EXIT</strong><small>Keep Smart Alerts &amp; RGB Thermal running when clicking EXIT.</small></span></label>
                 </div>
             </section>
-            <!-- Step 4: Tabs & Modules -->
+            <!-- Step 4: Tabs & Modules (Unified Module Hub) -->
             <section class="cw-wizard-pane" data-wizard-pane="3" hidden>
                 <div class="cw-wizard-section-head">
-                    <h3>🧩 Show or Hide Tabs &amp; Modules</h3>
-                    <span id="cwWizardModCount" class="diag-pill diag-ok">25 of 25 tabs enabled</span>
+                    <h3>🧩 Choose Your Modules</h3>
+                    <span id="cwWizardModCount" class="diag-pill diag-ok">All modules enabled</span>
                 </div>
-                <div class="cw-wizard-mod-presets">
-                    <button type="button" class="filter-pill" data-wizard-mod-preset="all">All 25 Tabs</button>
-                    <button type="button" class="filter-pill" data-wizard-mod-preset="essentials">Home &amp; Essentials</button>
-                    <button type="button" class="filter-pill" data-wizard-mod-preset="gamer">Gamer &amp; RGB</button>
-                    <button type="button" class="filter-pill" data-wizard-mod-preset="developer">Developer</button>
-                    <button type="button" class="filter-pill" data-wizard-mod-preset="itpro">IT / SysAdmin</button>
-                    <button type="button" class="filter-pill" data-wizard-mod-preset="minimal">Dashboard Only</button>
-                </div>
-                <div id="cwWizardModGroups" class="cw-wizard-mod-groups"></div>
+                <div id="cwWizardModGroups" class="cw-wizard-mod-hub"></div>
             </section>
         </div>
         <footer class="cw-wizard-footer">

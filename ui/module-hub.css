@@ -1,0 +1,218 @@
+.quick-run-banner {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    margin: 4px 10px 0;
+    padding: 6px 12px;
+    border-radius: 6px;
+    border: 1px solid rgba(var(--cw-accent-rgb, 59, 130, 246), 0.45);
+    background: rgba(var(--cw-accent-rgb, 59, 130, 246), 0.12);
+    font-size: 11.5px;
+    color: var(--cw-text-primary);
+}
+.quick-run-banner[hidden] {
+    display: none;
+}
+.quick-run-actions {
+    display: flex;
+    gap: 6px;
+    flex-shrink: 0;
+}
+.mod-hub-dialog {
+    width: min(980px, 94vw);
+    max-height: 88vh;
+    padding: 0;
+    border-radius: 10px;
+    border: 1px solid var(--cw-border-strong);
+    background: var(--cw-bg-surface, #0f172a);
+    color: var(--cw-text-primary);
+    box-shadow: 0 20px 50px rgba(0, 0, 0, 0.55);
+}
+.mod-hub-dialog::backdrop,
+.mhub-detail-dialog::backdrop {
+    background: rgba(2, 6, 23, 0.72);
+    backdrop-filter: blur(4px);
+}
+.mhub-shell {
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+    padding: 14px 16px;
+    max-height: 88vh;
+}
+.mhub-host {
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+    min-height: 0;
+    flex: 1 1 auto;
+}
+.mhub-header {
+    display: flex;
+    align-items: flex-start;
+    justify-content: space-between;
+    gap: 10px;
+}
+.mhub-header h2 {
+    margin: 0;
+    font-size: 15px;
+}
+.mhub-count {
+    font-size: 11px;
+    font-weight: 500;
+    color: var(--cw-text-muted);
+    margin-left: 6px;
+}
+.mhub-sub {
+    font-size: 11.5px;
+    color: var(--cw-text-muted);
+}
+.mhub-bundles,
+.mhub-stack-row,
+.mhub-filter-row,
+.mhub-cats {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 6px;
+}
+.mhub-stack-row input,
+.mhub-filter-row input {
+    flex: 1 1 200px;
+}
+.mhub-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(245px, 1fr));
+    gap: 8px;
+    overflow: auto;
+    padding-right: 4px;
+    max-height: 52vh;
+}
+.mhub-card {
+    display: flex;
+    flex-direction: column;
+    gap: 5px;
+    padding: 9px 10px;
+    border-radius: 6px;
+    border: 1px solid var(--cw-border-strong);
+    background: rgba(var(--cw-bg-inset-rgb, 15, 23, 42), 0.72);
+    cursor: pointer;
+    transition: border-color 120ms ease;
+}
+.mhub-card:hover {
+    border-color: var(--cw-accent-light, #60a5fa);
+}
+.mhub-card.is-hidden {
+    opacity: 0.82;
+}
+.mhub-card-head {
+    display: flex;
+    align-items: flex-start;
+    justify-content: space-between;
+    gap: 6px;
+    font-size: 12px;
+}
+.mhub-card-pills {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: flex-end;
+    gap: 4px;
+}
+.mhub-pill {
+    font-size: 10px;
+    padding: 1px 6px;
+    border-radius: 999px;
+    white-space: nowrap;
+}
+.mhub-pill.is-on {
+    background: rgba(16, 185, 129, 0.16);
+    color: #34d399;
+}
+.mhub-pill.is-off {
+    background: rgba(148, 163, 184, 0.15);
+    color: var(--cw-text-muted);
+}
+.mhub-pill.is-rec {
+    background: rgba(245, 158, 11, 0.18);
+    color: #fbbf24;
+    border: 1px solid rgba(245, 158, 11, 0.4);
+}
+.mhub-card-meta {
+    font-size: 10px;
+    text-transform: uppercase;
+    letter-spacing: 0.4px;
+    color: var(--cw-text-muted);
+}
+.mhub-card-desc {
+    font-size: 11px;
+    color: var(--cw-text-secondary);
+    flex: 1 1 auto;
+}
+.mhub-card-actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+    margin-top: 4px;
+}
+.mhub-detail-dialog {
+    width: min(500px, 92vw);
+    padding: 0;
+    border-radius: 10px;
+    border: 1px solid var(--cw-border-strong);
+    background: var(--cw-bg-surface, #0f172a);
+    color: var(--cw-text-primary);
+    box-shadow: 0 22px 54px rgba(0, 0, 0, 0.6);
+}
+.mhub-detail-shell {
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+    padding: 14px 16px;
+}
+.mhub-detail-head {
+    display: flex;
+    align-items: flex-start;
+    justify-content: space-between;
+    gap: 10px;
+}
+.mhub-detail-head h3 {
+    margin: 0;
+    font-size: 15px;
+}
+.mhub-detail-rec {
+    padding: 8px 10px;
+    border-radius: 6px;
+    background: rgba(245, 158, 11, 0.14);
+    border: 1px solid rgba(245, 158, 11, 0.4);
+    color: #fbbf24;
+    font-size: 11.5px;
+}
+.mhub-detail-sec strong {
+    display: block;
+    font-size: 11px;
+    text-transform: uppercase;
+    letter-spacing: 0.4px;
+    color: var(--cw-text-muted);
+    margin-bottom: 3px;
+}
+.mhub-detail-sec p {
+    margin: 0;
+    font-size: 12px;
+    line-height: 1.45;
+    color: var(--cw-text-primary);
+}
+.mhub-detail-actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+    padding-top: 4px;
+}
+.cw-wizard-mod-hub {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+}
+.cw-wizard-mod-hub .mhub-grid {
+    max-height: 330px;
+}

@@ -3438,6 +3438,185 @@ fn revert_game_profile_effects(
     let _ = tauri::Emitter::emit_to(app, "main", "game-profiles-changed", ());
 }
 
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ModuleRecommendation {
+    pub recommended_modules: Vec<String>,
+    pub reasons: std::collections::HashMap<String, String>,
+}
+
+#[tauri::command]
+fn set_quick_run_module(dashboard: State<'_, Arc<Dashboard>>, module: Option<String>) {
+    dashboard.hardware_modules.set_quick_run(module);
+}
+
+#[tauri::command]
+async fn detect_recommended_modules(
+    app: tauri::AppHandle,
+    dashboard: State<'_, Arc<Dashboard>>,
+) -> Result<ModuleRecommendation, String> {
+    if dashboard.smoke_test {
+        let mut reasons = std::collections::HashMap::new();
+        for (id, why) in [
+            (
+                "thermal",
+                "Monitor CPU/GPU/storage temperatures and fan curves",
+            ),
+            ("netmanager", "Verify adapters, DNS, and connection latency"),
+            (
+                "tasksports",
+                "Inspect running processes, services, and open ports",
+            ),
+            ("diagx", "Diagnose crashes, event logs, and stop codes"),
+        ] {
+            reasons.insert(id.to_owned(), why.to_owned());
+        }
+        return Ok(ModuleRecommendation {
+            recommended_modules: reasons.keys().cloned().collect(),
+            reasons,
+        });
+    }
+    tauri::async_runtime::spawn_blocking(move || {
+        let mut reasons = std::collections::HashMap::<String, String>::new();
+        let mut add = |id: &str, reason: String| {
+            reasons.entry(id.to_owned()).or_insert(reason);
+        };
+
+        // Universal PC modules useful on nearly every Windows desktop/laptop
+        add(
+            "thermal",
+            "Monitor CPU, GPU, and SSD temperatures + fan health".into(),
+        );
+        add(
+            "netmanager",
+            "Check adapter link speed, DNS, and intermittent dropouts".into(),
+        );
+        add(
+            "tasksports",
+            "Inspect heavy processes, Windows services, and open ports".into(),
+        );
+        add(
+            "diagx",
+            "Analyze Windows Event Logs, crashes, and stop codes".into(),
+        );
+        add(
+            "apps",
+            "Track installed apps, WinGet/Choco/Scoop updates, and catalogs".into(),
+        );
+        add(
+            "diskmap",
+            "Find large local storage offenders and OneDrive stubs".into(),
+        );
+        add(
+            "security",
+            "Verify Defender, Secure Boot, TPM, and Anti-Cheat readiness".into(),
+        );
+        add(
+            "profiles",
+            "Switch power plans, Focus Assist, and automation scenes".into(),
+        );
+
+        if battery::snapshot().has_battery {
+            add(
+                "battery",
+                "Laptop / portable battery detected on this system".into(),
+            );
+        }
+
+        let rgb_count = app
+            .try_state::<Arc<rgb_studio::RgbEngine>>()
+            .map(|eng| {
+                let st = eng.snapshot();
+                st.direct_hid_count + st.direct_nvapi_count + st.direct_smbus_count
+            })
+            .filter(|&n| n > 0)
+            .unwrap_or_else(|| rgb_hid::scan_direct_hid_controllers().0.len());
+        if rgb_count > 0 {
+            add(
+                "rgbstudio",
+                format!("Detected {rgb_count} RGB hardware controller(s) on your system"),
+            );
+        }
+
+        if steam_profile::detect_steam_path().is_some() {
+            add(
+                "steamprofile",
+                "Steam installation detected on this PC".into(),
+            );
+            add(
+                "gameprofiles",
+                "Steam detected — auto-route CPU cores & Anti-Cheat Safe Mode".into(),
+            );
+            add(
+                "gameblackbox",
+                "Steam detected — capture 90s frametimes & stutter causes".into(),
+            );
+        }
+
+        let bt = gamepad::gaming_devices_snapshot();
+        if bt.controllers_count > 0 {
+            add("gamepad", "Connected game controller detected".into());
+        }
+        if bt.bluetooth_adapters.iter().any(|a| a.enabled) {
+            add(
+                "gamingdevices",
+                "Active Bluetooth radio detected for pairing & 1-click audio switching".into(),
+            );
+        }
+
+        let user_profile = std::env::var_os("USERPROFILE").map(std::path::PathBuf::from);
+        let local_app = std::env::var_os("LOCALAPPDATA").map(std::path::PathBuf::from);
+
+        if local_app.as_ref().is_some_and(|l| {
+            l.join(r"com.corewatch.rust.dashboard\tools\platform-tools\adb.exe")
+                .is_file()
+        }) {
+            add(
+                "phonelink",
+                "Android ADB tools detected on this system".into(),
+            );
+        }
+
+        if std::path::Path::new(r"C:\Windows\System32\wsl.exe").is_file()
+            && user_profile
+                .as_ref()
+                .is_some_and(|u| u.join(".wslconfig").is_file())
+        {
+            add("wsl", "WSL and .wslconfig detected".into());
+        }
+
+        if std::path::Path::new(r"C:\Program Files\Docker\Docker\Docker Desktop.exe").is_file() {
+            add("docker", "Docker Desktop installation detected".into());
+        }
+
+        if user_profile
+            .as_ref()
+            .is_some_and(|u| u.join(".ssh").join("config").is_file())
+        {
+            add("sshcerts", "~/.ssh/config hosts detected".into());
+            add(
+                "homelab",
+                "~/.ssh/config detected — monitor LAN/Proxmox nodes".into(),
+            );
+        }
+
+        if user_profile.as_ref().is_some_and(|u| {
+            u.join("GitHub").is_dir() || u.join("Documents").join("GitHub").is_dir()
+        }) {
+            add("github", "Local GitHub workspace folder detected".into());
+        }
+
+        let mut recommended_modules: Vec<String> = reasons.keys().cloned().collect();
+        recommended_modules.sort();
+        ModuleRecommendation {
+            recommended_modules,
+            reasons,
+        }
+    })
+    .await
+    .map_err(|e| format!("Recommender failed: {e}"))
+}
+
 #[tauri::command]
 async fn anticheat_status(
     dashboard: State<'_, Arc<Dashboard>>,
@@ -5297,6 +5476,8 @@ fn main() {
             blackbox_compare_sessions,
             blackbox_delete_incident,
             blackbox_export_markdown,
+            set_quick_run_module,
+            detect_recommended_modules,
             anticheat_status,
             game_profiles_state,
             game_profiles_set_auto_watch,
