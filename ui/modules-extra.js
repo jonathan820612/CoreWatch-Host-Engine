@@ -1068,17 +1068,170 @@ function createExtraModules(invoke) {
                         invoke("github_action", { action: { kind: "open_remote", url: r.remoteUrl } }).catch((e) => show("github-status", String(e)));
                     }));
                 }
+                let buildSub = null;
+                if (r.buildConfig) {
+                    const bc = r.buildConfig;
+                    const buildLabel = bc.label || "🔨 Build";
+                    const summaryParts = [
+                        bc.runner === "custom" ? (bc.customExecutable || "custom") : bc.runner,
+                        bc.scriptPath,
+                        bc.args,
+                    ].filter(Boolean);
+                    buildSub = element("div", "mod-card-sub mod-mono", `Build: ${summaryParts.join(" · ")}`);
+                    const runBuildBtn = actionButton(buildLabel, () => void withBusy("github-build-" + r.path, runBuildBtn, async () => {
+                        show("github-status", `Launching build for ${r.name}…`);
+                        try {
+                            const msg = await invoke("github_action", { action: { kind: "run_build", path: r.path } });
+                            byId("github-output-pre").textContent = msg;
+                            show("github-status", msg);
+                            toast(`Build launched for ${r.name}`, "ok");
+                        } catch (e) {
+                            const errMsg = String(e);
+                            byId("github-output-pre").textContent = errMsg;
+                            show("github-status", errMsg);
+                            toast(errMsg, "err");
+                        }
+                    }));
+                    runBuildBtn.className = "console-clear-btn btn-accent-action";
+                    runBuildBtn.title = `Run ${summaryParts.join(" ")}`;
+                    const cfgBtn = actionButton("⚙️", () => openGitHubBuildModal(r));
+                    cfgBtn.title = "Configure custom build";
+                    cfgBtn.setAttribute("aria-label", `Configure custom build for ${r.name}`);
+                    acts.append(runBuildBtn, cfgBtn);
+                } else {
+                    const setBuildBtn = actionButton("🔨 Set Build", () => openGitHubBuildModal(r));
+                    setBuildBtn.title = "Configure a build script or compiler for this repository";
+                    acts.append(setBuildBtn);
+                }
                 card.append(
                     head,
                     element("div", "mod-card-sub", r.lastCommit ? `Commit: ${r.lastCommit}` : r.path),
                     element("div", "mod-card-sub mod-mono", r.path),
-                    acts
                 );
+                if (buildSub) card.append(buildSub);
+                card.append(acts);
                 grid.append(card);
             }
         }
         show("github-status", `${list.length} of ${data.repos.length} local Git repo(s) in ${data.projectsRoot}.`);
     }
+
+    let currentBuildRepo = null;
+    function setBuildModalError(msg) {
+        const el = byId("ghb-error");
+        if (!el) return;
+        el.textContent = msg || "";
+        el.hidden = !msg;
+    }
+
+    function openGitHubBuildModal(repo) {
+        const dlg = byId("githubBuildModal");
+        if (!dlg) return;
+        currentBuildRepo = repo;
+        const bc = repo.buildConfig || {};
+        byId("ghb-title").textContent = `🔨 Build Settings — ${repo.name}`;
+        byId("ghb-repo-path").textContent = repo.path;
+        byId("ghb-script").value = bc.scriptPath || "";
+        const runner = bc.runner || "auto";
+        byId("ghb-runner").value = runner;
+        byId("ghb-custom-exe").value = bc.customExecutable || "";
+        byId("ghb-custom-row").hidden = runner !== "custom";
+        byId("ghb-args").value = bc.args || "";
+        byId("ghb-label").value = bc.label || "";
+        byId("ghb-clear").hidden = !repo.buildConfig;
+        setBuildModalError("");
+        if (!dlg.open) dlg.showModal();
+    }
+
+    function readBuildModalConfig() {
+        const runner = byId("ghb-runner")?.value || "auto";
+        const customExe = (byId("ghb-custom-exe")?.value || "").trim();
+        const label = (byId("ghb-label")?.value || "").trim();
+        return {
+            scriptPath: (byId("ghb-script")?.value || "").trim(),
+            runner,
+            customExecutable: runner === "custom" && customExe ? customExe : null,
+            args: (byId("ghb-args")?.value || "").trim(),
+            label: label || null,
+        };
+    }
+
+    async function saveGitHubBuildModal(andRun) {
+        if (!currentBuildRepo) return;
+        const dlg = byId("githubBuildModal");
+        const repo = currentBuildRepo;
+        setBuildModalError("");
+        try {
+            const config = readBuildModalConfig();
+            const msg = await invoke("github_action", {
+                action: { kind: "set_build_config", path: repo.path, config },
+            });
+            show("github-status", msg);
+            if (dlg?.open) dlg.close();
+            await loadGitHub();
+            if (andRun) {
+                const runMsg = await invoke("github_action", {
+                    action: { kind: "run_build", path: repo.path },
+                });
+                byId("github-output-pre").textContent = runMsg;
+                show("github-status", runMsg);
+                toast(`Build launched for ${repo.name}`, "ok");
+            } else {
+                toast("Build settings saved", "ok");
+            }
+        } catch (err) {
+            setBuildModalError(String(err));
+        }
+    }
+
+    byId("ghb-runner")?.addEventListener("change", (ev) => {
+        const row = byId("ghb-custom-row");
+        if (row) row.hidden = ev.currentTarget.value !== "custom";
+    });
+    byId("ghb-browse-script")?.addEventListener("click", async () => {
+        if (!currentBuildRepo) return;
+        const picked = await invoke("pick_file", { initial: currentBuildRepo.path }).catch(() => null);
+        if (!picked) return;
+        const base = currentBuildRepo.path.replace(/[\\/]+$/, "");
+        const lowerBase = base.toLowerCase();
+        const lowerPicked = picked.toLowerCase();
+        if (lowerPicked.startsWith(lowerBase + "\\") || lowerPicked.startsWith(lowerBase + "/")) {
+            byId("ghb-script").value = picked.slice(base.length + 1);
+        } else {
+            byId("ghb-script").value = picked;
+        }
+    });
+    byId("ghb-browse-exe")?.addEventListener("click", async () => {
+        if (!currentBuildRepo) return;
+        const picked = await invoke("pick_file", { initial: currentBuildRepo.path }).catch(() => null);
+        if (picked) byId("ghb-custom-exe").value = picked;
+    });
+    byId("ghb-close")?.addEventListener("click", () => byId("githubBuildModal")?.close());
+    byId("ghb-cancel")?.addEventListener("click", () => byId("githubBuildModal")?.close());
+    byId("githubBuildModal")?.addEventListener("click", (ev) => {
+        if (ev.target === ev.currentTarget) ev.currentTarget.close();
+    });
+    byId("ghb-form")?.addEventListener("submit", (ev) => {
+        ev.preventDefault();
+        void saveGitHubBuildModal(false);
+    });
+    byId("ghb-save-run")?.addEventListener("click", () => void saveGitHubBuildModal(true));
+    byId("ghb-clear")?.addEventListener("click", async () => {
+        if (!currentBuildRepo) return;
+        const repo = currentBuildRepo;
+        setBuildModalError("");
+        try {
+            const msg = await invoke("github_action", {
+                action: { kind: "set_build_config", path: repo.path, config: null },
+            });
+            show("github-status", msg);
+            byId("githubBuildModal")?.close();
+            await loadGitHub();
+            toast("Build settings cleared", "info");
+        } catch (err) {
+            setBuildModalError(String(err));
+        }
+    });
 
     async function loadGitHub() {
         await withBusy("github-load", byId("github-refresh-btn"), async () => {

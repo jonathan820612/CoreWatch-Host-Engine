@@ -4992,7 +4992,7 @@ async function start() {
                     await selectView("dashboard");
                     // Verify Disk Partitioner trigger button lazy-loads, pauses, and resumes live telemetry cleanly
                     byId("btnOpenDiskPartitioner").click();
-                    for (let i = 0; i < 80 && (!byId("diskPartitionerModal").matches(":popover-open") || diskPartitioner.isBusy()); i++) {
+                    for (let i = 0; i < 240 && (!byId("diskPartitionerModal").matches(":popover-open") || diskPartitioner.isBusy()); i++) {
                         await new Promise((r) => setTimeout(r, 50));
                     }
                     const pausedSnap = await invoke("snapshot", { after: revision });

@@ -13,6 +13,7 @@ function createDiskPartitioner(invoke) {
     let selectedSegmentKey = null;
     const collapsedDisks = new Set();
     let busy = false;
+    let scanning = false;
     let opening = false;
 
     const segKey = (seg) => `${seg.diskNumber}|${seg.kind}|${seg.partitionNumber}|${seg.offsetBytes}`;
@@ -52,7 +53,8 @@ function createDiskPartitioner(invoke) {
     }
 
     async function loadDisks(rescan = false) {
-        if (busy) return;
+        if (busy || scanning) return;
+        scanning = true;
         setBusy(true, rescan ? "Rescanning Windows storage buses…" : "Loading physical disks…");
         try {
             state = await invoke("dp_list_disks", { rescan });
@@ -62,6 +64,7 @@ function createDiskPartitioner(invoke) {
             statusEl.textContent = String(err);
             log("Disk Partitioner: " + String(err));
         } finally {
+            scanning = false;
             setBusy(false);
         }
     }
@@ -465,7 +468,7 @@ function createDiskPartitioner(invoke) {
 
     async function close() {
         if (!modal.matches(":popover-open")) return;
-        if (busy) {
+        if (busy && !scanning) {
             statusEl.textContent = "Please wait for the active storage operation to finish before closing.";
             return;
         }
@@ -490,5 +493,5 @@ function createDiskPartitioner(invoke) {
     });
     enablePanelDrag(modal);
 
-    return { open, close, isOpen: () => modal.matches(":popover-open"), isBusy: () => busy };
+    return { open, close, isOpen: () => modal.matches(":popover-open"), isBusy: () => busy || scanning };
 }

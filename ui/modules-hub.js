@@ -464,13 +464,43 @@ function createModulesHub(invoke, helpers) {
     // 3. SMART ALERTS & WATCHDOG RULES
     // =========================================================================
     let alertsData = null;
-    const metricLabels = {
-        cpu_temp: "CPU Temp (°C ≥)",
-        gpu_temp: "GPU Temp (°C ≥)",
-        cpu_load: "CPU Load (% ≥)",
-        ram_pct: "RAM Usage (% ≥)",
-        drive_free_pct: "Drive Free (% ≤)",
-        internet_down: "Network Route Lost"
+    const metricMeta = {
+        cpu_temp: { label: "CPU Temp (°C ≥)", defaultThreshold: 85 },
+        gpu_temp: { label: "GPU Temp (°C ≥)", defaultThreshold: 85 },
+        cpu_load: { label: "CPU Load (% ≥)", defaultThreshold: 90 },
+        ram_pct: { label: "RAM Usage (% ≥)", defaultThreshold: 90 },
+        gpu_power_w: { label: "GPU Power Draw (W ≥)", defaultThreshold: 300 },
+        gpu_vram_pct: { label: "GPU VRAM Usage (% ≥)", defaultThreshold: 92 },
+        fan_rpm_low: { label: "Fan / Pump RPM Low (≤)", defaultThreshold: 500 },
+        drive_free_pct: { label: "Drive Free (% ≤)", defaultThreshold: 10, targetLabel: "Drive Letter (optional)", targetPlaceholder: "e.g. C: or D: (blank = any)" },
+        disk_write_mbps: { label: "WriteWatch Disk Write (MB/s ≥)", defaultThreshold: 100, targetLabel: "Process Name (optional)", targetPlaceholder: "e.g. obs64.exe (blank = system)" },
+        writewatch_burn_gb_day: { label: "WriteWatch Burn Rate (GB/day ≥)", defaultThreshold: 250 },
+        nvme_temp: { label: "NVMe / Storage Temp (°C ≥)", defaultThreshold: 70 },
+        internet_down: { label: "Network Route Lost", defaultThreshold: 1, isBool: true },
+        net_rx_mbps: { label: "Download Traffic (Mbps ≥)", defaultThreshold: 100 },
+        net_tx_mbps: { label: "Upload Traffic (Mbps ≥)", defaultThreshold: 20 },
+        app_traffic_mbps: { label: "App Network Traffic (Mbps ≥)", defaultThreshold: 25, targetLabel: "App / Process (optional)", targetPlaceholder: "e.g. steam.exe (blank = top app)" },
+        ping_ms: { label: "Ping Latency (ms ≥)", defaultThreshold: 150, targetLabel: "Host / IP (optional)", targetPlaceholder: "1.1.1.1 or host:port" },
+        homelab_node_down: { label: "Homelab Node Offline", defaultThreshold: 1, isBool: true, targetLabel: "Node Name (optional)", targetPlaceholder: "e.g. pve1 (blank = any node)" },
+        process_stopped: { label: "App / Process Stopped", defaultThreshold: 1, isBool: true, targetLabel: "Process Name (required)", targetPlaceholder: "e.g. obs64.exe", targetRequired: true },
+        process_running: { label: "App / Process Running", defaultThreshold: 1, isBool: true, targetLabel: "Process Name (required)", targetPlaceholder: "e.g. setup.exe", targetRequired: true },
+        uptime_hours: { label: "System Uptime (hours ≥)", defaultThreshold: 168 },
+        battery_pct: { label: "Laptop Battery Low (% ≤)", defaultThreshold: 20 },
+        on_battery: { label: "Switched to Battery Power", defaultThreshold: 1, isBool: true },
+        pending_reboot: { label: "Windows Pending Reboot", defaultThreshold: 1, isBool: true },
+        diagx_errors: { label: "UltimaDiagX Errors (≥)", defaultThreshold: 5 },
+        anticheat_active: { label: "Anti-Cheat Safe Mode Active", defaultThreshold: 1, isBool: true },
+        gamepad_battery_pct: { label: "Controller Battery Low (% ≤)", defaultThreshold: 15 }
+    };
+    const alertPresets = {
+        ssd_burn: { name: "High SSD Write Rate (≥ 100 MB/s)", metric: "disk_write_mbps", threshold: 100, duration: 15, cooldown: 300, target: "" },
+        upload_sat: { name: "High Upload Traffic (≥ 20 Mbps)", metric: "net_tx_mbps", threshold: 20, duration: 15, cooldown: 300, target: "" },
+        obs_stopped: { name: "OBS Studio Stopped", metric: "process_stopped", threshold: 1, duration: 5, cooldown: 120, target: "obs64.exe" },
+        uptime_7d: { name: "Reboot Reminder (Uptime ≥ 7 Days)", metric: "uptime_hours", threshold: 168, duration: 10, cooldown: 43200, target: "" },
+        bat_low: { name: "Laptop Battery Below 20%", metric: "battery_pct", threshold: 20, duration: 10, cooldown: 600, target: "" },
+        pad_low: { name: "Controller Battery Below 15%", metric: "gamepad_battery_pct", threshold: 15, duration: 10, cooldown: 900, target: "" },
+        ac_active: { name: "Anti-Cheat Safe Mode Activated", metric: "anticheat_active", threshold: 1, duration: 0, cooldown: 1800, target: "" },
+        high_ping: { name: "High Internet Latency (≥ 150 ms)", metric: "ping_ms", threshold: 150, duration: 15, cooldown: 300, target: "1.1.1.1" }
     };
 
     function updateAlertBell(count) {
@@ -517,10 +547,19 @@ function createModulesHub(invoke, helpers) {
             });
             delBtn.className = "console-clear-btn btn-danger";
             acts.append(toggleBtn, delBtn);
+            const meta = metricMeta[r.metric] || { label: r.metric };
+            const metricCell = document.createElement("td");
+            metricCell.append(document.createTextNode(meta.label));
+            if (r.target) {
+                metricCell.append(document.createTextNode(" "), pill(r.target, "neutral"));
+            }
+            const timingText = meta.isBool
+                ? `Triggered (${r.durationSecs}s / cool ${r.cooldownSecs}s)`
+                : `${r.threshold} (${r.durationSecs}s / cool ${r.cooldownSecs}s)`;
             tr.append(
                 element("td", "", r.name),
-                element("td", "", metricLabels[r.metric] || r.metric),
-                element("td", "", `${r.threshold} (${r.durationSecs}s / cool ${r.cooldownSecs}s)`),
+                metricCell,
+                element("td", "", timingText),
                 (() => { const td = document.createElement("td"); td.append(pill(alertsData.muted ? "MUTED" : r.enabled ? "ARMED" : "PAUSED", alertsData.muted ? "warn" : r.enabled ? "ok" : "neutral")); return td; })(),
                 (() => { const td = document.createElement("td"); td.append(acts); return td; })()
             );
@@ -587,9 +626,48 @@ function createModulesHub(invoke, helpers) {
         if (!(await confirmDashboardAction("Clear Alert History?", "Remove all logged alert events?", "Clear"))) return;
         await runAlertAction({ kind: "clear_history" }, btn);
     });
+    function syncAlertFormForMetric(applyDefaultThreshold = true) {
+        const f = byId("alerts-add-form");
+        if (!f) return;
+        const meta = metricMeta[f.metric.value] || { defaultThreshold: 85 };
+        const threshWrap = byId("alerts-threshold-wrap");
+        const targetWrap = byId("alerts-target-wrap");
+        const targetLbl = byId("alerts-target-label");
+        if (threshWrap) threshWrap.hidden = Boolean(meta.isBool);
+        if (applyDefaultThreshold && f.threshold) f.threshold.value = String(meta.defaultThreshold ?? 1);
+        if (targetWrap) {
+            targetWrap.hidden = !meta.targetLabel;
+            if (targetLbl) targetLbl.textContent = meta.targetLabel || "Target";
+            if (f.target) {
+                f.target.placeholder = meta.targetPlaceholder || "";
+                f.target.required = Boolean(meta.targetRequired);
+                if (!meta.targetLabel) f.target.value = "";
+            }
+        }
+    }
+
+    byId("alerts-add-form")?.metric?.addEventListener("change", () => syncAlertFormForMetric(true));
+    byId("alerts-presets")?.addEventListener("click", (ev) => {
+        const btn = ev.target.closest("button[data-preset]");
+        const f = byId("alerts-add-form");
+        if (!btn || !f) return;
+        const p = alertPresets[btn.dataset.preset];
+        if (!p) return;
+        f.name.value = p.name;
+        f.metric.value = p.metric;
+        syncAlertFormForMetric(false);
+        if (f.threshold) f.threshold.value = String(p.threshold);
+        if (f.duration) f.duration.value = String(p.duration);
+        if (f.cooldown) f.cooldown.value = String(p.cooldown);
+        if (f.target) f.target.value = p.target || "";
+    });
+    syncAlertFormForMetric(false);
+
     byId("alerts-add-form")?.addEventListener("submit", async (ev) => {
         ev.preventDefault();
         const f = ev.currentTarget;
+        const meta = metricMeta[f.metric.value] || { defaultThreshold: 85 };
+        const targetVal = (f.target?.value || "").trim() || null;
         const submitBtn = f.querySelector('button[type="submit"]');
         const ok = await runAlertAction({
             kind: "save_rule",
@@ -597,15 +675,18 @@ function createModulesHub(invoke, helpers) {
                 id: "",
                 name: f.name.value,
                 metric: f.metric.value,
-                threshold: numOr(f.threshold.value, 85),
+                threshold: meta.isBool ? 1 : numOr(f.threshold.value, meta.defaultThreshold ?? 85),
                 durationSecs: numOr(f.duration.value, 15),
                 cooldownSecs: numOr(f.cooldown.value, 300),
                 enabled: true,
                 notifyToast: f.toast.checked,
-                target: null
+                target: targetVal
             }
         }, submitBtn);
-        if (ok) f.reset();
+        if (ok) {
+            f.reset();
+            syncAlertFormForMetric(true);
+        }
     });
 
     // =========================================================================

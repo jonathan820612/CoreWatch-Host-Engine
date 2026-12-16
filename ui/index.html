@@ -1097,10 +1097,60 @@
         <div class="mod-scroll">
             <details class="dashboard-option-group">
                 <summary>+ Add New Watchdog Rule</summary>
+                <div id="alerts-presets" class="alerts-preset-bar" aria-label="Quick Watchdog Presets">
+                    <button type="button" class="mod-filter-pill" data-preset="ssd_burn">📝 SSD Write ≥ 100 MB/s</button>
+                    <button type="button" class="mod-filter-pill" data-preset="upload_sat">🌐 Upload ≥ 20 Mbps</button>
+                    <button type="button" class="mod-filter-pill" data-preset="obs_stopped">🎬 OBS Stopped</button>
+                    <button type="button" class="mod-filter-pill" data-preset="uptime_7d">⏱️ Uptime ≥ 7 Days</button>
+                    <button type="button" class="mod-filter-pill" data-preset="bat_low">🔋 Battery ≤ 20%</button>
+                    <button type="button" class="mod-filter-pill" data-preset="pad_low">🎮 Controller ≤ 15%</button>
+                    <button type="button" class="mod-filter-pill" data-preset="ac_active">🛡️ Anti-Cheat Active</button>
+                    <button type="button" class="mod-filter-pill" data-preset="high_ping">🏓 High Ping ≥ 150 ms</button>
+                </div>
                 <form id="alerts-add-form" class="mod-form" style="margin-top: 8px;">
                     <label>Rule Name<input name="name" class="tab-search-input" placeholder="CPU Temp High" required></label>
-                    <label>Metric<select name="metric" class="tab-sort-select"><option value="cpu_temp">CPU Temp (°C ≥)</option><option value="gpu_temp">GPU Temp (°C ≥)</option><option value="cpu_load">CPU Load (% ≥)</option><option value="ram_pct">RAM Usage (% ≥)</option><option value="drive_free_pct">Drive Free (% ≤)</option><option value="internet_down">Network Route Lost</option></select></label>
-                    <label>Threshold<input name="threshold" type="number" class="tab-search-input" value="85"></label>
+                    <label>Metric<select name="metric" class="tab-sort-select">
+                        <optgroup label="System &amp; Thermals">
+                            <option value="cpu_temp">CPU Temp (°C ≥)</option>
+                            <option value="gpu_temp">GPU Temp (°C ≥)</option>
+                            <option value="cpu_load">CPU Load (% ≥)</option>
+                            <option value="ram_pct">RAM Usage (% ≥)</option>
+                            <option value="gpu_power_w">GPU Power Draw (W ≥)</option>
+                            <option value="gpu_vram_pct">GPU VRAM Usage (% ≥)</option>
+                            <option value="fan_rpm_low">Fan / Pump RPM Low (RPM ≤)</option>
+                        </optgroup>
+                        <optgroup label="Storage &amp; WriteWatch">
+                            <option value="drive_free_pct">Drive Free Space (% ≤)</option>
+                            <option value="disk_write_mbps">WriteWatch Disk Write (MB/s ≥)</option>
+                            <option value="writewatch_burn_gb_day">WriteWatch Burn Rate (GB/day ≥)</option>
+                            <option value="nvme_temp">NVMe / Storage Temp (°C ≥)</option>
+                        </optgroup>
+                        <optgroup label="Network &amp; App Traffic">
+                            <option value="internet_down">Network Route Lost</option>
+                            <option value="net_rx_mbps">Download Traffic (Mbps ≥)</option>
+                            <option value="net_tx_mbps">Upload Traffic (Mbps ≥)</option>
+                            <option value="app_traffic_mbps">App Network Traffic (Mbps ≥)</option>
+                            <option value="ping_ms">Ping Latency (ms ≥)</option>
+                            <option value="homelab_node_down">Homelab / Proxmox Node Offline</option>
+                        </optgroup>
+                        <optgroup label="Apps &amp; Processes">
+                            <option value="process_stopped">App / Process Stopped</option>
+                            <option value="process_running">App / Process Running</option>
+                        </optgroup>
+                        <optgroup label="Power &amp; Health">
+                            <option value="uptime_hours">System Uptime (hours ≥)</option>
+                            <option value="battery_pct">Laptop Battery Low (% ≤)</option>
+                            <option value="on_battery">Switched to Battery Power</option>
+                            <option value="pending_reboot">Windows Pending Reboot</option>
+                            <option value="diagx_errors">UltimaDiagX Critical/Error Events (≥)</option>
+                        </optgroup>
+                        <optgroup label="Gaming &amp; Anti-Cheat">
+                            <option value="anticheat_active">Anti-Cheat Safe Mode Active</option>
+                            <option value="gamepad_battery_pct">Controller Battery Low (% ≤)</option>
+                        </optgroup>
+                    </select></label>
+                    <label id="alerts-target-wrap" hidden><span id="alerts-target-label">Target</span><input name="target" class="tab-search-input" placeholder=""></label>
+                    <label id="alerts-threshold-wrap">Threshold<input name="threshold" type="number" step="any" class="tab-search-input" value="85"></label>
                     <label>Duration (s)<input name="duration" type="number" class="tab-search-input" value="30"></label>
                     <label>Cooldown (s)<input name="cooldown" type="number" class="tab-search-input" value="300"></label>
                     <label class="settings-check"><input name="toast" type="checkbox" checked> Windows Toast</label>
@@ -1688,6 +1738,67 @@
             <div id="github-repos-grid" class="mod-grid"></div>
             <pre id="github-output-pre" class="mod-pre"></pre>
         </div>
+        <dialog id="githubBuildModal" class="mhub-detail-dialog" aria-labelledby="ghb-title">
+            <div class="mhub-detail-shell">
+                <div class="mhub-detail-head">
+                    <div>
+                        <h3 id="ghb-title">🔨 Configure Project Build</h3>
+                        <div id="ghb-repo-path" class="mod-card-sub mod-mono"></div>
+                    </div>
+                    <button id="ghb-close" class="console-clear-btn" type="button" aria-label="Close build configuration">✕</button>
+                </div>
+                <form id="ghb-form" class="ghb-form">
+                    <label class="ghb-field">
+                        <span>Build File (optional for Cargo / dotnet / npm / CMake)</span>
+                        <div class="ghb-input-row">
+                            <input id="ghb-script" class="tab-search-input flex-fill" placeholder="e.g. build\Build-Beta.ps1, build.bat, Cargo.toml">
+                            <button id="ghb-browse-script" class="console-clear-btn" type="button">📂 Browse…</button>
+                        </div>
+                    </label>
+                    <label class="ghb-field">
+                        <span>Runner / Compiler</span>
+                        <select id="ghb-runner" class="tab-search-input">
+                            <option value="auto">Auto-detect by file extension</option>
+                            <option value="pwsh">PowerShell 7 (pwsh)</option>
+                            <option value="powershell">Windows PowerShell</option>
+                            <option value="cmd">CMD (.bat / .cmd)</option>
+                            <option value="cargo">Cargo (Rust)</option>
+                            <option value="dotnet">dotnet (.NET)</option>
+                            <option value="npm">npm (Node.js)</option>
+                            <option value="python">Python</option>
+                            <option value="msbuild">MSBuild</option>
+                            <option value="cmake">CMake</option>
+                            <option value="make">Make</option>
+                            <option value="custom">Custom Executable / Compiler…</option>
+                        </select>
+                    </label>
+                    <label id="ghb-custom-row" class="ghb-field" hidden>
+                        <span>Custom Compiler / Executable</span>
+                        <div class="ghb-input-row">
+                            <input id="ghb-custom-exe" class="tab-search-input flex-fill" placeholder="e.g. ninja, zig, or full path to compiler.exe">
+                            <button id="ghb-browse-exe" class="console-clear-btn" type="button">📂 Browse…</button>
+                        </div>
+                    </label>
+                    <label class="ghb-field">
+                        <span>Extra Arguments (optional)</span>
+                        <input id="ghb-args" class="tab-search-input" placeholder="e.g. -SkipInstaller or build --release">
+                    </label>
+                    <label class="ghb-field">
+                        <span>Button Label (optional)</span>
+                        <input id="ghb-label" class="tab-search-input" maxlength="32" placeholder="🔨 Build">
+                    </label>
+                    <p id="ghb-error" class="ghb-error" role="alert" hidden></p>
+                    <div class="ghb-footer">
+                        <button id="ghb-clear" class="console-clear-btn btn-danger" type="button">Clear Build</button>
+                        <div class="panel-actions">
+                            <button id="ghb-cancel" class="console-clear-btn" type="button">Cancel</button>
+                            <button id="ghb-save" class="console-clear-btn" type="submit">Save</button>
+                            <button id="ghb-save-run" class="console-clear-btn btn-accent-action" type="button">🔨 Save &amp; Build Now</button>
+                        </div>
+                    </div>
+                </form>
+            </div>
+        </dialog>
     </section>
     </template>
 

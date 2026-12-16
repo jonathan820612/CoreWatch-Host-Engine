@@ -64,13 +64,48 @@ pub enum AlertAction {
     TestToast,
 }
 
+#[derive(Debug, Default)]
 pub struct LiveTelemetryInput {
     pub cpu_temp: Option<f64>,
     pub gpu_temp: Option<f64>,
     pub ram_pct: Option<f64>,
     pub cpu_load: Option<f64>,
     pub min_drive_free_pct: Option<(String, f64)>,
+    pub drives_free_pct: Vec<(String, f64)>,
     pub has_default_route: bool,
+    pub gpu_power_w: Option<f64>,
+    pub gpu_vram_pct: Option<f64>,
+    pub min_fan_rpm: Option<(String, u32)>,
+    pub nvme_max_temp: Option<f64>,
+    pub net_rx_mbps: Option<f64>,
+    pub net_tx_mbps: Option<f64>,
+    pub disk_write_mbps: Option<f64>,
+    pub writewatch_burn_gb_day: Option<f64>,
+    pub process_write_mbps: Vec<(String, f64)>,
+    pub app_traffic_mbps: Vec<(String, f64)>,
+    pub running_processes: Vec<String>,
+    pub uptime_hours: Option<f64>,
+    pub battery_pct: Option<f64>,
+    pub on_battery: Option<bool>,
+    pub pending_reboot: bool,
+    pub diagx_error_count: Option<usize>,
+    pub anticheat_active: Option<String>,
+    pub min_gamepad_battery_pct: Option<(String, f64)>,
+    pub ping_results_ms: HashMap<String, f64>,
+    pub offline_homelab_nodes: Vec<String>,
+}
+
+#[derive(Debug, Default, Clone, PartialEq, Eq)]
+pub struct MetricNeeds {
+    pub write_watch: bool,
+    pub app_traffic: bool,
+    pub processes: bool,
+    pub battery: bool,
+    pub gamepad_battery: bool,
+    pub ping_targets: Vec<String>,
+    pub homelab: bool,
+    pub anticheat: bool,
+    pub thermal: bool,
 }
 
 pub fn default_rules() -> Vec<AlertRule> {
@@ -188,6 +223,40 @@ impl AlertsEngine {
         self.has_enabled.load(Ordering::Acquire)
     }
 
+    pub fn active_metric_needs(&self) -> MetricNeeds {
+        let store = self.store.lock().unwrap_or_else(|e| e.into_inner());
+        let mut needs = MetricNeeds::default();
+        if store.muted {
+            return needs;
+        }
+        for rule in store.rules.iter().filter(|r| r.enabled) {
+            match rule.metric.as_str() {
+                "disk_write_mbps" | "writewatch_burn_gb_day" => needs.write_watch = true,
+                "app_traffic_mbps" => needs.app_traffic = true,
+                "process_running" | "process_stopped" => needs.processes = true,
+                "battery_pct" | "on_battery" => needs.battery = true,
+                "gamepad_battery_pct" => needs.gamepad_battery = true,
+                "ping_ms" => {
+                    let target = rule
+                        .target
+                        .as_deref()
+                        .map(str::trim)
+                        .filter(|s| !s.is_empty())
+                        .unwrap_or("1.1.1.1")
+                        .to_ascii_lowercase();
+                    if !needs.ping_targets.contains(&target) {
+                        needs.ping_targets.push(target);
+                    }
+                }
+                "homelab_node_down" => needs.homelab = true,
+                "anticheat_active" => needs.anticheat = true,
+                "fan_rpm_low" | "nvme_temp" => needs.thermal = true,
+                _ => {}
+            }
+        }
+        needs
+    }
+
     fn persist(&self, store: &AlertsStore) {
         if let Some(path) = &self.file {
             secrets::write_json_atomic(path, store);
@@ -211,52 +280,7 @@ impl AlertsEngine {
                     tracker.breached_since.remove(&rule.id);
                     continue;
                 }
-                let breach = match rule.metric.as_str() {
-                    "cpu_temp" => input.cpu_temp.filter(|&v| v >= rule.threshold).map(|v| {
-                        (
-                            "critical",
-                            format!("CPU reached {v:.0} °C (limit {:.0} °C)", rule.threshold),
-                        )
-                    }),
-                    "gpu_temp" => input.gpu_temp.filter(|&v| v >= rule.threshold).map(|v| {
-                        (
-                            "critical",
-                            format!("GPU reached {v:.0} °C (limit {:.0} °C)", rule.threshold),
-                        )
-                    }),
-                    "cpu_load" => input.cpu_load.filter(|&v| v >= rule.threshold).map(|v| {
-                        (
-                            "warning",
-                            format!("CPU load at {v:.0}% (limit {:.0}%)", rule.threshold),
-                        )
-                    }),
-                    "ram_pct" => input.ram_pct.filter(|&v| v >= rule.threshold).map(|v| {
-                        (
-                            "warning",
-                            format!("RAM usage at {v:.1}% (limit {:.0}%)", rule.threshold),
-                        )
-                    }),
-                    "drive_free_pct" => input
-                        .min_drive_free_pct
-                        .as_ref()
-                        .filter(|(_, free)| *free <= rule.threshold)
-                        .map(|(drive, free)| {
-                            (
-                                "warning",
-                                format!(
-                                    "Drive {drive} has only {free:.1}% free (limit {:.0}%)",
-                                    rule.threshold
-                                ),
-                            )
-                        }),
-                    "internet_down" => (!input.has_default_route).then(|| {
-                        (
-                            "critical",
-                            "Default IPv4 network route is unavailable.".to_owned(),
-                        )
-                    }),
-                    _ => None,
-                };
+                let breach = evaluate_rule(rule, input);
                 if let Some((severity, msg)) = breach {
                     let since = *tracker.breached_since.entry(rule.id.clone()).or_insert(now);
                     if now.duration_since(since).as_secs() >= rule.duration_secs {
@@ -325,6 +349,19 @@ impl AlertsEngine {
                         return Err("Rule name is required.".into());
                     }
                     rule.name = name;
+                    rule.target = rule
+                        .target
+                        .take()
+                        .map(|s| s.trim().to_owned())
+                        .filter(|s| !s.is_empty());
+                    if matches!(rule.metric.as_str(), "process_running" | "process_stopped")
+                        && rule.target.is_none()
+                    {
+                        return Err(
+                            "Target process name is required for this rule (e.g. obs64.exe)."
+                                .into(),
+                        );
+                    }
                     if rule.id.trim().is_empty() {
                         rule.id = format!("rule-{}", now_ms());
                     }
@@ -427,6 +464,342 @@ impl AlertsEngine {
     }
 }
 
+fn normalize_proc_name(s: &str) -> String {
+    let low = s.trim().to_ascii_lowercase();
+    low.strip_suffix(".exe").unwrap_or(&low).to_owned()
+}
+
+fn matches_proc(candidate: &str, target: &str) -> bool {
+    let t = normalize_proc_name(target);
+    !t.is_empty() && normalize_proc_name(candidate) == t
+}
+
+fn matches_drive(mount: &str, target: &str) -> bool {
+    let m = mount
+        .trim()
+        .trim_end_matches(['\\', '/', ':'])
+        .to_ascii_uppercase();
+    let t = target
+        .trim()
+        .trim_end_matches(['\\', '/', ':'])
+        .to_ascii_uppercase();
+    !t.is_empty() && m == t
+}
+
+fn evaluate_rule(rule: &AlertRule, input: &LiveTelemetryInput) -> Option<(&'static str, String)> {
+    let target = rule
+        .target
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty());
+    match rule.metric.as_str() {
+        "cpu_temp" => input.cpu_temp.filter(|&v| v >= rule.threshold).map(|v| {
+            (
+                "critical",
+                format!("CPU reached {v:.0} °C (limit {:.0} °C)", rule.threshold),
+            )
+        }),
+        "gpu_temp" => input.gpu_temp.filter(|&v| v >= rule.threshold).map(|v| {
+            (
+                "critical",
+                format!("GPU reached {v:.0} °C (limit {:.0} °C)", rule.threshold),
+            )
+        }),
+        "cpu_load" => input.cpu_load.filter(|&v| v >= rule.threshold).map(|v| {
+            (
+                "warning",
+                format!("CPU load at {v:.0}% (limit {:.0}%)", rule.threshold),
+            )
+        }),
+        "ram_pct" => input.ram_pct.filter(|&v| v >= rule.threshold).map(|v| {
+            (
+                "warning",
+                format!("RAM usage at {v:.1}% (limit {:.0}%)", rule.threshold),
+            )
+        }),
+        "gpu_power_w" => input.gpu_power_w.filter(|&v| v >= rule.threshold).map(|v| {
+            (
+                "warning",
+                format!("GPU power draw at {v:.0} W (limit {:.0} W)", rule.threshold),
+            )
+        }),
+        "gpu_vram_pct" => input
+            .gpu_vram_pct
+            .filter(|&v| v >= rule.threshold)
+            .map(|v| {
+                (
+                    "warning",
+                    format!("GPU VRAM usage at {v:.1}% (limit {:.0}%)", rule.threshold),
+                )
+            }),
+        "fan_rpm_low" => input
+            .min_fan_rpm
+            .as_ref()
+            .filter(|(_, rpm)| (*rpm as f64) <= rule.threshold)
+            .map(|(name, rpm)| {
+                (
+                    "critical",
+                    format!(
+                        "Cooling fan/pump '{name}' dropped to {rpm} RPM (min {:.0} RPM)",
+                        rule.threshold
+                    ),
+                )
+            }),
+        "nvme_temp" => input
+            .nvme_max_temp
+            .filter(|&v| v >= rule.threshold)
+            .map(|v| {
+                (
+                    "critical",
+                    format!(
+                        "Storage drive reached {v:.0} °C (limit {:.0} °C)",
+                        rule.threshold
+                    ),
+                )
+            }),
+        "drive_free_pct" => {
+            let matched = if let Some(drv) = target {
+                input
+                    .drives_free_pct
+                    .iter()
+                    .find(|(m, _)| matches_drive(m, drv))
+                    .or_else(|| {
+                        input
+                            .min_drive_free_pct
+                            .as_ref()
+                            .filter(|(m, _)| matches_drive(m, drv))
+                    })
+            } else {
+                input.min_drive_free_pct.as_ref()
+            };
+            matched
+                .filter(|(_, free)| *free <= rule.threshold)
+                .map(|(drive, free)| {
+                    (
+                        "warning",
+                        format!(
+                            "Drive {drive} has only {free:.1}% free (limit {:.0}%)",
+                            rule.threshold
+                        ),
+                    )
+                })
+        }
+        "disk_write_mbps" => {
+            if let Some(proc_target) = target {
+                input
+                    .process_write_mbps
+                    .iter()
+                    .filter(|(name, _)| matches_proc(name, proc_target))
+                    .max_by(|a, b| a.1.total_cmp(&b.1))
+                    .filter(|(_, mbps)| *mbps >= rule.threshold)
+                    .map(|(name, mbps)| {
+                        (
+                            "warning",
+                            format!(
+                                "{name} writing at {mbps:.1} MB/s (limit {:.1} MB/s)",
+                                rule.threshold
+                            ),
+                        )
+                    })
+            } else {
+                input
+                    .disk_write_mbps
+                    .filter(|&v| v >= rule.threshold)
+                    .map(|v| {
+                        (
+                            "warning",
+                            format!(
+                                "System disk write rate at {v:.1} MB/s (limit {:.1} MB/s)",
+                                rule.threshold
+                            ),
+                        )
+                    })
+            }
+        }
+        "writewatch_burn_gb_day" => input
+            .writewatch_burn_gb_day
+            .filter(|&v| v >= rule.threshold)
+            .map(|v| {
+                (
+                    "warning",
+                    format!(
+                        "Projected SSD write burn at {v:.0} GB/day (limit {:.0} GB/day)",
+                        rule.threshold
+                    ),
+                )
+            }),
+        "internet_down" => (!input.has_default_route).then(|| {
+            (
+                "critical",
+                "Default IPv4 network route is unavailable.".to_owned(),
+            )
+        }),
+        "net_rx_mbps" => input.net_rx_mbps.filter(|&v| v >= rule.threshold).map(|v| {
+            (
+                "warning",
+                format!(
+                    "Download traffic at {v:.1} Mbps (limit {:.1} Mbps)",
+                    rule.threshold
+                ),
+            )
+        }),
+        "net_tx_mbps" => input.net_tx_mbps.filter(|&v| v >= rule.threshold).map(|v| {
+            (
+                "warning",
+                format!(
+                    "Upload traffic at {v:.1} Mbps (limit {:.1} Mbps)",
+                    rule.threshold
+                ),
+            )
+        }),
+        "app_traffic_mbps" => {
+            let best = if let Some(proc_target) = target {
+                input
+                    .app_traffic_mbps
+                    .iter()
+                    .filter(|(name, _)| matches_proc(name, proc_target))
+                    .max_by(|a, b| a.1.total_cmp(&b.1))
+            } else {
+                input
+                    .app_traffic_mbps
+                    .iter()
+                    .max_by(|a, b| a.1.total_cmp(&b.1))
+            };
+            best.filter(|(_, mbps)| *mbps >= rule.threshold)
+                .map(|(name, mbps)| {
+                    (
+                        "warning",
+                        format!(
+                            "App '{name}' network traffic at {mbps:.1} Mbps (limit {:.1} Mbps)",
+                            rule.threshold
+                        ),
+                    )
+                })
+        }
+        "ping_ms" => {
+            let key = target.unwrap_or("1.1.1.1").to_ascii_lowercase();
+            input
+                .ping_results_ms
+                .get(&key)
+                .copied()
+                .filter(|&ms| ms >= rule.threshold)
+                .map(|ms| {
+                    (
+                        "warning",
+                        format!(
+                            "High latency to {key}: {ms:.0} ms (limit {:.0} ms)",
+                            rule.threshold
+                        ),
+                    )
+                })
+        }
+        "homelab_node_down" => {
+            if let Some(node_target) = target {
+                let low = node_target.to_ascii_lowercase();
+                input
+                    .offline_homelab_nodes
+                    .iter()
+                    .find(|n| n.to_ascii_lowercase() == low)
+                    .map(|name| ("critical", format!("Homelab node '{name}' is offline.")))
+            } else if !input.offline_homelab_nodes.is_empty() {
+                Some((
+                    "critical",
+                    format!(
+                        "Homelab node(s) offline: {}",
+                        input.offline_homelab_nodes.join(", ")
+                    ),
+                ))
+            } else {
+                None
+            }
+        }
+        "process_running" => {
+            let proc_target = target?;
+            input
+                .running_processes
+                .iter()
+                .find(|p| matches_proc(p, proc_target))
+                .map(|name| ("info", format!("Process '{name}' is running.")))
+        }
+        "process_stopped" => {
+            let proc_target = target?;
+            (!input.running_processes.is_empty()
+                && !input
+                    .running_processes
+                    .iter()
+                    .any(|p| matches_proc(p, proc_target)))
+            .then(|| {
+                (
+                    "critical",
+                    format!("Process '{proc_target}' is not running."),
+                )
+            })
+        }
+        "uptime_hours" => input
+            .uptime_hours
+            .filter(|&v| v >= rule.threshold)
+            .map(|v| {
+                (
+                    "info",
+                    format!(
+                        "System uptime reached {v:.1} hours ({:.1} days) — consider a reboot.",
+                        v / 24.0
+                    ),
+                )
+            }),
+        "battery_pct" => input.battery_pct.filter(|&v| v <= rule.threshold).map(|v| {
+            (
+                if v <= 10.0 { "critical" } else { "warning" },
+                format!("Battery level at {v:.0}% (min {:.0}%)", rule.threshold),
+            )
+        }),
+        "on_battery" => (input.on_battery == Some(true)).then(|| {
+            (
+                "warning",
+                "System switched to battery power (AC disconnected).".to_owned(),
+            )
+        }),
+        "pending_reboot" => input.pending_reboot.then(|| {
+            (
+                "info",
+                "Windows has a pending reboot from recent updates or driver changes.".to_owned(),
+            )
+        }),
+        "diagx_errors" => input
+            .diagx_error_count
+            .filter(|&cnt| (cnt as f64) >= rule.threshold)
+            .map(|cnt| {
+                (
+                    "warning",
+                    format!(
+                        "UltimaDiagX detected {cnt} Critical/Error event(s) (limit {:.0})",
+                        rule.threshold
+                    ),
+                )
+            }),
+        "anticheat_active" => input.anticheat_active.as_ref().map(|ac| {
+            (
+                "info",
+                format!("Anti-Cheat Safe Mode active ({ac} detected)."),
+            )
+        }),
+        "gamepad_battery_pct" => input
+            .min_gamepad_battery_pct
+            .as_ref()
+            .filter(|(_, pct)| *pct <= rule.threshold)
+            .map(|(name, pct)| {
+                (
+                    "warning",
+                    format!(
+                        "Controller '{name}' battery low at {pct:.0}% (min {:.0}%)",
+                        rule.threshold
+                    ),
+                )
+            }),
+        _ => None,
+    }
+}
+
 fn now_ms() -> u64 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
@@ -508,9 +881,144 @@ mod tests {
             cpu_load: Some(20.0),
             min_drive_free_pct: Some(("C:".into(), 45.0)),
             has_default_route: true,
+            ..Default::default()
         });
         let snap = engine.snapshot();
         assert_eq!(snap.unread_count, 1);
         assert_eq!(snap.history[0].rule_id, "instant-ram");
+    }
+
+    #[test]
+    fn evaluates_expanded_watchdog_metrics_and_needs() {
+        let dir = tempfile::tempdir().unwrap();
+        let engine = AlertsEngine::open(Some(dir.path()));
+
+        // Process rules must require a target process name
+        let missing_target = engine.execute(AlertAction::SaveRule {
+            rule: AlertRule {
+                id: "bad-proc".into(),
+                name: "Missing Target".into(),
+                metric: "process_stopped".into(),
+                threshold: 1.0,
+                duration_secs: 0,
+                cooldown_secs: 60,
+                enabled: true,
+                notify_toast: false,
+                target: Some("   ".into()),
+            },
+        });
+        assert!(missing_target.is_err());
+
+        let rules = vec![
+            (
+                "ww-rate",
+                "WriteWatch",
+                "disk_write_mbps",
+                50.0,
+                Some("obs64.exe"),
+            ),
+            ("ww-burn", "Burn", "writewatch_burn_gb_day", 200.0, None),
+            (
+                "app-net",
+                "App Net",
+                "app_traffic_mbps",
+                10.0,
+                Some("steam"),
+            ),
+            (
+                "proc-stop",
+                "OBS Down",
+                "process_stopped",
+                1.0,
+                Some("obs64.exe"),
+            ),
+            (
+                "proc-run",
+                "Updater",
+                "process_running",
+                1.0,
+                Some("setup.exe"),
+            ),
+            ("uptime", "Uptime", "uptime_hours", 168.0, None),
+            ("drv-d", "D Free", "drive_free_pct", 15.0, Some("D:")),
+            ("bat", "Battery", "battery_pct", 20.0, None),
+            ("ac", "AntiCheat", "anticheat_active", 1.0, None),
+            ("ping", "Ping", "ping_ms", 100.0, Some("1.1.1.1")),
+            ("hl", "Homelab", "homelab_node_down", 1.0, Some("pve1")),
+            ("fan", "Pump", "fan_rpm_low", 500.0, None),
+        ];
+        for (id, name, metric, threshold, target) in rules {
+            engine
+                .execute(AlertAction::SaveRule {
+                    rule: AlertRule {
+                        id: id.into(),
+                        name: name.into(),
+                        metric: metric.into(),
+                        threshold,
+                        duration_secs: 0,
+                        cooldown_secs: 60,
+                        enabled: true,
+                        notify_toast: false,
+                        target: target.map(str::to_owned),
+                    },
+                })
+                .unwrap();
+        }
+
+        let needs = engine.active_metric_needs();
+        assert!(needs.write_watch);
+        assert!(needs.app_traffic);
+        assert!(needs.processes);
+        assert!(needs.battery);
+        assert!(needs.anticheat);
+        assert!(needs.homelab);
+        assert!(needs.thermal);
+        assert_eq!(needs.ping_targets, vec!["1.1.1.1"]);
+
+        let mut pings = HashMap::new();
+        pings.insert("1.1.1.1".into(), 142.0);
+        let fired = engine.evaluate(&LiveTelemetryInput {
+            has_default_route: true,
+            drives_free_pct: vec![("C:".into(), 60.0), ("D:".into(), 12.0)],
+            process_write_mbps: vec![("obs64.exe".into(), 64.5)],
+            writewatch_burn_gb_day: Some(250.0),
+            app_traffic_mbps: vec![("steam.exe".into(), 25.0)],
+            running_processes: vec!["setup.exe".into()],
+            uptime_hours: Some(170.0),
+            battery_pct: Some(18.0),
+            anticheat_active: Some("Riot Vanguard".into()),
+            ping_results_ms: pings,
+            offline_homelab_nodes: vec!["pve1".into()],
+            min_fan_rpm: Some(("AIO Pump".into(), 0)),
+            ..Default::default()
+        });
+        assert!(fired);
+
+        let snap = engine.snapshot();
+        let fired_ids: Vec<&str> = snap.history.iter().map(|e| e.rule_id.as_str()).collect();
+        for expected in [
+            "ww-rate",
+            "ww-burn",
+            "app-net",
+            "proc-stop",
+            "proc-run",
+            "uptime",
+            "drv-d",
+            "bat",
+            "ac",
+            "ping",
+            "hl",
+            "fan",
+        ] {
+            assert!(
+                fired_ids.contains(&expected),
+                "Expected rule '{expected}' to fire, got {fired_ids:?}"
+            );
+        }
+
+        engine
+            .execute(AlertAction::SetMuted { muted: true })
+            .unwrap();
+        assert_eq!(engine.active_metric_needs(), MetricNeeds::default());
     }
 }

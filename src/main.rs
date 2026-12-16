@@ -4245,7 +4245,8 @@ async fn github_state(
     store: State<'_, Arc<preferences::Store>>,
 ) -> Result<github::GitHubState, String> {
     let root = store.state().settings.directories.projects_root;
-    tauri::async_runtime::spawn_blocking(move || github::scan_repos(&root))
+    let data_dir = store.directory().map(std::path::Path::to_path_buf);
+    tauri::async_runtime::spawn_blocking(move || github::scan_repos(&root, data_dir.as_deref()))
         .await
         .map_err(|e| e.to_string())
 }
@@ -4256,8 +4257,14 @@ async fn github_action(
     action: github::GitHubAction,
 ) -> Result<String, String> {
     let dirs = store.state().settings.directories;
+    let data_dir = store.directory().map(std::path::Path::to_path_buf);
     tauri::async_runtime::spawn_blocking(move || {
-        github::execute(action, &dirs.projects_root, &dirs.editor_path)
+        github::execute(
+            action,
+            &dirs.projects_root,
+            &dirs.editor_path,
+            data_dir.as_deref(),
+        )
     })
     .await
     .map_err(|e| e.to_string())?
@@ -4683,6 +4690,246 @@ fn start_fast_worker(
     });
 }
 
+struct WatchdogProbeCache {
+    last_ww: Option<Instant>,
+    disk_write_mbps: Option<f64>,
+    writewatch_burn_gb_day: Option<f64>,
+    process_write_mbps: Vec<(String, f64)>,
+
+    last_net: Option<Instant>,
+    app_traffic_mbps: Vec<(String, f64)>,
+
+    last_bat: Option<Instant>,
+    battery_pct: Option<f64>,
+    on_battery: Option<bool>,
+
+    last_pad: Option<Instant>,
+    min_gamepad_battery_pct: Option<(String, f64)>,
+
+    last_ping: Option<Instant>,
+    ping_results_ms: std::collections::HashMap<String, f64>,
+
+    last_homelab: Option<Instant>,
+    offline_homelab_nodes: Vec<String>,
+}
+
+impl WatchdogProbeCache {
+    fn new() -> Self {
+        Self {
+            last_ww: None,
+            disk_write_mbps: None,
+            writewatch_burn_gb_day: None,
+            process_write_mbps: Vec::new(),
+            last_net: None,
+            app_traffic_mbps: Vec::new(),
+            last_bat: None,
+            battery_pct: None,
+            on_battery: None,
+            last_pad: None,
+            min_gamepad_battery_pct: None,
+            last_ping: None,
+            ping_results_ms: std::collections::HashMap::new(),
+            last_homelab: None,
+            offline_homelab_nodes: Vec::new(),
+        }
+    }
+
+    fn refresh_needed(
+        &mut self,
+        needs: &smart_alerts::MetricNeeds,
+        app: &tauri::AppHandle,
+        state: &Arc<Dashboard>,
+    ) {
+        let now = Instant::now();
+        if needs.write_watch
+            && self
+                .last_ww
+                .is_none_or(|t| now.duration_since(t) >= Duration::from_secs(5))
+        {
+            self.last_ww = Some(now);
+            let ww = state.write_watch.sample(Vec::new());
+            self.disk_write_mbps = Some(ww.total_write_bps as f64 / (1024.0 * 1024.0));
+            self.writewatch_burn_gb_day = Some(ww.total_projected_gb_day);
+            self.process_write_mbps = ww
+                .processes
+                .into_iter()
+                .take(40)
+                .map(|p| (p.name, p.write_bps as f64 / (1024.0 * 1024.0)))
+                .collect();
+        }
+        if needs.app_traffic
+            && self
+                .last_net
+                .is_none_or(|t| now.duration_since(t) >= Duration::from_secs(5))
+        {
+            self.last_net = Some(now);
+            let nt = state.net_traffic.sample();
+            self.app_traffic_mbps = nt
+                .apps
+                .into_iter()
+                .take(40)
+                .map(|a| (a.name, (a.rx_bps + a.tx_bps) * 8.0 / 1_000_000.0))
+                .collect();
+        }
+        if needs.battery
+            && self
+                .last_bat
+                .is_none_or(|t| now.duration_since(t) >= Duration::from_secs(15))
+        {
+            self.last_bat = Some(now);
+            let snap = battery::snapshot();
+            self.battery_pct = snap
+                .batteries
+                .iter()
+                .filter_map(|b| b.charge_percent.map(|p| p as f64))
+                .min_by(f64::total_cmp);
+            self.on_battery = if snap.has_battery {
+                Some(snap.batteries.iter().any(|b| b.ac_online == Some(false)))
+            } else {
+                None
+            };
+        }
+        if needs.gamepad_battery
+            && self
+                .last_pad
+                .is_none_or(|t| now.duration_since(t) >= Duration::from_secs(30))
+        {
+            self.last_pad = Some(now);
+            let mut min_pad: Option<(String, f64)> = None;
+            for p in battery::bluetooth_peripherals_cached() {
+                if p.category.to_ascii_lowercase().contains("controller")
+                    || p.category.to_ascii_lowercase().contains("gamepad")
+                {
+                    let pct = f64::from(p.battery_percent);
+                    if min_pad.as_ref().is_none_or(|(_, cur)| pct < *cur) {
+                        min_pad = Some((p.name, pct));
+                    }
+                }
+            }
+            let (_, slots) = gamepad::poll_xinput_slots();
+            for s in slots {
+                if !s.connected || s.battery_type.eq_ignore_ascii_case("Wired") {
+                    continue;
+                }
+                let pct = match s.battery_level.as_str() {
+                    "Empty" => Some(5.0),
+                    "Low" => Some(20.0),
+                    "Medium" => Some(55.0),
+                    "Full" => Some(95.0),
+                    _ => None,
+                };
+                if let Some(pct) = pct
+                    && min_pad.as_ref().is_none_or(|(_, cur)| pct < *cur)
+                {
+                    min_pad = Some((format!("XInput Pad #{}", s.slot + 1), pct));
+                }
+            }
+            self.min_gamepad_battery_pct = min_pad;
+        }
+        if !needs.ping_targets.is_empty()
+            && self
+                .last_ping
+                .is_none_or(|t| now.duration_since(t) >= Duration::from_secs(15))
+        {
+            self.last_ping = Some(now);
+            self.ping_results_ms.clear();
+            for target in &needs.ping_targets {
+                if let Some(ms) = tcp_ping_ms(target) {
+                    self.ping_results_ms.insert(target.clone(), ms);
+                }
+            }
+        }
+        if needs.homelab
+            && self
+                .last_homelab
+                .is_none_or(|t| now.duration_since(t) >= Duration::from_secs(30))
+        {
+            self.last_homelab = Some(now);
+            self.offline_homelab_nodes.clear();
+            if let Some(hl) = app.try_state::<Arc<homelab::HomelabManager>>() {
+                for node in hl.list() {
+                    let addr = format!("{}:{}", node.host.trim(), node.port);
+                    let reachable = std::net::ToSocketAddrs::to_socket_addrs(&addr.as_str())
+                        .ok()
+                        .and_then(|mut it| it.next())
+                        .is_some_and(|sock| {
+                            std::net::TcpStream::connect_timeout(&sock, Duration::from_millis(1200))
+                                .is_ok()
+                        });
+                    if !reachable {
+                        self.offline_homelab_nodes.push(node.name);
+                    }
+                }
+            }
+        }
+    }
+}
+
+fn tcp_ping_ms(target: &str) -> Option<f64> {
+    let trimmed = target.trim();
+    if trimmed.is_empty() {
+        return None;
+    }
+    let addr_str = if trimmed.contains(':') {
+        trimmed.to_owned()
+    } else {
+        format!("{trimmed}:443")
+    };
+    let sock = std::net::ToSocketAddrs::to_socket_addrs(&addr_str.as_str())
+        .ok()
+        .and_then(|mut it| it.next())?;
+    let t0 = Instant::now();
+    if std::net::TcpStream::connect_timeout(&sock, Duration::from_millis(1500)).is_ok() {
+        Some(t0.elapsed().as_secs_f64() * 1000.0)
+    } else {
+        Some(1500.0)
+    }
+}
+
+fn windows_uptime_hours() -> Option<f64> {
+    let ms = unsafe { windows_sys::Win32::System::SystemInformation::GetTickCount64() };
+    Some((ms as f64) / 3_600_000.0)
+}
+
+fn collect_running_process_names(proc_sys: &mut sysinfo::System) -> Vec<String> {
+    proc_sys.refresh_processes_specifics(
+        sysinfo::ProcessesToUpdate::All,
+        true,
+        sysinfo::ProcessRefreshKind::nothing(),
+    );
+    proc_sys
+        .processes()
+        .values()
+        .map(|p| p.name().to_string_lossy().to_ascii_lowercase())
+        .collect()
+}
+
+fn thermal_watchdog_metrics(
+    app: &tauri::AppHandle,
+    store: &preferences::Store,
+    state: &Dashboard,
+) -> (Option<(String, u32)>, Option<f64>) {
+    app.try_state::<Arc<thermal::ThermalEngine>>()
+        .filter(|_| store.module_available("thermal") && state.hardware_modules.usable("thermal"))
+        .map(|th| {
+            let ts = th.snapshot();
+            let min_fan = ts
+                .fans
+                .iter()
+                .filter(|f| !f.hidden)
+                .filter_map(|f| f.rpm.map(|rpm| (f.name.clone(), rpm)))
+                .min_by_key(|(_, rpm)| *rpm);
+            let nvme_max = ts
+                .temperatures
+                .iter()
+                .filter(|t| !t.hidden && t.category == "storage")
+                .map(|t| t.value_c)
+                .reduce(f64::max);
+            (min_fan, nvme_max)
+        })
+        .unwrap_or((None, None))
+}
+
 fn start_details_worker(
     app: tauri::AppHandle,
     state: Arc<Dashboard>,
@@ -4700,6 +4947,7 @@ fn start_details_worker(
         let mut revision = 0;
         let mut last_scene_check = Instant::now();
         let mut proc_sys = sysinfo::System::new();
+        let mut probe_cache = WatchdogProbeCache::new();
         let store = app.state::<Arc<preferences::Store>>();
         loop {
             if state.is_shutting_down() {
@@ -4728,15 +4976,53 @@ fn start_details_worker(
                     .filter(|&(_, total)| total > 0)
                     .map(|(used, total)| (used as f64 / total as f64) * 100.0);
                 hub.publish_details(cpu_temp, gpu_temp, None, None, true);
-                let fired_any = alerts_active
-                    && alerts.evaluate(&smart_alerts::LiveTelemetryInput {
+                let fired_any = if alerts_active && alerts.has_enabled_rules() {
+                    let needs = alerts.active_metric_needs();
+                    probe_cache.refresh_needed(&needs, &app, &state);
+                    let running_processes = if needs.processes {
+                        collect_running_process_names(&mut proc_sys)
+                    } else {
+                        Vec::new()
+                    };
+                    let (min_fan_rpm, nvme_max_temp) = if needs.thermal {
+                        thermal_watchdog_metrics(&app, store.inner(), &state)
+                    } else {
+                        (None, None)
+                    };
+                    let anticheat_active = needs
+                        .anticheat
+                        .then(game_profiles::detect_active_anticheat_now)
+                        .flatten()
+                        .map(str::to_owned);
+                    let shared = hub.latest();
+                    alerts.evaluate(&smart_alerts::LiveTelemetryInput {
                         cpu_temp,
                         gpu_temp,
                         ram_pct,
-                        cpu_load: None,
+                        cpu_load: shared.cpu_pct.map(f64::from),
                         min_drive_free_pct: None,
                         has_default_route: true,
-                    });
+                        net_rx_mbps: Some(shared.rx_bps * 8.0 / 1_000_000.0),
+                        net_tx_mbps: Some(shared.tx_bps * 8.0 / 1_000_000.0),
+                        min_fan_rpm,
+                        nvme_max_temp,
+                        disk_write_mbps: probe_cache.disk_write_mbps,
+                        writewatch_burn_gb_day: probe_cache.writewatch_burn_gb_day,
+                        process_write_mbps: probe_cache.process_write_mbps.clone(),
+                        app_traffic_mbps: probe_cache.app_traffic_mbps.clone(),
+                        running_processes,
+                        uptime_hours: windows_uptime_hours(),
+                        battery_pct: probe_cache.battery_pct,
+                        on_battery: probe_cache.on_battery,
+                        anticheat_active,
+                        min_gamepad_battery_pct: probe_cache.min_gamepad_battery_pct.clone(),
+                        ping_results_ms: probe_cache.ping_results_ms.clone(),
+                        offline_homelab_nodes: probe_cache.offline_homelab_nodes.clone(),
+                        ..Default::default()
+                    })
+                } else {
+                    false
+                };
                 if fired_any && rgb_active {
                     rgb.trigger_alert_flash();
                 }
@@ -4756,7 +5042,7 @@ fn start_details_worker(
                 let shared = hub.latest();
                 let ram_pct = shared.ram_pct;
                 let cpu_load = shared.cpu_pct.map(f64::from);
-                let min_drive_free_pct = details
+                let drives_free_pct: Vec<(String, f64)> = details
                     .volumes
                     .iter()
                     .filter(|v| v.drive_type == "Local Volume" && v.total > 0)
@@ -4765,10 +5051,28 @@ fn start_details_worker(
                             (v.total.saturating_sub(v.used) as f64 / v.total as f64) * 100.0;
                         (v.mount.clone(), free_pct)
                     })
-                    .min_by(|a, b| a.1.total_cmp(&b.1));
+                    .collect();
+                let min_drive_free_pct = drives_free_pct
+                    .iter()
+                    .min_by(|a, b| a.1.total_cmp(&b.1))
+                    .cloned();
                 let gpu_power_w = details
                     .field("gpuPower")
                     .and_then(|s| s.parse::<f32>().ok());
+                let gpu_vram_pct = details
+                    .field("vramUsed")
+                    .and_then(|u| u.parse::<f64>().ok())
+                    .zip(
+                        details
+                            .field("vramTotal")
+                            .and_then(|t| t.parse::<f64>().ok()),
+                    )
+                    .filter(|(_, t)| *t > 0.0)
+                    .map(|(u, t)| (u / t) * 100.0);
+                let pending_reboot = details.field("pendingReboot") == Some("Yes");
+                let diagx_error_count = lock_or_recover(&state.diagnostics_report)
+                    .as_ref()
+                    .map(|rep| rep.events.iter().filter(|e| e.record.level <= 2).count());
                 hub.publish_details(
                     cpu_temp,
                     gpu_temp,
@@ -4776,15 +5080,56 @@ fn start_details_worker(
                     min_drive_free_pct.clone(),
                     details.dns_uplink.is_some(),
                 );
-                let fired_any = alerts_active
-                    && alerts.evaluate(&smart_alerts::LiveTelemetryInput {
+                let fired_any = if alerts_active && alerts.has_enabled_rules() {
+                    let needs = alerts.active_metric_needs();
+                    probe_cache.refresh_needed(&needs, &app, &state);
+                    let running_processes = if needs.processes {
+                        collect_running_process_names(&mut proc_sys)
+                    } else {
+                        Vec::new()
+                    };
+                    let (min_fan_rpm, nvme_max_temp) = if needs.thermal {
+                        thermal_watchdog_metrics(&app, store.inner(), &state)
+                    } else {
+                        (None, None)
+                    };
+                    let anticheat_active = needs
+                        .anticheat
+                        .then(game_profiles::detect_active_anticheat_now)
+                        .flatten()
+                        .map(str::to_owned);
+                    alerts.evaluate(&smart_alerts::LiveTelemetryInput {
                         cpu_temp,
                         gpu_temp,
                         ram_pct,
                         cpu_load,
                         min_drive_free_pct,
+                        drives_free_pct,
                         has_default_route: details.dns_uplink.is_some(),
-                    });
+                        gpu_power_w: gpu_power_w.map(f64::from),
+                        gpu_vram_pct,
+                        min_fan_rpm,
+                        nvme_max_temp,
+                        net_rx_mbps: Some(shared.rx_bps * 8.0 / 1_000_000.0),
+                        net_tx_mbps: Some(shared.tx_bps * 8.0 / 1_000_000.0),
+                        disk_write_mbps: probe_cache.disk_write_mbps,
+                        writewatch_burn_gb_day: probe_cache.writewatch_burn_gb_day,
+                        process_write_mbps: probe_cache.process_write_mbps.clone(),
+                        app_traffic_mbps: probe_cache.app_traffic_mbps.clone(),
+                        running_processes,
+                        uptime_hours: windows_uptime_hours(),
+                        battery_pct: probe_cache.battery_pct,
+                        on_battery: probe_cache.on_battery,
+                        pending_reboot,
+                        diagx_error_count,
+                        anticheat_active,
+                        min_gamepad_battery_pct: probe_cache.min_gamepad_battery_pct.clone(),
+                        ping_results_ms: probe_cache.ping_results_ms.clone(),
+                        offline_homelab_nodes: probe_cache.offline_homelab_nodes.clone(),
+                    })
+                } else {
+                    false
+                };
                 if fired_any && rgb_active {
                     rgb.trigger_alert_flash();
                 }
