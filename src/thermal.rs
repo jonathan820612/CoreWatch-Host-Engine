@@ -7,7 +7,7 @@ use std::{
     path::{Path, PathBuf},
     process::{Child, ChildStdin, Command, Stdio},
     sync::{
-        Arc, Mutex,
+        Arc, Condvar, Mutex,
         atomic::{AtomicBool, Ordering},
         mpsc,
     },
@@ -1032,6 +1032,7 @@ pub struct ThermalEngine {
     active_view: AtomicBool,
     stopping: AtomicBool,
     check_running: AtomicBool,
+    wake: Condvar,
     inner: Mutex<EngineInner>,
 }
 
@@ -1072,6 +1073,7 @@ impl ThermalEngine {
             active_view: AtomicBool::new(false),
             stopping: AtomicBool::new(false),
             check_running: AtomicBool::new(false),
+            wake: Condvar::new(),
             inner: Mutex::new(EngineInner {
                 session: None,
                 last_frame: None,
@@ -1097,36 +1099,56 @@ impl ThermalEngine {
             }),
         });
 
-        // Lightweight supervisor: runs custom curves & retires idle helper when tab is closed.
+        // Strict zero-idle Condvar supervisor: 0 wakeups/sec when tab is closed,
+        // all channels are Auto, and the idle session grace window has elapsed.
         if !smoke_test {
             let bg = engine.clone();
             thread::spawn(move || {
+                let mut guard = bg.inner.lock().unwrap_or_else(|e| e.into_inner());
                 while !bg.stopping.load(Ordering::Acquire) {
-                    thread::sleep(Duration::from_secs(2));
-                    if bg.stopping.load(Ordering::Acquire) {
-                        break;
-                    }
                     let view_open = bg.active_view.load(Ordering::Acquire);
-                    let needs_curves = {
-                        let guard = bg.inner.lock().unwrap_or_else(|e| e.into_inner());
-                        guard
-                            .config
-                            .channels
-                            .values()
-                            .any(|m| !matches!(m, ControlMode::Auto))
-                    };
+                    let needs_curves = guard
+                        .config
+                        .channels
+                        .values()
+                        .any(|m| !matches!(m, ControlMode::Auto));
                     if view_open || needs_curves {
-                        if !bg.check_running.load(Ordering::Acquire) {
-                            let _ = bg.tick_once();
+                        let (next_g, _) = bg
+                            .wake
+                            .wait_timeout(guard, Duration::from_secs(2))
+                            .unwrap_or_else(|e| e.into_inner());
+                        guard = next_g;
+                        if bg.stopping.load(Ordering::Acquire) {
+                            break;
                         }
-                    } else {
-                        let mut guard = bg.inner.lock().unwrap_or_else(|e| e.into_inner());
-                        if guard.session.is_some()
-                            && guard.last_active.elapsed() > Duration::from_secs(15)
+                        if (bg.active_view.load(Ordering::Acquire)
+                            || guard
+                                .config
+                                .channels
+                                .values()
+                                .any(|m| !matches!(m, ControlMode::Auto)))
+                            && !bg.check_running.load(Ordering::Acquire)
                         {
+                            drop(guard);
+                            let _ = bg.tick_once();
+                            guard = bg.inner.lock().unwrap_or_else(|e| e.into_inner());
+                        }
+                    } else if guard.session.is_some() {
+                        let elapsed = guard.last_active.elapsed();
+                        if elapsed >= Duration::from_secs(15) {
                             // Free ~45 MB RAM when Thermal Lab is closed and all fans are Auto.
                             guard.session = None;
+                        } else {
+                            let rem = Duration::from_secs(15).saturating_sub(elapsed);
+                            let (next_g, _) = bg
+                                .wake
+                                .wait_timeout(guard, rem)
+                                .unwrap_or_else(|e| e.into_inner());
+                            guard = next_g;
                         }
+                    } else {
+                        // Fully idle: park until Thermal Lab opens or a non-Auto curve/preset is applied.
+                        guard = bg.wake.wait(guard).unwrap_or_else(|e| e.into_inner());
                     }
                 }
             });
@@ -1136,6 +1158,7 @@ impl ThermalEngine {
 
     pub fn stop(&self) {
         self.stopping.store(true, Ordering::Release);
+        self.wake.notify_all();
         crate::hw_sensors::reset_all_native_fans();
         crate::aio_hid::reset_nzxt_kraken_auto(None);
         let mut guard = self.inner.lock().unwrap_or_else(|e| e.into_inner());
@@ -2731,6 +2754,7 @@ impl ThermalEngine {
             ThermalAction::Refresh => Ok(self.tick_once()),
             ThermalAction::SetActive { active } => {
                 self.active_view.store(active, Ordering::Release);
+                self.wake.notify_all();
                 if active {
                     Ok(self.tick_once())
                 } else {
@@ -2789,6 +2813,7 @@ impl ThermalEngine {
                 let cfg = guard.config.clone();
                 self.save_config_locked(&cfg);
                 drop(guard);
+                self.wake.notify_all();
                 Ok(self.tick_once())
             }
             ThermalAction::SetAuto { control_id } => {
@@ -2847,6 +2872,7 @@ impl ThermalEngine {
                 let cfg = guard.config.clone();
                 self.save_config_locked(&cfg);
                 drop(guard);
+                self.wake.notify_all();
                 Ok(self.tick_once())
             }
             ThermalAction::ConfigureChannel {
@@ -3058,6 +3084,7 @@ impl ThermalEngine {
                 let cfg = guard.config.clone();
                 self.save_config_locked(&cfg);
                 drop(guard);
+                self.wake.notify_all();
                 Ok(self.tick_once())
             }
             ThermalAction::ResetAllAuto => self.execute(ThermalAction::ApplyPreset {

@@ -469,6 +469,38 @@
       "defaultEnabled": true
     },
     {
+      "id": "steamprofile",
+      "name": "Steam Profile & Game Roulette",
+      "shortName": "Steam Profile",
+      "icon": "🎲",
+      "group": "Gaming & RGB",
+      "navSlot": "gaming",
+      "tabButtonId": "tabSteamProfile",
+      "panelId": "viewSteamProfilePanel",
+      "description": "Local Steam library & Web API profile metrics, owned vs installed tracker, 1-click install/play, and Game Roulette.",
+      "files": [
+        "src\\steam_profile.rs"
+      ],
+      "installerTypes": ["full", "gamer", "essentials"],
+      "defaultEnabled": true
+    },
+    {
+      "id": "phonelink",
+      "name": "Phone Link (Android Hub)",
+      "shortName": "Phone Link",
+      "icon": "📱",
+      "group": "Ops & Guard",
+      "navSlot": "ops",
+      "tabButtonId": "tabPhoneLink",
+      "panelId": "viewPhoneLinkPanel",
+      "description": "USB & Wireless ADB telemetry, scrcpy screen mirroring, screenshots, file push, and media remote controls.",
+      "files": [
+        "src\\phone_link.rs"
+      ],
+      "installerTypes": ["full", "essentials", "developer"],
+      "defaultEnabled": true
+    },
+    {
       "id": "thermal",
       "name": "Thermal & Cooling Lab (Temps, AIO/Pump & Fan Health)",
       "shortName": "Thermal Lab",

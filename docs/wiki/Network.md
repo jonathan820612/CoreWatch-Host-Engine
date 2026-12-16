@@ -1,7 +1,6 @@
 # 📡 Network Manager & Diagnostics
 
-<!-- SCREENSHOT: network.png -->
-*![Network Manager Screenshot Placeholder](assets/network.png)*
+![Network Manager & Diagnostics](assets/network.png)
 
 Button location: Top Navigation Bar → **`📡 Network`**.
 

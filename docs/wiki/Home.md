@@ -1,6 +1,6 @@
 # RustCoreWatch Official Wiki
 
-Welcome to the official **RustCoreWatch** documentation & modding wiki (`v2.4.0-beta.2`).  
+Welcome to the official **RustCoreWatch** documentation & modding wiki (`v2.4.0-beta.3`).  
 This wiki mirrors the **exact navigation bar and module layout inside RustCoreWatch** so every button and dropdown menu item has its own dedicated guide.
 
 > [!NOTE]
@@ -11,64 +11,64 @@ This wiki mirrors the **exact navigation bar and module layout inside RustCoreWa
 ## Navigation Directory (Matches App Top Bar)
 
 ### Header & Core Controls
-- **[Header, Quick Controls & Workspace](Header-and-Workspace.md)** — `⌘ Ctrl+K`, `🔓 Lock`, `📌 Pin`, Clock, `Live telemetry`, `🔔 Bell`, Mode Pill, `🖥️ HUD`, `🎥 Streamer`, `↻ Refresh`, `⚙️ Settings`, `⋯ Menu`, `⛶ F11 Full Screen`, Layout Profiles & Theme Studio
+- **[Header, Quick Controls & Workspace](https://github.com/jonathan820612/CoreWatch-Host-Engine/wiki/Header-and-Workspace)** — `⌘ Ctrl+K`, `🔓 Lock`, `📌 Pin`, Clock, `Live telemetry`, `🔔 Bell`, Mode Pill, `🖥️ HUD`, `🎥 Streamer`, `↻ Refresh`, `⚙️ Settings`, `⋯ Menu`, `⛶ F11 Full Screen`, Layout Profiles & Theme Studio
 
 ### Top-Bar Tabs
-- **[📟 Dashboard](Dashboard.md)** — Hardware Metrics, System Identity, Storage, System Infrastructure, Network Profile, Windows Security, & Log Console
-- **[🩺 Quick Health Check](Quick-Health-Check.md)** — `Quick Health` Dashboard Preset, Needs Attention Strip & On-Demand `"Why is my PC slow?"` Before/After Verifier
-- **[📡 Network](Network.md)** — Adapters, Ordered 4-Stage Connection Check, Intermittent Dropout Recorder, Ping, Traceroute, Port Tester, Wi-Fi & Routing
-- **[🧭 Tasks & Ports](Tasks-and-Ports.md)** — Processes, Windows Services Health Inspector, & Open TCP/UDP Ports
-- **[🩺 UltimaDiagX](UltimaDiagX.md)** — 10-Channel Event Scanner, Crash Brief, 8-Subsystem Matrix, Error Code Translator & 72h Solved Auto-Purge
+- **[📟 Dashboard](https://github.com/jonathan820612/CoreWatch-Host-Engine/wiki/Dashboard)** — Hardware Metrics, System Identity, Storage, System Infrastructure, Network Profile, Windows Security, & Log Console
+- **[🩺 Quick Health Check](https://github.com/jonathan820612/CoreWatch-Host-Engine/wiki/Quick-Health-Check)** — `Quick Health` Dashboard Preset, Needs Attention Strip & On-Demand `"Why is my PC slow?"` Before/After Verifier
+- **[📡 Network](https://github.com/jonathan820612/CoreWatch-Host-Engine/wiki/Network)** — Adapters, Ordered 4-Stage Connection Check, Intermittent Dropout Recorder, Ping, Traceroute, Port Tester, Wi-Fi & Routing
+- **[🧭 Tasks & Ports](https://github.com/jonathan820612/CoreWatch-Host-Engine/wiki/Tasks-and-Ports)** — Processes, Windows Services Health Inspector, & Open TCP/UDP Ports
+- **[🩺 UltimaDiagX](https://github.com/jonathan820612/CoreWatch-Host-Engine/wiki/UltimaDiagX)** — 10-Channel Event Scanner, Crash Brief, 8-Subsystem Matrix, Error Code Translator & 72h Solved Auto-Purge
 
 ---
 
 ### 💻 Dev & Work *(Dropdown)*
-1. **[🐙 GitHub Manager](GitHub-Manager.md)**
-2. **[📋 Jira Manager](Jira-Manager.md)**
-3. **[🐧 WSL Manager](WSL-Manager.md)**
-4. **[🐳 Docker & Dev Services](Docker-and-Dev-Services.md)**
-5. **[🔐 SSH & Certificates](SSH-and-Certificates.md)**
-6. **[🌐 Multi-PC / Homelab](Multi-PC-Homelab.md)**
+1. **[🐙 GitHub Manager](https://github.com/jonathan820612/CoreWatch-Host-Engine/wiki/GitHub-Manager)**
+2. **[📋 Jira Manager](https://github.com/jonathan820612/CoreWatch-Host-Engine/wiki/Jira-Manager)**
+3. **[🐧 WSL Manager](https://github.com/jonathan820612/CoreWatch-Host-Engine/wiki/WSL-Manager)**
+4. **[🐳 Docker & Dev Services](https://github.com/jonathan820612/CoreWatch-Host-Engine/wiki/Docker-and-Dev-Services)**
+5. **[🔐 SSH & Certificates](https://github.com/jonathan820612/CoreWatch-Host-Engine/wiki/SSH-and-Certificates)**
+6. **[🌐 Multi-PC / Homelab](https://github.com/jonathan820612/CoreWatch-Host-Engine/wiki/Multi-PC-Homelab)**
 
 ---
 
 ### 🛡️ Ops & Guard *(Dropdown)*
-1. **[🔔 Smart Alerts & Watchdog](Smart-Alerts.md)**
-2. **[📸 System Snapshots & Diff](System-Snapshots-and-Diff.md)**
-3. **[💾 Backup & Folder Sync](Backup-and-Folder-Sync.md)**
-4. **[🔋 Battery & Peripherals](Battery-and-Peripherals.md)**
-5. **[📱 Phone Link (Android Hub)](Phone-Link.md)** *(Screen Mirror via scrcpy, Wireless ADB, Battery, Screenshots & File Send)*
-6. **[🛡️ Security & Repair](Security-and-Repair.md)**
+1. **[🔔 Smart Alerts & Watchdog](https://github.com/jonathan820612/CoreWatch-Host-Engine/wiki/Smart-Alerts)**
+2. **[📸 System Snapshots & Diff](https://github.com/jonathan820612/CoreWatch-Host-Engine/wiki/System-Snapshots-and-Diff)**
+3. **[💾 Backup & Folder Sync](https://github.com/jonathan820612/CoreWatch-Host-Engine/wiki/Backup-and-Folder-Sync)**
+4. **[🔋 Battery & Peripherals](https://github.com/jonathan820612/CoreWatch-Host-Engine/wiki/Battery-and-Peripherals)**
+5. **[📱 Phone Link (Android Hub)](https://github.com/jonathan820612/CoreWatch-Host-Engine/wiki/Phone-Link)** *(Screen Mirror via scrcpy, Wireless ADB, Battery, Screenshots & File Send)*
+6. **[🛡️ Security & Repair](https://github.com/jonathan820612/CoreWatch-Host-Engine/wiki/Security-and-Repair)**
 
 ---
 
 ### 🎮 Gaming *(Dropdown)*
-1. **[🎲 Steam Profile & Library](Steam-Profile-and-Library.md)** *(Metrics, Owned vs. Installed, 1-Click Install & Game Roulette)*
-2. **[🕹️ Input & HID Lab](Gamepad-and-Controller-Lab.md)** *(PS1–PS5, Xbox, Switch, ANSI Keyboard, Mouse, Generic HID & Latency Bench)*
-3. **[📡 Bluetooth Devices](Gaming-and-Wireless-Devices.md)** *(Connect/Disconnect, Scan Nearby to Pair, Radio Adapters & Audio Switch)*
-4. **[🌈 RGB Lighting Studio](RGB-Lighting-Studio.md)**
-5. **[🛡️ Anti-Cheat Safety & Guardrails](Anti-Cheat-Safety.md)** *(Zero-Injection Architecture, Vanguard/EAC Safe Mode & PawnIO Guidance)*
+1. **[🎲 Steam Profile & Library](https://github.com/jonathan820612/CoreWatch-Host-Engine/wiki/Steam-Profile-and-Library)** *(Metrics, Owned vs. Installed, 1-Click Install & Game Roulette)*
+2. **[🕹️ Input & HID Lab](https://github.com/jonathan820612/CoreWatch-Host-Engine/wiki/Gamepad-and-Controller-Lab)** *(PS1–PS5, Xbox, Switch, ANSI Keyboard, Mouse, Generic HID & Latency Bench)*
+3. **[📡 Bluetooth Devices](https://github.com/jonathan820612/CoreWatch-Host-Engine/wiki/Gaming-and-Wireless-Devices)** *(Connect/Disconnect, Scan Nearby to Pair, Radio Adapters & Audio Switch)*
+4. **[🌈 RGB Lighting Studio](https://github.com/jonathan820612/CoreWatch-Host-Engine/wiki/RGB-Lighting-Studio)**
+5. **[🛡️ Anti-Cheat Safety & Guardrails](https://github.com/jonathan820612/CoreWatch-Host-Engine/wiki/Anti-Cheat-Safety)** *(Zero-Injection Architecture, Vanguard/EAC Safe Mode & PawnIO Guidance)*
 
 ---
 
 ### 🧰 System *(Dropdown)*
-1. **[⚡ System Profiles & Modes](System-Profiles-and-Modes.md)** *(includes Automation Scenes)*
-2. **[🚀 Startup Apps](Startup-Apps.md)**
-3. **[📂 Sharing Center](Sharing-Center.md)**
-4. **[📦 App Center](App-Center.md)** *(Installed Apps, Updates, Package Managers & Curated Catalog)*
-5. **[🗺️ Disk Map](Disk-Map.md)** *(includes Disk Partitioner)*
-6. **[✍️ WriteWatch](WriteWatch.md)**
-7. **[🧩 Devices & Drivers](Devices-and-Drivers.md)**
-8. **[🗂️ File Organizer](File-Organizer.md)**
-9. **[🌡️ Thermal & Cooling Lab](Thermal-and-Cooling-Lab.md)**
-10. **[🧩 Plugins & Extension SDK](Plugins-and-Extension-SDK.md)**
+1. **[⚡ System Profiles & Modes](https://github.com/jonathan820612/CoreWatch-Host-Engine/wiki/System-Profiles-and-Modes)** *(includes Automation Scenes)*
+2. **[🚀 Startup Apps](https://github.com/jonathan820612/CoreWatch-Host-Engine/wiki/Startup-Apps)**
+3. **[📂 Sharing Center](https://github.com/jonathan820612/CoreWatch-Host-Engine/wiki/Sharing-Center)**
+4. **[📦 App Center](https://github.com/jonathan820612/CoreWatch-Host-Engine/wiki/App-Center)** *(Installed Apps, Updates, Package Managers & Curated Catalog)*
+5. **[🗺️ Disk Map](https://github.com/jonathan820612/CoreWatch-Host-Engine/wiki/Disk-Map)** *(includes Disk Partitioner)*
+6. **[✍️ WriteWatch](https://github.com/jonathan820612/CoreWatch-Host-Engine/wiki/WriteWatch)**
+7. **[🧩 Devices & Drivers](https://github.com/jonathan820612/CoreWatch-Host-Engine/wiki/Devices-and-Drivers)**
+8. **[🗂️ File Organizer](https://github.com/jonathan820612/CoreWatch-Host-Engine/wiki/File-Organizer)**
+9. **[🌡️ Thermal & Cooling Lab](https://github.com/jonathan820612/CoreWatch-Host-Engine/wiki/Thermal-and-Cooling-Lab)**
+10. **[🧩 Plugins & Extension SDK](https://github.com/jonathan820612/CoreWatch-Host-Engine/wiki/Plugins-and-Extension-SDK)**
 
 ---
 
 ### Developer, Builds & Release Notes
-- **[🔨 Building, Signing & Verification](Building-and-Verification.md)** — Prerequisites, `Build-Beta.ps1`, SHA-256 verification, CLI flags & Low-Memory Mode
-- **[📋 Release Notes](Release-Notes.md)** — Full changelog for `v2.4.0-beta.2`, `v2.4.0-beta.1`, `v2.3.0-beta.9`, and `v2.2`
-- **[🛠️ Modding, Customization & Plugin SDK Guide](Modding-and-Plugin-SDK.md)** — Full `plugin.json` schema, `stdin`/`stdout` JSON protocol, PowerShell / Python / Node / Auto-compiled `.rs` / Cargo `.exe` tutorials, Theme & Layout Profiles
+- **[🔨 Building, Signing & Verification](https://github.com/jonathan820612/CoreWatch-Host-Engine/wiki/Building-and-Verification)** — Prerequisites, `Build-Beta.ps1`, SHA-256 verification, CLI flags & Low-Memory Mode
+- **[📋 Release Notes](https://github.com/jonathan820612/CoreWatch-Host-Engine/wiki/Release-Notes)** — Full changelog for `v2.4.0-beta.3`, `v2.4.0-beta.2`, `v2.4.0-beta.1`, `v2.3.0-beta.9`, and `v2.2`
+- **[🛠️ Modding, Customization & Plugin SDK Guide](https://github.com/jonathan820612/CoreWatch-Host-Engine/wiki/Modding-and-Plugin-SDK)** — Full `plugin.json` schema, `stdin`/`stdout` JSON protocol, PowerShell / Python / Node / Auto-compiled `.rs` / Cargo `.exe` tutorials, Theme & Layout Profiles
 
 ---
 

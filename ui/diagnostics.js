@@ -37,6 +37,7 @@ function createDiagnosticsView(invoke) {
     let timer;
     let subsystemFilter = "";
     let nearbyCenterMs = null;
+    let bucketFilter = null;
     let sortKey = "time";
     let sortDir = -1;
     let lastShownEvents = [];
@@ -313,7 +314,7 @@ function createDiagnosticsView(invoke) {
 
     function renderHistogram() {
         if (!histEl || !report) return;
-        const buckets = Array.from({ length: 24 }, () => ({ c: 0, e: 0, w: 0 }));
+        const buckets = Array.from({ length: 24 }, () => ({ c: 0, e: 0, w: 0, events: [] }));
         const endMs = report.time_ms || Date.now();
         const spanMs = Math.max(1, report.hours * 3600000);
         const startMs = endMs - spanMs;
@@ -324,14 +325,50 @@ function createDiagnosticsView(invoke) {
             if (ev.level === 1) buckets[pos].c++;
             else if (ev.level === 2) buckets[pos].e++;
             else if (ev.level === 3) buckets[pos].w++;
+            if (ev.level >= 1 && ev.level <= 3) buckets[pos].events.push(ev);
         }
         const maxBucket = Math.max(1, ...buckets.map((b) => b.c + b.e + b.w));
         histEl.replaceChildren(...buckets.map((b, i) => {
-            const col = element("div", "diag-hist-bar");
             const total = b.c + b.e + b.w;
-            const t0 = new Date(startMs + (i * spanMs) / 24).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
-            col.title = `${t0} · ${b.c} crit · ${b.e} err · ${b.w} warn`;
+            const bStart = startMs + (i * spanMs) / 24;
+            const bEnd = startMs + ((i + 1) * spanMs) / 24;
+            const t0 = new Date(bStart).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+            const t1 = new Date(bEnd).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+            const isActive = bucketFilter?.index === i;
+            const col = element(
+                "div",
+                ["diag-hist-bar", total > 0 ? "has-events" : "", isActive ? "is-active" : ""].filter(Boolean).join(" ")
+            );
+            col.title = `${t0}–${t1} · ${b.c} crit · ${b.e} err · ${b.w} warn${total > 0 ? " · Click to inspect" : ""}`;
             if (total > 0) {
+                col.setAttribute("role", "button");
+                col.tabIndex = 0;
+                const activateBucket = () => {
+                    if (bucketFilter?.index === i) {
+                        bucketFilter = null;
+                        renderHistogram();
+                        renderEvents();
+                        return;
+                    }
+                    bucketFilter = { index: i, startMs: bStart, endMs: bEnd, label: `${t0}–${t1}` };
+                    subsystemFilter = "";
+                    nearbyCenterMs = null;
+                    channel.value = "";
+                    level.value = "";
+                    search.value = "";
+                    renderHistogram();
+                    renderMatrix();
+                    renderEvents();
+                    const topEv = [...b.events].sort((a, bEv) => (a.level - bEv.level) || (bEv.key.time_ms - a.key.time_ms))[0];
+                    if (topEv) inspect(topEv, true);
+                };
+                col.addEventListener("click", activateBucket);
+                col.addEventListener("keydown", (ev) => {
+                    if (ev.key === "Enter" || ev.key === " ") {
+                        ev.preventDefault();
+                        activateBucket();
+                    }
+                });
                 for (const [cnt, cls] of [[b.c, "diag-hist-seg-c"], [b.e, "diag-hist-seg-e"], [b.w, "diag-hist-seg-w"]]) {
                     if (!cnt) continue;
                     const seg = element("div", cls);
@@ -704,8 +741,9 @@ function createDiagnosticsView(invoke) {
     function renderEvents() {
         if (!report) return;
         if (nearbyChip) {
-            nearbyChip.hidden = nearbyCenterMs == null;
+            nearbyChip.hidden = nearbyCenterMs == null && !bucketFilter;
             if (nearbyCenterMs != null) nearbyChip.textContent = `±5m around ${new Date(nearbyCenterMs).toLocaleTimeString()} ✕`;
+            else if (bucketFilter) nearbyChip.textContent = `Timeline: ${bucketFilter.label} ✕`;
         }
         if (subsysChip) {
             subsysChip.hidden = !subsystemFilter;
@@ -722,6 +760,10 @@ function createDiagnosticsView(invoke) {
             if (level.value && Number(level.value) !== event.level) return false;
             if (subsystemFilter && (event.subsystem || event.category) !== subsystemFilter) return false;
             if (nearbyCenterMs != null && Math.abs(event.key.time_ms - nearbyCenterMs) > 300000) return false;
+            if (bucketFilter) {
+                const inEnd = bucketFilter.index === 23 ? event.key.time_ms <= bucketFilter.endMs : event.key.time_ms < bucketFilter.endMs;
+                if (event.key.time_ms < bucketFilter.startMs || !inEnd) return false;
+            }
             return `${event.event_id} ${event.provider} ${event.subsystem || event.category} ${event.message ?? ""}`.toLowerCase().includes(query);
         });
         shown.sort((a, b) => {
@@ -862,7 +904,7 @@ function createDiagnosticsView(invoke) {
     refresh.addEventListener("click", scan);
     byId("diag-open-ev")?.addEventListener("click", () => void invoke("diagnostics_launch_tool", { kind: "eventvwr" }).catch((e) => { status.textContent = String(e); }));
     byId("diag-open-rel")?.addEventListener("click", () => void invoke("diagnostics_launch_tool", { kind: "reliability" }).catch((e) => { status.textContent = String(e); }));
-    nearbyChip?.addEventListener("click", () => { nearbyCenterMs = null; renderEvents(); });
+    nearbyChip?.addEventListener("click", () => { nearbyCenterMs = null; bucketFilter = null; renderHistogram(); renderEvents(); });
     subsysChip?.addEventListener("click", () => { subsystemFilter = ""; renderMatrix(); renderEvents(); });
     byId("diag-detail-nearby")?.addEventListener("click", () => {
         if (!selected) return;

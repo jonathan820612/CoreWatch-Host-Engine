@@ -16,7 +16,7 @@ Menu location: **`🧰 System`** → **`🌡️ Thermal & Cooling Lab`**.
 - **HWiNFO / WMI**: Optional Standard User fallback reading HWiNFO64 SM2 shared memory or LibreHardwareMonitor/OpenHardwareMonitor WMI.
 
 > [!NOTE]
-> **Anti-Cheat Driver Guidance:** For CPU die temps and SuperIO fan control alongside **Riot Vanguard** or **Easy Anti-Cheat**, use the signed **PawnIO** driver (`AMDFamily17.bin` / `IntelMSR.bin` / `LpcIO.bin`). The legacy `LibreHardwareMonitor` (`WinRing0`) helper is excluded from all default installer presets to prevent anti-cheat launch blocks. See **[Anti-Cheat Safety & Guardrails](Anti-Cheat-Safety.md)**.
+> **Anti-Cheat Driver Guidance:** For CPU die temps and SuperIO fan control alongside **Riot Vanguard** or **Easy Anti-Cheat**, use the signed **PawnIO** driver (`AMDFamily17.bin` / `IntelMSR.bin` / `LpcIO.bin`). The legacy `LibreHardwareMonitor` (`WinRing0`) helper is excluded from all default installer presets to prevent anti-cheat launch blocks. See **[Anti-Cheat Safety & Guardrails](https://github.com/jonathan820612/CoreWatch-Host-Engine/wiki/Anti-Cheat-Safety)**.
 
 ---
 

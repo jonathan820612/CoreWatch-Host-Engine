@@ -93,7 +93,7 @@
             </div>
         </nav>
         <div class="header-drag-space header-center-stage" data-tauri-drag-region>
-            <button id="headerClockMarquee" class="header-clock-marquee" type="button" title="System Local Time — Click to toggle 12h / 24h format" aria-label="System Local Time">
+            <button id="headerClockMarquee" class="header-clock-marquee" type="button" title="System Local Time — Left-click: Open Calendar · Right-click: Toggle 12h / 24h format" aria-label="System Local Time" aria-expanded="false">
                 <span class="hcm-pulse" aria-hidden="true"></span>
                 <span class="hcm-time" id="hcmTime">--:--:--</span>
                 <span class="hcm-divider" aria-hidden="true"></span>
@@ -105,6 +105,7 @@
         <div class="header-right-group">
             <button id="status" type="button" role="status" title="Left-click: Cycle Telemetry (Live → Paused → Off) · Right-click: Choose mode directly">Starting telemetry…</button>
             <button id="btnHeaderAntiCheatSafe" class="tab-btn nav-anticheat-pill" type="button" hidden title="Anti-Cheat Safe Mode active">🛡️<span class="nav-btn-label"> AC Safe</span></button>
+            <button id="btnHeaderModuleHub" class="tab-btn nav-util-btn" type="button" title="Module Hub — Smart Recommendations, Role Bundles, Quick Run &amp; Stack Codes">🧩<span class="nav-btn-label"> Modules</span></button>
             <button id="btnHeaderAlertsBell" class="tab-btn nav-alert-btn" type="button" aria-label="Smart Alerts &amp; Watchdog Rules" title="Smart Alerts &amp; Watchdog Rules">🔔<span id="lblHeaderAlertsCount" class="nav-alert-count" hidden>0</span></button>
             <span class="header-sep" aria-hidden="true"></span>
             <span id="headerQuickSlot" class="header-quick-slot"><div class="nav-dropdown nav-mode-dropdown" id="navModePillDropdown">
@@ -470,6 +471,13 @@
             <div id="console-box" class="console-box"></div>
         </div>
     </div>
+    <div id="quickRunBanner" class="quick-run-banner" hidden>
+        <span id="quickRunBannerText">⚡ Quick Run (Ephemeral) — this module stays hidden from your top bar and frees memory when closed.</span>
+        <div class="quick-run-actions">
+            <button id="btnQuickRunPin" class="console-clear-btn btn-accent-action" type="button">📌 Keep Enabled</button>
+            <button id="btnQuickRunClose" class="console-clear-btn" type="button">✕ Close</button>
+        </div>
+    </div>
     <div id="tabViewHost"></div>
     <template id="tpl-viewNetworkManagerPanel">
     <section id="viewNetworkManagerPanel" class="tab-view-panel sharing-panel" hidden aria-labelledby="netManagerTitle">
@@ -487,6 +495,7 @@
             <button type="button" class="filter-pill active" data-netview="adapters" >🔌 Adapters &amp; IP</button>
             <button type="button" class="filter-pill" data-netview="diagnostics" >🧪 Active Diagnostics</button>
             <button type="button" class="filter-pill" data-netview="wifiroutes" >📶 Wi-Fi &amp; Routing</button>
+            <button type="button" class="filter-pill" data-netview="traffic" >📊 App Traffic</button>
         </div>
 
         <div id="netManagerStatus" class="sharing-status" role="status">Evaluating connected network interfaces...</div>
@@ -640,6 +649,93 @@
                         <div class="driver-text-node" style="padding: 8px;">Loading ARP neighbors...</div>
                     </div>
                 </div>
+            </div>
+        </div>
+
+        <!-- SUB-VIEW D: PER-APP TRAFFIC & CONNECTION MONITOR -->
+        <div id="netSubTraffic" class="organizer-scroll-area" hidden>
+            <div class="organizer-section">
+                <div class="organizer-section-header">
+                    <h3>📊 Live App Traffic &amp; Connections</h3>
+                    <div class="panel-actions">
+                        <span id="netTrafficModePill" class="diag-pill diag-neutral">Stopped</span>
+                        <label class="settings-check" title="Resolve remote IP addresses to hostnames asynchronously in the background"><input id="netTrafficDnsToggle" type="checkbox"> Resolve Hostnames</label>
+                        <button id="netTrafficToggleBtn" type="button" class="console-clear-btn btn-accent-action">● Start Monitor</button>
+                        <button id="netTrafficResetBtn" type="button" class="console-clear-btn">Reset</button>
+                        <button id="netTrafficExportBtn" type="button" class="console-clear-btn">📋 Copy Report</button>
+                    </div>
+                </div>
+                <p id="netTrafficNote" class="dashboard-hint" style="margin: 2px 0 6px;">Passive zero-driver monitor. Start Monitor to track per-app incoming &amp; outgoing data rates and endpoints.</p>
+                <div class="net-stat-strip" id="netTrafficKpis"></div>
+                <div style="margin-top:6px;">
+                    <svg id="netTrafficSpark" viewBox="0 0 360 36" preserveAspectRatio="none" style="width:100%;height:36px;display:block;border-radius:6px;background:rgba(15,23,42,0.35);" aria-hidden="true">
+                        <polyline id="netTrafficRxLine" fill="none" stroke="#38b2ac" stroke-width="1.8" points=""></polyline>
+                        <polyline id="netTrafficTxLine" fill="none" stroke="#9f7aea" stroke-width="1.6" points=""></polyline>
+                    </svg>
+                    <div class="dashboard-hint" style="display:flex;gap:12px;margin-top:3px;"><span style="color:#38b2ac;">▬ Download (In)</span><span style="color:#9f7aea;">▬ Upload (Out)</span></div>
+                </div>
+            </div>
+
+            <div class="organizer-section">
+                <div class="organizer-section-header" style="flex-wrap:wrap;gap:6px;">
+                    <div class="panel-actions" aria-label="Filter communicating apps">
+                        <button type="button" class="filter-pill active" data-nt-filter="all">All Active</button>
+                        <button type="button" class="filter-pill" data-nt-filter="active_io">Active I/O</button>
+                        <button type="button" class="filter-pill" data-nt-filter="unsigned">Unsigned</button>
+                        <button type="button" class="filter-pill" data-nt-filter="blocked">Blocked</button>
+                    </div>
+                    <div class="panel-actions" style="flex:1;justify-content:flex-end;flex-wrap:wrap;">
+                        <input id="netTrafficSearch" type="search" class="tab-search-input" style="max-width:220px;" placeholder="Filter app, PID, IP, or port…">
+                        <select id="netTrafficWatchSelect" class="tab-sort-select" aria-label="Watch specific process"><option value="">Watch Process…</option></select>
+                        <button id="netTrafficClearWatchBtn" type="button" class="console-clear-btn" hidden>✕ Clear Watch</button>
+                    </div>
+                </div>
+            </div>
+
+            <div class="organizer-section" id="netTrafficWatchCard" hidden>
+                <div class="organizer-section-header">
+                    <h3 id="netTrafficWatchTitle">🎯 Focused Process Watch</h3>
+                    <div class="panel-actions">
+                        <span id="netTrafficWatchBadge" class="diag-pill diag-ok">Watching</span>
+                        <button id="netTrafficWatchStopBtn" type="button" class="console-clear-btn">Stop Watch</button>
+                    </div>
+                </div>
+                <div id="netTrafficWatchKpis" class="net-stat-strip" style="margin-bottom:6px;"></div>
+                <div class="diagx-two-col-row">
+                    <div class="tp-table-scroll" style="max-height:200px;">
+                        <table class="tp-data-table">
+                            <thead><tr><th>Remote Endpoint</th><th>Proto / Svc</th><th>In</th><th>Out</th><th>State</th></tr></thead>
+                            <tbody id="netTrafficWatchEndpoints"></tbody>
+                        </table>
+                    </div>
+                    <div class="tp-table-scroll" style="max-height:200px;">
+                        <table class="tp-data-table">
+                            <thead><tr><th>Time</th><th>Dir</th><th>Connection / Data Event</th></tr></thead>
+                            <tbody id="netTrafficWatchEvents"></tbody>
+                        </table>
+                    </div>
+                </div>
+            </div>
+
+            <div class="organizer-section section-flex-fill">
+                <div class="organizer-section-header">
+                    <h3>📡 Communicating Applications (Click row to inspect endpoints)</h3>
+                    <span id="netTrafficAppsCount" class="diagx-stamp-text">0 apps</span>
+                </div>
+                <div class="tp-table-scroll" style="max-height:360px;">
+                    <table class="tp-data-table">
+                        <thead><tr><th>Application / Signer</th><th>In Rate</th><th>Out Rate</th><th>Session In</th><th>Session Out</th><th>Conns / Top Remote</th><th>Actions</th></tr></thead>
+                        <tbody id="netTrafficAppRows"></tbody>
+                    </table>
+                </div>
+            </div>
+
+            <div class="organizer-section" id="netTrafficBlockedBox" hidden>
+                <div class="organizer-section-header">
+                    <h3>🧱 CoreWatch Windows Firewall Blocks</h3>
+                    <span id="netTrafficBlockedCount" class="diagx-stamp-text">0 blocked</span>
+                </div>
+                <div id="netTrafficBlockedList" class="net-stat-strip"></div>
             </div>
         </div>
     </section>
@@ -830,8 +926,41 @@
                 <button type="button" class="filter-pill" data-ww-filter="critical" aria-pressed="false">🔥 Heavy Burn</button>
             </div>
             <input id="ww-search" class="tab-search-input" type="search" aria-label="Filter processes or hot paths" placeholder="Filter app name, PID, path, or hot file…">
+            <select id="ww-target-select" class="tab-sort-select" aria-label="Target a specific process to watch"><option value="">Watch Process…</option></select>
+            <button id="ww-clear-watch-btn" type="button" class="console-clear-btn" hidden>✕ Clear Watch</button>
         </div>
         <p id="ww-status" class="sharing-status" role="status">Starting WriteWatch IO profiler…</p>
+        <div id="ww-watch-card" class="ww-watch-card" hidden>
+            <div class="ww-watch-head">
+                <div class="panel-actions">
+                    <strong id="ww-watch-title">🎯 Watching: —</strong>
+                    <span id="ww-watch-verdict" class="diag-pill diag-neutral">Normal</span>
+                    <span id="ww-watch-path-label" class="ww-subpath"></span>
+                </div>
+                <div class="panel-actions">
+                    <button id="ww-watch-reveal-btn" type="button" class="console-clear-btn">Reveal</button>
+                    <button id="ww-watch-idle-btn" type="button" class="console-clear-btn">Idle</button>
+                    <button id="ww-watch-end-btn" type="button" class="console-clear-btn btn-danger">End</button>
+                    <button id="ww-watch-stop-btn" type="button" class="console-clear-btn">Stop Watch</button>
+                </div>
+            </div>
+            <div id="ww-watch-kpis" class="ww-watch-kpis"></div>
+            <div class="ww-watch-grid">
+                <div class="ww-watch-spark-wrap">
+                    <div class="ww-spark-head"><span>Target Write (Teal) / Read (Blue)</span><span id="ww-watch-spark-peak">Sampling…</span></div>
+                    <svg id="ww-watch-spark-svg" class="ww-spark-svg" viewBox="0 0 280 34" preserveAspectRatio="none" aria-hidden="true">
+                        <polyline id="ww-watch-spark-read" fill="none" stroke="#63b3ed" stroke-width="1.3" points=""></polyline>
+                        <polyline id="ww-watch-spark-write" fill="none" stroke="#38b2ac" stroke-width="1.7" points=""></polyline>
+                    </svg>
+                </div>
+                <div class="ww-watch-events-wrap">
+                    <table class="tasks-table">
+                        <thead><tr><th>Time</th><th>Event</th><th>Delta</th><th>Live Rate / Details</th></tr></thead>
+                        <tbody id="ww-watch-events"></tbody>
+                    </table>
+                </div>
+            </div>
+        </div>
         <div class="ww-split">
             <div class="ww-pane">
                 <div class="ww-pane-head">
@@ -968,10 +1097,60 @@
         <div class="mod-scroll">
             <details class="dashboard-option-group">
                 <summary>+ Add New Watchdog Rule</summary>
+                <div id="alerts-presets" class="alerts-preset-bar" aria-label="Quick Watchdog Presets">
+                    <button type="button" class="mod-filter-pill" data-preset="ssd_burn">📝 SSD Write ≥ 100 MB/s</button>
+                    <button type="button" class="mod-filter-pill" data-preset="upload_sat">🌐 Upload ≥ 20 Mbps</button>
+                    <button type="button" class="mod-filter-pill" data-preset="obs_stopped">🎬 OBS Stopped</button>
+                    <button type="button" class="mod-filter-pill" data-preset="uptime_7d">⏱️ Uptime ≥ 7 Days</button>
+                    <button type="button" class="mod-filter-pill" data-preset="bat_low">🔋 Battery ≤ 20%</button>
+                    <button type="button" class="mod-filter-pill" data-preset="pad_low">🎮 Controller ≤ 15%</button>
+                    <button type="button" class="mod-filter-pill" data-preset="ac_active">🛡️ Anti-Cheat Active</button>
+                    <button type="button" class="mod-filter-pill" data-preset="high_ping">🏓 High Ping ≥ 150 ms</button>
+                </div>
                 <form id="alerts-add-form" class="mod-form" style="margin-top: 8px;">
                     <label>Rule Name<input name="name" class="tab-search-input" placeholder="CPU Temp High" required></label>
-                    <label>Metric<select name="metric" class="tab-sort-select"><option value="cpu_temp">CPU Temp (°C ≥)</option><option value="gpu_temp">GPU Temp (°C ≥)</option><option value="cpu_load">CPU Load (% ≥)</option><option value="ram_pct">RAM Usage (% ≥)</option><option value="drive_free_pct">Drive Free (% ≤)</option><option value="internet_down">Network Route Lost</option></select></label>
-                    <label>Threshold<input name="threshold" type="number" class="tab-search-input" value="85"></label>
+                    <label>Metric<select name="metric" class="tab-sort-select">
+                        <optgroup label="System &amp; Thermals">
+                            <option value="cpu_temp">CPU Temp (°C ≥)</option>
+                            <option value="gpu_temp">GPU Temp (°C ≥)</option>
+                            <option value="cpu_load">CPU Load (% ≥)</option>
+                            <option value="ram_pct">RAM Usage (% ≥)</option>
+                            <option value="gpu_power_w">GPU Power Draw (W ≥)</option>
+                            <option value="gpu_vram_pct">GPU VRAM Usage (% ≥)</option>
+                            <option value="fan_rpm_low">Fan / Pump RPM Low (RPM ≤)</option>
+                        </optgroup>
+                        <optgroup label="Storage &amp; WriteWatch">
+                            <option value="drive_free_pct">Drive Free Space (% ≤)</option>
+                            <option value="disk_write_mbps">WriteWatch Disk Write (MB/s ≥)</option>
+                            <option value="writewatch_burn_gb_day">WriteWatch Burn Rate (GB/day ≥)</option>
+                            <option value="nvme_temp">NVMe / Storage Temp (°C ≥)</option>
+                        </optgroup>
+                        <optgroup label="Network &amp; App Traffic">
+                            <option value="internet_down">Network Route Lost</option>
+                            <option value="net_rx_mbps">Download Traffic (Mbps ≥)</option>
+                            <option value="net_tx_mbps">Upload Traffic (Mbps ≥)</option>
+                            <option value="app_traffic_mbps">App Network Traffic (Mbps ≥)</option>
+                            <option value="ping_ms">Ping Latency (ms ≥)</option>
+                            <option value="homelab_node_down">Homelab / Proxmox Node Offline</option>
+                        </optgroup>
+                        <optgroup label="Apps &amp; Processes">
+                            <option value="process_stopped">App / Process Stopped</option>
+                            <option value="process_running">App / Process Running</option>
+                        </optgroup>
+                        <optgroup label="Power &amp; Health">
+                            <option value="uptime_hours">System Uptime (hours ≥)</option>
+                            <option value="battery_pct">Laptop Battery Low (% ≤)</option>
+                            <option value="on_battery">Switched to Battery Power</option>
+                            <option value="pending_reboot">Windows Pending Reboot</option>
+                            <option value="diagx_errors">UltimaDiagX Critical/Error Events (≥)</option>
+                        </optgroup>
+                        <optgroup label="Gaming &amp; Anti-Cheat">
+                            <option value="anticheat_active">Anti-Cheat Safe Mode Active</option>
+                            <option value="gamepad_battery_pct">Controller Battery Low (% ≤)</option>
+                        </optgroup>
+                    </select></label>
+                    <label id="alerts-target-wrap" hidden><span id="alerts-target-label">Target</span><input name="target" class="tab-search-input" placeholder=""></label>
+                    <label id="alerts-threshold-wrap">Threshold<input name="threshold" type="number" step="any" class="tab-search-input" value="85"></label>
                     <label>Duration (s)<input name="duration" type="number" class="tab-search-input" value="30"></label>
                     <label>Cooldown (s)<input name="cooldown" type="number" class="tab-search-input" value="300"></label>
                     <label class="settings-check"><input name="toast" type="checkbox" checked> Windows Toast</label>
@@ -1262,6 +1441,14 @@
                 <input id="updates-search" class="tab-search-input flex-fill" aria-label="Filter updates" placeholder="Filter upgrades by package or ID… (/)">
                 <label class="settings-check"><input id="updates-hide-pinned" type="checkbox"> Hide Pinned</label>
                 <button id="updates-upgrade-selected" class="console-clear-btn btn-accent-action" type="button" disabled>⬆️ Upgrade Selected (0)</button>
+                <button id="updates-cancel-batch" class="console-clear-btn btn-danger" type="button" hidden>⏹ Stop Batch</button>
+            </div>
+            <div id="updates-batch-bar" class="appcenter-batch-bar" hidden>
+                <div class="appcenter-batch-head">
+                    <span id="updates-batch-label">Preparing batch upgrade…</span>
+                    <span id="updates-batch-counts" class="mod-card-sub"></span>
+                </div>
+                <div class="appcenter-batch-track"><div id="updates-batch-fill" class="appcenter-batch-fill" style="width:0%"></div></div>
             </div>
             <div class="mod-scroll">
                 <div id="updates-summary-cards" class="mod-grid"></div>
@@ -1309,8 +1496,10 @@
                 <div class="panel-actions">
                     <strong>📋 App Center Activity Log</strong>
                     <span id="appcenter-log-badge" class="diag-pill diag-neutral">Idle</span>
+                    <span id="appcenter-log-meta" class="mod-card-sub"></span>
                 </div>
                 <div class="panel-actions">
+                    <button id="appcenter-log-copy" class="console-clear-btn" type="button">Copy</button>
                     <button id="appcenter-log-clear" class="console-clear-btn" type="button">Clear</button>
                     <button id="appcenter-log-hide" class="console-clear-btn" type="button">Hide</button>
                 </div>
@@ -1330,7 +1519,7 @@
                 <button id="homelab-import-ssh" class="console-clear-btn" type="button">📥 Import ~/.ssh/config</button>
             </div>
         </div>
-        <p id="homelab-status" class="mod-status" role="status">Monitor secondary desktops, servers, or NAS devices via CoreWatch Fleet Agent (live CPU/RAM/Disks) or fast parallel HTTP/HTTPS/ICMP/TCP probes.</p>
+        <p id="homelab-status" class="mod-status" role="status">Monitor secondary desktops, servers, Proxmox VE clusters (VMs &amp; LXC control), or NAS devices via CoreWatch Fleet Agent or fast parallel HTTP/HTTPS/ICMP/TCP probes.</p>
         <div id="homelab-kpi" class="mod-kpi-strip"></div>
         <div class="mod-scroll">
             <details class="dashboard-option-group mod-collapsible">
@@ -1338,10 +1527,10 @@
                 <form id="homelab-add-form" class="mod-form">
                     <label>Name<input name="name" class="tab-search-input" placeholder="TrueNAS / RenderNode" required></label>
                     <label>Host / IP<input name="host" class="tab-search-input" placeholder="192.168.1.20" required></label>
-                    <label>Protocol<select name="protocol" id="homelab-proto-select" class="tab-sort-select"><option value="agent">🛰️ CoreWatch Agent (9177)</option><option value="ssh">SSH (22)</option><option value="http">HTTP (80)</option><option value="https">HTTPS (443)</option><option value="rdp">RDP (3389)</option><option value="icmp">ICMP Ping</option><option value="winrm">WinRM (5985)</option><option value="tcp">TCP</option></select></label>
+                    <label>Protocol<select name="protocol" id="homelab-proto-select" class="tab-sort-select"><option value="agent">🛰️ CoreWatch Agent (9177)</option><option value="proxmox">🟠 Proxmox VE (8006)</option><option value="ssh">SSH (22)</option><option value="http">HTTP (80)</option><option value="https">HTTPS (443)</option><option value="rdp">RDP (3389)</option><option value="icmp">ICMP Ping</option><option value="winrm">WinRM (5985)</option><option value="tcp">TCP</option></select></label>
                     <label>Port<input name="port" id="homelab-port-input" type="number" class="tab-search-input" value="9177"></label>
-                    <label>Role<input name="role" class="tab-search-input" placeholder="NAS / Server / Fleet"></label>
-                    <label>Agent Bearer Token (optional)<input name="token" type="password" class="tab-search-input" placeholder="Only for CoreWatch Agent"></label>
+                    <label>Role<input name="role" class="tab-search-input" placeholder="Proxmox / NAS / Server / Fleet"></label>
+                    <label>API / Agent Token (optional)<input name="token" id="homelab-token-input" type="password" class="tab-search-input" placeholder="Agent Bearer or Proxmox user@pam!id=secret"></label>
                     <button class="console-clear-btn btn-accent-action" type="submit">+ Add Node</button>
                 </form>
             </details>
@@ -1396,11 +1585,13 @@
         <div class="mod-head">
             <h2>📂 SMB SHARING CENTER</h2>
             <div class="mod-toolbar">
+                <input id="sharing-search" class="tab-search-input" aria-label="Filter SMB shares" placeholder="Filter shares, path, or account…">
                 <button id="sharing-refresh-btn" class="console-clear-btn" type="button">↻ Refresh</button>
                 <button id="sharing-fsmgmt-btn" class="console-clear-btn" type="button">fsmgmt.msc</button>
             </div>
         </div>
         <p id="sharing-status" class="mod-status" role="status">Ready.</p>
+        <div id="sharing-kpi" class="mod-kpi-strip"></div>
         <div class="mod-scroll">
             <details class="dashboard-option-group mod-collapsible">
                 <summary>+ Create SMB Share</summary>
@@ -1408,12 +1599,38 @@
                     <label>Share Name<input name="name" class="tab-search-input" placeholder="MediaShare" required></label>
                     <label>Local Folder Path<span class="panel-actions"><input name="path" id="sharing-path-input" class="tab-search-input flex-fill" placeholder="D:\Shared" required><button id="sharing-browse-path" class="console-clear-btn" type="button" aria-label="Browse share folder">…</button></span></label>
                     <label>Description<input name="description" class="tab-search-input" placeholder="Optional note"></label>
-                    <label class="settings-check"><input name="fullAccess" type="checkbox"> Grant Full Access (Everyone)</label>
-                    <button class="console-clear-btn btn-accent-action" type="submit">+ Create SMB Share</button>
+                    <label>Initial Principal<input name="account" class="tab-search-input" value="Everyone" placeholder="Everyone or DOMAIN\User"></label>
+                    <label>Access Level
+                        <select name="access" class="tab-sort-select">
+                            <option value="read" selected>Read (Default)</option>
+                            <option value="change">Change (Read/Write)</option>
+                            <option value="full">Full Control</option>
+                        </select>
+                    </label>
+                    <div class="mod-form-actions">
+                        <button class="console-clear-btn btn-accent-action" type="submit">+ Create SMB Share</button>
+                    </div>
                 </form>
             </details>
+            <div id="sharing-perm-card" class="mod-card" style="margin-bottom:10px;" hidden>
+                <div class="mod-card-head">
+                    <div>
+                        <div id="sharing-perm-title" class="mod-card-title">🔐 Share Permissions</div>
+                        <div id="sharing-perm-sub" class="mod-card-sub">Select an account or enter a Windows user/group to update SMB access.</div>
+                    </div>
+                    <button id="sharing-perm-close" class="console-clear-btn" type="button">✕ Close</button>
+                </div>
+                <div id="sharing-perm-chips" class="mod-toolbar" style="margin:6px 0;"></div>
+                <div class="mod-toolbar">
+                    <input id="sharing-perm-account" class="tab-search-input" value="Everyone" placeholder="Everyone, Users, or HOST\User" style="min-width:210px;">
+                    <button class="console-clear-btn" type="button" data-perm-access="read">Read</button>
+                    <button class="console-clear-btn" type="button" data-perm-access="change">Change</button>
+                    <button class="console-clear-btn btn-accent-action" type="button" data-perm-access="full">Full Control</button>
+                    <button class="console-clear-btn btn-danger" type="button" data-perm-access="revoke">Revoke</button>
+                </div>
+            </div>
             <div class="mod-table-wrap">
-                <table class="mod-table"><thead><tr><th>Share Name</th><th>Type</th><th>Local Path</th><th>Description</th><th>Actions</th></tr></thead><tbody id="sharing-rows"></tbody></table>
+                <table class="mod-table"><thead><tr><th>Share Name</th><th>Type</th><th>Local Path</th><th>Permissions</th><th>Description</th><th>Actions</th></tr></thead><tbody id="sharing-rows"></tbody></table>
             </div>
         </div>
     </section>
@@ -1424,8 +1641,6 @@
         <div class="mod-head">
             <h2 data-abbr="🧩 DEVICES &amp; DRIVERS INSPECTOR|🧩 DEVICES &amp; DRIVERS|🧩 DEVICES">🧩 DEVICES &amp; DRIVERS INSPECTOR</h2>
             <div class="mod-toolbar">
-                <input id="devices-search" class="tab-search-input" aria-label="Search devices" placeholder="Search device, class, or vendor… (/)">
-                <select id="devices-class-filter" class="tab-sort-select" aria-label="Filter by device class"><option value="">All Device Classes</option></select>
                 <button id="devices-refresh-btn" class="console-clear-btn" type="button">↻ Refresh</button>
                 <button id="devices-devmgmt-btn" class="console-clear-btn btn-accent-action" type="button">devmgmt.msc</button>
             </div>
@@ -1433,11 +1648,15 @@
         <p id="devices-status" class="mod-status" role="status">Ready.</p>
         <div id="devices-kpi" class="mod-kpi-strip"></div>
         <div class="mod-toolbar" style="justify-content:space-between;">
-            <div id="devices-filter-bar" class="mod-filter-bar" role="group" aria-label="Filter device health">
-                <button type="button" class="mod-filter-pill active" data-dev-filter="all">All</button>
-                <button type="button" class="mod-filter-pill" data-dev-filter="problems">⚠ Issues</button>
-                <button type="button" class="mod-filter-pill" data-dev-filter="outdated">Aging (&gt;3y)</button>
-                <button type="button" class="mod-filter-pill" data-dev-filter="disabled">Disabled</button>
+            <div class="mod-toolbar">
+                <input id="devices-search" class="tab-search-input" aria-label="Search devices" placeholder="Search device, class, or vendor… (/)">
+                <select id="devices-class-filter" class="tab-sort-select" aria-label="Filter by device class"><option value="">All Device Classes</option></select>
+                <div id="devices-filter-bar" class="mod-filter-bar" role="group" aria-label="Filter device health">
+                    <button type="button" class="mod-filter-pill active" data-dev-filter="all">All</button>
+                    <button type="button" class="mod-filter-pill" data-dev-filter="problems">⚠ Issues</button>
+                    <button type="button" class="mod-filter-pill" data-dev-filter="outdated">Aging (&gt;3y)</button>
+                    <button type="button" class="mod-filter-pill" data-dev-filter="disabled">Disabled</button>
+                </div>
             </div>
             <div class="mod-toolbar">
                 <button class="console-clear-btn" type="button" data-driver-vendor="nvidia">NVIDIA</button>
@@ -1448,7 +1667,7 @@
         </div>
         <div class="mod-scroll">
             <div class="mod-table-wrap">
-                <table class="mod-table" id="devices-table"><thead><tr><th data-sort="name">Device Name</th><th data-sort="class">Class</th><th data-sort="manufacturer">Vendor</th><th data-sort="version">Version</th><th data-sort="date">Driver Date</th><th data-sort="status">Status</th></tr></thead><tbody id="devices-rows"></tbody></table>
+                <table class="mod-table" id="devices-table"><thead><tr><th data-sort="name">Device Name</th><th data-sort="class">Class</th><th data-sort="manufacturer">Vendor</th><th data-sort="version">Version</th><th data-sort="date">Driver Date</th><th data-sort="status">Status</th><th>Actions</th></tr></thead><tbody id="devices-rows"></tbody></table>
             </div>
             <div id="devices-show-all-wrap" class="mod-show-more-bar" hidden></div>
         </div>
@@ -1470,10 +1689,12 @@
             <div class="mod-form">
                 <label>Source Folder<span class="panel-actions"><input id="org-source-input" class="tab-search-input flex-fill" placeholder="C:\Users\Me\Downloads"><button id="org-browse-src" class="console-clear-btn" type="button" aria-label="Browse source folder">…</button></span></label>
                 <label>Destination Root (blank = sort inside source)<span class="panel-actions"><input id="org-dest-input" class="tab-search-input flex-fill" placeholder="C:\Users\Me\Organized"><button id="org-browse-dst" class="console-clear-btn" type="button" aria-label="Browse destination folder">…</button></span></label>
-                <label class="settings-check"><input id="org-recursive" type="checkbox"> Include Subfolders</label>
-                <label class="settings-check"><input id="org-skip-dupes" type="checkbox"> Skip Duplicates</label>
-                <button id="org-preview-btn" class="console-clear-btn" type="button">🔍 Dry-Run Preview</button>
-                <button id="org-apply-btn" class="console-clear-btn btn-accent-action" type="button">⚡ Organize Now</button>
+                <div class="mod-form-actions">
+                    <label class="settings-check"><input id="org-recursive" type="checkbox"> Include Subfolders</label>
+                    <label class="settings-check"><input id="org-skip-dupes" type="checkbox"> Skip Duplicates</label>
+                    <button id="org-preview-btn" class="console-clear-btn" type="button">🔍 Dry-Run Preview</button>
+                    <button id="org-apply-btn" class="console-clear-btn btn-accent-action" type="button">⚡ Organize Now</button>
+                </div>
             </div>
             <pre id="org-preview-pre" class="mod-pre"></pre>
             <details class="dashboard-option-group mod-collapsible">
@@ -1482,7 +1703,9 @@
                     <label>Rule Name<input name="name" class="tab-search-input" placeholder="3D Models" required></label>
                     <label>Subfolder<input name="folder" class="tab-search-input" placeholder="3D" required></label>
                     <label>Extensions (comma)<input name="extensions" class="tab-search-input" placeholder="stl, obj, 3mf" required></label>
-                    <button class="console-clear-btn btn-accent-action" type="submit">+ Add Rule</button>
+                    <div class="mod-form-actions">
+                        <button class="console-clear-btn btn-accent-action" type="submit">+ Add Rule</button>
+                    </div>
                 </form>
             </details>
             <div class="mod-table-wrap">
@@ -1515,6 +1738,67 @@
             <div id="github-repos-grid" class="mod-grid"></div>
             <pre id="github-output-pre" class="mod-pre"></pre>
         </div>
+        <dialog id="githubBuildModal" class="mhub-detail-dialog" aria-labelledby="ghb-title">
+            <div class="mhub-detail-shell">
+                <div class="mhub-detail-head">
+                    <div>
+                        <h3 id="ghb-title">🔨 Configure Project Build</h3>
+                        <div id="ghb-repo-path" class="mod-card-sub mod-mono"></div>
+                    </div>
+                    <button id="ghb-close" class="console-clear-btn" type="button" aria-label="Close build configuration">✕</button>
+                </div>
+                <form id="ghb-form" class="ghb-form">
+                    <label class="ghb-field">
+                        <span>Build File (optional for Cargo / dotnet / npm / CMake)</span>
+                        <div class="ghb-input-row">
+                            <input id="ghb-script" class="tab-search-input flex-fill" placeholder="e.g. build\Build-Beta.ps1, build.bat, Cargo.toml">
+                            <button id="ghb-browse-script" class="console-clear-btn" type="button">📂 Browse…</button>
+                        </div>
+                    </label>
+                    <label class="ghb-field">
+                        <span>Runner / Compiler</span>
+                        <select id="ghb-runner" class="tab-search-input">
+                            <option value="auto">Auto-detect by file extension</option>
+                            <option value="pwsh">PowerShell 7 (pwsh)</option>
+                            <option value="powershell">Windows PowerShell</option>
+                            <option value="cmd">CMD (.bat / .cmd)</option>
+                            <option value="cargo">Cargo (Rust)</option>
+                            <option value="dotnet">dotnet (.NET)</option>
+                            <option value="npm">npm (Node.js)</option>
+                            <option value="python">Python</option>
+                            <option value="msbuild">MSBuild</option>
+                            <option value="cmake">CMake</option>
+                            <option value="make">Make</option>
+                            <option value="custom">Custom Executable / Compiler…</option>
+                        </select>
+                    </label>
+                    <label id="ghb-custom-row" class="ghb-field" hidden>
+                        <span>Custom Compiler / Executable</span>
+                        <div class="ghb-input-row">
+                            <input id="ghb-custom-exe" class="tab-search-input flex-fill" placeholder="e.g. ninja, zig, or full path to compiler.exe">
+                            <button id="ghb-browse-exe" class="console-clear-btn" type="button">📂 Browse…</button>
+                        </div>
+                    </label>
+                    <label class="ghb-field">
+                        <span>Extra Arguments (optional)</span>
+                        <input id="ghb-args" class="tab-search-input" placeholder="e.g. -SkipInstaller or build --release">
+                    </label>
+                    <label class="ghb-field">
+                        <span>Button Label (optional)</span>
+                        <input id="ghb-label" class="tab-search-input" maxlength="32" placeholder="🔨 Build">
+                    </label>
+                    <p id="ghb-error" class="ghb-error" role="alert" hidden></p>
+                    <div class="ghb-footer">
+                        <button id="ghb-clear" class="console-clear-btn btn-danger" type="button">Clear Build</button>
+                        <div class="panel-actions">
+                            <button id="ghb-cancel" class="console-clear-btn" type="button">Cancel</button>
+                            <button id="ghb-save" class="console-clear-btn" type="submit">Save</button>
+                            <button id="ghb-save-run" class="console-clear-btn btn-accent-action" type="button">🔨 Save &amp; Build Now</button>
+                        </div>
+                    </div>
+                </form>
+            </div>
+        </dialog>
     </section>
     </template>
 
@@ -1528,24 +1812,33 @@
             </div>
         </div>
         <p id="jira-status" class="mod-status" role="status">Ready.</p>
-        <div id="jira-jql-presets" class="mod-filter-bar" role="group" aria-label="Quick JQL presets">
-            <button type="button" class="mod-filter-pill" data-jql="assignee = currentUser() AND statusCategory != Done ORDER BY updated DESC">My Open</button>
-            <button type="button" class="mod-filter-pill" data-jql="assignee = currentUser() AND statusCategory = &quot;In Progress&quot; ORDER BY updated DESC">In Progress</button>
-            <button type="button" class="mod-filter-pill" data-jql="updated >= -7d ORDER BY updated DESC">Recently Updated (7d)</button>
-            <button type="button" class="mod-filter-pill" data-jql="priority in (Highest, High) AND statusCategory != Done ORDER BY updated DESC">High Priority</button>
-        </div>
-        <div class="mod-scroll">
-            <form id="jira-config-form" class="mod-form">
-                <label>Jira Site URL<input name="baseUrl" class="tab-search-input" placeholder="https://yourteam.atlassian.net" required></label>
-                <label>Email (leave blank for DC PAT)<input name="email" class="tab-search-input" placeholder="you@company.com"></label>
-                <label>API Token / PAT<input name="apiToken" type="password" class="tab-search-input" placeholder="Atlassian API Token"></label>
-                <label>JQL Query<input name="jql" class="tab-search-input" value="assignee = currentUser() ORDER BY updated DESC"></label>
-                <button class="console-clear-btn btn-accent-action" type="submit">Save Connection</button>
-            </form>
-            <div class="mod-table-wrap">
-                <table class="mod-table"><thead><tr><th>Key</th><th>Summary</th><th>Status</th><th>Priority</th><th>Assignee</th><th>Updated</th><th>Actions</th></tr></thead><tbody id="jira-rows"></tbody></table>
+        <div id="jira-kpi" class="mod-kpi-strip"></div>
+        <div class="mod-toolbar" style="justify-content:space-between;">
+            <div id="jira-jql-presets" class="mod-filter-bar" role="group" aria-label="Quick JQL presets">
+                <button type="button" class="mod-filter-pill" data-jql="assignee = currentUser() AND statusCategory != Done ORDER BY updated DESC">My Open</button>
+                <button type="button" class="mod-filter-pill" data-jql="assignee = currentUser() AND statusCategory = &quot;In Progress&quot; ORDER BY updated DESC">In Progress</button>
+                <button type="button" class="mod-filter-pill" data-jql="updated >= -7d ORDER BY updated DESC">Recently Updated (7d)</button>
+                <button type="button" class="mod-filter-pill" data-jql="priority in (Highest, High) AND statusCategory != Done ORDER BY updated DESC">High Priority</button>
             </div>
+            <input id="jira-search" class="tab-search-input" aria-label="Filter loaded Jira issues" placeholder="Filter key, summary, status, assignee…">
+        </div>
+        <div class="mod-scroll" id="jira-scroll">
             <div id="jira-detail-panel" class="jira-detail-card" hidden></div>
+            <details id="jira-conn-details" class="dashboard-option-group mod-collapsible" open>
+                <summary>🔗 Jira Connection &amp; JQL Settings</summary>
+                <form id="jira-config-form" class="mod-form">
+                    <label>Jira Site URL<input name="baseUrl" class="tab-search-input" placeholder="https://yourteam.atlassian.net" required></label>
+                    <label>Email (leave blank for DC PAT)<input name="email" class="tab-search-input" placeholder="you@company.com"></label>
+                    <label>API Token / PAT<input name="apiToken" type="password" class="tab-search-input" placeholder="Atlassian API Token"></label>
+                    <label>JQL Query<input name="jql" class="tab-search-input" value="assignee = currentUser() ORDER BY updated DESC"></label>
+                    <div class="mod-form-actions">
+                        <button class="console-clear-btn btn-accent-action" type="submit">Save Connection</button>
+                    </div>
+                </form>
+            </details>
+            <div class="mod-table-wrap">
+                <table class="mod-table"><thead><tr><th>Key</th><th>Summary</th><th>Status</th><th>Priority</th><th>Assignee</th><th>Last Change</th><th>Actions</th></tr></thead><tbody id="jira-rows"></tbody></table>
+            </div>
         </div>
     </section>
     </template>
@@ -2470,7 +2763,7 @@
             </div>
         </div>
 
-        <div class="mod-toolbar" style="margin-bottom:6px;">
+        <div class="mod-option-bar">
             <span class="mod-card-sub">Mirror Options:</span>
             <label class="settings-check"><input id="pl-opt-awake" type="checkbox" checked> Stay Awake</label>
             <label class="settings-check"><input id="pl-opt-screenoff" type="checkbox"> Turn Phone Screen Off</label>
@@ -2586,6 +2879,7 @@
             <p id="dialog-message"></p>
             <label id="dialog-field" hidden><span id="dialog-label"></span>
                 <input id="dialog-input" class="tab-search-input">
+                <textarea id="dialog-textarea" class="tab-search-input" rows="6" hidden></textarea>
             </label>
             <label id="dialog-options" hidden><span>Available choices</span>
                 <select id="dialog-select" class="tab-sort-select"></select>
@@ -2682,7 +2976,6 @@
             <button id="settings-tab-directories" type="button" class="filter-pill" role="tab" aria-controls="settings-pane-directories" data-settings-tab="directories">📁 Directories</button>
             <button id="settings-tab-telemetry" type="button" class="filter-pill" role="tab" aria-controls="settings-pane-telemetry" data-settings-tab="telemetry">⚡ Telemetry</button>
             <button id="settings-tab-privacy" type="button" class="filter-pill" role="tab" aria-controls="settings-pane-privacy" data-settings-tab="privacy">🔒 Privacy</button>
-            <button id="settings-tab-modules" type="button" class="filter-pill" role="tab" aria-controls="settings-pane-modules" data-settings-tab="modules">🧩 Modules &amp; Tabs</button>
         </nav>
         <div class="dashboard-panel-body" id="settings-pane-general" role="tabpanel" aria-labelledby="settings-tab-general">
             <fieldset class="dashboard-option-group">
@@ -2772,14 +3065,6 @@
                     <button id="settings-privacy-data" class="console-clear-btn" type="button">Open local data folder</button>
                 </div>
             </fieldset>
-        </div>
-        <div class="dashboard-panel-body" id="settings-pane-modules" role="tabpanel" aria-labelledby="settings-tab-modules" hidden>
-            <div class="mod-toolbar">
-                <input id="settings-modules-search" class="tab-search-input" type="search" placeholder="Filter modules by name or group…" aria-label="Filter modules">
-                <button id="settings-modules-enable-all" class="console-clear-btn" type="button">Show Installed</button>
-            </div>
-            <p class="dashboard-hint">Hide keeps a module available and removes its tab. Uninstall disables the module and keeps its settings for reinstall. Built-in code is part of RustCoreWatch.exe. Change physical add-ons by rerunning Setup.</p>
-            <div id="settings-modules" class="settings-modules"></div>
         </div>
         <footer class="dashboard-panel-footer">
             <span id="preferences-save-status" class="dashboard-hint" role="status"></span>
@@ -2903,21 +3188,13 @@
                     <label class="cw-wizard-toggle"><input id="cwWizardMinTrayClose" type="checkbox"><span><strong>Minimize to tray on EXIT</strong><small>Keep Smart Alerts &amp; RGB Thermal running when clicking EXIT.</small></span></label>
                 </div>
             </section>
-            <!-- Step 4: Tabs & Modules -->
+            <!-- Step 4: Tabs & Modules (Unified Module Hub) -->
             <section class="cw-wizard-pane" data-wizard-pane="3" hidden>
                 <div class="cw-wizard-section-head">
-                    <h3>🧩 Show or Hide Tabs &amp; Modules</h3>
-                    <span id="cwWizardModCount" class="diag-pill diag-ok">25 of 25 tabs enabled</span>
+                    <h3>🧩 Choose Your Modules</h3>
+                    <span id="cwWizardModCount" class="diag-pill diag-ok">All modules enabled</span>
                 </div>
-                <div class="cw-wizard-mod-presets">
-                    <button type="button" class="filter-pill" data-wizard-mod-preset="all">All 25 Tabs</button>
-                    <button type="button" class="filter-pill" data-wizard-mod-preset="essentials">Home &amp; Essentials</button>
-                    <button type="button" class="filter-pill" data-wizard-mod-preset="gamer">Gamer &amp; RGB</button>
-                    <button type="button" class="filter-pill" data-wizard-mod-preset="developer">Developer</button>
-                    <button type="button" class="filter-pill" data-wizard-mod-preset="itpro">IT / SysAdmin</button>
-                    <button type="button" class="filter-pill" data-wizard-mod-preset="minimal">Dashboard Only</button>
-                </div>
-                <div id="cwWizardModGroups" class="cw-wizard-mod-groups"></div>
+                <div id="cwWizardModGroups" class="cw-wizard-mod-hub"></div>
             </section>
         </div>
         <footer class="cw-wizard-footer">

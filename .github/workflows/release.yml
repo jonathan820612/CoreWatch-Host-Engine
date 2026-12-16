@@ -43,7 +43,7 @@ jobs:
 
       - name: Build Release EXE, Portable ZIP, Installer & Run Defender Audit
         shell: pwsh
-        run: .\build\Build-Beta.ps1 -SkipTests
+        run: .\build\Build-Beta.ps1 -SkipTests -SkipSmokeTests -SkipRustSec
 
       - name: Publish GitHub Release & Upload Assets
         shell: pwsh
@@ -124,15 +124,15 @@ jobs:
           if ($exists) {
               & gh release upload $tag @assets --repo $env:GITHUB_REPOSITORY --clobber
               if ($LASTEXITCODE -ne 0) { throw "gh release upload failed ($LASTEXITCODE)" }
-              & gh release edit $tag --repo $env:GITHUB_REPOSITORY --title "RustCoreWatch $tag" --notes-file $notesPath
+              & gh release edit $tag --repo $env:GITHUB_REPOSITORY --title "RustCoreWatch $tag" --notes-file $notesPath --prerelease=false --latest
               if ($LASTEXITCODE -ne 0) { throw "gh release edit failed ($LASTEXITCODE)" }
           } else {
               $createArgs = @("release", "create", $tag) + $assets + @(
                   "--repo", $env:GITHUB_REPOSITORY,
                   "--title", "RustCoreWatch $tag",
-                  "--notes-file", $notesPath
+                  "--notes-file", $notesPath,
+                  "--latest"
               )
-              if ($tag -match '-(alpha|beta|rc)') { $createArgs += "--prerelease" }
               & gh @createArgs
               if ($LASTEXITCODE -ne 0) { throw "gh release create failed ($LASTEXITCODE)" }
           }

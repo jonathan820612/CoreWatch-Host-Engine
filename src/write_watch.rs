@@ -7,7 +7,7 @@ use std::{
     ptr,
     sync::{
         Arc, Mutex,
-        atomic::{AtomicBool, Ordering},
+        atomic::{AtomicBool, AtomicU32, Ordering},
     },
     thread::{self, JoinHandle},
     time::{Instant, SystemTime, UNIX_EPOCH},
@@ -28,6 +28,7 @@ use windows_sys::Win32::{
 };
 
 const MAX_HISTORY_POINTS: usize = 60;
+const MAX_WATCH_EVENTS: usize = 100;
 const MAX_PROCESS_ROWS: usize = 120;
 const MAX_TRACKED_HOT_FILES: usize = 512;
 const MAX_HOT_FILE_ROWS: usize = 60;
@@ -151,6 +152,45 @@ pub struct HotFileRow {
     pub last_seen_ms: i64,
 }
 
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct WatchProcessEvent {
+    pub timestamp_ms: u64,
+    pub kind: &'static str, // "write" | "burst" | "exited"
+    pub write_bps: u64,
+    pub read_bps: u64,
+    pub delta_write_bytes: u64,
+    pub delta_write_ops: u64,
+    pub detail: String,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct WatchedWriteProcessView {
+    pub pid: u32,
+    pub name: String,
+    pub exe_path: Option<String>,
+    pub folder: Option<String>,
+    pub alive: bool,
+    pub write_bps: u64,
+    pub read_bps: u64,
+    pub write_ops_sec: f64,
+    pub session_write_bytes: u64,
+    pub session_write_ops: u64,
+    pub total_write_bytes: u64,
+    pub projected_gb_day: f64,
+    pub projected_tb_year: f64,
+    pub consecutive_write_ticks: u32,
+    pub active_secs: u64,
+    pub severity: &'static str,
+    pub reason: String,
+    pub ram_bytes: u64,
+    pub cpu_pct: f32,
+    pub history_write_bps: Vec<u64>,
+    pub history_read_bps: Vec<u64>,
+    pub events: Vec<WatchProcessEvent>,
+}
+
 #[derive(Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct WriteWatchSnapshot {
@@ -166,6 +206,8 @@ pub struct WriteWatchSnapshot {
     pub history_bps: Vec<u64>,
     pub drives: Vec<crate::storage::Volume>,
     pub processes: Vec<ProcessWriteRow>,
+    pub watched_pid: Option<u32>,
+    pub watched: Option<WatchedWriteProcessView>,
     pub watcher_armed: bool,
     pub watcher_scope: String,
     pub watcher_paths: Vec<String>,
@@ -176,6 +218,9 @@ pub struct WriteWatchSnapshot {
 #[derive(Debug, Clone, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum WriteWatchAction {
+    WatchPid {
+        pid: Option<u32>,
+    },
     Reveal {
         path: String,
     },
@@ -202,12 +247,31 @@ struct ProcessBaseline {
     active_secs: u64,
 }
 
+#[derive(Debug, Clone)]
+struct WatchedMeta {
+    pid: u32,
+    name: String,
+    exe_path: Option<String>,
+    folder: Option<String>,
+    alive: bool,
+    session_write_bytes: u64,
+    session_write_ops: u64,
+    total_write_bytes: u64,
+    projected_gb_day: f64,
+    projected_tb_year: f64,
+    active_secs: u64,
+}
+
 struct ProfilerInner {
     sys: System,
     baselines: HashMap<(u32, u64), ProcessBaseline>,
     session_started: Instant,
     last_sample: Option<Instant>,
     history_bps: VecDeque<u64>,
+    watch_history_write_bps: VecDeque<u64>,
+    watch_history_read_bps: VecDeque<u64>,
+    watch_events: VecDeque<WatchProcessEvent>,
+    watch_last_meta: Option<WatchedMeta>,
 }
 
 impl Default for ProfilerInner {
@@ -225,6 +289,10 @@ impl Default for ProfilerInner {
             session_started: Instant::now(),
             last_sample: None,
             history_bps: VecDeque::with_capacity(MAX_HISTORY_POINTS),
+            watch_history_write_bps: VecDeque::with_capacity(MAX_HISTORY_POINTS),
+            watch_history_read_bps: VecDeque::with_capacity(MAX_HISTORY_POINTS),
+            watch_events: VecDeque::with_capacity(MAX_WATCH_EVENTS),
+            watch_last_meta: None,
         }
     }
 }
@@ -323,9 +391,17 @@ impl Drop for WatcherRuntime {
 
 #[derive(Default)]
 pub struct WriteWatchState {
+    watched_pid: AtomicU32,
     profiler: Mutex<ProfilerInner>,
     watcher: Mutex<Option<WatcherRuntime>>,
     hot_files: Arc<Mutex<HotFileTracker>>,
+}
+
+fn now_ms() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_millis() as u64)
+        .unwrap_or(0)
 }
 
 impl Drop for WriteWatchState {
@@ -594,15 +670,23 @@ impl WriteWatchState {
         let session_secs = now.duration_since(inner.session_started).as_secs().max(1);
         let self_pid = std::process::id();
 
+        let watched_raw = self.watched_pid.load(Ordering::Acquire);
+        let watched_pid = (watched_raw != 0).then_some(watched_raw);
+
         let ProfilerInner {
             ref sys,
             ref mut baselines,
             ref mut history_bps,
+            ref mut watch_history_write_bps,
+            ref mut watch_history_read_bps,
+            ref mut watch_events,
+            ref mut watch_last_meta,
             ..
         } = *inner;
 
         let mut active_keys = HashSet::new();
         let mut rows = Vec::new();
+        let mut watched_delta: Option<(u64, u64, u64, u64, u64, f64)> = None;
         let mut total_write_bps = 0u64;
         let mut total_read_bps = 0u64;
         let mut total_session_write_bytes = 0u64;
@@ -683,7 +767,19 @@ impl WriteWatchState {
                 constant_writers += 1;
             }
 
-            if write_bps == 0
+            let is_watched = watched_pid == Some(pid_u32);
+            if is_watched {
+                watched_delta = Some((
+                    delta_write,
+                    delta_read,
+                    delta_ops,
+                    write_bps,
+                    read_bps,
+                    projected_gb_day,
+                ));
+            }
+            if !is_watched
+                && write_bps == 0
                 && session_write_bytes == 0
                 && total_write < 1024 * 1024
                 && read_bps == 0
@@ -739,7 +835,142 @@ impl WriteWatchState {
             (total_write_bps as f64).max(total_session_write_bytes as f64 / session_secs as f64);
         let total_projected_gb_day = (total_avg_bps * SECS_PER_DAY) / (1024.0 * 1024.0 * 1024.0);
         let total_projected_tb_year = (total_projected_gb_day * 365.0) / 1024.0;
-        let history_bps: Vec<u64> = inner.history_bps.iter().copied().collect();
+        let history_bps: Vec<u64> = history_bps.iter().copied().collect();
+
+        let watched = watched_pid.map(|wpid| {
+            let ts_ms = now_ms();
+            let row = rows.iter().find(|r| r.pid == wpid);
+            if let Some(r) = row {
+                let (d_write, _d_read, d_ops, w_bps, r_bps, gb_day) =
+                    watched_delta.unwrap_or((0, 0, 0, r.write_bps, r.read_bps, r.projected_gb_day));
+                if dt_secs > 0.0 {
+                    if watch_history_write_bps.len() >= MAX_HISTORY_POINTS {
+                        watch_history_write_bps.pop_front();
+                    }
+                    if watch_history_read_bps.len() >= MAX_HISTORY_POINTS {
+                        watch_history_read_bps.pop_front();
+                    }
+                    watch_history_write_bps.push_back(w_bps);
+                    watch_history_read_bps.push_back(r_bps);
+                    if d_write > 0 || d_ops > 0 {
+                        let kind = if d_write >= 256 * 1024 {
+                            "burst"
+                        } else {
+                            "write"
+                        };
+                        while watch_events.len() >= MAX_WATCH_EVENTS {
+                            watch_events.pop_back();
+                        }
+                        let kib = (d_write as f64) / 1024.0;
+                        watch_events.push_front(WatchProcessEvent {
+                            timestamp_ms: ts_ms,
+                            kind,
+                            write_bps: w_bps,
+                            read_bps: r_bps,
+                            delta_write_bytes: d_write,
+                            delta_write_ops: d_ops,
+                            detail: format!(
+                                "Wrote {kib:.1} KiB ({d_ops} op{}) · est. {gb_day:.2} GB/day",
+                                if d_ops == 1 { "" } else { "s" }
+                            ),
+                        });
+                    }
+                }
+                *watch_last_meta = Some(WatchedMeta {
+                    pid: wpid,
+                    name: r.name.clone(),
+                    exe_path: r.exe_path.clone(),
+                    folder: r.folder.clone(),
+                    alive: true,
+                    session_write_bytes: r.session_write_bytes,
+                    session_write_ops: r.session_write_ops,
+                    total_write_bytes: r.total_write_bytes,
+                    projected_gb_day: r.projected_gb_day,
+                    projected_tb_year: r.projected_tb_year,
+                    active_secs: r.active_secs,
+                });
+                WatchedWriteProcessView {
+                    pid: wpid,
+                    name: r.name.clone(),
+                    exe_path: r.exe_path.clone(),
+                    folder: r.folder.clone(),
+                    alive: true,
+                    write_bps: r.write_bps,
+                    read_bps: r.read_bps,
+                    write_ops_sec: r.write_ops_sec,
+                    session_write_bytes: r.session_write_bytes,
+                    session_write_ops: r.session_write_ops,
+                    total_write_bytes: r.total_write_bytes,
+                    projected_gb_day: r.projected_gb_day,
+                    projected_tb_year: r.projected_tb_year,
+                    consecutive_write_ticks: r.consecutive_write_ticks,
+                    active_secs: r.active_secs,
+                    severity: r.severity,
+                    reason: r.reason.clone(),
+                    ram_bytes: r.ram_bytes,
+                    cpu_pct: r.cpu_pct,
+                    history_write_bps: watch_history_write_bps.iter().copied().collect(),
+                    history_read_bps: watch_history_read_bps.iter().copied().collect(),
+                    events: watch_events.iter().cloned().collect(),
+                }
+            } else {
+                if let Some(meta) = watch_last_meta
+                    .as_mut()
+                    .filter(|m| m.pid == wpid && m.alive)
+                {
+                    meta.alive = false;
+                    while watch_events.len() >= MAX_WATCH_EVENTS {
+                        watch_events.pop_back();
+                    }
+                    watch_events.push_front(WatchProcessEvent {
+                        timestamp_ms: ts_ms,
+                        kind: "exited",
+                        write_bps: 0,
+                        read_bps: 0,
+                        delta_write_bytes: 0,
+                        delta_write_ops: 0,
+                        detail: format!("Target process {} (PID {wpid}) exited.", meta.name),
+                    });
+                }
+                if dt_secs > 0.0 {
+                    if watch_history_write_bps.len() >= MAX_HISTORY_POINTS {
+                        watch_history_write_bps.pop_front();
+                    }
+                    if watch_history_read_bps.len() >= MAX_HISTORY_POINTS {
+                        watch_history_read_bps.pop_front();
+                    }
+                    watch_history_write_bps.push_back(0);
+                    watch_history_read_bps.push_back(0);
+                }
+                let meta = watch_last_meta.as_ref().filter(|m| m.pid == wpid);
+                WatchedWriteProcessView {
+                    pid: wpid,
+                    name: meta
+                        .map(|m| m.name.clone())
+                        .unwrap_or_else(|| format!("PID {wpid}")),
+                    exe_path: meta.and_then(|m| m.exe_path.clone()),
+                    folder: meta.and_then(|m| m.folder.clone()),
+                    alive: false,
+                    write_bps: 0,
+                    read_bps: 0,
+                    write_ops_sec: 0.0,
+                    session_write_bytes: meta.map_or(0, |m| m.session_write_bytes),
+                    session_write_ops: meta.map_or(0, |m| m.session_write_ops),
+                    total_write_bytes: meta.map_or(0, |m| m.total_write_bytes),
+                    projected_gb_day: meta.map_or(0.0, |m| m.projected_gb_day),
+                    projected_tb_year: meta.map_or(0.0, |m| m.projected_tb_year),
+                    consecutive_write_ticks: 0,
+                    active_secs: meta.map_or(0, |m| m.active_secs),
+                    severity: "normal",
+                    reason: "Target process exited (history preserved).".into(),
+                    ram_bytes: 0,
+                    cpu_pct: 0.0,
+                    history_write_bps: watch_history_write_bps.iter().copied().collect(),
+                    history_read_bps: watch_history_read_bps.iter().copied().collect(),
+                    events: watch_events.iter().cloned().collect(),
+                }
+            }
+        });
         drop(inner);
 
         let (watcher_armed, watcher_scope, watcher_paths) = {
@@ -768,6 +999,8 @@ impl WriteWatchState {
             history_bps,
             drives,
             processes: rows,
+            watched_pid,
+            watched,
             watcher_armed,
             watcher_scope,
             watcher_paths,
@@ -776,10 +1009,26 @@ impl WriteWatchState {
         }
     }
 
+    pub fn set_watched_pid(&self, pid: Option<u32>) {
+        let next = pid.unwrap_or(0);
+        let prev = self.watched_pid.swap(next, Ordering::AcqRel);
+        if prev != next
+            && let Ok(mut inner) = self.profiler.lock()
+        {
+            inner.watch_history_write_bps.clear();
+            inner.watch_history_read_bps.clear();
+            inner.watch_events.clear();
+            inner.watch_last_meta = None;
+        }
+    }
+
     pub fn reset_session(&self) {
         if let Ok(mut inner) = self.profiler.lock() {
             inner.baselines.clear();
             inner.history_bps.clear();
+            inner.watch_history_write_bps.clear();
+            inner.watch_history_read_bps.clear();
+            inner.watch_events.clear();
             inner.session_started = Instant::now();
             inner.last_sample = None;
         }
@@ -849,6 +1098,13 @@ impl WriteWatchState {
         smoke_test: bool,
     ) -> Result<String, String> {
         match action {
+            WriteWatchAction::WatchPid { pid } => {
+                self.set_watched_pid(pid);
+                Ok(match pid {
+                    Some(p) => format!("Watching process PID {p}."),
+                    None => "Cleared target process watch.".into(),
+                })
+            }
             WriteWatchAction::Reveal { path } => {
                 if smoke_test {
                     return Err("Explorer actions are disabled during smoke tests.".into());
@@ -893,7 +1149,7 @@ fn process_name_for_pid(pid: u32) -> Option<String> {
         .map(|p| p.name().to_string_lossy().into_owned())
 }
 
-fn is_protected_process_name(name: &str) -> bool {
+pub(crate) fn is_protected_process_name(name: &str) -> bool {
     matches!(
         name.to_ascii_lowercase().as_str(),
         "system"
@@ -947,7 +1203,7 @@ fn throttle_process(pid: u32) -> Result<String, String> {
     ))
 }
 
-fn terminate_process(pid: u32) -> Result<String, String> {
+pub(crate) fn terminate_process(pid: u32) -> Result<String, String> {
     if pid <= 4 || pid == std::process::id() {
         return Err("Refusing to end a critical system process or CoreWatch itself.".into());
     }
@@ -1038,6 +1294,26 @@ pub fn format_writewatch_report(snap: &WriteWatchSnapshot, redacted: bool) -> St
             p.exe_path.as_deref().unwrap_or("—"),
         ));
     }
+    if let Some(w) = &snap.watched {
+        lines.push(String::new());
+        lines.push(format!(
+            "## Watched Target Process: {} (PID {}{})",
+            w.name,
+            w.pid,
+            if w.alive { "" } else { ", exited" }
+        ));
+        lines.push(format!(
+            "- Live Write: {:.1} KiB/s · Live Read: {:.1} KiB/s · Session Written: {:.2} MiB · Projected: {:.2} GB/day · Path: {}",
+            w.write_bps as f64 / 1024.0,
+            w.read_bps as f64 / 1024.0,
+            w.session_write_bytes as f64 / (1024.0 * 1024.0),
+            w.projected_gb_day,
+            w.exe_path.as_deref().unwrap_or("—"),
+        ));
+        for ev in w.events.iter().take(15) {
+            lines.push(format!("  - [{}] {}", ev.kind, ev.detail));
+        }
+    }
     if !snap.hot_files.is_empty() {
         lines.push(String::new());
         lines.push(format!(
@@ -1116,6 +1392,8 @@ mod tests {
             history_bps: vec![1024 * 1024],
             drives: Vec::new(),
             processes: Vec::new(),
+            watched_pid: None,
+            watched: None,
             watcher_armed: true,
             watcher_scope: "noisy".into(),
             watcher_paths: Vec::new(),
@@ -1125,5 +1403,71 @@ mod tests {
         let full = format_writewatch_report(&snap, false);
         assert!(full.contains("WriteWatch Report"));
         assert!(full.contains("telemetry.log"));
+    }
+
+    #[test]
+    fn watched_process_state_switches_and_formats_report() {
+        let state = WriteWatchState::default();
+        assert_eq!(state.watched_pid.load(Ordering::Acquire), 0);
+        state.set_watched_pid(Some(4242));
+        assert_eq!(state.watched_pid.load(Ordering::Acquire), 4242);
+        state.set_watched_pid(None);
+        assert_eq!(state.watched_pid.load(Ordering::Acquire), 0);
+
+        let snap = WriteWatchSnapshot {
+            elevated: false,
+            session_secs: 12,
+            total_write_bps: 4096,
+            total_read_bps: 0,
+            total_session_write_bytes: 8192,
+            total_projected_gb_day: 0.5,
+            total_projected_tb_year: 0.01,
+            flagged_count: 0,
+            constant_writers: 0,
+            history_bps: vec![4096],
+            drives: Vec::new(),
+            processes: Vec::new(),
+            watched_pid: Some(4242),
+            watched: Some(WatchedWriteProcessView {
+                pid: 4242,
+                name: "TargetApp.exe".into(),
+                exe_path: Some(r"C:\Apps\TargetApp.exe".into()),
+                folder: Some(r"C:\Apps".into()),
+                alive: true,
+                write_bps: 4096,
+                read_bps: 1024,
+                write_ops_sec: 2.0,
+                session_write_bytes: 8192,
+                session_write_ops: 8,
+                total_write_bytes: 65536,
+                projected_gb_day: 0.5,
+                projected_tb_year: 0.01,
+                consecutive_write_ticks: 2,
+                active_secs: 4,
+                severity: "normal",
+                reason: "Low background writes".into(),
+                ram_bytes: 1024 * 1024,
+                cpu_pct: 1.5,
+                history_write_bps: vec![4096],
+                history_read_bps: vec![1024],
+                events: vec![WatchProcessEvent {
+                    timestamp_ms: 1000,
+                    kind: "write",
+                    write_bps: 4096,
+                    read_bps: 1024,
+                    delta_write_bytes: 4096,
+                    delta_write_ops: 2,
+                    detail: "Wrote 4.0 KiB (2 ops) · est. 0.50 GB/day".into(),
+                }],
+            }),
+            watcher_armed: false,
+            watcher_scope: "noisy".into(),
+            watcher_paths: Vec::new(),
+            watcher_events_total: 0,
+            hot_files: Vec::new(),
+        };
+        let md = format_writewatch_report(&snap, false);
+        assert!(md.contains("Watched Target Process: TargetApp.exe (PID 4242)"));
+        assert!(md.contains("Wrote 4.0 KiB"));
     }
 }

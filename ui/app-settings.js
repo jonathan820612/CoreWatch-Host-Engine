@@ -416,7 +416,8 @@ function createAppSettings(core, save, modulesChanged, status, onOpenWizard) {
     }
 
     function renderModules() {
-        if (!catalog || !settings) return;
+        const container = byId("settings-modules");
+        if (!container || !catalog || !settings) return;
         const focusedMod = document.activeElement?.dataset?.module || null;
         const disabled = settings.modules.disabled;
         const uninstalled = settings.modules.uninstalled || [];
@@ -487,7 +488,6 @@ function createAppSettings(core, save, modulesChanged, status, onOpenWizard) {
                 nodes.push(row);
             }
         }
-        const container = byId("settings-modules");
         container.replaceChildren(...nodes);
         filterModules();
         if (focusedMod) {

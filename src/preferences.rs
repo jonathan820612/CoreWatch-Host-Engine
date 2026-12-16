@@ -371,6 +371,7 @@ pub const INSTALLED_MODULES: &[&str] = &[
     "snapshots",
     "backupsync",
     "battery",
+    "phonelink",
     "security",
     "profiles",
     "startup",
@@ -385,6 +386,7 @@ pub const INSTALLED_MODULES: &[&str] = &[
     "rgbstudio",
     "gameblackbox",
     "gameprofiles",
+    "steamprofile",
     "thermal",
     "plugins",
 ];

@@ -2,7 +2,25 @@
 
 ---
 
-## RustCoreWatch `v2.4.0-beta.2` *(Latest Pre-Release on `v3.0-dev`)*
+## RustCoreWatch `v2.4.0-beta.3` *(Latest Release)*
+
+- **🔔 Expanded Smart Alerts & Watchdog (26 Trigger Metrics + 1-Click Presets)**:
+  - Expanded from 6 to **26 watchdog metrics** across 6 categories: **WriteWatch** disk write rate (system or per-process) & projected SSD GB/day burn, **System & Per-App Network Traffic** (Mbps Rx/Tx), **App / Process Running & Stopped** (Anti-Cheat-safe read-only process name enumeration), **Windows System Uptime** reboot reminders, **GPU Power Draw & VRAM %**, **Fan / AIO Pump RPM Floor**, **NVMe / Storage Temp**, **Per-Drive Free Space** targeting (e.g. `D:`), **Laptop & Wireless Controller Battery %**, **Windows Pending Reboot**, **UltimaDiagX Error Count**, **Anti-Cheat Safe Mode Active**, **Native TCP Ping Latency**, and **Homelab / Proxmox Node Offline**.
+  - Added `AlertsEngine::active_metric_needs()` so on-demand probes only run when an armed rule uses them (preserving **Strict Zero-Idle**), plus 8 **1-click Quick Presets** and a context-aware Target input in the Watchdog UI.
+- **🧩 In-App Module Hub & Unified Setup Wizard**:
+  - Replaced duplicate Settings tab toggles with a unified **Module Hub** (`🧩` in the header) featuring hardware-aware **`★ Recommended`** badges, clickable **Module Detail Popups**, **Safe Ephemeral Quick Run**, **1-Click Role Bundles**, **Hide / Show / Uninstall**, and **Shareable Stack Codes (`RCW1-...`)** — integrated directly into **Setup Wizard Step 4**.
+- **🐙 GitHub Manager Per-Project Custom Build Buttons**:
+  - Configure a custom build script (`.ps1`, `.bat`, `.cmd`, `.py`), project manifest (`Cargo.toml`, `package.json`, `.sln`/`.csproj`, `Makefile`, `CMakeLists.txt`), or custom compiler/executable per repository with **`📂 Browse…`**, extra arguments, and custom button labels. Clicking **`🔨 Build`** launches visibly in Windows Terminal / PowerShell / CMD at that repository's root.
+- **🌐 Proxmox VE Homelab Monitoring & VM/LXC Control**:
+  - Added native `proxmox` (port `8006`) HTTPS monitoring with DPAPI-encrypted `PVEAPIToken`, `/api2/json/cluster/resources` node/VM/LXC table, and 1-click **Start / Shutdown / Reboot / Stop** guest controls.
+- **📅 Header Clock Calendar & Clickable UltimaDiagX Timeline**:
+  - *Left-click* the header clock for an interactive **Calendar** popover (*right-click* toggles 12h/24h); click any bar in the **UltimaDiagX** 24-bucket histogram to filter and inspect events in that time window.
+- **⚡ TelemetryHub, Zero-Idle Thermal Supervisor & Smoke-Test Fix**:
+  - Added single shared telemetry producer (`TelemetryHub`), converted `ThermalEngine` to a strict zero-idle `Condvar` supervisor, and fixed the intermittent Disk Partitioner scan race during `--smoke-test`.
+
+---
+
+## RustCoreWatch `v2.4.0-beta.2`
 
 - **🛡️ Strict Anti-Cheat Safe Mode & Guardrails**:
   - Automatic detection of **Riot Vanguard**, **Easy Anti-Cheat**, **BattlEye**, **EA Javelin**, **FACEIT**, and **ACE** with a live **`🛡️ AC Safe`** header badge: auto-pauses `RIDEV_INPUTSINK` Raw Input, disconnects `ViGEmBus`, skips `OpenProcess(PROCESS_SET_INFORMATION)` on game PIDs in Game Profiles, protects anti-cheat processes/services in Tasks & WriteWatch, removes legacy `LibreHardwareMonitor` (`WinRing0`) from default installer presets, and runs `build/Test-AntiCheatAudit.ps1` on every build.

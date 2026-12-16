@@ -114,6 +114,9 @@ pub enum PluginAction {
     },
     CreateStarter,
     CreateRustStarter,
+    UninstallPlugin {
+        id: String,
+    },
     OpenFolder,
 }
 
@@ -392,6 +395,35 @@ fn main() {
 }
 "#;
                 self.finish_starter(&starter_dir, "main.rs", rust_src, &manifest_bytes)
+            }
+            PluginAction::UninstallPlugin { id } => {
+                if !sanitize_id(&id) {
+                    return Err("Invalid plugin identifier.".into());
+                }
+                let target_dir = self.plugins_dir.join(&id);
+                if target_dir.parent() != Some(self.plugins_dir.as_path()) || !target_dir.is_dir() {
+                    return Err(format!(
+                        "Plugin '{id}' is not installed in the user plugins folder."
+                    ));
+                }
+                fs::remove_dir_all(&target_dir)
+                    .map_err(|e| format!("Failed removing plugin '{id}': {e}"))?;
+                {
+                    let mut st = self.state.lock().unwrap_or_else(|e| e.into_inner());
+                    let before = st.disabled.len();
+                    st.disabled.retain(|d| d != &id);
+                    if st.disabled.len() != before {
+                        self.save_state(&st);
+                    }
+                }
+                self.outputs
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner())
+                    .remove(&id);
+                Ok((
+                    self.snapshot(),
+                    format!("Removed plugin '{id}' from {}.", self.plugins_dir.display()),
+                ))
             }
             PluginAction::Run { id, action_id } => {
                 if smoke_test {
@@ -778,5 +810,45 @@ mod tests {
         assert!(resolve_and_prepare_entry(r"\\evil\share\tool.exe", dir.path()).is_err());
         assert!(resolve_and_prepare_entry(r"..\outside.exe", dir.path()).is_err());
         assert!(resolve_and_prepare_entry("powershell.exe", dir.path()).is_ok());
+    }
+
+    #[test]
+    fn uninstall_plugin_removes_user_plugin_and_rejects_traversal() {
+        let dir = tempfile::tempdir().unwrap();
+        let eng = PluginsEngine::open(Some(dir.path()));
+        let (snap, _) = eng
+            .execute(PluginAction::CreateRustStarter, "{}", true)
+            .unwrap();
+        assert!(
+            snap.plugins
+                .iter()
+                .any(|p| p.manifest.id == "hello-rust-plugin")
+        );
+
+        let (snap_after, _) = eng
+            .execute(
+                PluginAction::UninstallPlugin {
+                    id: "hello-rust-plugin".into(),
+                },
+                "{}",
+                true,
+            )
+            .unwrap();
+        assert!(
+            !snap_after
+                .plugins
+                .iter()
+                .any(|p| p.manifest.id == "hello-rust-plugin")
+        );
+        assert!(
+            eng.execute(
+                PluginAction::UninstallPlugin {
+                    id: "../escape".into(),
+                },
+                "{}",
+                true,
+            )
+            .is_err()
+        );
     }
 }

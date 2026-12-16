@@ -460,6 +460,7 @@ pub enum Picker {
     ThemeOpen,
     ThemeSave,
     ReportSave,
+    AnyFile,
 }
 
 pub fn pick(owner: isize, initial: PathBuf, picker: Picker) -> Result<Option<PathBuf>, String> {
@@ -511,6 +512,7 @@ pub fn pick(owner: isize, initial: PathBuf, picker: Picker) -> Result<Option<Pat
                 Picker::LogFile => Some(("Log & Text Files", "*.log;*.txt;*.out;*.csv;*.json;*.*")),
                 Picker::ThemeOpen | Picker::ThemeSave => Some(("CoreWatch Theme", "*.json")),
                 Picker::ReportSave => Some(("Markdown report", "*.md")),
+                Picker::AnyFile => Some(("All Files", "*.*")),
                 _ => None,
             };
             if let Some((name, pattern)) = filter {

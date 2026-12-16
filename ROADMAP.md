@@ -99,14 +99,21 @@ Development for `v2.3+` through `v3.0` lives on the **`v3.0-dev`** branch; `v3.0
   - Treats 72-hour timing proximity as supporting evidence, highlights correlated events cleanly, and lets users filter by category and lookback window (`7` / `30` / `90` days).
 - [x] **Native Known-Folders Inspector & Fast Indexed File Finder** *(integrated inside `Disk Map`)*:
   - Resolves actual Desktop, Documents, Downloads, Pictures, and Videos paths via `SHGetKnownFolderPath` (exposing OneDrive or custom folder redirection plus local vs. cloud-only footprint) alongside instant multi-token filename lookup (`disk_map_find`) over the scanned Disk Map tree.
-- [ ] **Core Lean-Down & Plugin SDK Graduation**:
-  - Keep core lightweight (`< 40 MB RAM`, `< 0.5% idle CPU`) via on-demand Feature Packs and graduate built-in **Jira Manager (`src/jira.rs`)**, **GitHub Manager (`src/github.rs`)**, and **File Organizer (`src/file_organizer.rs`)** into official installable `.rs` plugins via the native Rust Plugin SDK.
+- [x] **Core Lean-Down & Modular Tab Architecture (`ui/index.html`, `src/plugins.rs`, `build/RustCoreWatch.iss`)**:
+  - Built-in modules are lazy-mounted and zero-idle toggleable via Setup presets or Settings (plus `UninstallPlugin` support in the Plugin SDK); true binary-level extraction into precompiled standalone `.exe` plugins (without requiring `rustc`) is tracked under `v3.0.0` workspace modularity.
+- **Shipped in `v2.4.0-beta.3` (`main` & `v3.0-dev` — Latest Release):**
+  - [x] **Expanded Smart Alerts & Watchdog (`src/smart_alerts.rs`, `ui/modules-hub.js`)**: 26 metrics (WriteWatch MB/s & GB/day, system & per-app network Mbps, Anti-Cheat-safe process running/stopped, Windows uptime, GPU power/VRAM, fan RPM floor, NVMe temp, per-drive target, laptop & gamepad battery, pending reboot, UltimaDiagX errors, Anti-Cheat active, native TCP ping, Homelab offline) with zero-idle `MetricNeeds` gating and 8 1-click presets.
+  - [x] **In-App Module Hub & Unified Setup Wizard (`ui/module-hub.js`, `ui/setup-wizard.js`, `src/module_access.rs`)**: Hardware-aware `★ Recommended` badges, clickable Module Detail Popups, Safe Ephemeral Quick Run, 1-click Role Bundles, Hide/Show/Uninstall, and Shareable Stack Codes (`RCW1-...`).
+  - [x] **GitHub Manager Per-Project Custom Build Buttons (`src/github.rs`)**: Per-repo build scripts/compilers launched visibly in Windows Terminal / PowerShell / CMD.
+  - [x] **Header Clock Calendar Popover, Clickable UltimaDiagX Timeline & Disk Partitioner Scan Fix (`ui/dashboard.js`, `ui/diagnostics.js`, `ui/disk-partitioner.js`)**.
+- **Shipped in `v2.4.0-beta.2` (`main` & `v3.0-dev`):**
+  - [x] **Phone Link Phase 1 (`src/phone_link.rs`)**, **Steam Profile & Game Roulette (`src/steam_profile.rs`)**, **PlayStation PS1–PS5 & Multi-Controller Input Lab (`src/input_lab.rs`, `src/gamepad.rs`)**, **Bluetooth Devices (`src/gamepad.rs`)**, **Install Center (`src/app_installer.rs`)**, **GPU Driver Update Check (`src/devices.rs`)**, **Strict Anti-Cheat Safe Mode (`build/Test-AntiCheatAudit.ps1`)**, **Proxmox VE Homelab Monitoring & VM/LXC Control (`src/homelab.rs`)**, and **Automated GitHub Actions Release Pipeline (`.github/workflows/release.yml`)**.
 
 ---
 
 ## `v2.5.0` — Zero-Idle Loops, Hero Standalone Editions & On-Demand Elevation
 **Goal**: Enterprise-grade efficiency, Windows Standard-User security by default, reversible OS controls, and true single-module standalone installs shipped from one smart installer.
-- [ ] **Single Shared Telemetry Producer & Strict Zero-Idle Loops**:
+- [ ] **Single Shared Telemetry Producer & Strict Zero-Idle Loops** *(In Progress — `src/telemetry_hub.rs` & `src/thermal.rs` Condvar zero-idle supervisor implemented)*:
   - One unified collector feeds Dashboard, Micro-HUD, `Gaming Capture & Compare`, Smart Alerts, Thermal Lab, and RGB Thermal Reactive with zero duplicated polls.
   - RGB, Thermal PWM, `Gaming Capture & Compare`, Raw Input, and Gamepad threads stay completely parked (0 wakeups) unless an active game, effect, custom fan curve, bridge, or view is armed.
 - [ ] **Hero Standalone Editions (Stage 1 — Zero-Telemetry Shell Mode & One Smart Installer)**:

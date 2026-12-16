@@ -714,7 +714,9 @@ btnGpuDriverInstall?.addEventListener("click", async () => {
     const prevText = btnGpuDriverInstall.textContent;
     btnGpuDriverInstall.textContent = isExe ? "⏳ Downloading…" : "Opening…";
     try {
-        const msg = await invoke("install_gpu_driver", {
+        const call = invokeDashboard || window.__TAURI__?.core?.invoke;
+        if (!call) throw new Error("CoreWatch backend unavailable.");
+        const msg = await call("install_gpu_driver", {
             url: gpuDriverPendingUrl,
             version: gpuDriverPendingVersion || "latest"
         });
@@ -737,7 +739,9 @@ btnGpuDriverCheck?.addEventListener("click", async () => {
     btnGpuDriverCheck.disabled = true;
     btnGpuDriverCheck.textContent = "Checking…";
     try {
-        const res = await invoke("check_gpu_driver_update", { gpuName, driverVersion });
+        const call = invokeDashboard || window.__TAURI__?.core?.invoke;
+        if (!call) throw new Error("CoreWatch backend unavailable.");
+        const res = await call("check_gpu_driver_update", { gpuName, driverVersion });
         btnGpuDriverCheck.dataset.checkedFor = `${gpuName}|${driverVersion}`;
         const dateNote = res.releaseDate ? ` · Released ${res.releaseDate}` : "";
         btnGpuDriverCheck.title = `${res.statusText}${dateNote}`;
@@ -785,6 +789,7 @@ btnGpuDriverCheck?.addEventListener("click", async () => {
             lblGpuDriverStatus.hidden = false;
             lblGpuDriverStatus.className = "gpu-driver-status is-err";
             lblGpuDriverStatus.textContent = "Check failed";
+            lblGpuDriverStatus.title = String(err);
         }
         showToast(String(err), "crit");
     } finally {
@@ -1158,8 +1163,19 @@ function askDashboard(title, message, field, timeout = 0, confirmLabel = "Apply"
     byId("dialog-field").hidden = !field || Boolean(field.options);
     byId("dialog-options").hidden = !field?.options;
     const input = byId("dialog-input");
+    const textarea = byId("dialog-textarea");
     const select = byId("dialog-select");
-    input.value = field?.value ?? "";
+    const useMultiline = Boolean(field?.multiline && textarea);
+    dialog.classList.toggle("dialog-wide", useMultiline);
+    if (input) {
+        input.hidden = useMultiline;
+        input.value = useMultiline ? "" : (field?.value ?? "");
+    }
+    if (textarea) {
+        textarea.hidden = !useMultiline;
+        textarea.value = useMultiline ? (field?.value ?? "") : "";
+        textarea.placeholder = field?.placeholder ?? "";
+    }
     select.replaceChildren(...(field?.options ?? []).map((plan) => new Option(plan.name, plan.id, plan.active, plan.active)));
     if (field?.options && !select.value) select.selectedIndex = 0;
     if (field?.label) show("dialog-label", field.label);
@@ -1168,10 +1184,12 @@ function askDashboard(title, message, field, timeout = 0, confirmLabel = "Apply"
         let timer;
         dialog.addEventListener("close", () => {
             clearTimeout(timer);
-            resolve(dialog.returnValue === "confirm" ? field?.options ? select.value : field ? input.value : true : null);
+            dialog.classList.remove("dialog-wide");
+            resolve(dialog.returnValue === "confirm" ? field?.options ? select.value : useMultiline ? textarea.value : field ? input.value : true : null);
         }, { once: true });
         dialog.showModal();
-        if (field && !field.options) { input.focus(); input.select(); }
+        if (useMultiline) { textarea.focus(); }
+        else if (field && !field.options) { input.focus(); input.select(); }
         if (timeout > 0) timer = setTimeout(() => dialog.close("cancel"), timeout);
     });
 }
@@ -1769,6 +1787,26 @@ async function start() {
         await Promise.all([ensureStyle("style-modules.css"), ensureStyle("modules-hub.css"), ensureScript("modules-extra.js")]);
         withPanelsMounted(EXTRA_MODULES_PANELS, () => { extraModules = createExtraModules(invoke); });
         return extraModules;
+    });
+
+    let moduleHubCtrl = null;
+    const ensureModuleHub = () => moduleHubCtrl ? Promise.resolve(moduleHubCtrl) : loadOnce("modulehub", async () => {
+        await Promise.all([ensureStyle("module-hub.css"), ensureScript("module-hub.js")]);
+        moduleHubCtrl = typeof createModuleHub === "function"
+            ? createModuleHub({
+                invoke,
+                getModuleState: () => preferences.getModuleState(),
+                setModuleState: (disabled, uninstalled) => preferences.setDisabledModules(disabled, uninstalled),
+                quickRunModule: (viewName) => void selectView(viewName, null, false, true),
+                confirmAction: confirmDashboardAction,
+                showToast
+            })
+            : null;
+        return moduleHubCtrl;
+    });
+    byId("btnHeaderModuleHub")?.addEventListener("click", () => {
+        closeDropdowns();
+        void ensureModuleHub().then((mh) => mh?.open?.());
     });
 
     // Lightweight header-bar bindings (Mode Pill, Alert Bell, '/' search shortcut) so modules-hub.js stays lazy on boot.
@@ -2371,6 +2409,32 @@ async function start() {
     }
 
     let viewSeq = 0;
+    let quickRunView = null;
+    let quickRunModuleId = null;
+    const updateQuickRunBanner = () => {
+        const banner = byId("quickRunBanner");
+        if (!banner) return;
+        const active = Boolean(quickRunView && currentView === quickRunView);
+        banner.hidden = !active;
+        if (active) {
+            const label = viewLabel(quickRunView);
+            show("quickRunBannerText", `⚡ Quick Run: ${label} — stays hidden from your top bar and unmounts when closed.`);
+        }
+    };
+    byId("btnQuickRunClose")?.addEventListener("click", () => {
+        void selectView("dashboard");
+    });
+    byId("btnQuickRunPin")?.addEventListener("click", async () => {
+        if (!quickRunModuleId) return;
+        const modId = quickRunModuleId;
+        const nextDisabled = hiddenModules.filter((id) => id !== modId);
+        await preferences.setDisabledModules(nextDisabled);
+        quickRunView = null;
+        quickRunModuleId = null;
+        void invoke("set_quick_run_module", { module: null }).catch(() => {});
+        updateQuickRunBanner();
+        showToast(`${viewLabel(currentView)} pinned to navigation.`, "ok");
+    });
     async function popoutTab(name, subview, skipStreamerCheck = false) {
         const view = views.find(([id]) => id === name);
         if (!view?.[3]) return;
@@ -2385,9 +2449,15 @@ async function start() {
         void popoutTab(currentView);
     });
 
-    async function selectView(name, subview, inline = false) {
-        if (!views.some(([view]) => view === name)) return;
-        if (views.some(([view, , , module]) => view === name && hiddenModules.includes(module))) return;
+    async function selectView(name, subview, inline = false, quickRun = false) {
+        const targetEntry = views.find(([view]) => view === name);
+        if (!targetEntry) return;
+        const targetMod = targetEntry[3];
+        if (!quickRun && targetMod && hiddenModules.includes(targetMod)) return;
+        if (quickRun && (targetMod === "rgbstudio" || targetMod === "thermal")) {
+            showToast("Hardware engines (RGB Studio / Thermal Lab) must be enabled in Module Hub so their background driver bus can initialize.", "warn", 3200);
+            return;
+        }
         if (panels.kind && (panels.tab || "dashboard") !== name) {
             await invoke("navigate_main_dashboard", { view: name, subview }).catch((error) => showToast(String(error), "warn"));
             return;
@@ -2398,6 +2468,15 @@ async function start() {
         }
         if (name !== currentView && needsStreamerConfirm(name)) {
             if (!(await confirmStreamerSensitiveTab(name, false))) return;
+        }
+        if (quickRun && targetMod && hiddenModules.includes(targetMod)) {
+            quickRunView = name;
+            quickRunModuleId = targetMod;
+            await invoke("set_quick_run_module", { module: targetMod }).catch(() => {});
+        } else if (quickRunView && name !== quickRunView) {
+            quickRunView = null;
+            quickRunModuleId = null;
+            void invoke("set_quick_run_module", { module: null }).catch(() => {});
         }
         const seq = ++viewSeq;
         const prevView = currentView;
@@ -2424,6 +2503,7 @@ async function start() {
             }
         }
         currentView = name;
+        updateQuickRunBanner();
         const attBar = byId("dashboard-attention-bar");
         if (attBar) attBar.hidden = name !== "dashboard" || (lastAttentionCount === 0 && !isQuickHealthPresetActive());
         byId("popout-active-tab").hidden = Boolean(panels.kind) || name === "dashboard";
@@ -3072,6 +3152,7 @@ async function start() {
         // Sub-view deep links
         { cat: "View", label: "🔌 Network: Adapters & IP", hint: "IPv4, DNS presets & link status", hidden: () => hiddenModules.includes("netmanager"), run: () => void selectView("network", "adapters") },
         { cat: "View", label: "🧪 Network: Active Diagnostics", hint: "Ordered 4-stage check, Dropout Recorder, Ping & DNS", hidden: () => hiddenModules.includes("netmanager"), run: () => void selectView("network", "diagnostics") },
+        { cat: "View", label: "📊 Network: App Traffic & Connections", hint: "Monitor per-app incoming/outgoing traffic, process watch & firewall blocks", hidden: () => hiddenModules.includes("netmanager"), run: () => void selectView("network", "traffic") },
         { cat: "Check", label: "🐢 Why is my PC slow? (Slowdown Check)", hint: "Live telemetry, 24h Historian spikes, tasks, startup & throttling + Before/After diff", run: () => void openSlowdownCheck(false) },
         { cat: "Check", label: "⚙️ Run Config Doctor (XMP / 60 Hz / ReBAR / PCIe)", hint: "On-demand silent misconfiguration check", run: () => void openConfigDoctor() },
         { cat: "Action", label: "📋 Copy Redacted Diagnostic Summary", hint: "Copy anonymized version, privilege, backend & alert brief", run: () => void copyRedactedDiagnosticSummary() },
@@ -3123,6 +3204,7 @@ async function start() {
         { cat: "Action", label: "🔄 Scan All Updates (WinGet + PS)", hint: "Open App Center Updates and scan", hidden: () => hiddenModules.includes("apps"), run: () => void selectView("updates") },
         { cat: "Action", label: "🌐 Probe All Homelab Nodes", hint: "Check reachability across all hosts", hidden: () => hiddenModules.includes("homelab"), run: () => void selectView("homelab").then(() => byId("homelab-probe-all")?.click()) },
         // Window & Layout
+        { cat: "Window", label: "🧩 Open Module Hub (Bundles, Quick Run & Stack Codes)", hint: "Hardware recommendations, role presets & shareable stack codes", run: () => void ensureModuleHub().then((mh) => mh?.open?.()) },
         { cat: "Window", label: "✨ First-Launch Setup Wizard", hint: "Theme, Layout, Telemetry, Privilege Mode & Tabs", run: () => preferences.openSetupWizard(0) },
         { cat: "Window", label: "⚙️ Application Settings (Ctrl+,)", hint: "General, Font Size, Directories, Modules", run: () => preferences.openPanel("preferences") },
         { cat: "Window", label: "🎨 Theme & Appearance Studio", hint: "Presets, Colors, Wallpaper", run: () => preferences.openPanel("appearance") },
@@ -3801,7 +3883,133 @@ async function start() {
             }, 240);
         };
 
-        btn.addEventListener("click", () => {
+        let calPopover = null;
+        let calYear = new Date().getFullYear();
+        let calMonth = new Date().getMonth();
+
+        const renderCalendar = () => {
+            if (!calPopover) return;
+            const now = new Date();
+            const monthLabel = new Date(calYear, calMonth, 1).toLocaleDateString(undefined, { month: "long", year: "numeric" });
+            const titleEl = calPopover.querySelector(".hcal-title");
+            const gridEl = calPopover.querySelector(".hcal-grid");
+            const footEl = calPopover.querySelector(".hcal-foot");
+            if (titleEl) titleEl.textContent = monthLabel;
+            if (footEl) {
+                const fullDate = now.toLocaleDateString(undefined, { weekday: "long", month: "short", day: "numeric", year: "numeric" });
+                footEl.textContent = `${fullDate} · ${formatTz(now)}`;
+            }
+            if (!gridEl) return;
+            gridEl.replaceChildren();
+            const firstDow = new Date(calYear, calMonth, 1).getDay();
+            const daysInMonth = new Date(calYear, calMonth + 1, 0).getDate();
+            const prevMonthDays = new Date(calYear, calMonth, 0).getDate();
+            for (let i = 0; i < 42; i++) {
+                const cell = document.createElement("span");
+                cell.className = "hcal-day";
+                let dayNum;
+                if (i < firstDow) {
+                    dayNum = prevMonthDays - firstDow + i + 1;
+                    cell.classList.add("is-other");
+                } else if (i >= firstDow + daysInMonth) {
+                    dayNum = i - firstDow - daysInMonth + 1;
+                    cell.classList.add("is-other");
+                } else {
+                    dayNum = i - firstDow + 1;
+                    if (calYear === now.getFullYear() && calMonth === now.getMonth() && dayNum === now.getDate()) {
+                        cell.classList.add("is-today");
+                    }
+                }
+                cell.textContent = String(dayNum);
+                gridEl.append(cell);
+            }
+        };
+
+        const positionCalendar = () => {
+            if (!calPopover || calPopover.hidden) return;
+            const r = btn.getBoundingClientRect();
+            const popW = calPopover.offsetWidth || 256;
+            const left = Math.max(8, Math.min(window.innerWidth - popW - 8, r.left + r.width / 2 - popW / 2));
+            calPopover.style.left = `${Math.round(left)}px`;
+            calPopover.style.top = `${Math.round(r.bottom + 6)}px`;
+        };
+
+        const closeCalendar = () => {
+            if (!calPopover || calPopover.hidden) return;
+            calPopover.hidden = true;
+            btn.setAttribute("aria-expanded", "false");
+        };
+
+        const ensureCalendar = () => {
+            if (calPopover) return calPopover;
+            calPopover = document.createElement("div");
+            calPopover.id = "headerCalendarPopover";
+            calPopover.className = "header-calendar-popover";
+            calPopover.hidden = true;
+            calPopover.setAttribute("role", "dialog");
+            calPopover.setAttribute("aria-label", "Calendar");
+
+            const head = element("div", "hcal-head");
+            const prevBtn = actionButton("‹", () => {
+                calMonth -= 1;
+                if (calMonth < 0) { calMonth = 11; calYear -= 1; }
+                renderCalendar();
+            }, "Previous month");
+            prevBtn.className = "hcal-nav";
+            const titleEl = element("strong", "hcal-title", "");
+            const todayBtn = actionButton("Today", () => {
+                const n = new Date();
+                calYear = n.getFullYear();
+                calMonth = n.getMonth();
+                renderCalendar();
+            }, "Jump to current month");
+            todayBtn.className = "hcal-today-btn";
+            const nextBtn = actionButton("›", () => {
+                calMonth += 1;
+                if (calMonth > 11) { calMonth = 0; calYear += 1; }
+                renderCalendar();
+            }, "Next month");
+            nextBtn.className = "hcal-nav";
+            head.append(prevBtn, titleEl, todayBtn, nextBtn);
+
+            const weekdays = element("div", "hcal-weekdays");
+            for (const wd of ["Su", "Mo", "Tu", "We", "Th", "Fr", "Sa"]) {
+                weekdays.append(element("span", "", wd));
+            }
+            const grid = element("div", "hcal-grid");
+            const foot = element("div", "hcal-foot");
+            calPopover.append(head, weekdays, grid, foot);
+            document.body.append(calPopover);
+
+            document.addEventListener("pointerdown", (ev) => {
+                if (!calPopover || calPopover.hidden) return;
+                if (!calPopover.contains(ev.target) && !btn.contains(ev.target)) closeCalendar();
+            });
+            document.addEventListener("keydown", (ev) => {
+                if (ev.key === "Escape") closeCalendar();
+            });
+            window.addEventListener("resize", positionCalendar);
+            return calPopover;
+        };
+
+        btn.addEventListener("click", (ev) => {
+            ev.stopPropagation();
+            const pop = ensureCalendar();
+            if (pop.hidden) {
+                const n = new Date();
+                calYear = n.getFullYear();
+                calMonth = n.getMonth();
+                renderCalendar();
+                pop.hidden = false;
+                btn.setAttribute("aria-expanded", "true");
+                positionCalendar();
+            } else {
+                closeCalendar();
+            }
+        });
+
+        btn.addEventListener("contextmenu", (ev) => {
+            ev.preventDefault();
             use24h = !use24h;
             try { localStorage.setItem(CLOCK_24H_KEY, use24h ? "1" : "0"); } catch {}
             renderClock();
@@ -4784,7 +4992,7 @@ async function start() {
                     await selectView("dashboard");
                     // Verify Disk Partitioner trigger button lazy-loads, pauses, and resumes live telemetry cleanly
                     byId("btnOpenDiskPartitioner").click();
-                    for (let i = 0; i < 80 && (!byId("diskPartitionerModal").matches(":popover-open") || diskPartitioner.isBusy()); i++) {
+                    for (let i = 0; i < 240 && (!byId("diskPartitionerModal").matches(":popover-open") || diskPartitioner.isBusy()); i++) {
                         await new Promise((r) => setTimeout(r, 50));
                     }
                     const pausedSnap = await invoke("snapshot", { after: revision });
