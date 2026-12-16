@@ -48,7 +48,18 @@ For all shipped features and past changelogs, see **[Release Notes](https://gith
 
 ---
 
-## 4. OS Controls & Hardware Recovery
+## 4. CoreWatch LAN Mesh (Multi-PC Discovery & Safe Control)
+
+- [ ] **Phase 1 — Opt-In LAN Discovery, 6-Digit PIN Pairing & Telemetry Wall**
+  - Zero-config opt-in LAN auto-discovery (`OFF` by default, private LAN only), 6-digit PIN + target-PC confirmation pairing with DPAPI-pinned keys, unified multi-PC live telemetry wall, Cross-PC Watchdog alert forwarding, and 1-click **Wake-on-LAN / SSH / RDP** launchers.
+- [ ] **Phase 2 — Workspace & Room-Wide Controls**
+  - Per-peer granular permission tiers with a visible active-peer banner & local audit log, **Room-Wide RGB & Profile/Scene Sync**, **Encrypted LAN Quick-Drop** (clipboard & file send to Downloads), remote **UltimaDiagX** crash-brief pull, and 1-click launchers for signed external KVM / remote-screen tools (**Deskflow / Input Leap**, **RustDesk**, **Moonlight / Sunshine**) — avoiding raw `SendInput` / RAT patterns inside `RustCoreWatch.exe`.
+- [ ] **Phase 3 — Remote Power & Fleet Maintenance** — **`🔐 Requires Signed Installer`**
+  - Cancelable remote **Sleep / Lock / Restart** (15-second warning toast on the target PC), remote **WinGet / GPU Driver** update triggers, and unattended background peer service mode.
+
+---
+
+## 5. OS Controls & Hardware Recovery
 
 - [ ] **Native Reversible OS Preferences**
   - Optional, build-aware Windows preferences panel (recommendations/offers, startup clutter, USB/power policies) implemented directly in Rust with automatic Before/After snapshot rollback and cross-PC JSON export.
@@ -57,7 +68,7 @@ For all shipped features and past changelogs, see **[Release Notes](https://gith
 
 ---
 
-## 5. Cross-Platform Engine (Windows 10 & Linux)
+## 6. Cross-Platform Engine (Windows 10 & Linux)
 
 - [ ] **`corewatch-platform` Trait Abstraction & First-Class Windows 10 (22H2+) Support** — **`🔐 Requires Signed Installer`** *(for signed Win10/Win11 installer & MSIX parity)*
   - Extract OS-specific Win32/WMI/COM code behind clean Rust traits (`PlatformTelemetry`, `PlatformSensors`, `PlatformNetwork`, `PlatformDevices`, `PlatformAudio`, `PlatformBluetooth`, `PlatformPower`, `PlatformStorage`, `PlatformPrivileges`) with a runtime OS-build capability matrix and Windows 10 + Windows 11 verification.
