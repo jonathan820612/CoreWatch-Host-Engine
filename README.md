@@ -73,6 +73,9 @@ If RustCoreWatch helps you, please consider supporting development on [Ko-fi](ht
 
 ## What's New in `v2.4.0-beta.3`
 
+- **📋 Jira Manager Overhaul**: Quick JQL presets, Rich Issue Detail Inspector, **Subtask creation**, **Attachment upload & viewer**, **Assign to Me**, linked issues, and Activity/History tabs.
+- **📡 Per-App Network Traffic & Firewall Blocker**: Live per-app Rx/Tx Mbps monitoring, remote endpoints, per-process **Watch** event stream, and 1-click **Windows Firewall Block / Unblock**.
+- **📦 Batch Upgrade Progress & WriteWatch / Sharing Upgrades**: Real-time per-package WinGet batch upgrade progress, WriteWatch per-process **Deep Watch**, Sharing Center **SMB Permissions**, and GPU driver check fixes.
 - **🔔 Expanded Smart Alerts & Watchdog (26 Metrics + Presets)**: Added WriteWatch SSD burn/write rate, system & per-app network Mbps, Anti-Cheat-safe process running/stopped watchdogs, Windows uptime reminders, GPU power/VRAM, fan RPM floor, NVMe temp, per-drive targets, laptop/controller battery, pending reboot, UltimaDiagX errors, Anti-Cheat Safe Mode alerts, native TCP ping latency, and Homelab offline triggers — all zero-idle gated.
 - **🧩 In-App Module Hub & Unified Setup Wizard**: Hardware-aware `★ Recommended` badges, clickable Module Detail Popups, Safe Ephemeral Quick Run, 1-click Role Bundles, Hide/Show/Uninstall, and Shareable Stack Codes (`RCW1-...`).
 - **🐙 GitHub Manager Per-Project Custom Build Buttons**: Configure per-repo build scripts or compilers (`pwsh`, `cmd`, `cargo`, `dotnet`, `npm`, `CMake`, `Make`, custom `.exe`) and launch builds visibly in Windows Terminal.

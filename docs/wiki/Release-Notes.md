@@ -4,11 +4,20 @@
 
 ## RustCoreWatch `v2.4.0-beta.3` *(Latest Release)*
 
+- **📋 Jira Manager Overhaul**:
+  - Added quick **JQL presets** (`My Open`, `In Progress`, `Recently Updated (7d)`, `High Priority`), a rich **Issue Detail Inspector**, **Subtask creation** (`CreateSubtask`), **Attachment upload & viewer** (`UploadAttachment`, `OpenAttachment`), **Assign to Me** (`AssignToMe`), linked issues, comment composer, and Activity / History tabs.
+- **📡 Per-App Live Network Traffic Monitor & Firewall Blocker**:
+  - Added `src/net_traffic.rs` with live per-application Rx/Tx bandwidth tracking (ETW + TCP/UDP fallback), remote endpoint inspection with optional reverse DNS, per-process **Watch** live event stream, 1-click **Windows Firewall Block / Unblock** (protecting critical OS & anti-cheat executables), and redacted report export.
+- **📦 App Center Batch Upgrade Progress & GPU Driver Fix**:
+  - Added real-time per-package progress streaming during batch WinGet upgrades (`execute_with_progress`), cleaner ANSI/spinner log parsing, and improved GPU driver update checks & backend availability handling.
+- **✍️ WriteWatch Per-Process Deep Watch & Sharing Center Permissions**:
+  - Added focused per-process **Watch** (`WatchPid`) with live write/read throughput sparklines, per-process file-write event logs, and refined layout styling.
+  - Added **Sharing Center** SMB permission inspection and editing (`SharePermission`, `SetPermissions`) with principal validation.
 - **🔔 Expanded Smart Alerts & Watchdog (26 Trigger Metrics + 1-Click Presets)**:
   - Expanded from 6 to **26 watchdog metrics** across 6 categories: **WriteWatch** disk write rate (system or per-process) & projected SSD GB/day burn, **System & Per-App Network Traffic** (Mbps Rx/Tx), **App / Process Running & Stopped** (Anti-Cheat-safe read-only process name enumeration), **Windows System Uptime** reboot reminders, **GPU Power Draw & VRAM %**, **Fan / AIO Pump RPM Floor**, **NVMe / Storage Temp**, **Per-Drive Free Space** targeting (e.g. `D:`), **Laptop & Wireless Controller Battery %**, **Windows Pending Reboot**, **UltimaDiagX Error Count**, **Anti-Cheat Safe Mode Active**, **Native TCP Ping Latency**, and **Homelab / Proxmox Node Offline**.
   - Added `AlertsEngine::active_metric_needs()` so on-demand probes only run when an armed rule uses them (preserving **Strict Zero-Idle**), plus 8 **1-click Quick Presets** and a context-aware Target input in the Watchdog UI.
-- **🧩 In-App Module Hub & Unified Setup Wizard**:
-  - Replaced duplicate Settings tab toggles with a unified **Module Hub** (`🧩` in the header) featuring hardware-aware **`★ Recommended`** badges, clickable **Module Detail Popups**, **Safe Ephemeral Quick Run**, **1-Click Role Bundles**, **Hide / Show / Uninstall**, and **Shareable Stack Codes (`RCW1-...`)** — integrated directly into **Setup Wizard Step 4**.
+- **🧩 In-App Module Hub, Unified Setup Wizard & Plugin Cleanup**:
+  - Replaced duplicate Settings tab toggles with a unified **Module Hub** (`🧩` in the header) featuring hardware-aware **`★ Recommended`** badges, clickable **Module Detail Popups**, **Safe Ephemeral Quick Run**, **1-Click Role Bundles**, **Hide / Show / Uninstall**, and **Shareable Stack Codes (`RCW1-...`)** — integrated directly into **Setup Wizard Step 4**, alongside a streamlined Plugin Manager with plugin uninstall support.
 - **🐙 GitHub Manager Per-Project Custom Build Buttons**:
   - Configure a custom build script (`.ps1`, `.bat`, `.cmd`, `.py`), project manifest (`Cargo.toml`, `package.json`, `.sln`/`.csproj`, `Makefile`, `CMakeLists.txt`), or custom compiler/executable per repository with **`📂 Browse…`**, extra arguments, and custom button labels. Clicking **`🔨 Build`** launches visibly in Windows Terminal / PowerShell / CMD at that repository's root.
 - **🌐 Proxmox VE Homelab Monitoring & VM/LXC Control**:
@@ -17,6 +26,8 @@
   - *Left-click* the header clock for an interactive **Calendar** popover (*right-click* toggles 12h/24h); click any bar in the **UltimaDiagX** 24-bucket histogram to filter and inspect events in that time window.
 - **⚡ TelemetryHub, Zero-Idle Thermal Supervisor & Smoke-Test Fix**:
   - Added single shared telemetry producer (`TelemetryHub`), converted `ThermalEngine` to a strict zero-idle `Condvar` supervisor, and fixed the intermittent Disk Partitioner scan race during `--smoke-test`.
+- **📚 Security, Privacy & Official Wiki**:
+  - Expanded `SECURITY.md` with Anti-Cheat guardrails, added `PRIVACY.md` local-first privacy policy, refreshed `README.md` with the Blossom Pulse cover + theme gallery, and synced the live GitHub Wiki.
 
 ---
 
