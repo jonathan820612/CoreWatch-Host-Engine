@@ -108,12 +108,7 @@ Every module in RustCoreWatch has a dedicated guide in the **[Official Wiki](htt
 .\build\Build-Beta.ps1 -SkipInstaller
 ```
 
-<<<<<<< HEAD
-- **[Wiki Home](https://github.com/jonathan820612/RustCoreWatch-Host-Engine/wiki)** — Full module-by-module documentation (`docs/wiki/`)
-- **[Building, Signing & Verification](https://github.com/jonathan820612/RustCoreWatch-Host-Engine/wiki/Building-and-Verification)** — Prerequisites, manual `cargo` commands, CLI flags & SHA-256 verification
-=======
 - **[Wiki Home](https://github.com/jonathan820612/CoreWatch-Host-Engine/wiki)** — Full module-by-module documentation (`docs/wiki/`)
 - **[Building, Signing & Verification](https://github.com/jonathan820612/CoreWatch-Host-Engine/wiki/Building-and-Verification)** — Prerequisites, manual `cargo` commands, CLI flags & SHA-256 verification
->>>>>>> v3.0-dev
 - **[Plugin SDK Guide](docs/PLUGIN-SDK.md)** — Build custom PowerShell, Python, Node, or auto-compiled Rust `.rs` plugins
 - **[Roadmap](ROADMAP.md)** · **[Security Policy](SECURITY.md)** · **[Privacy Policy](PRIVACY.md)** · **[Windows CI](https://github.com/jonathan820612/CoreWatch-Host-Engine/actions/workflows/windows.yml)**
