@@ -24,3 +24,42 @@ Menu location: **`💻 Dev & Work`** → **`🌐 Multi-PC / Homelab`**.
   - **HTTP / HTTPS Endpoints**: Status code health checks (local dashboards, NAS UI, Reverse Proxy).
   - **SSH / WinRM / `corewatch-agent` Telemetry**: Optional remote CPU, RAM, and disk utilization checks.
 - **Quick Actions**: Probe Now, Launch SSH terminal, Launch RDP (`mstsc.exe`), Open Web UI, and Streamer Mode hostname/IP redaction.
+
+---
+
+## CoreWatch Companion Agent Setup (Port `9177`)
+
+`corewatch-agent` is a lightweight, headless companion executable for **headless servers, render nodes, NAS boxes, or secondary machines** where you do not want to run the full RustCoreWatch GUI. *(If the remote machine is a Windows desktop already running the full RustCoreWatch app, use **CoreWatch LAN Mesh** on port `9179` instead for auto-discovery and 6-digit PIN pairing.)*
+
+### 1. Build or Copy `corewatch-agent.exe`
+```powershell
+cargo build --release --bin corewatch-agent
+```
+Copy `target\release\corewatch-agent.exe` to the remote machine (standalone binary; no extra runtime required).
+
+### 2. Start the Agent on the Remote Machine
+```powershell
+# Recommended: require a Bearer token
+.\corewatch-agent.exe --port 9177 --token YOUR_SECRET_TOKEN --name "RenderNode"
+
+# Or open LAN (no token)
+.\corewatch-agent.exe --port 9177
+```
+- **CLI Flags**: `--bind 0.0.0.0` (default), `--port 9177` (default), `--token SECRET` (or `COREWATCH_AGENT_TOKEN` env var), `--name ALIAS`.
+- **Endpoints**:
+  - `GET /health` — unauthenticated liveness check
+  - `GET /telemetry` — live CPU, RAM, Disk, Network & Process JSON telemetry (`Authorization: Bearer <token>` when `--token` is set)
+- **Windows Firewall (Remote Machine)**:
+  ```powershell
+  New-NetFirewallRule -DisplayName "CoreWatch Agent" -Direction Inbound -Protocol TCP -LocalPort 9177 -Profile Private -Action Allow
+  ```
+
+### 3. Add the Node in RustCoreWatch
+Under **`💻 Dev & Work` → `🌐 Multi-PC / Homelab` → `+ Add Homelab / Fleet Agent Node`**:
+1. **Name**: e.g., `RenderNode`
+2. **Host / IP**: Remote machine's LAN IP (e.g., `192.168.1.20`)
+3. **Protocol**: **`CoreWatch Agent (9177)`**
+4. **Port**: `9177`
+5. **Role**: e.g., `Fleet` / `Server` / `NAS`
+6. **API / Agent Token (optional)**: Exact `--token` secret (encrypted at rest via Windows DPAPI), or leave blank for open LAN.
+7. Click **`+ Add Node`**.

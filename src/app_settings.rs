@@ -459,6 +459,8 @@ pub enum Picker {
     LogFile,
     ThemeOpen,
     ThemeSave,
+    BoardLayoutOpen,
+    BoardLayoutSave,
     ReportSave,
     AnyFile,
 }
@@ -474,7 +476,10 @@ pub fn pick(owner: isize, initial: PathBuf, picker: Picker) -> Result<Option<Pat
         unsafe {
             CoInitializeEx(None, COINIT_APARTMENTTHREADED).ok()?;
             let _apartment = Apartment;
-            let save = matches!(picker, Picker::ThemeSave | Picker::ReportSave);
+            let save = matches!(
+                picker,
+                Picker::ThemeSave | Picker::BoardLayoutSave | Picker::ReportSave
+            );
             let dialog: IFileDialog = CoCreateInstance(
                 if save {
                     &FileSaveDialog
@@ -511,6 +516,9 @@ pub fn pick(owner: isize, initial: PathBuf, picker: Picker) -> Result<Option<Pat
                 Picker::Image => Some(("Images", "*.png;*.jpg;*.jpeg;*.webp")),
                 Picker::LogFile => Some(("Log & Text Files", "*.log;*.txt;*.out;*.csv;*.json;*.*")),
                 Picker::ThemeOpen | Picker::ThemeSave => Some(("CoreWatch Theme", "*.json")),
+                Picker::BoardLayoutOpen | Picker::BoardLayoutSave => {
+                    Some(("CoreWatch Board Layout", "*.json"))
+                }
                 Picker::ReportSave => Some(("Markdown report", "*.md")),
                 Picker::AnyFile => Some(("All Files", "*.*")),
                 _ => None,
@@ -525,8 +533,17 @@ pub fn pick(owner: isize, initial: PathBuf, picker: Picker) -> Result<Option<Pat
                 }])?;
             }
             if save {
+                let default_board_name;
                 let (ext, name) = if matches!(picker, Picker::ReportSave) {
                     ("md", "corewatch-diagnostics.md")
+                } else if matches!(picker, Picker::BoardLayoutSave) {
+                    default_board_name = initial
+                        .file_name()
+                        .and_then(|n| n.to_str())
+                        .filter(|n| !n.is_empty())
+                        .unwrap_or("motherboard-layout.json")
+                        .to_string();
+                    ("json", default_board_name.as_str())
                 } else {
                     ("json", "corewatch-theme.json")
                 };

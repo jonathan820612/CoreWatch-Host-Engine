@@ -271,22 +271,28 @@ function createBoardMap(deps) {
         });
         editBtn.id = "bm-edit-toggle";
         const refreshBtn = actionButton("↻ Refresh", () => void pollData());
-        const exportBtn = actionButton("📤 Export JSON", () => {
+        const exportBtn = actionButton("📤 Export JSON", async () => {
             if (!currentLayout) return;
-            navigator.clipboard?.writeText(JSON.stringify(currentLayout, null, 2))
-                .then(() => window.showToast?.("Board layout JSON copied to clipboard", "ok"))
-                .catch(() => {});
+            try {
+                const savedPath = await invoke("board_map_export_file", {
+                    boardKey: boardSlug(),
+                    json: JSON.stringify(currentLayout, null, 2),
+                });
+                if (savedPath) window.showToast?.(`Saved board layout to ${savedPath}`, "ok");
+            } catch (e) {
+                window.showToast?.(String(e), "crit");
+            }
         });
         const importBtn = actionButton("📥 Import JSON", async () => {
-            const raw = await window.askDashboard?.("Import Motherboard Layout", "Paste exported board layout JSON:", { label: "Layout JSON" });
-            if (!raw) return;
             try {
-                const parsed = JSON.parse(raw);
-                if (!Array.isArray(parsed.zones)) throw new Error("Missing zones array");
+                const raw = await invoke("board_map_import_file");
+                if (!raw) return;
+                const parsed = normalizeLoadedLayout(JSON.parse(raw));
+                if (!parsed) throw new Error("Missing zones array");
                 currentLayout = parsed;
                 saveLayout();
                 render();
-                window.showToast?.("Imported motherboard layout", "ok");
+                window.showToast?.("Imported motherboard layout & saved to board-layouts", "ok");
             } catch (e) {
                 window.showToast?.(`Invalid layout JSON: ${e}`, "crit");
             }

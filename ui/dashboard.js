@@ -5,23 +5,11 @@ const unavailable = "—";
 const smokeErrors = [];
 let statusErrorUntil = 0;
 
-function showToast(message, tone = "info", durationMs = 2800) {
+function showToast(message, tone = "info") {
+    if (!message) return;
     const stack = byId("cwToastStack");
-    if (!stack || !message) return;
-    const toast = document.createElement("div");
-    toast.className = `cw-toast tone-${tone}`;
-    const icon = tone === "ok" ? "✓" : tone === "warn" ? "⚠" : tone === "crit" ? "✕" : "•";
-    const glyph = document.createElement("span");
-    glyph.textContent = icon;
-    const text = document.createElement("span");
-    text.textContent = String(message);
-    toast.append(glyph, text);
-    stack.append(toast);
-    while (stack.childElementCount > 4) stack.firstElementChild.remove();
-    setTimeout(() => {
-        toast.classList.add("is-leaving");
-        setTimeout(() => toast.remove(), 200);
-    }, durationMs);
+    if (stack && stack.childElementCount > 0) stack.replaceChildren();
+    log(message, tone);
 }
 window.showToast = showToast;
 
@@ -1048,20 +1036,25 @@ function consoleMaxRows() {
     return document.documentElement.dataset.lowMemory === "on" ? 80 : 400;
 }
 
-function log(message) {
+function log(message, tone = "") {
     const box = byId("console-box");
     if (!box) return;
     const text = String(message);
     const stick = box.scrollHeight - box.scrollTop - box.clientHeight < 28;
-    const cls = /fail|error|denied|unable|critical|cannot/i.test(text) ? "log-err"
+    const cls = tone === "crit" || tone === "err" ? "log-err"
+        : tone === "warn" ? "log-warn"
+        : tone === "ok" ? "log-ok"
+        : /fail|error|denied|unable|critical|cannot/i.test(text) ? "log-err"
         : /warn|timeout|throttl|paused|locked/i.test(text) ? "log-warn"
-        : /saved|updated|connected|finished|copied|applied|restored|flushed|synced/i.test(text) ? "log-ok" : "";
-    const line = element("div", cls, "[" + new Date().toLocaleTimeString() + "] " + text);
+        : /saved|updated|connected|finished|copied|applied|restored|flushed|synced|imported|exported/i.test(text) ? "log-ok" : "";
+    const glyph = tone === "ok" ? "✓ " : tone === "warn" ? "⚠ " : (tone === "crit" || tone === "err") ? "✕ " : tone === "info" ? "• " : "";
+    const line = element("div", cls, `[${new Date().toLocaleTimeString()}] ${glyph}${text}`);
     box.append(line);
     const limit = consoleMaxRows();
     while (box.childElementCount > limit) box.firstElementChild.remove();
     if (stick) box.scrollTop = box.scrollHeight;
 }
+window.cwLog = log;
 
 function appendLiveSystemLog(entry) {
     const box = byId("console-box");

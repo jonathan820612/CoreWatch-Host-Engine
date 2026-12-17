@@ -4152,6 +4152,73 @@ async fn board_map_open_folder(
 }
 
 #[tauri::command]
+async fn board_map_export_file(
+    window: tauri::WebviewWindow,
+    dashboard: State<'_, Arc<Dashboard>>,
+    store: State<'_, Arc<preferences::Store>>,
+    board_key: String,
+    json: String,
+) -> Result<Option<String>, String> {
+    if dashboard.smoke_test {
+        return Ok(None);
+    }
+    let clean = sanitize_board_key(&board_key)?;
+    if json.len() > 262_144 {
+        return Err("Board layout JSON exceeds 256 KB limit.".into());
+    }
+    serde_json::from_str::<serde_json::Value>(&json)
+        .map_err(|e| format!("Invalid board layout JSON: {e}"))?;
+    let dir = board_layouts_dir(&store)?;
+    std::fs::create_dir_all(&dir)
+        .map_err(|e| format!("Failed creating '{}': {e}", dir.display()))?;
+    let owner = window.hwnd().map_err(|e| e.to_string())?.0 as isize;
+    let initial = dir.join(format!("{clean}.json"));
+    tauri::async_runtime::spawn_blocking(move || {
+        let Some(path) = app_settings::pick(owner, initial, app_settings::Picker::BoardLayoutSave)?
+        else {
+            return Ok(None);
+        };
+        secrets::write_bytes_atomic(&path, json.as_bytes());
+        Ok(Some(path.display().to_string()))
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+async fn board_map_import_file(
+    window: tauri::WebviewWindow,
+    dashboard: State<'_, Arc<Dashboard>>,
+    store: State<'_, Arc<preferences::Store>>,
+) -> Result<Option<String>, String> {
+    if dashboard.smoke_test {
+        return Ok(None);
+    }
+    let dir = board_layouts_dir(&store)?;
+    std::fs::create_dir_all(&dir)
+        .map_err(|e| format!("Failed creating '{}': {e}", dir.display()))?;
+    let owner = window.hwnd().map_err(|e| e.to_string())?.0 as isize;
+    tauri::async_runtime::spawn_blocking(move || {
+        let Some(path) = app_settings::pick(owner, dir, app_settings::Picker::BoardLayoutOpen)?
+        else {
+            return Ok(None);
+        };
+        let meta = std::fs::metadata(&path)
+            .map_err(|e| format!("Failed inspecting '{}': {e}", path.display()))?;
+        if meta.len() > 262_144 {
+            return Err("Selected layout JSON exceeds 256 KB limit.".into());
+        }
+        let text = std::fs::read_to_string(&path)
+            .map_err(|e| format!("Failed reading '{}': {e}", path.display()))?;
+        serde_json::from_str::<serde_json::Value>(&text)
+            .map_err(|e| format!("Invalid board layout JSON: {e}"))?;
+        Ok(Some(text))
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
 async fn install_gpu_driver(url: String, version: String) -> Result<String, String> {
     tauri::async_runtime::spawn_blocking(move || devices::install_gpu_driver(&url, &version))
         .await
@@ -6151,6 +6218,8 @@ fn main() {
             board_map_load,
             board_map_save,
             board_map_open_folder,
+            board_map_export_file,
+            board_map_import_file,
             install_gpu_driver,
             phone_link_snapshot,
             phone_link_action,
