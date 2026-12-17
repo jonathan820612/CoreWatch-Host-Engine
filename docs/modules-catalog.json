@@ -517,6 +517,23 @@
       "defaultEnabled": true
     },
     {
+      "id": "boardmap",
+      "name": "Interactive Motherboard Blueprint (PCB & Sensor Map)",
+      "shortName": "Board Map",
+      "icon": "🗺️",
+      "group": "System & Administration",
+      "navSlot": "system",
+      "tabButtonId": "btnOpenBoardMap",
+      "panelId": "boardMapModal",
+      "description": "Editable, drag-and-snap SVG PCB motherboard diagram with live SuperIO fan RPMs, AIO pump binding, RGB zones, and custom sensor telemetry.",
+      "files": [
+        "ui\\board-map.js",
+        "ui\\board-map.css"
+      ],
+      "installerTypes": ["full", "gamer", "itpro"],
+      "defaultEnabled": true
+    },
+    {
       "id": "plugins",
       "name": "Plugins & Extension SDK",
       "shortName": "Plugins",

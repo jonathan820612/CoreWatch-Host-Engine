@@ -41,6 +41,7 @@
 * [🧩 Devices & Drivers](https://github.com/jonathan820612/CoreWatch-Host-Engine/wiki/Devices-and-Drivers)
 * [🗂️ File Organizer](https://github.com/jonathan820612/CoreWatch-Host-Engine/wiki/File-Organizer)
 * [🌡️ Thermal & Cooling Lab](https://github.com/jonathan820612/CoreWatch-Host-Engine/wiki/Thermal-and-Cooling-Lab)
+* [🗺️ Motherboard Blueprint](https://github.com/jonathan820612/CoreWatch-Host-Engine/wiki/Motherboard-Blueprint)
 * [🧩 Plugins & SDK](https://github.com/jonathan820612/CoreWatch-Host-Engine/wiki/Plugins-and-Extension-SDK)
 
 ### 🛠️ Developer & Releases

@@ -124,6 +124,7 @@ Name: "tabs\system\writewatch"; Description: "WriteWatch (Live SSD Write & Wear 
 Name: "tabs\system\devices"; Description: "Devices & Drivers Tree"; Types: full itpro
 Name: "tabs\system\organizer"; Description: "File Organizer"; Types: full essentials
 Name: "tabs\system\thermal"; Description: "Thermal & Cooling Lab (Temps, AIO/Pump, Fan Control & Health Diagnostics)"; Types: full essentials gamer developer itpro
+Name: "tabs\system\boardmap"; Description: "Interactive Motherboard Blueprint (Editable PCB & Live Sensor Map)"; Types: full gamer itpro
 Name: "tabs\system\plugins"; Description: "Plugins & Extension SDK (Native Rust & PowerShell Extensions)"; Types: full essentials gamer developer itpro
 
 ; Optional Companion Tools & Hardware Sensor Helper
@@ -443,6 +444,7 @@ begin
     AppendModuleIfSelected('tabs\system\devices', 'devices', ModList, NotFirst);
     AppendModuleIfSelected('tabs\system\organizer', 'organizer', ModList, NotFirst);
     AppendModuleIfSelected('tabs\system\thermal', 'thermal', ModList, NotFirst);
+    AppendModuleIfSelected('tabs\system\boardmap', 'boardmap', ModList, NotFirst);
     AppendModuleIfSelected('tabs\system\plugins', 'plugins', ModList, NotFirst);
 
     if not WizardIsComponentSelected('extras\sensors') then

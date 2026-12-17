@@ -2657,9 +2657,338 @@ function createModulesHub(invoke, helpers) {
         });
     }
 
+    let meshData = null;
+    function renderLanMesh(state) {
+        meshData = state;
+        const idEl = byId("mesh-identity");
+        const togBtn = byId("mesh-toggle-btn");
+        const pendingBox = byId("mesh-pending-box");
+        const discGrid = byId("mesh-discovered-grid");
+        const peersGrid = byId("mesh-peers-grid");
+        const auditRows = byId("mesh-audit-rows");
+        if (!idEl || !togBtn || !discGrid || !peersGrid) return;
+
+        if (state.enabled) {
+            idEl.textContent = `ONLINE · ${state.deviceName} · Port ${state.tcpPort} · MAC ${state.macAddress || "—"}`;
+            togBtn.textContent = "Disable LAN Mesh";
+            togBtn.className = "console-clear-btn btn-danger";
+        } else {
+            idEl.textContent = "LAN Mesh is OFF (zero listening ports, strict opt-in).";
+            togBtn.textContent = "Enable LAN Mesh";
+            togBtn.className = "console-clear-btn btn-accent-action";
+        }
+
+        if (pendingBox) {
+            pendingBox.replaceChildren();
+            pendingBox.hidden = !state.pendingRequests?.length;
+            for (const req of state.pendingRequests || []) {
+                const card = element("div", "mesh-pending-card");
+                const info = element("div", "");
+                info.append(
+                    element("strong", "", `🔐 Pairing Request from ${req.fromName} (${req.fromHost})`),
+                    element("div", "mod-card-sub", "Read this 6-digit PIN on the requesting PC to approve pairing:")
+                );
+                const right = element("div", "panel-actions");
+                const denyBtn = actionButton("Deny", () => void runMeshAction({ kind: "deny_pending", id: req.id }, denyBtn));
+                denyBtn.className = "console-clear-btn btn-danger";
+                right.append(element("span", "mesh-pin-code", req.pin), denyBtn);
+                card.append(info, right);
+                pendingBox.append(card);
+            }
+        }
+
+        discGrid.replaceChildren();
+        const unpaired = (state.discovered || []).filter((d) => !d.alreadyPaired);
+        for (const d of unpaired) {
+            const card = element("div", "mod-card");
+            const head = element("div", "mod-card-head");
+            head.append(element("strong", "", `🖥️ ${d.name}`), pill(`v${d.version}`, "info"));
+            const pairBtn = actionButton("🔗 Pair (6-Digit PIN)", () => void startPairFlow(d.host, d.port, d.name, pairBtn));
+            pairBtn.className = "console-clear-btn btn-accent-action";
+            const pairRow = element("div", "panel-actions");
+            pairRow.append(pairBtn);
+            card.append(
+                head,
+                element("div", "mod-card-sub mod-mono", `${d.host}:${d.port}${d.macAddress ? " · " + d.macAddress : ""}`),
+                pairRow
+            );
+            discGrid.append(card);
+        }
+
+        peersGrid.replaceChildren();
+        if (!state.peers?.length) {
+            peersGrid.append(element("div", "mod-card", state.enabled
+                ? "No paired LAN peers yet. Enable LAN Mesh on another PC on your Wi-Fi/LAN to auto-discover it here, or click 🔗 Pair by IP."
+                : "Enable LAN Mesh above to discover other PCs running RustCoreWatch on your local network."));
+        } else {
+            for (const p of state.peers) {
+                const card = element("div", "mod-card");
+                const head = element("div", "mod-card-head");
+                const tel = state.peerTelemetry?.[p.nodeId] || null;
+                head.append(
+                    element("strong", "", `🖥️ ${p.name}`),
+                    pill(tel ? `ONLINE · v${tel.version || "?"}` : "PAIRED", tel ? "ok" : "neutral")
+                );
+                card.append(
+                    head,
+                    element("div", "mod-card-sub mod-mono", `${p.host}:${p.port}${p.macAddress ? " · MAC " + p.macAddress : ""}`)
+                );
+                if (tel) {
+                    const chips = element("div", "panel-actions");
+                    if (tel.cpuPct != null) chips.append(pill(`CPU ${Math.round(tel.cpuPct)}%`, tel.cpuPct >= 85 ? "crit" : "info"));
+                    if (tel.cpuTempC != null) chips.append(pill(`CPU ${Math.round(tel.cpuTempC)}°C`, tel.cpuTempC >= 85 ? "crit" : "neutral"));
+                    if (tel.gpuTempC != null) chips.append(pill(`GPU ${Math.round(tel.gpuTempC)}°C`, tel.gpuTempC >= 85 ? "crit" : "neutral"));
+                    if (tel.ramPct != null) chips.append(pill(`RAM ${Math.round(tel.ramPct)}%`, tel.ramPct >= 88 ? "warn" : "ok"));
+                    if (tel.minDriveFreePct) chips.append(pill(`${tel.minDriveFreePct[0]} ${Math.round(tel.minDriveFreePct[1])}% free`, tel.minDriveFreePct[1] <= 10 ? "warn" : "neutral"));
+                    if (tel.uptimeHours != null) chips.append(pill(`Up ${tel.uptimeHours.toFixed(1)}h`, "neutral"));
+                    if (tel.activeProfile) chips.append(pill(tel.activeProfile, "neutral"));
+                    card.append(chips);
+                } else {
+                    const peerErr = state.peerErrors?.[p.nodeId];
+                    if (peerErr) {
+                        card.append(element("div", "mod-card-sub", `⚠️ Telemetry poll: ${peerErr}`));
+                    }
+                }
+                const perms = element("div", "mesh-perm-row");
+                perms.append(element("span", "mod-card-sub", "Allow peer to access my:"));
+                const mkPerm = (lbl, checked, field) => {
+                    const label = document.createElement("label");
+                    label.className = "settings-check";
+                    const cb = document.createElement("input");
+                    cb.type = "checkbox";
+                    cb.checked = checked;
+                    cb.addEventListener("change", () => {
+                        void runMeshAction({
+                            kind: "update_permissions",
+                            node_id: p.nodeId,
+                            allow_telemetry: field === "tel" ? cb.checked : p.allowTelemetry,
+                            allow_workspace: field === "ws" ? cb.checked : p.allowWorkspace,
+                            allow_alert_forwarding: field === "al" ? cb.checked : p.allowAlertForwarding
+                        });
+                    });
+                    label.append(cb, document.createTextNode(" " + lbl));
+                    return label;
+                };
+                perms.append(
+                    mkPerm("Telemetry", p.allowTelemetry, "tel"),
+                    mkPerm("Workspace (RGB/Drop/DiagX)", p.allowWorkspace, "ws"),
+                    mkPerm("Alerts", p.allowAlertForwarding, "al")
+                );
+                card.append(perms);
+
+                const acts = element("div", "panel-actions");
+                const addAct = (label, fn, cls = "console-clear-btn") => {
+                    const b = actionButton(label, () => void fn(b));
+                    b.className = cls;
+                    acts.append(b);
+                    return b;
+                };
+                const tools = state.installedTools || {};
+                const addToolAct = (label, key, fn) => {
+                    const installed = Boolean(tools[key]);
+                    const b = addAct(label, fn, `console-clear-btn ${installed ? "btn-tool-ok" : "btn-tool-missing"}`);
+                    b.title = installed ? `${label} is installed — click to launch` : `${label} is not installed — click to open download or install in App Center`;
+                    return b;
+                };
+                if (p.macAddress) addAct("⚡ Wake", (b) => runMeshAction({ kind: "wake_peer", node_id: p.nodeId }, b));
+                addToolAct("🖥️ RDP", "rdp", (b) => runMeshAction({ kind: "launch_tool", node_id: p.nodeId, tool: "rdp" }, b));
+                addToolAct("⌨️ SSH", "ssh", (b) => runMeshAction({ kind: "launch_tool", node_id: p.nodeId, tool: "ssh" }, b));
+                addToolAct("🖱️ Deskflow", "deskflow", (b) => runMeshAction({ kind: "launch_tool", node_id: p.nodeId, tool: "deskflow" }, b));
+                addToolAct("🖥️ RustDesk", "rustdesk", (b) => runMeshAction({ kind: "launch_tool", node_id: p.nodeId, tool: "rustdesk" }, b));
+                addToolAct("🎮 Moonlight", "moonlight", (b) => runMeshAction({ kind: "launch_tool", node_id: p.nodeId, tool: "moonlight" }, b));
+                addAct("📋 Clipboard", async (b) => {
+                    const text = await askDashboard(`Send Clipboard to ${p.name}`, "Text to copy to peer clipboard:", { label: "Clipboard Text" });
+                    if (text) await runMeshAction({ kind: "send_clipboard", node_id: p.nodeId, text }, b, { startMsg: `Sending ${text.length} char(s) to ${p.name}'s clipboard…` });
+                });
+                addAct("📁 Drop File", async (b) => {
+                    const fp = await invoke("pick_file", { initial: null }).catch(() => null);
+                    if (fp) await runMeshAction({ kind: "send_file", node_id: p.nodeId, file_path: fp }, b, { startMsg: `Encrypting & sending '${fp.split(/[\\/]/).pop()}' to ${p.name}…` });
+                });
+                addAct("🩺 DiagX", async (b) => {
+                    const pre = byId("mesh-diagx-pre");
+                    const res = await runMeshAction({ kind: "pull_diagx", node_id: p.nodeId }, b, { startMsg: `Pulling UltimaDiagX crash & health brief from ${p.name}…` });
+                    if (pre && res?.msg) {
+                        pre.hidden = false;
+                        pre.textContent = res.msg;
+                    }
+                });
+                addAct("Unpair", async (b) => {
+                    if (!(await confirmDashboardAction(`Unpair '${p.name}'?`, "Revoke this peer's DPAPI key and permissions?", "Unpair"))) return;
+                    await runMeshAction({ kind: "unpair", node_id: p.nodeId }, b);
+                }, "console-clear-btn btn-danger");
+                card.append(acts);
+                peersGrid.append(card);
+            }
+        }
+
+        if (auditRows) {
+            auditRows.replaceChildren();
+            if (!state.auditLog?.length) {
+                const tr = document.createElement("tr");
+                const td = element("td", "mod-card-sub", "No peer actions recorded yet.");
+                td.colSpan = 5;
+                tr.append(td);
+                auditRows.append(tr);
+            } else {
+                for (const a of state.auditLog) {
+                    const tr = document.createElement("tr");
+                    tr.append(
+                        element("td", "", fmtTime(a.timestampMs)),
+                        element("td", "", a.peerName),
+                        element("td", "", a.action),
+                        element("td", "", a.detail),
+                        (() => { const td = document.createElement("td"); td.append(pill(a.allowed ? "OK" : "DENIED", a.allowed ? "ok" : "crit")); return td; })()
+                    );
+                    auditRows.append(tr);
+                }
+            }
+        }
+    }
+
+    const meshConsoleLines = [];
+    function logMeshEvent(level, message) {
+        const logEl = byId("mesh-console-log");
+        const badge = byId("mesh-console-badge");
+        const stamp = new Date().toLocaleTimeString();
+        const prefix = level === "ok" ? "[OK]" : level === "err" ? "[ERR]" : "[INFO]";
+        const line = `${stamp} ${prefix} ${message}`;
+        meshConsoleLines.unshift(line);
+        if (meshConsoleLines.length > 150) meshConsoleLines.length = 150;
+        if (badge) {
+            badge.textContent = level === "ok" ? "OK" : level === "err" ? "ERROR" : "WORKING";
+            badge.className = `diag-pill diag-${level === "ok" ? "ok" : level === "err" ? "crit" : "neutral"}`;
+        }
+        if (logEl) {
+            const row = element("div", `mesh-log-row mesh-log-${level}`, line);
+            logEl.prepend(row);
+            while (logEl.children.length > 150) logEl.lastElementChild.remove();
+        }
+    }
+
+    async function runMeshAction(action, btn = null, opts = {}) {
+        return withBusy("lan-mesh", btn, async () => {
+            if (opts.startMsg) logMeshEvent("info", opts.startMsg);
+            try {
+                const [st, msg] = await invoke("lan_mesh_action", { action });
+                renderLanMesh(st);
+                show("homelab-status", msg);
+                if (!opts.silent) {
+                    logMeshEvent("ok", msg);
+                    toast(msg, "ok", 4500);
+                }
+                return { ok: true, msg };
+            } catch (err) {
+                const errText = String(err);
+                show("homelab-status", errText);
+                logMeshEvent("err", errText);
+                toast(errText, "crit", 7000);
+                return null;
+            }
+        });
+    }
+
+    function setHomelabSubtab(tab) {
+        const isMesh = tab !== "fleet";
+        const meshPane = byId("homelab-pane-mesh");
+        const fleetPane = byId("homelab-pane-fleet");
+        if (meshPane) meshPane.hidden = !isMesh;
+        if (fleetPane) fleetPane.hidden = isMesh;
+        byId("homelab-tab-mesh")?.classList.toggle("is-active", isMesh);
+        byId("homelab-tab-fleet")?.classList.toggle("is-active", !isMesh);
+        byId("homelab-tab-mesh")?.setAttribute("aria-selected", String(isMesh));
+        byId("homelab-tab-fleet")?.setAttribute("aria-selected", String(!isMesh));
+    }
+    byId("homelab-subtabs")?.addEventListener("click", (ev) => {
+        const btn = ev.target.closest("button[data-hl-tab]");
+        if (btn) setHomelabSubtab(btn.dataset.hlTab);
+    });
+    byId("mesh-console-copy")?.addEventListener("click", () => {
+        const text = meshConsoleLines.join("\n") || "No LAN Mesh activity logged yet.";
+        navigator.clipboard?.writeText(text)
+            .then(() => toast("Copied LAN Mesh Activity Log", "ok", 3000))
+            .catch(() => {});
+    });
+    byId("mesh-console-clear")?.addEventListener("click", () => {
+        meshConsoleLines.length = 0;
+        byId("mesh-console-log")?.replaceChildren();
+        const badge = byId("mesh-console-badge");
+        if (badge) { badge.textContent = "READY"; badge.className = "diag-pill diag-neutral"; }
+    });
+    byId("mesh-open-appcenter")?.addEventListener("click", () => {
+        document.querySelector('[data-view="apps"]')?.click();
+        byId("appmgr-tab-install")?.click();
+    });
+
+    async function startPairFlow(host, port, label, btn = null) {
+        const req = await runMeshAction({ kind: "request_pair", host, port }, btn);
+        if (!req?.ok) return;
+        const pin = await askDashboard(`Pair with ${label || host}`, "Enter the 6-digit PIN shown on the target PC:", { label: "6-Digit PIN" });
+        if (!pin) return;
+        const ok = await runMeshAction({ kind: "confirm_pair", host, port, pin }, btn);
+        if (ok?.ok) toast(ok.msg, "ok");
+    }
+
+    byId("mesh-toggle-btn")?.addEventListener("click", async (ev) => {
+        await runMeshAction({ kind: "set_enabled", enabled: !meshData?.enabled }, ev.currentTarget);
+        syncMeshPollTimer();
+    });
+    byId("mesh-refresh-btn")?.addEventListener("click", (ev) => void runMeshAction({ kind: "refresh_peers" }, ev.currentTarget));
+    byId("mesh-pair-ip-btn")?.addEventListener("click", async (ev) => {
+        const host = await askDashboard("Pair LAN PC by IP", "Enter private LAN IP address (e.g. 192.168.1.50):", { label: "Peer IP" });
+        if (!host) return;
+        await startPairFlow(host.trim(), 9179, host.trim(), ev.currentTarget);
+    });
+    byId("mesh-room-sync-btn")?.addEventListener("click", async (ev) => {
+        const profile = await askDashboard("Room-Wide Sync", "Enter System Profile ID to apply across paired PCs (e.g. normal, gaming, night), or leave blank:", { label: "Profile ID", value: "night" });
+        if (profile == null) return;
+        await runMeshAction({ kind: "sync_room", node_id: null, rgb_preset: null, profile_id: profile.trim() || null }, ev.currentTarget);
+    });
+    byId("mesh-clear-audit-btn")?.addEventListener("click", (ev) => void runMeshAction({ kind: "clear_audit_log" }, ev.currentTarget));
+
+    let meshPollTimer = null;
+    let meshPollTick = 0;
+    function syncMeshPollTimer() {
+        const panel = byId("viewHomelabPanel");
+        const active = Boolean(panel && !panel.hidden && meshData?.enabled);
+        if (active && !meshPollTimer) {
+            meshPollTimer = setInterval(async () => {
+                const p = byId("viewHomelabPanel");
+                if (!p || p.hidden || !meshData?.enabled) {
+                    clearInterval(meshPollTimer);
+                    meshPollTimer = null;
+                    return;
+                }
+                meshPollTick += 1;
+                if (meshData?.peers?.length && meshPollTick % 2 === 0) {
+                    const res = await invoke("lan_mesh_action", { action: { kind: "refresh_peers" } }).catch(() => null);
+                    if (Array.isArray(res) && res[0]) renderLanMesh(res[0]);
+                } else {
+                    const st = await invoke("lan_mesh_state").catch(() => null);
+                    if (st) renderLanMesh(st);
+                }
+            }, 3000);
+        } else if (!active && meshPollTimer) {
+            clearInterval(meshPollTimer);
+            meshPollTimer = null;
+        }
+    }
+
     async function loadHomelab() {
-        try { renderHomelab(await invoke("homelab_list")); }
-        catch (err) { show("homelab-status", String(err)); }
+        try {
+            const [nodes, mesh] = await Promise.all([
+                invoke("homelab_list"),
+                invoke("lan_mesh_state").catch(() => null),
+            ]);
+            renderHomelab(nodes);
+            if (mesh) {
+                renderLanMesh(mesh);
+                syncMeshPollTimer();
+                if (mesh.enabled && mesh.peers?.length) {
+                    const res = await invoke("lan_mesh_action", { action: { kind: "refresh_peers" } }).catch(() => null);
+                    if (Array.isArray(res) && res[0]) renderLanMesh(res[0]);
+                }
+            }
+        } catch (err) { show("homelab-status", String(err)); }
     }
 
     byId("homelab-proto-select")?.addEventListener("change", (ev) => {

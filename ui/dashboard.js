@@ -1735,6 +1735,8 @@ async function start() {
         await Promise.all([ensureStyle("style-modules.css"), ensureStyle("thermal-lab.css"), ensureScript("thermal-lab.js")]);
         withPanelsMounted(["viewThermalLabPanel"], () => { thermalLab = createThermalLab(invoke); });
         thermalLab?.setTemperatureUnit?.(temperatureUnit);
+        const bmBtn = byId("thermal-board-map-btn");
+        if (bmBtn) bmBtn.hidden = hiddenModules.includes("boardmap");
         return thermalLab;
     });
     const ensureGamepadLab = () => gamepadLab ? Promise.resolve(gamepadLab) : loadOnce("gamepad", async () => {
@@ -1797,7 +1799,13 @@ async function start() {
                 invoke,
                 getModuleState: () => preferences.getModuleState(),
                 setModuleState: (disabled, uninstalled) => preferences.setDisabledModules(disabled, uninstalled),
-                quickRunModule: (viewName) => void selectView(viewName, null, false, true),
+                quickRunModule: (viewName) => {
+                    if (viewName === "boardmap") {
+                        void window.openBoardMap?.(true);
+                        return;
+                    }
+                    void selectView(viewName, null, false, true);
+                },
                 confirmAction: confirmDashboardAction,
                 showToast
             })
@@ -1808,6 +1816,40 @@ async function start() {
         closeDropdowns();
         void ensureModuleHub().then((mh) => mh?.open?.());
     });
+
+    let boardMapCtrl = null;
+    let boardMapQuickRun = false;
+    const ensureBoardMap = () => boardMapCtrl ? Promise.resolve(boardMapCtrl) : loadOnce("boardmap", async () => {
+        await Promise.all([ensureStyle("board-map.css"), ensureScript("board-map.js")]);
+        boardMapCtrl = typeof createBoardMap === "function"
+            ? createBoardMap({
+                invoke,
+                byId,
+                element,
+                actionButton,
+                onClose: () => {
+                    if (boardMapQuickRun) {
+                        boardMapQuickRun = false;
+                        void invoke("set_quick_run_module", { module: null }).catch(() => {});
+                    }
+                }
+            })
+            : null;
+        return boardMapCtrl;
+    });
+    window.openBoardMap = async (quickRun = false) => {
+        if (!quickRun && hiddenModules.includes("boardmap")) {
+            showToast("Motherboard Blueprint is hidden/uninstalled in Modules Hub.", "info");
+            return;
+        }
+        if (quickRun) {
+            boardMapQuickRun = true;
+            await invoke("set_quick_run_module", { module: "boardmap" }).catch(() => {});
+        }
+        const m = await ensureBoardMap();
+        await m?.open?.();
+    };
+    byId("btnOpenBoardMap")?.addEventListener("click", () => void window.openBoardMap?.(false));
 
     // Lightweight header-bar bindings (Mode Pill, Alert Bell, '/' search shortcut) so modules-hub.js stays lazy on boot.
     let lastAlertBellCount = 0;
@@ -1913,6 +1955,16 @@ async function start() {
                 showToast(lastAntiCheatSummary, "ok");
             }
             lastAntiCheatActive = Boolean(st.active);
+            const meshPill = byId("hdrMeshPeerPill");
+            if (meshPill) {
+                const notice = await invoke("lan_mesh_active_peer").catch(() => null);
+                meshPill.hidden = !notice;
+                if (notice) {
+                    meshPill.title = `LAN Mesh: ${notice.peerName} (${notice.action})`;
+                    const lbl = meshPill.querySelector(".nav-btn-label");
+                    if (lbl) lbl.textContent = ` Peer: ${notice.peerName}`;
+                }
+            }
         } catch { /* ignore when command unavailable */ }
     }
     byId("btnHeaderAntiCheatSafe")?.addEventListener("click", () => {
@@ -2321,6 +2373,11 @@ async function start() {
         diagnosticsAvailable = !disabled.includes("diagx");
         const alertsBell = byId("btnHeaderAlertsBell");
         if (alertsBell) alertsBell.hidden = disabled.includes("alerts");
+        const boardMapHidden = disabled.includes("boardmap");
+        const dashBoardMapBtn = byId("btnOpenBoardMap");
+        if (dashBoardMapBtn) dashBoardMapBtn.hidden = boardMapHidden;
+        const thermalBoardMapBtn = byId("thermal-board-map-btn");
+        if (thermalBoardMapBtn) thermalBoardMapBtn.hidden = boardMapHidden;
         const modeDropdown = byId("navModePillDropdown");
         if (modeDropdown) modeDropdown.hidden = disabled.includes("profiles");
         const netAssign = byId("lblNetAssignment");
@@ -3193,6 +3250,7 @@ async function start() {
         { cat: "Window", label: "🔓 Unlock Micro-HUD Click-Through", hint: "Restore mouse interaction on Micro-HUD", run: () => void invoke("hud_action", { action: { kind: "set_click_through", enabled: false } }).then(() => showToast("Micro-HUD click-through unlocked", "info")).catch(() => {}) },
         { cat: "Action", label: "🧩 Open Plugins & Extension SDK", hint: "Manage community plugins & starter generator", hidden: () => hiddenModules.includes("plugins"), run: () => void selectView("plugins") },
         { cat: "Action", label: "🌡️ Thermal & Cooling Lab", hint: "All temps, AIO/pump, PWM curves & fan health", hidden: () => hiddenModules.includes("thermal"), run: () => void selectView("thermal") },
+        { cat: "Action", label: "🗺️ Interactive Motherboard Blueprint", hint: "Visual PCB map of fan headers, AIO pump, M.2 slots & live sensors", hidden: () => hiddenModules.includes("boardmap"), run: () => void window.openBoardMap?.(false) },
         { cat: "Action", label: "🩺 Run Fan & Pump Health Check", hint: "Verify PWM response & detect worn fan bearings", hidden: () => hiddenModules.includes("thermal"), run: () => { void selectView("thermal").then(() => byId("thermal-run-check")?.click()); } },
         { cat: "Action", label: "↩ Reset All Fans to Hardware Auto", hint: "Restore BIOS/firmware fan curves immediately", hidden: () => hiddenModules.includes("thermal"), run: () => void invoke("thermal_action", { action: { kind: "reset_all_auto" } }).then(() => showToast("All fans restored to Auto", "ok")).catch((e) => showToast(String(e), "crit")) },
         { cat: "Action", label: "📑 Toggle Live System Console Mode", hint: "Stream live Windows Event Logs, processes & services", run: () => { void selectView("dashboard").then(() => void setLiveSystemConsole(!liveConsoleActive, true)); } },

@@ -50,9 +50,9 @@ For all shipped features and past changelogs, see **[Release Notes](https://gith
 
 ## 4. CoreWatch LAN Mesh (Multi-PC Discovery & Safe Control)
 
-- [ ] **Phase 1 — Opt-In LAN Discovery, 6-Digit PIN Pairing & Telemetry Wall**
+- [x] **Phase 1 — Opt-In LAN Discovery, 6-Digit PIN Pairing & Telemetry Wall** *(Implemented on `dev-beta`)*
   - Zero-config opt-in LAN auto-discovery (`OFF` by default, private LAN only), 6-digit PIN + target-PC confirmation pairing with DPAPI-pinned keys, unified multi-PC live telemetry wall, Cross-PC Watchdog alert forwarding, and 1-click **Wake-on-LAN / SSH / RDP** launchers.
-- [ ] **Phase 2 — Workspace & Room-Wide Controls**
+- [x] **Phase 2 — Workspace & Room-Wide Controls** *(Implemented on `dev-beta`)*
   - Per-peer granular permission tiers with a visible active-peer banner & local audit log, **Room-Wide RGB & Profile/Scene Sync**, **Encrypted LAN Quick-Drop** (clipboard & file send to Downloads), remote **UltimaDiagX** crash-brief pull, and 1-click launchers for signed external KVM / remote-screen tools (**Deskflow / Input Leap**, **RustDesk**, **Moonlight / Sunshine**) — avoiding raw `SendInput` / RAT patterns inside `RustCoreWatch.exe`.
 - [ ] **Phase 3 — Remote Power & Fleet Maintenance** — **`🔐 Requires Signed Installer`**
   - Cancelable remote **Sleep / Lock / Restart** (15-second warning toast on the target PC), remote **WinGet / GPU Driver** update triggers, and unattended background peer service mode.

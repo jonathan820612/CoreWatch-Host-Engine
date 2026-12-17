@@ -211,7 +211,7 @@ function createThermalLab(invoke) {
                 aio.cpuCoolantDeltaC != null ? `Δ ${aio.cpuCoolantDeltaC}°C` : null,
                 aio.flowLph != null ? `${aio.flowLph} L/h` : null
             ].filter(Boolean).join(" · ") || aio.status
-            : "Motherboard PUMP_FAN / USB AIO auto-detected");
+            : "Auto-detect found none — select header below");
 
         // Findings / End-of-Life Diagnostic Alerts
         const silencedList = Array.isArray(snap.silencedAlerts) ? snap.silencedAlerts : [];
@@ -266,6 +266,34 @@ function createThermalLab(invoke) {
                 if (aio.cpuCoolantDeltaC != null) right.append(element("span", "", `CPU↔Coolant Δ: `), element("strong", "", `${aio.cpuCoolantDeltaC}°C`));
                 if (aio.flowLph != null) right.append(element("span", "", `Flow: `), element("strong", "", `${aio.flowLph} L/h`));
             }
+            const pickerWrap = element("label", "thermal-aio-picker");
+            pickerWrap.append(document.createTextNode("AIO Header: "));
+            const sel = document.createElement("select");
+            sel.id = "thermal-aio-header-select";
+            sel.className = "tab-sort-select";
+            sel.setAttribute("aria-label", "Select motherboard header for AIO pump");
+            const autoOpt = document.createElement("option");
+            autoOpt.value = "";
+            autoOpt.textContent = "Auto-Detect (USB AIO / PUMP_FAN)";
+            sel.append(autoOpt);
+            for (const f of snap.fans) {
+                if (f.role === "gpu") continue;
+                const opt = document.createElement("option");
+                opt.value = f.id;
+                opt.textContent = `${f.name} (${f.rpm != null ? f.rpm + " RPM" : "—"})`;
+                sel.append(opt);
+            }
+            sel.value = snap.aioPumpHeader || "";
+            sel.addEventListener("change", () => {
+                const chosen = sel.value || null;
+                const chosenLabel = sel.options[sel.selectedIndex]?.textContent || "Auto-Detect";
+                void runAction(
+                    { kind: "set_aio_pump_header", channel_id: chosen },
+                    chosen ? `Assigned AIO pump header: ${chosenLabel}` : "AIO header set to Auto-Detect"
+                );
+            });
+            pickerWrap.append(sel);
+            right.append(pickerWrap);
             aioBox.append(left, right);
         }
 
@@ -735,6 +763,8 @@ function createThermalLab(invoke) {
             }
         }
     });
+
+    byId("thermal-board-map-btn")?.addEventListener("click", () => window.openBoardMap?.());
 
     async function poll() {
         if (!visible) return;

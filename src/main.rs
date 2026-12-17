@@ -32,6 +32,7 @@ mod hw_sensors;
 mod input_lab;
 mod installed_apps;
 mod jira;
+mod lan_mesh;
 mod module_access;
 mod native;
 mod net_traffic;
@@ -2009,6 +2010,9 @@ pub(crate) fn perform_safe_shutdown(app: &tauri::AppHandle) {
     let power_watcher = app
         .try_state::<Arc<power_resume::PowerResumeWatcher>>()
         .map(|s| s.inner().clone());
+    let lan_mesh = app
+        .try_state::<Arc<lan_mesh::LanMeshEngine>>()
+        .map(|s| s.inner().clone());
 
     let (done_tx, done_rx) = std::sync::mpsc::channel::<()>();
     let _ = thread::Builder::new()
@@ -2031,6 +2035,9 @@ pub(crate) fn perform_safe_shutdown(app: &tauri::AppHandle) {
                 d.write_watch.stop_watcher();
                 d.dropout_recorder.stop();
                 d.net_traffic.stop();
+            }
+            if let Some(mesh) = lan_mesh {
+                mesh.stop();
             }
             crate::gamepad::stop_all_rumble();
             crate::input_lab::stop_if_running();
@@ -4053,6 +4060,98 @@ async fn open_gpu_driver_url(url: String) -> Result<String, String> {
 }
 
 #[tauri::command]
+async fn open_board_manual_search(model: String) -> Result<String, String> {
+    let trimmed = model.trim();
+    if trimmed.is_empty() {
+        return Err("Enter a motherboard model name first.".into());
+    }
+    let mut encoded = String::with_capacity(trimmed.len() + 16);
+    for b in trimmed.bytes() {
+        if b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.') {
+            encoded.push(b as char);
+        } else if b == b' ' {
+            encoded.push('+');
+        } else {
+            encoded.push_str(&format!("%{b:02X}"));
+        }
+    }
+    let url =
+        format!("https://www.google.com/search?q={encoded}+motherboard+specifications+manual");
+    tauri::async_runtime::spawn_blocking(move || {
+        dashboard_actions::shell_open(&url, None, false)?;
+        Ok(format!("Opened specs & manual search for '{model}'."))
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+fn sanitize_board_key(raw: &str) -> Result<String, String> {
+    let clean: String = raw
+        .trim()
+        .chars()
+        .filter(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_'))
+        .take(64)
+        .collect();
+    if clean.is_empty() {
+        return Err("Invalid motherboard layout key.".into());
+    }
+    Ok(clean)
+}
+
+fn board_layouts_dir(store: &preferences::Store) -> Result<std::path::PathBuf, String> {
+    let base = store
+        .directory()
+        .ok_or_else(|| "App data directory unavailable.".to_string())?;
+    Ok(base.join("board-layouts"))
+}
+
+#[tauri::command]
+async fn board_map_load(
+    store: State<'_, Arc<preferences::Store>>,
+    board_key: String,
+) -> Result<Option<String>, String> {
+    let clean = sanitize_board_key(&board_key)?;
+    let path = board_layouts_dir(&store)?.join(format!("{clean}.json"));
+    if !path.is_file() {
+        return Ok(None);
+    }
+    let text = std::fs::read_to_string(&path)
+        .map_err(|e| format!("Failed reading board layout '{}': {e}", path.display()))?;
+    Ok(Some(text))
+}
+
+#[tauri::command]
+async fn board_map_save(
+    store: State<'_, Arc<preferences::Store>>,
+    board_key: String,
+    json: String,
+) -> Result<String, String> {
+    let clean = sanitize_board_key(&board_key)?;
+    if json.len() > 262_144 {
+        return Err("Board layout JSON exceeds 256 KB limit.".into());
+    }
+    serde_json::from_str::<serde_json::Value>(&json)
+        .map_err(|e| format!("Invalid board layout JSON: {e}"))?;
+    let dir = board_layouts_dir(&store)?;
+    std::fs::create_dir_all(&dir)
+        .map_err(|e| format!("Failed creating '{}': {e}", dir.display()))?;
+    let path = dir.join(format!("{clean}.json"));
+    secrets::write_bytes_atomic(&path, json.as_bytes());
+    Ok(path.display().to_string())
+}
+
+#[tauri::command]
+async fn board_map_open_folder(
+    store: State<'_, Arc<preferences::Store>>,
+) -> Result<String, String> {
+    let dir = board_layouts_dir(&store)?;
+    std::fs::create_dir_all(&dir)
+        .map_err(|e| format!("Failed creating '{}': {e}", dir.display()))?;
+    dashboard_actions::open_directory(&dir)?;
+    Ok(dir.display().to_string())
+}
+
+#[tauri::command]
 async fn install_gpu_driver(url: String, version: String) -> Result<String, String> {
     tauri::async_runtime::spawn_blocking(move || devices::install_gpu_driver(&url, &version))
         .await
@@ -4129,6 +4228,150 @@ async fn homelab_action(
 ) -> Result<(Vec<homelab::HomelabNode>, String), String> {
     let mgr = mgr.inner().clone();
     tauri::async_runtime::spawn_blocking(move || mgr.execute(action))
+        .await
+        .map_err(|e| e.to_string())?
+}
+
+struct MainMeshHost {
+    app: tauri::AppHandle,
+    state: Arc<Dashboard>,
+    hub: Arc<telemetry_hub::TelemetryHub>,
+    alerts: Arc<smart_alerts::AlertsEngine>,
+    profiles: Arc<profiles::ProfileManager>,
+    rgb: Arc<rgb_studio::RgbEngine>,
+}
+
+impl lan_mesh::MeshHostCallbacks for MainMeshHost {
+    fn local_telemetry(&self) -> lan_mesh::PeerTelemetrySnapshot {
+        let f = self.hub.latest();
+        let active_profile = self.profiles.snapshot().active_id;
+        lan_mesh::PeerTelemetrySnapshot {
+            cpu_pct: f.cpu_pct,
+            cpu_temp_c: f.cpu_temp_c,
+            gpu_temp_c: f.gpu_temp_c,
+            gpu_power_w: f.gpu_power_w,
+            ram_pct: f.ram_pct,
+            rx_bps: f.rx_bps,
+            tx_bps: f.tx_bps,
+            min_drive_free_pct: f.min_drive_free_pct,
+            uptime_hours: windows_uptime_hours(),
+            pending_reboot: false,
+            active_profile,
+            version: env!("CARGO_PKG_VERSION").to_owned(),
+            active_alerts_count: self.alerts.unread_count(),
+        }
+    }
+
+    fn local_diagx_brief(&self) -> lan_mesh::RemoteDiagxBrief {
+        let guard = lock_or_recover(&self.state.diagnostics_report);
+        let Some(rep) = guard.as_ref() else {
+            return lan_mesh::RemoteDiagxBrief {
+                score: None,
+                grade: "Not scanned yet".into(),
+                ..Default::default()
+            };
+        };
+        let critical_count = rep.events.iter().filter(|e| e.record.level == 1).count();
+        let error_count = rep.events.iter().filter(|e| e.record.level == 2).count();
+        let score = 100u32
+            .saturating_sub((critical_count as u32).saturating_mul(15).min(45))
+            .saturating_sub((error_count as u32).saturating_mul(2).min(30));
+        let grade = if score >= 85 {
+            "Healthy"
+        } else if score >= 65 {
+            "Advisory"
+        } else {
+            "Degraded"
+        };
+        let recent_events = rep
+            .events
+            .iter()
+            .filter(|e| e.record.level <= 2)
+            .take(6)
+            .map(|e| {
+                format!(
+                    "{} ({}): {}",
+                    e.record.provider, e.record.event_id, e.summary
+                )
+            })
+            .collect();
+        lan_mesh::RemoteDiagxBrief {
+            score: Some(score),
+            grade: grade.to_owned(),
+            critical_count,
+            error_count,
+            crash_headline: rep
+                .last_crash
+                .as_ref()
+                .map(|c| format!("{} (Event {})", c.provider, c.event_id)),
+            recent_events,
+        }
+    }
+
+    fn on_forwarded_alert(&self, peer_name: &str, rule_name: &str, severity: &str, message: &str) {
+        self.alerts
+            .record_external_alert(&format!("[{peer_name}] {rule_name}"), severity, message);
+    }
+
+    fn on_sync_request(
+        &self,
+        _peer_name: &str,
+        rgb_preset: Option<&str>,
+        profile_id: Option<&str>,
+    ) -> Result<String, String> {
+        let mut parts = Vec::new();
+        if let Some(id) = profile_id.map(str::trim).filter(|s| !s.is_empty()) {
+            let (_, msg) = self
+                .profiles
+                .execute(profiles::ProfileAction::Activate { id: id.to_owned() })?;
+            parts.push(msg);
+        }
+        if let Some(preset) = rgb_preset.map(str::trim).filter(|s| !s.is_empty()) {
+            let _ = self.rgb.execute(rgb_studio::RgbAction::ApplyPreset {
+                id: preset.to_owned(),
+            })?;
+            parts.push(format!("RGB preset '{preset}'"));
+        }
+        if parts.is_empty() {
+            Ok("Sync acknowledged".into())
+        } else {
+            Ok(parts.join(" + "))
+        }
+    }
+
+    fn on_clipboard_received(&self, _peer_name: &str, text: &str) -> Result<(), String> {
+        lan_mesh::write_windows_clipboard_text(text)
+    }
+
+    fn on_file_received(&self, peer_name: &str, saved_path: &std::path::Path) {
+        let _ = &self.app;
+        self.alerts.record_external_alert(
+            &format!("LAN File Drop from {peer_name}"),
+            "info",
+            &format!("Saved to {}", saved_path.display()),
+        );
+    }
+}
+
+#[tauri::command]
+fn lan_mesh_state(mesh: State<'_, Arc<lan_mesh::LanMeshEngine>>) -> lan_mesh::LanMeshState {
+    mesh.snapshot()
+}
+
+#[tauri::command]
+fn lan_mesh_active_peer(
+    mesh: State<'_, Arc<lan_mesh::LanMeshEngine>>,
+) -> Option<lan_mesh::ActivePeerNotice> {
+    mesh.active_peer_banner()
+}
+
+#[tauri::command]
+async fn lan_mesh_action(
+    mesh: State<'_, Arc<lan_mesh::LanMeshEngine>>,
+    action: lan_mesh::LanMeshAction,
+) -> Result<(lan_mesh::LanMeshState, String), String> {
+    let mesh = mesh.inner().clone();
+    tauri::async_runtime::spawn_blocking(move || mesh.execute(action))
         .await
         .map_err(|e| e.to_string())?
 }
@@ -5023,8 +5266,16 @@ fn start_details_worker(
                 } else {
                     false
                 };
-                if fired_any && rgb_active {
-                    rgb.trigger_alert_flash();
+                if fired_any {
+                    if rgb_active {
+                        rgb.trigger_alert_flash();
+                    }
+                    if let Some(mesh) = app.try_state::<Arc<lan_mesh::LanMeshEngine>>()
+                        && mesh.is_enabled()
+                        && let Some(ev) = alerts.latest_events(1).into_iter().next()
+                    {
+                        mesh.forward_alert(&ev.rule_name, &ev.severity, &ev.message);
+                    }
                 }
                 continue;
             }
@@ -5130,8 +5381,16 @@ fn start_details_worker(
                 } else {
                     false
                 };
-                if fired_any && rgb_active {
-                    rgb.trigger_alert_flash();
+                if fired_any {
+                    if rgb_active {
+                        rgb.trigger_alert_flash();
+                    }
+                    if let Some(mesh) = app.try_state::<Arc<lan_mesh::LanMeshEngine>>()
+                        && mesh.is_enabled()
+                        && let Some(ev) = alerts.latest_events(1).into_iter().next()
+                    {
+                        mesh.forward_alert(&ev.rule_name, &ev.severity, &ev.message);
+                    }
                 }
                 // Feed Long-Term Telemetry Historian (auto-throttled to 30s buckets)
                 let (pump_rpm, top_fan_rpm, cooling_health, storage_max_c) = app
@@ -5888,11 +6147,18 @@ fn main() {
             steam_profile_action,
             check_gpu_driver_update,
             open_gpu_driver_url,
+            open_board_manual_search,
+            board_map_load,
+            board_map_save,
+            board_map_open_folder,
             install_gpu_driver,
             phone_link_snapshot,
             phone_link_action,
             homelab_list,
             homelab_action,
+            lan_mesh_state,
+            lan_mesh_active_peer,
+            lan_mesh_action,
             wsl_state,
             wsl_action,
             sharing_list,
@@ -6166,7 +6432,7 @@ fn main() {
             let initial = store.state().settings;
             *lock_or_recover(&state.window_lock_mode) = initial.window_lock_mode;
             app.manage(store);
-            app.manage(profiles_mgr);
+            app.manage(profiles_mgr.clone());
             app.manage(rgb_engine.clone());
             app.manage(thermal_engine.clone());
             if !state.smoke_test {
@@ -6258,6 +6524,21 @@ fn main() {
             );
             let telemetry_hub = telemetry_hub::TelemetryHub::new();
             app.manage(telemetry_hub.clone());
+            let mesh_host = Arc::new(MainMeshHost {
+                app: app.handle().clone(),
+                state: state.clone(),
+                hub: telemetry_hub.clone(),
+                alerts: alerts_engine.clone(),
+                profiles: profiles_mgr,
+                rgb: rgb_engine.clone(),
+            });
+            let lan_mesh_engine = lan_mesh::LanMeshEngine::open(data_dir.as_deref(), mesh_host);
+            lan_mesh_engine.start_if_opted_in(
+                state.smoke_test,
+                app.state::<Arc<preferences::Store>>()
+                    .module_available("homelab"),
+            );
+            app.manage(lan_mesh_engine);
             start_fast_worker(
                 app.handle().clone(),
                 state.clone(),

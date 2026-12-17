@@ -28,7 +28,7 @@ This wiki mirrors the **exact navigation bar and module layout inside RustCoreWa
 3. **[🐧 WSL Manager](https://github.com/jonathan820612/CoreWatch-Host-Engine/wiki/WSL-Manager)**
 4. **[🐳 Docker & Dev Services](https://github.com/jonathan820612/CoreWatch-Host-Engine/wiki/Docker-and-Dev-Services)**
 5. **[🔐 SSH & Certificates](https://github.com/jonathan820612/CoreWatch-Host-Engine/wiki/SSH-and-Certificates)**
-6. **[🌐 Multi-PC / Homelab](https://github.com/jonathan820612/CoreWatch-Host-Engine/wiki/Multi-PC-Homelab)**
+6. **[🌐 Multi-PC / Homelab](https://github.com/jonathan820612/CoreWatch-Host-Engine/wiki/Multi-PC-Homelab)** *(Proxmox VE, Fleet Agents & CoreWatch LAN Mesh)*
 
 ---
 
@@ -61,7 +61,8 @@ This wiki mirrors the **exact navigation bar and module layout inside RustCoreWa
 7. **[🧩 Devices & Drivers](https://github.com/jonathan820612/CoreWatch-Host-Engine/wiki/Devices-and-Drivers)**
 8. **[🗂️ File Organizer](https://github.com/jonathan820612/CoreWatch-Host-Engine/wiki/File-Organizer)**
 9. **[🌡️ Thermal & Cooling Lab](https://github.com/jonathan820612/CoreWatch-Host-Engine/wiki/Thermal-and-Cooling-Lab)**
-10. **[🧩 Plugins & Extension SDK](https://github.com/jonathan820612/CoreWatch-Host-Engine/wiki/Plugins-and-Extension-SDK)**
+10. **[🗺️ Motherboard Blueprint](https://github.com/jonathan820612/CoreWatch-Host-Engine/wiki/Motherboard-Blueprint)** *(Optional Editable PCB & Sensor Map)*
+11. **[🧩 Plugins & Extension SDK](https://github.com/jonathan820612/CoreWatch-Host-Engine/wiki/Plugins-and-Extension-SDK)**
 
 ---
 

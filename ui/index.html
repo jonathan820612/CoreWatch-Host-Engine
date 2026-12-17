@@ -105,6 +105,7 @@
         <div class="header-right-group">
             <button id="status" type="button" role="status" title="Left-click: Cycle Telemetry (Live → Paused → Off) · Right-click: Choose mode directly">Starting telemetry…</button>
             <button id="btnHeaderAntiCheatSafe" class="tab-btn nav-anticheat-pill" type="button" hidden title="Anti-Cheat Safe Mode active">🛡️<span class="nav-btn-label"> AC Safe</span></button>
+            <button id="hdrMeshPeerPill" class="tab-btn nav-anticheat-pill" type="button" hidden title="Active LAN Mesh Peer interaction">🔗<span class="nav-btn-label"> Peer</span></button>
             <button id="btnHeaderModuleHub" class="tab-btn nav-util-btn" type="button" title="Module Hub — Smart Recommendations, Role Bundles, Quick Run &amp; Stack Codes">🧩<span class="nav-btn-label"> Modules</span></button>
             <button id="btnHeaderAlertsBell" class="tab-btn nav-alert-btn" type="button" aria-label="Smart Alerts &amp; Watchdog Rules" title="Smart Alerts &amp; Watchdog Rules">🔔<span id="lblHeaderAlertsCount" class="nav-alert-count" hidden>0</span></button>
             <span class="header-sep" aria-hidden="true"></span>
@@ -300,7 +301,7 @@
         <div class="dashboard-card" data-card-id="infra" data-card-title="🛠️ System Infrastructure">
             <h2 data-abbr="🛠️ SYSTEM INFRASTRUCTURE|🛠️ SYS. INFRASTRUCTURE|🛠️ INFRASTRUCTURE|🛠️ INFRA.">🛠️ SYSTEM INFRASTRUCTURE</h2>
             <div class="metric-group" data-metric-key="infra-board">
-                <div class="data-field-split"><span>📟 Motherboard:</span> <strong id="lblMotherboard">—</strong></div>
+                <div class="data-field-split"><span>📟 Motherboard:</span> <span class="panel-actions"><strong id="lblMotherboard">—</strong><button id="btnOpenBoardMap" class="console-clear-btn board-map-trigger" type="button" title="Open Interactive Motherboard Diagram">🗺️ Map</button></span></div>
                 <div class="data-field-split"><span>🧬 BIOS Version:</span> <strong id="lblBiosVersion">—</strong></div>
             </div>
             <div class="metric-group" data-metric-key="infra-power">
@@ -1066,6 +1067,36 @@
             <button type="button" class="mod-filter-pill" data-startup-filter="broken">⚠ Missing Target</button>
         </div>
         <div class="mod-scroll">
+            <section id="lan-mesh-section" class="mesh-section">
+                <div class="mod-card-head">
+                    <div>
+                        <strong>🕸️ CoreWatch LAN Mesh (Opt-In Peer Discovery &amp; Room Control)</strong>
+                        <div id="mesh-identity" class="mod-card-sub mod-mono">LAN Mesh is OFF (zero listening ports).</div>
+                    </div>
+                    <div class="panel-actions">
+                        <button id="mesh-toggle-btn" class="console-clear-btn" type="button">Enable LAN Mesh</button>
+                        <button id="mesh-refresh-btn" class="console-clear-btn" type="button">↻ Poll Peers</button>
+                        <button id="mesh-pair-ip-btn" class="console-clear-btn" type="button">🔗 Pair by IP</button>
+                        <button id="mesh-room-sync-btn" class="console-clear-btn btn-accent-action" type="button">🌈 Room Sync</button>
+                    </div>
+                </div>
+                <div id="mesh-pending-box" class="mesh-pending-box" hidden></div>
+                <div id="mesh-discovered-grid" class="mod-grid"></div>
+                <div id="mesh-peers-grid" class="mod-grid"></div>
+                <pre id="mesh-diagx-pre" class="mod-pre" hidden></pre>
+                <details class="dashboard-option-group mod-collapsible">
+                    <summary>📜 Local Peer Audit Log</summary>
+                    <div class="panel-actions" style="margin:6px 0;">
+                        <button id="mesh-clear-audit-btn" class="console-clear-btn btn-danger" type="button">Clear Audit Log</button>
+                    </div>
+                    <div class="mod-table-wrap">
+                        <table class="mod-table">
+                            <thead><tr><th>Time</th><th>Peer</th><th>Action</th><th>Detail</th><th>Result</th></tr></thead>
+                            <tbody id="mesh-audit-rows"></tbody>
+                        </table>
+                    </div>
+                </details>
+            </section>
             <details class="dashboard-option-group mod-collapsible">
                 <summary>+ Add HKCU Startup Entry</summary>
                 <form id="startup-add-form" class="mod-form">
@@ -1310,6 +1341,36 @@
         <p id="backup-status" class="mod-status" role="status">Native Windows Robocopy incremental &amp; mirror backup jobs with dry-run previews.</p>
         <div class="mod-card-sub" style="padding: 0 2px;">🛡️ <strong>Mirror (/MIR) Guardrails:</strong> Automatically aborts if the source folder is empty/unmounted, blocks nested source/destination overlap, and blocks protected Windows targets. Run <strong>Dry-Run</strong> before first sync.</div>
         <div class="mod-scroll">
+            <section id="lan-mesh-section" class="mesh-section">
+                <div class="mod-card-head">
+                    <div>
+                        <strong>🕸️ CoreWatch LAN Mesh (Opt-In Peer Discovery &amp; Room Control)</strong>
+                        <div id="mesh-identity" class="mod-card-sub mod-mono">LAN Mesh is OFF (zero listening ports).</div>
+                    </div>
+                    <div class="panel-actions">
+                        <button id="mesh-toggle-btn" class="console-clear-btn" type="button">Enable LAN Mesh</button>
+                        <button id="mesh-refresh-btn" class="console-clear-btn" type="button">↻ Poll Peers</button>
+                        <button id="mesh-pair-ip-btn" class="console-clear-btn" type="button">🔗 Pair by IP</button>
+                        <button id="mesh-room-sync-btn" class="console-clear-btn btn-accent-action" type="button">🌈 Room Sync</button>
+                    </div>
+                </div>
+                <div id="mesh-pending-box" class="mesh-pending-box" hidden></div>
+                <div id="mesh-discovered-grid" class="mod-grid"></div>
+                <div id="mesh-peers-grid" class="mod-grid"></div>
+                <pre id="mesh-diagx-pre" class="mod-pre" hidden></pre>
+                <details class="dashboard-option-group mod-collapsible">
+                    <summary>📜 Local Peer Audit Log</summary>
+                    <div class="panel-actions" style="margin:6px 0;">
+                        <button id="mesh-clear-audit-btn" class="console-clear-btn btn-danger" type="button">Clear Audit Log</button>
+                    </div>
+                    <div class="mod-table-wrap">
+                        <table class="mod-table">
+                            <thead><tr><th>Time</th><th>Peer</th><th>Action</th><th>Detail</th><th>Result</th></tr></thead>
+                            <tbody id="mesh-audit-rows"></tbody>
+                        </table>
+                    </div>
+                </details>
+            </section>
             <details class="dashboard-option-group mod-collapsible">
                 <summary>+ Create Backup Job</summary>
                 <form id="backup-add-form" class="mod-form">
@@ -1519,22 +1580,101 @@
                 <button id="homelab-import-ssh" class="console-clear-btn" type="button">📥 Import ~/.ssh/config</button>
             </div>
         </div>
-        <p id="homelab-status" class="mod-status" role="status">Monitor secondary desktops, servers, Proxmox VE clusters (VMs &amp; LXC control), or NAS devices via CoreWatch Fleet Agent or fast parallel HTTP/HTTPS/ICMP/TCP probes.</p>
+        <p id="homelab-status" class="mod-status" role="status">Switch between CoreWatch LAN Mesh (peer discovery, encrypted Quick-Drop, remote tools) and Homelab &amp; Proxmox Fleet monitoring.</p>
         <div id="homelab-kpi" class="mod-kpi-strip"></div>
+        <div id="homelab-subtabs" class="mod-filter-bar" role="tablist" aria-label="Homelab Sections" style="margin-bottom:8px;">
+            <button id="homelab-tab-mesh" type="button" class="mod-filter-pill is-active" data-hl-tab="mesh" role="tab" aria-selected="true">🕸️ CoreWatch LAN Mesh</button>
+            <button id="homelab-tab-fleet" type="button" class="mod-filter-pill" data-hl-tab="fleet" role="tab" aria-selected="false">🌐 Homelab &amp; Proxmox Fleet</button>
+        </div>
         <div class="mod-scroll">
-            <details class="dashboard-option-group mod-collapsible">
-                <summary>+ Add Homelab / Fleet Agent Node</summary>
-                <form id="homelab-add-form" class="mod-form">
-                    <label>Name<input name="name" class="tab-search-input" placeholder="TrueNAS / RenderNode" required></label>
-                    <label>Host / IP<input name="host" class="tab-search-input" placeholder="192.168.1.20" required></label>
-                    <label>Protocol<select name="protocol" id="homelab-proto-select" class="tab-sort-select"><option value="agent">🛰️ CoreWatch Agent (9177)</option><option value="proxmox">🟠 Proxmox VE (8006)</option><option value="ssh">SSH (22)</option><option value="http">HTTP (80)</option><option value="https">HTTPS (443)</option><option value="rdp">RDP (3389)</option><option value="icmp">ICMP Ping</option><option value="winrm">WinRM (5985)</option><option value="tcp">TCP</option></select></label>
-                    <label>Port<input name="port" id="homelab-port-input" type="number" class="tab-search-input" value="9177"></label>
-                    <label>Role<input name="role" class="tab-search-input" placeholder="Proxmox / NAS / Server / Fleet"></label>
-                    <label>API / Agent Token (optional)<input name="token" id="homelab-token-input" type="password" class="tab-search-input" placeholder="Agent Bearer or Proxmox user@pam!id=secret"></label>
-                    <button class="console-clear-btn btn-accent-action" type="submit">+ Add Node</button>
-                </form>
-            </details>
-            <div id="homelab-grid" class="mod-grid"></div>
+            <div id="homelab-pane-mesh">
+                <section id="lan-mesh-section" class="mesh-section">
+                    <div class="mod-card-head">
+                        <div>
+                            <strong>🕸️ CoreWatch LAN Mesh (Opt-In Peer Discovery &amp; Room Control)</strong>
+                            <div id="mesh-identity" class="mod-card-sub mod-mono">LAN Mesh is OFF (zero listening ports).</div>
+                        </div>
+                        <div class="panel-actions">
+                            <button id="mesh-toggle-btn" class="console-clear-btn" type="button">Enable LAN Mesh</button>
+                            <button id="mesh-refresh-btn" class="console-clear-btn" type="button">↻ Poll Peers</button>
+                            <button id="mesh-pair-ip-btn" class="console-clear-btn" type="button">🔗 Pair by IP</button>
+                            <button id="mesh-room-sync-btn" class="console-clear-btn btn-accent-action" type="button">🌈 Room Sync</button>
+                        </div>
+                    </div>
+                    <div id="mesh-pending-box" class="mesh-pending-box" hidden></div>
+                    <div id="mesh-discovered-grid" class="mod-grid"></div>
+                    <div id="mesh-peers-grid" class="mod-grid"></div>
+                    <pre id="mesh-diagx-pre" class="mod-pre" hidden></pre>
+                    <div id="mesh-console-box" class="mesh-console-box">
+                        <div class="mod-card-head">
+                            <div class="panel-actions">
+                                <strong>📋 LAN Mesh Activity Console</strong>
+                                <span id="mesh-console-badge" class="diag-pill diag-neutral">READY</span>
+                            </div>
+                            <div class="panel-actions">
+                                <button id="mesh-console-copy" class="console-clear-btn" type="button">Copy Log</button>
+                                <button id="mesh-console-clear" class="console-clear-btn" type="button">Clear</button>
+                            </div>
+                        </div>
+                        <div id="mesh-console-log" class="mesh-console-log" role="log" aria-live="polite"></div>
+                    </div>
+                    <details id="mesh-prereqs" class="dashboard-option-group mod-collapsible">
+                        <summary>🛠️ Windows Prerequisites &amp; Setup Guide (Firewall, RDP, SSH, Wake-on-LAN, KVM)</summary>
+                        <div class="mesh-prereq-grid">
+                            <div class="mesh-prereq-item">
+                                <strong>🕸️ CoreWatch LAN Mesh (UDP 9178 / TCP 9179)</strong>
+                                <div class="mod-card-sub">Set Wi-Fi/Ethernet to <em>Private Network</em>, allow <code>RustCoreWatch.exe</code> through Windows Defender Firewall (Private), and ensure both PCs have synced Windows Time (within 5 min).</div>
+                            </div>
+                            <div class="mesh-prereq-item">
+                                <strong>🖥️ Windows RDP (TCP 3389)</strong>
+                                <div class="mod-card-sub">Target PC needs <em>Windows 10/11 Pro or Enterprise</em> with <code>Settings → System → Remote Desktop → On</code>. Windows Home PCs should use <strong>RustDesk</strong> or <strong>Moonlight + Sunshine</strong> instead.</div>
+                            </div>
+                            <div class="mesh-prereq-item">
+                                <strong>⌨️ OpenSSH (TCP 22)</strong>
+                                <div class="mod-card-sub">Target PC needs Optional Feature <em>OpenSSH Server</em> installed, <code>sshd</code> service running (Automatic), and Firewall TCP port <code>22</code> allowed.</div>
+                            </div>
+                            <div class="mesh-prereq-item">
+                                <strong>⚡ Wake-on-LAN (UDP 9)</strong>
+                                <div class="mod-card-sub">Requires wired Ethernet, BIOS/UEFI <em>Wake on LAN / PCIe Power On</em> enabled, Device Manager NIC Power Management (<em>Allow this device to wake the computer</em>), and Windows <em>Fast Startup</em> disabled.</div>
+                            </div>
+                            <div class="mesh-prereq-item">
+                                <strong>🖱️ Deskflow / 🖥️ RustDesk / 🎮 Moonlight + Sunshine</strong>
+                                <div class="mod-card-sub">Green button = installed locally; Red button = missing. Install any of these directly in <strong>App Center → Install Center (Networking)</strong>. Moonlight requires <strong>Sunshine</strong> running on the target PC.</div>
+                            </div>
+                        </div>
+                        <div class="panel-actions" style="margin-top:8px;">
+                            <button id="mesh-open-appcenter" class="console-clear-btn btn-accent-action" type="button">📦 Open App Center → Install Center</button>
+                        </div>
+                    </details>
+                    <details class="dashboard-option-group mod-collapsible">
+                        <summary>📜 Local Peer Audit Log</summary>
+                        <div class="panel-actions" style="margin:6px 0;">
+                            <button id="mesh-clear-audit-btn" class="console-clear-btn btn-danger" type="button">Clear Audit Log</button>
+                        </div>
+                        <div class="mod-table-wrap">
+                            <table class="mod-table">
+                                <thead><tr><th>Time</th><th>Peer</th><th>Action</th><th>Detail</th><th>Result</th></tr></thead>
+                                <tbody id="mesh-audit-rows"></tbody>
+                            </table>
+                        </div>
+                    </details>
+                </section>
+            </div>
+            <div id="homelab-pane-fleet" hidden>
+                <details class="dashboard-option-group mod-collapsible">
+                    <summary>+ Add Homelab / Fleet Agent Node</summary>
+                    <form id="homelab-add-form" class="mod-form">
+                        <label>Name<input name="name" class="tab-search-input" placeholder="TrueNAS / RenderNode" required></label>
+                        <label>Host / IP<input name="host" class="tab-search-input" placeholder="192.168.1.20" required></label>
+                        <label>Protocol<select name="protocol" id="homelab-proto-select" class="tab-sort-select"><option value="agent">🛰️ CoreWatch Agent (9177)</option><option value="proxmox">🟠 Proxmox VE (8006)</option><option value="ssh">SSH (22)</option><option value="http">HTTP (80)</option><option value="https">HTTPS (443)</option><option value="rdp">RDP (3389)</option><option value="icmp">ICMP Ping</option><option value="winrm">WinRM (5985)</option><option value="tcp">TCP</option></select></label>
+                        <label>Port<input name="port" id="homelab-port-input" type="number" class="tab-search-input" value="9177"></label>
+                        <label>Role<input name="role" class="tab-search-input" placeholder="Proxmox / NAS / Server / Fleet"></label>
+                        <label>API / Agent Token (optional)<input name="token" id="homelab-token-input" type="password" class="tab-search-input" placeholder="Agent Bearer or Proxmox user@pam!id=secret"></label>
+                        <button class="console-clear-btn btn-accent-action" type="submit">+ Add Node</button>
+                    </form>
+                </details>
+                <div id="homelab-grid" class="mod-grid"></div>
+            </div>
         </div>
     </section>
     </template>
@@ -1593,6 +1733,36 @@
         <p id="sharing-status" class="mod-status" role="status">Ready.</p>
         <div id="sharing-kpi" class="mod-kpi-strip"></div>
         <div class="mod-scroll">
+            <section id="lan-mesh-section" class="mesh-section">
+                <div class="mod-card-head">
+                    <div>
+                        <strong>🕸️ CoreWatch LAN Mesh (Opt-In Peer Discovery &amp; Room Control)</strong>
+                        <div id="mesh-identity" class="mod-card-sub mod-mono">LAN Mesh is OFF (zero listening ports).</div>
+                    </div>
+                    <div class="panel-actions">
+                        <button id="mesh-toggle-btn" class="console-clear-btn" type="button">Enable LAN Mesh</button>
+                        <button id="mesh-refresh-btn" class="console-clear-btn" type="button">↻ Poll Peers</button>
+                        <button id="mesh-pair-ip-btn" class="console-clear-btn" type="button">🔗 Pair by IP</button>
+                        <button id="mesh-room-sync-btn" class="console-clear-btn btn-accent-action" type="button">🌈 Room Sync</button>
+                    </div>
+                </div>
+                <div id="mesh-pending-box" class="mesh-pending-box" hidden></div>
+                <div id="mesh-discovered-grid" class="mod-grid"></div>
+                <div id="mesh-peers-grid" class="mod-grid"></div>
+                <pre id="mesh-diagx-pre" class="mod-pre" hidden></pre>
+                <details class="dashboard-option-group mod-collapsible">
+                    <summary>📜 Local Peer Audit Log</summary>
+                    <div class="panel-actions" style="margin:6px 0;">
+                        <button id="mesh-clear-audit-btn" class="console-clear-btn btn-danger" type="button">Clear Audit Log</button>
+                    </div>
+                    <div class="mod-table-wrap">
+                        <table class="mod-table">
+                            <thead><tr><th>Time</th><th>Peer</th><th>Action</th><th>Detail</th><th>Result</th></tr></thead>
+                            <tbody id="mesh-audit-rows"></tbody>
+                        </table>
+                    </div>
+                </details>
+            </section>
             <details class="dashboard-option-group mod-collapsible">
                 <summary>+ Create SMB Share</summary>
                 <form id="sharing-add-form" class="mod-form">
@@ -1969,6 +2139,7 @@
             <div class="panel-actions">
                 <span id="thermal-overall-pill" class="diag-pill diag-ok">Cooling Health: 100% · Healthy</span>
                 <button id="thermal-slowdown-btn" type="button" class="console-clear-btn" title="Run on-demand Why is my PC slow? check">🐢 Slowdown Check</button>
+                <button id="thermal-board-map-btn" type="button" class="console-clear-btn" title="Open Interactive Motherboard Diagram">🗺️ Board Map</button>
                 <button id="thermal-run-check" type="button" class="console-clear-btn btn-accent-action">🩺 Run Fan &amp; Pump Health Check</button>
                 <button id="thermal-reset-auto" type="button" class="console-clear-btn">↩ Reset All Auto</button>
                 <button id="thermal-refresh" type="button" class="console-clear-btn">↻ Refresh</button>

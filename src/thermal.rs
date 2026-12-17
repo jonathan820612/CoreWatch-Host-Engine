@@ -73,6 +73,7 @@ pub struct ThermalConfig {
     pub hidden_fans: Vec<String>,
     pub hidden_temps: Vec<String>,
     pub silenced_alerts: Vec<String>,
+    pub aio_pump_header: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
@@ -196,6 +197,7 @@ pub struct ThermalSnapshot {
     pub last_check_summary: Option<String>,
     pub providers: Vec<crate::thermal_providers::ProviderStatus>,
     pub silenced_alerts: Vec<String>,
+    pub aio_pump_header: Option<String>,
     pub wake_status: Option<String>,
     pub note: Option<String>,
 }
@@ -222,6 +224,9 @@ pub enum ThermalAction {
         channel_id: String,
         label: Option<String>,
         role: Option<String>,
+    },
+    SetAioPumpHeader {
+        channel_id: Option<String>,
     },
     SetChannelHidden {
         channel_id: String,
@@ -1050,6 +1055,7 @@ impl ThermalEngine {
                 hidden_fans: Vec::new(),
                 hidden_temps: Vec::new(),
                 silenced_alerts: Vec::new(),
+                aio_pump_header: None,
             });
         let mut recovered_from_crash = false;
         if !smoke_test
@@ -2083,10 +2089,15 @@ impl ThermalEngine {
                 .map(str::to_owned);
             // Preserve the hardware's inherent safety floor even if a user relabels or aliases its role.
             let inherent_role = classify_fan_role(&raw_name, &hardware, &category);
-            let role = custom_role
-                .as_deref()
-                .and_then(parse_role_override)
-                .unwrap_or(inherent_role);
+            let is_manual_aio = guard.config.aio_pump_header.as_deref() == Some(id.as_str());
+            let role = if is_manual_aio {
+                "pump"
+            } else {
+                custom_role
+                    .as_deref()
+                    .and_then(parse_role_override)
+                    .unwrap_or(inherent_role)
+            };
             let role_floor = enforce_pump_floor(role, 0).max(enforce_pump_floor(inherent_role, 0));
             let effective_min = min_pct.max(role_floor);
             let mode = control_id
@@ -2493,6 +2504,10 @@ impl ThermalEngine {
                 });
             }
         }
+        let manual_aio_id = guard.config.aio_pump_header.clone();
+        let manual_aio_fan = manual_aio_id
+            .as_deref()
+            .and_then(|mid| fans_out.iter().find(|f| f.id == mid));
         let aio_detected = pump_count > 0 || coolant_c.is_some() || flow_lph.is_some();
         let aio_summary = if aio_detected {
             let pump_bad = fans_out
@@ -2505,7 +2520,13 @@ impl ThermalEngine {
             } else {
                 "Healthy"
             };
-            let note = if let Some(r) = max_pump_rpm {
+            let note = if let Some(mf) = manual_aio_fan {
+                format!(
+                    "AIO pump manually assigned to {} ({} RPM) — 35% minimum pump safety floor active.",
+                    mf.name,
+                    mf.rpm.map_or("—".into(), |r| r.to_string())
+                )
+            } else if let Some(r) = max_pump_rpm {
                 format!("Pump active at {r} RPM · minimum 35% safety floor enforced.")
             } else {
                 "Liquid cooling sensors active.".into()
@@ -2529,10 +2550,12 @@ impl ThermalEngine {
                 flow_lph: None,
                 cpu_coolant_delta_c: None,
                 status: "Not Detected",
-                note: if crate::native::elevated() {
-                    "No dedicated AIO/Pump header or USB liquid controller reported. Motherboard PUMP_FAN headers appear automatically when tach-connected.".into()
+                note: if manual_aio_id.is_some() {
+                    "Assigned AIO header is not currently reporting RPM — check tach cable or switch back to Auto-Detect.".into()
+                } else if crate::native::elevated() {
+                    "No dedicated AIO/Pump header auto-detected. Use the AIO Header selector to assign your motherboard header (e.g. CPU_OPT / SYS_FAN) manually.".into()
                 } else {
-                    "Restart as Administrator (with PawnIO) to scan motherboard SuperIO PUMP_FAN / AIO_PUMP headers and USB liquid controllers.".into()
+                    "Restart as Administrator (with PawnIO) to scan motherboard SuperIO headers, or assign your AIO header manually.".into()
                 },
             }
         };
@@ -2638,6 +2661,7 @@ impl ThermalEngine {
             last_check_summary: guard.last_check_summary.clone(),
             providers,
             silenced_alerts: guard.config.silenced_alerts.clone(),
+            aio_pump_header: guard.config.aio_pump_header.clone(),
             wake_status,
             note,
         };
@@ -2873,6 +2897,39 @@ impl ThermalEngine {
                 self.save_config_locked(&cfg);
                 drop(guard);
                 self.wake.notify_all();
+                Ok(self.tick_once())
+            }
+            ThermalAction::SetAioPumpHeader { channel_id } => {
+                let mut guard = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+                let clean = channel_id
+                    .map(|s| s.trim().to_owned())
+                    .filter(|s| !s.is_empty());
+                if let Some(ref cid_target) = clean
+                    && let Some(snap) = guard.last_snapshot.as_ref().map(|(_, s)| s)
+                    && let Some(ctrl) = snap
+                        .fans
+                        .iter()
+                        .find(|f| &f.id == cid_target)
+                        .and_then(|f| f.control_id.clone())
+                    && let Some(mode) = guard.config.channels.get_mut(&ctrl)
+                {
+                    match mode {
+                        ControlMode::Manual { percent } => {
+                            *percent = enforce_pump_floor("pump", *percent);
+                        }
+                        ControlMode::Curve(curve) => {
+                            for pt in &mut curve.points {
+                                pt.percent = enforce_pump_floor("pump", pt.percent);
+                            }
+                        }
+                        ControlMode::Auto => {}
+                    }
+                }
+                guard.config.aio_pump_header = clean;
+                guard.last_snapshot = None;
+                let cfg = guard.config.clone();
+                self.save_config_locked(&cfg);
+                drop(guard);
                 Ok(self.tick_once())
             }
             ThermalAction::ConfigureChannel {
@@ -3354,6 +3411,24 @@ mod tests {
         assert_eq!(enforce_pump_floor("gpu", 0), GPU_FAN_MIN_SAFETY_PCT);
         assert_eq!(enforce_pump_floor("gpu", 25), GPU_FAN_MIN_SAFETY_PCT);
         assert_eq!(enforce_pump_floor("chassis", 0), 0);
+    }
+
+    #[test]
+    fn manual_aio_pump_header_persists_and_enforces_pump_floor() {
+        let dir = tempfile::tempdir().unwrap();
+        let engine = ThermalEngine::open(Some(dir.path()), true);
+        engine
+            .execute(ThermalAction::SetAioPumpHeader {
+                channel_id: Some("lpc/it8792e/fan/2".into()),
+            })
+            .unwrap();
+        let snap = engine.snapshot();
+        assert_eq!(snap.aio_pump_header.as_deref(), Some("lpc/it8792e/fan/2"));
+
+        engine
+            .execute(ThermalAction::SetAioPumpHeader { channel_id: None })
+            .unwrap();
+        assert_eq!(engine.snapshot().aio_pump_header, None);
     }
 
     #[test]

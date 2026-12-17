@@ -223,6 +223,48 @@ impl AlertsEngine {
         self.has_enabled.load(Ordering::Acquire)
     }
 
+    pub fn record_external_alert(&self, rule_name: &str, severity: &str, message: &str) {
+        let mut store = self.store.lock().unwrap_or_else(|e| e.into_inner());
+        let mut tracker = self.tracker.lock().unwrap_or_else(|e| e.into_inner());
+        let id = tracker.next_event_id;
+        tracker.next_event_id += 1;
+        store.history.insert(
+            0,
+            AlertEvent {
+                id,
+                timestamp_ms: now_ms(),
+                rule_id: "lan-mesh-peer".into(),
+                rule_name: rule_name.to_owned(),
+                severity: severity.to_owned(),
+                message: message.to_owned(),
+            },
+        );
+        store.history.truncate(120);
+        store.unread_count = store.unread_count.saturating_add(1);
+        self.unread.store(store.unread_count, Ordering::Release);
+        let notify = !store.muted;
+        let snapshot = store.clone();
+        drop(tracker);
+        drop(store);
+        self.persist(&snapshot);
+        if notify {
+            let title = rule_name.to_owned();
+            let body = message.to_owned();
+            std::thread::spawn(move || send_windows_toast(&title, &body));
+        }
+    }
+
+    pub fn latest_events(&self, max: usize) -> Vec<AlertEvent> {
+        self.store
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .history
+            .iter()
+            .take(max)
+            .cloned()
+            .collect()
+    }
+
     pub fn active_metric_needs(&self) -> MetricNeeds {
         let store = self.store.lock().unwrap_or_else(|e| e.into_inner());
         let mut needs = MetricNeeds::default();

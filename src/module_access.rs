@@ -79,6 +79,9 @@ impl HardwareModules {
             let _ = proc_receipts;
             let _ = crate::game_profiles::GameProfilesEngine::restore_os_defaults(&target);
         }
+        if !modules.available("homelab") {
+            app.state::<Arc<crate::lan_mesh::LanMeshEngine>>().stop();
+        }
     }
 }
 
@@ -110,6 +113,8 @@ fn command_module(command: &str) -> Option<&'static str> {
         ("blackbox_", "gameblackbox"),
         ("game_profiles_", "gameprofiles"),
         ("thermal_", "thermal"),
+        ("board_map_", "boardmap"),
+        ("open_board_manual_search", "boardmap"),
         ("alerts_", "alerts"),
         ("battery_", "battery"),
         ("snapshots_", "snapshots"),
@@ -120,6 +125,7 @@ fn command_module(command: &str) -> Option<&'static str> {
         ("installed_apps_", "apps"),
         ("update_center_", "apps"),
         ("homelab_", "homelab"),
+        ("lan_mesh_", "homelab"),
         ("wsl_", "wsl"),
         ("sharing_", "sharing"),
         ("devices_", "devices"),

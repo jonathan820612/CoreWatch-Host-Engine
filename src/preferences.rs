@@ -388,6 +388,7 @@ pub const INSTALLED_MODULES: &[&str] = &[
     "gameprofiles",
     "steamprofile",
     "thermal",
+    "boardmap",
     "plugins",
 ];
 
