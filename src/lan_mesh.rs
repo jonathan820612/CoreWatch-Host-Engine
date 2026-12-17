@@ -1,4 +1,4 @@
-use crate::{dashboard_actions, secrets};
+use crate::secrets;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::{
@@ -1951,16 +1951,14 @@ fn launch_external_tool(name: &str, host: &str, tool: &str) -> Result<String, St
             &["deskflow.exe", "input-leap.exe", "barrier.exe"],
             &[],
             "Deskflow / Input Leap",
-            "https://deskflow.org",
-            "Deskflow is not installed — install it from App Center (Networking) or deskflow.org.",
+            "Deskflow.Deskflow",
         ),
         "rustdesk" => launch_installed_companion(
             &[r"RustDesk\rustdesk.exe"],
             &["rustdesk.exe"],
             &["--connect", host],
             "RustDesk",
-            "https://rustdesk.com",
-            "RustDesk is not installed — install it from App Center (Networking) or rustdesk.com.",
+            "RustDesk.RustDesk",
         ),
         "moonlight" => launch_installed_companion(
             &[
@@ -1970,8 +1968,7 @@ fn launch_external_tool(name: &str, host: &str, tool: &str) -> Result<String, St
             &["Moonlight.exe"],
             &[],
             "Moonlight",
-            "https://moonlight-stream.org",
-            "Moonlight is not installed — install it from App Center (Networking) or moonlight-stream.org.",
+            "MoonlightGameStreamingProject.Moonlight",
         ),
         _ => Err(format!("Unsupported remote tool '{tool}'.")),
     }
@@ -2053,8 +2050,7 @@ fn launch_installed_companion(
     path_bins: &[&str],
     args: &[&str],
     label: &str,
-    download_url: &str,
-    install_hint: &str,
+    catalog_id: &str,
 ) -> Result<String, String> {
     if let Some(candidate) = find_installed_companion(rel_paths, path_bins) {
         Command::new(&candidate)
@@ -2063,8 +2059,7 @@ fn launch_installed_companion(
             .map_err(|e| format!("Failed launching {label}: {e}"))?;
         return Ok(format!("Launched {label}."));
     }
-    let _ = dashboard_actions::shell_open(download_url, None, false);
-    Err(install_hint.to_owned())
+    crate::app_installer::install_curated_app_smart(catalog_id)
 }
 
 pub fn write_windows_clipboard_text(text: &str) -> Result<(), String> {

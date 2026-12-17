@@ -1062,6 +1062,29 @@ function log(message, tone = "") {
 }
 window.cwLog = log;
 
+let consoleHomeParent = null;
+let consoleHomePlaceholder = null;
+window.cwMountMainConsole = (hostEl) => {
+    const card = document.querySelector('[data-card-id="console"]');
+    if (!card || !hostEl) return false;
+    if (!consoleHomePlaceholder) {
+        consoleHomeParent = card.parentNode;
+        consoleHomePlaceholder = document.createComment("cw-console-home");
+        consoleHomeParent?.insertBefore(consoleHomePlaceholder, card);
+    }
+    card.hidden = false;
+    card.classList.remove("is-collapsed");
+    hostEl.replaceChildren(card);
+    return true;
+};
+window.cwRestoreMainConsole = () => {
+    const card = document.querySelector('[data-card-id="console"]');
+    if (!card || !consoleHomePlaceholder || !consoleHomePlaceholder.parentNode) return;
+    if (card.parentNode !== consoleHomePlaceholder.parentNode) {
+        consoleHomePlaceholder.parentNode.insertBefore(card, consoleHomePlaceholder.nextSibling);
+    }
+};
+
 function appendLiveSystemLog(entry) {
     const box = byId("console-box");
     if (!box || !entry) return;
@@ -2534,6 +2557,9 @@ async function start() {
             quickRunModuleId = null;
             void invoke("set_quick_run_module", { module: null }).catch(() => {});
         }
+        if (name === "dashboard") {
+            window.cwRestoreMainConsole?.();
+        }
         const seq = ++viewSeq;
         const prevView = currentView;
         const prevPanel = views.find(([view]) => view === prevView)?.[2];
@@ -3411,8 +3437,20 @@ async function start() {
             if (refreshBtn) refreshBtn.disabled = false;
         }
     }
+    const copyValue = async (el) => {
+        const value = el?.textContent;
+        if (!value || value === unavailable) return;
+        try {
+            await navigator.clipboard.writeText(value);
+            el.classList.add("copied-flash");
+            setTimeout(() => el.classList.remove("copied-flash"), 900);
+            showToast(`Copied: ${value}`, "ok");
+        } catch {
+            showToast("Clipboard unavailable", "warn");
+        }
+    };
     byId("btnRefreshExtIpv4")?.addEventListener("click", () => void refreshExternalIpv4(false));
-    for (const id of ["lblIntIPv4", "lblGateway", "lblExtIPv4", "lblMacAddress", "lblHostName", "lblWorkgroup"]) {
+    for (const id of ["lblIntIPv4", "lblGateway", "lblExtIPv4", "lblMacAddress"]) {
         byId(id)?.addEventListener("click", async () => {
             const el = byId(id);
             const value = el.textContent;
@@ -3420,17 +3458,45 @@ async function start() {
                 await refreshExternalIpv4(false);
                 return;
             }
-            if (!value || value === unavailable) return;
-            try {
-                await navigator.clipboard.writeText(value);
-                el.classList.add("copied-flash");
-                setTimeout(() => el.classList.remove("copied-flash"), 900);
-                log(value + " copied.");
-                showToast(`Copied: ${value}`, "ok", 1800);
-            } catch {
-                log("Clipboard access is unavailable.");
-                showToast("Clipboard unavailable", "warn");
-            }
+            await copyValue(el);
+        });
+    }
+    byId("lblHostName")?.addEventListener("click", async () => {
+        const current = byId("lblHostName")?.textContent?.trim() || "";
+        const next = await askDashboard(
+            "Rename Computer",
+            "Enter new Windows computer name (1–15 chars, letters/digits/hyphens). Requires Admin & restart:",
+            { label: "Computer Name", value: current === unavailable ? "" : current, okLabel: "Rename" }
+        );
+        if (!next || next.trim() === current) return;
+        try {
+            const msg = await invoke("rename_computer", { name: next.trim() });
+            showToast(msg, "ok");
+            await refreshDetails();
+        } catch (err) {
+            showToast(String(err), "crit");
+        }
+    });
+    byId("lblWorkgroup")?.addEventListener("click", async () => {
+        const current = byId("lblWorkgroup")?.textContent?.trim() || "";
+        const next = await askDashboard(
+            "Change Workgroup",
+            "Enter new Windows Workgroup name (1–15 chars). Requires Admin & restart:",
+            { label: "Workgroup", value: current === unavailable ? "WORKGROUP" : current, okLabel: "Apply" }
+        );
+        if (!next || next.trim() === current) return;
+        try {
+            const msg = await invoke("change_workgroup", { workgroup: next.trim() });
+            showToast(msg, "ok");
+            await refreshDetails();
+        } catch (err) {
+            showToast(String(err), "crit");
+        }
+    });
+    for (const id of ["lblHostName", "lblWorkgroup"]) {
+        byId(id)?.addEventListener("contextmenu", (ev) => {
+            ev.preventDefault();
+            void copyValue(byId(id));
         });
     }
     byId("lblMonRefresh").addEventListener("click", () => changeDisplay("refresh"));

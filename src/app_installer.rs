@@ -1507,11 +1507,265 @@ pub fn search(query: &str, manager: Option<&str>) -> Result<Vec<SearchResult>, S
     }
 }
 
+fn manager_candidates(id: &str) -> (&str, Option<&'static str>, Option<&'static str>) {
+    match id {
+        "RustDesk.RustDesk" => (id, Some("rustdesk"), Some("extras/rustdesk")),
+        "Deskflow.Deskflow" => (id, Some("deskflow"), Some("extras/deskflow")),
+        "MoonlightGameStreamingProject.Moonlight" => {
+            (id, Some("moonlight-qt"), Some("extras/moonlight"))
+        }
+        "LizardByte.Sunshine" => (id, Some("sunshine"), Some("extras/sunshine")),
+        "7zip.7zip" => (id, Some("7zip"), Some("7zip")),
+        "OBSProject.OBSStudio" => (id, Some("obs-studio"), Some("extras/obs-studio")),
+        "Microsoft.PowerShell" => (id, Some("powershell-core"), Some("pwsh")),
+        "Git.Git" => (id, Some("git"), Some("git")),
+        "GitHub.cli" => (id, Some("gh"), Some("gh")),
+        "Microsoft.VisualStudioCode" => (id, Some("vscode"), Some("extras/vscode")),
+        "Mozilla.Firefox" => (id, Some("firefox"), Some("extras/firefox")),
+        "VideoLAN.VLC" => (id, Some("vlc"), Some("extras/vlc")),
+        "voidtools.Everything" => (id, Some("everything"), Some("extras/everything")),
+        "Notepad++.Notepad++" => (id, Some("notepadplusplus"), Some("extras/notepadplusplus")),
+        "ShareX.ShareX" => (id, Some("sharex"), Some("extras/sharex")),
+        "Valve.Steam" => (id, Some("steam"), Some("games/steam")),
+        "Discord.Discord" => (id, Some("discord"), Some("extras/discord")),
+        "Bitwarden.Bitwarden" => (id, Some("bitwarden"), Some("extras/bitwarden")),
+        "KeePassXCTeam.KeePassXC" => (id, Some("keepassxc"), Some("extras/keepassxc")),
+        "Tailscale.Tailscale" => (id, Some("tailscale"), Some("extras/tailscale")),
+        "WireGuard.WireGuard" => (id, Some("wireguard"), None),
+        "WiresharkFoundation.Wireshark" => (id, Some("wireshark"), Some("extras/wireshark")),
+        "Docker.DockerDesktop" => (id, Some("docker-desktop"), None),
+        "BlenderFoundation.Blender" => (id, Some("blender"), Some("extras/blender")),
+        "KDE.Krita" => (id, Some("krita"), Some("extras/krita")),
+        "GIMP.GIMP" => (id, Some("gimp"), Some("extras/gimp")),
+        "Inkscape.Inkscape" => (id, Some("inkscape"), Some("extras/inkscape")),
+        "Audacity.Audacity" => (id, Some("audacity"), Some("extras/audacity")),
+        "GodotEngine.GodotEngine" => (id, Some("godot"), Some("extras/godot")),
+        "GodotEngine.GodotEngine.Mono" => (id, Some("godot-mono"), Some("extras/godot-mono")),
+        "Rustlang.Rustup" => (id, Some("rustup.install"), Some("rustup")),
+        "GoLang.Go" => (id, Some("golang"), Some("go")),
+        "Kitware.CMake" => (id, Some("cmake"), Some("cmake")),
+        "Rufus.Rufus" => (id, Some("rufus"), Some("extras/rufus")),
+        "WinSCP.WinSCP" => (id, Some("winscp"), Some("extras/winscp")),
+        "PuTTY.PuTTY" => (id, Some("putty"), Some("extras/putty")),
+        "Neovim.Neovim" => (id, Some("neovim"), Some("neovim")),
+        "Postman.Postman" => (id, Some("postman"), Some("extras/postman")),
+        _ => (id, None, None),
+    }
+}
+
+fn parse_version_parts(raw: &str) -> Vec<u64> {
+    raw.trim()
+        .trim_start_matches(['v', 'V'])
+        .split(['.', '-', '_', '+'])
+        .filter_map(|part| {
+            let digits: String = part.chars().take_while(|c| c.is_ascii_digit()).collect();
+            if digits.is_empty() {
+                None
+            } else {
+                digits.parse::<u64>().ok()
+            }
+        })
+        .collect()
+}
+
+fn compare_version_str(a: &str, b: &str) -> std::cmp::Ordering {
+    let pa = parse_version_parts(a);
+    let pb = parse_version_parts(b);
+    let max_len = pa.len().max(pb.len());
+    for i in 0..max_len {
+        let va = pa.get(i).copied().unwrap_or(0);
+        let vb = pb.get(i).copied().unwrap_or(0);
+        match va.cmp(&vb) {
+            std::cmp::Ordering::Equal => continue,
+            ord => return ord,
+        }
+    }
+    std::cmp::Ordering::Equal
+}
+
+fn probe_winget_version(id: &str) -> Option<String> {
+    let out = Command::new(winget_executable())
+        .args([
+            "show",
+            "--id",
+            id,
+            "--exact",
+            "--source",
+            "winget",
+            "--accept-source-agreements",
+            "--disable-interactivity",
+        ])
+        .creation_flags(CREATE_NO_WINDOW)
+        .output()
+        .ok()?;
+    if !out.status.success() {
+        return None;
+    }
+    let cleaned = strip_ansi_and_progress(&String::from_utf8_lossy(&out.stdout));
+    cleaned.lines().find_map(|line| {
+        let t = line.trim();
+        t.strip_prefix("Version:")
+            .map(|v| v.trim().to_owned())
+            .filter(|v| !v.is_empty())
+    })
+}
+
+fn probe_choco_version(id: &str) -> Option<String> {
+    let out = Command::new(choco_executable())
+        .args(["search", id, "--exact", "--limit-output"])
+        .creation_flags(CREATE_NO_WINDOW)
+        .output()
+        .ok()?;
+    if !out.status.success() {
+        return None;
+    }
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    stdout.lines().find_map(|line| {
+        let (name, ver) = line.trim().split_once('|')?;
+        if name.trim().eq_ignore_ascii_case(id) && !ver.trim().is_empty() {
+            Some(ver.trim().to_owned())
+        } else {
+            None
+        }
+    })
+}
+
+fn probe_scoop_version(id: &str) -> Option<String> {
+    let short = id.rsplit('/').next().unwrap_or(id);
+    let out = Command::new(scoop_executable())
+        .args(["search", short])
+        .creation_flags(CREATE_NO_WINDOW)
+        .output()
+        .ok()?;
+    if !out.status.success() {
+        return None;
+    }
+    let cleaned = strip_ansi_and_progress(&String::from_utf8_lossy(&out.stdout));
+    for line in cleaned.lines() {
+        let cols = split_columns(line.trim());
+        if cols.len() >= 2 && cols[0].eq_ignore_ascii_case(short) {
+            return Some(cols[1].to_owned());
+        }
+    }
+    None
+}
+
+fn run_single_manager_install(mgr: &str, pkg_id: &str) -> std::io::Result<std::process::Output> {
+    match mgr {
+        "choco" => Command::new(choco_executable())
+            .args(["install", pkg_id, "-y", "--no-progress"])
+            .creation_flags(CREATE_NO_WINDOW)
+            .output(),
+        "scoop" => Command::new(scoop_executable())
+            .args(["install", pkg_id])
+            .creation_flags(CREATE_NO_WINDOW)
+            .output(),
+        _ => Command::new(winget_executable())
+            .args([
+                "install",
+                "--id",
+                pkg_id,
+                "--exact",
+                "--source",
+                "winget",
+                "--accept-package-agreements",
+                "--accept-source-agreements",
+                "--disable-interactivity",
+            ])
+            .creation_flags(CREATE_NO_WINDOW)
+            .output(),
+    }
+}
+
+fn smart_install_one(raw_id: &str, log_lines: &mut Vec<String>) -> bool {
+    let (wg_id, choco_opt, scoop_opt) = manager_candidates(raw_id);
+    let managers = package_managers();
+    let has_wg = managers.iter().any(|m| m.id == "winget" && m.available);
+    let has_choco = managers.iter().any(|m| m.id == "choco" && m.available);
+    let has_scoop = managers.iter().any(|m| m.id == "scoop" && m.available);
+
+    let short_fallback = raw_id
+        .rsplit('.')
+        .next()
+        .unwrap_or(raw_id)
+        .to_ascii_lowercase();
+
+    let mut candidates: Vec<(&'static str, String, Option<String>)> = Vec::new();
+    if has_wg {
+        candidates.push(("winget", wg_id.to_owned(), probe_winget_version(wg_id)));
+    }
+    if has_choco {
+        let cid = choco_opt.unwrap_or(short_fallback.as_str());
+        let ver = probe_choco_version(cid);
+        if choco_opt.is_some() || ver.is_some() {
+            candidates.push(("choco", cid.to_owned(), ver));
+        }
+    }
+    if has_scoop {
+        let sid = scoop_opt.unwrap_or(short_fallback.as_str());
+        let ver = probe_scoop_version(sid);
+        if scoop_opt.is_some() || ver.is_some() {
+            candidates.push(("scoop", sid.to_owned(), ver));
+        }
+    }
+
+    if candidates.is_empty() {
+        candidates.push(("winget", wg_id.to_owned(), None));
+    }
+
+    candidates.sort_by(|a, b| match (&b.2, &a.2) {
+        (Some(vb), Some(va)) => compare_version_str(vb, va),
+        (Some(_), None) => std::cmp::Ordering::Less,
+        (None, Some(_)) => std::cmp::Ordering::Greater,
+        (None, None) => std::cmp::Ordering::Equal,
+    });
+
+    for (mgr, pkg_id, ver) in candidates {
+        let ver_note = ver.as_deref().map(|v| format!(" v{v}")).unwrap_or_default();
+        match run_single_manager_install(mgr, &pkg_id) {
+            Ok(res) if res.status.success() => {
+                let stdout_clean = strip_ansi_and_progress(&String::from_utf8_lossy(&res.stdout));
+                let tail = stdout_clean
+                    .lines()
+                    .map(str::trim)
+                    .rfind(|l| !l.is_empty())
+                    .unwrap_or("Done");
+                log_lines.push(format!(
+                    "[OK] Installed {pkg_id}{ver_note} via {mgr}: {tail}"
+                ));
+                return true;
+            }
+            Ok(res) => {
+                let stdout_clean = strip_ansi_and_progress(&String::from_utf8_lossy(&res.stdout));
+                let stderr_clean = strip_ansi_and_progress(&String::from_utf8_lossy(&res.stderr));
+                let detail = format!("{stdout_clean}\n{stderr_clean}")
+                    .lines()
+                    .map(str::trim)
+                    .rfind(|l| !l.is_empty())
+                    .unwrap_or("Install command failed")
+                    .to_owned();
+                log_lines.push(format!(
+                    "[TRY {mgr}] {pkg_id}{ver_note} failed ({}): {detail}",
+                    res.status
+                ));
+            }
+            Err(e) => {
+                log_lines.push(format!("[ERR {mgr}] {pkg_id}: {e}"));
+            }
+        }
+    }
+    false
+}
+
+pub fn install_curated_app_smart(catalog_id: &str) -> Result<String, String> {
+    install_batch(&[catalog_id.to_owned()], Some("auto"))
+}
+
 pub fn install_batch(ids: &[String], manager: Option<&str>) -> Result<String, String> {
     if ids.is_empty() {
         return Err("Select at least one package to install.".into());
     }
-    let mgr = manager.unwrap_or("winget");
+    let mgr = manager.unwrap_or("auto");
     let mut log_lines = Vec::new();
     let mut succeeded = 0usize;
     for id in ids {
@@ -1520,30 +1774,13 @@ pub fn install_batch(ids: &[String], manager: Option<&str>) -> Result<String, St
             log_lines.push(format!("[SKIP] Invalid package ID: {clean}"));
             continue;
         }
-        let out = match mgr {
-            "choco" => Command::new(choco_executable())
-                .args(["install", clean, "-y", "--no-progress"])
-                .creation_flags(CREATE_NO_WINDOW)
-                .output(),
-            "scoop" => Command::new(scoop_executable())
-                .args(["install", clean])
-                .creation_flags(CREATE_NO_WINDOW)
-                .output(),
-            _ => Command::new(winget_executable())
-                .args([
-                    "install",
-                    "--id",
-                    clean,
-                    "--exact",
-                    "--source",
-                    "winget",
-                    "--accept-package-agreements",
-                    "--accept-source-agreements",
-                    "--disable-interactivity",
-                ])
-                .creation_flags(CREATE_NO_WINDOW)
-                .output(),
-        };
+        if mgr == "auto" {
+            if smart_install_one(clean, &mut log_lines) {
+                succeeded += 1;
+            }
+            continue;
+        }
+        let out = run_single_manager_install(mgr, clean);
         match out {
             Ok(res) if res.status.success() => {
                 succeeded += 1;
@@ -1619,6 +1856,30 @@ pub fn uninstall_app(id: &str, installed_app_id: Option<&str>) -> Result<String,
                 .unwrap_or("Uninstalled");
             return Ok(format!("[OK] Uninstalled {clean} via WinGet: {tail}"));
         }
+        let (_, choco_opt, scoop_opt) = manager_candidates(clean);
+        if let Some(cid) = choco_opt
+            && choco_executable().is_file()
+            && let Ok(ch_out) = Command::new(choco_executable())
+                .args(["uninstall", cid, "-y", "--no-progress"])
+                .creation_flags(CREATE_NO_WINDOW)
+                .output()
+            && ch_out.status.success()
+        {
+            return Ok(format!("[OK] Uninstalled {clean} via Chocolatey ({cid})."));
+        }
+        if let Some(sid) = scoop_opt
+            && scoop_executable().is_file()
+        {
+            let short = sid.rsplit('/').next().unwrap_or(sid);
+            if let Ok(sc_out) = Command::new(scoop_executable())
+                .args(["uninstall", short])
+                .creation_flags(CREATE_NO_WINDOW)
+                .output()
+                && sc_out.status.success()
+            {
+                return Ok(format!("[OK] Uninstalled {clean} via Scoop ({short})."));
+            }
+        }
         if let Some(app_id) = installed_app_id.map(str::trim).filter(|s| !s.is_empty())
             && let Ok(msg) = installed_apps::execute(installed_apps::AppAction::Uninstall {
                 id: app_id.to_owned(),
@@ -1687,5 +1948,24 @@ mod tests {
                 "competitor should be removed: {removed}"
             );
         }
+    }
+
+    #[test]
+    fn compares_versions_and_maps_multi_manager_ids() {
+        assert_eq!(
+            compare_version_str("1.4.0", "1.3.9"),
+            std::cmp::Ordering::Greater
+        );
+        assert_eq!(
+            compare_version_str("v2.10.1", "2.9.99"),
+            std::cmp::Ordering::Greater
+        );
+        assert_eq!(
+            compare_version_str("1.2.0", "1.2"),
+            std::cmp::Ordering::Equal
+        );
+        let (_, choco, scoop) = manager_candidates("RustDesk.RustDesk");
+        assert_eq!(choco, Some("rustdesk"));
+        assert_eq!(scoop, Some("extras/rustdesk"));
     }
 }

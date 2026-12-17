@@ -2158,6 +2158,36 @@ async fn set_power_plan(state: State<'_, Arc<Dashboard>>, id: String) -> Result<
 }
 
 #[tauri::command]
+async fn rename_computer(state: State<'_, Arc<Dashboard>>, name: String) -> Result<String, String> {
+    if state.smoke_test {
+        return Ok("Smoke test skipped computer rename.".into());
+    }
+    let msg =
+        tauri::async_runtime::spawn_blocking(move || dashboard_actions::rename_computer(&name))
+            .await
+            .map_err(|e| e.to_string())??;
+    state.wake();
+    Ok(msg)
+}
+
+#[tauri::command]
+async fn change_workgroup(
+    state: State<'_, Arc<Dashboard>>,
+    workgroup: String,
+) -> Result<String, String> {
+    if state.smoke_test {
+        return Ok("Smoke test skipped workgroup change.".into());
+    }
+    let msg = tauri::async_runtime::spawn_blocking(move || {
+        dashboard_actions::change_workgroup(&workgroup)
+    })
+    .await
+    .map_err(|e| e.to_string())??;
+    state.wake();
+    Ok(msg)
+}
+
+#[tauri::command]
 async fn test_network(state: State<'_, Arc<Dashboard>>) -> Result<network_test::Results, String> {
     if state.testing_network.swap(true, Ordering::AcqRel) {
         return Err("A network test is already running.".to_owned());
@@ -6287,6 +6317,8 @@ fn main() {
             label_volume,
             power_plans,
             set_power_plan,
+            rename_computer,
+            change_workgroup,
             finish_dashboard_smoke
         ]))
         .register_uri_scheme_protocol(preferences::WALLPAPER_SCHEME, |context, request| {

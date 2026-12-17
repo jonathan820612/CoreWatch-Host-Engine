@@ -600,7 +600,7 @@ pub fn update_powershell(version: String) -> Result<String, String> {
     let path = directory.path().join(&name);
     let url =
         format!("https://github.com/PowerShell/PowerShell/releases/download/v{version}/{name}");
-    let output = curl(&url, "268435456")?
+    let output = curl(&url, "536870912")?
         .arg("--output")
         .arg(&path)
         .output()

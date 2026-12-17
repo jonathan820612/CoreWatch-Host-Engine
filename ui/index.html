@@ -262,8 +262,8 @@
         <div class="dashboard-card" data-card-id="identity" data-card-title="👤 System Identity">
             <h2 data-abbr="👤 SYSTEM IDENTITY|👤 SYS. IDENTITY|👤 IDENTITY|👤 ID">👤 SYSTEM IDENTITY</h2>
             <div class="metric-group" data-metric-key="id-host">
-                <div class="data-field"><span>🖥️</span> Host: <button id="lblHostName" class="value-action clickable-value" data-sensitive="true" type="button" title="Click to copy hostname">—</button></div>
-                <div class="data-field"><span>🌐</span> Domain/WG: <button id="lblWorkgroup" class="value-action clickable-value" data-sensitive="true" type="button" title="Click to copy domain or workgroup">—</button></div>
+                <div class="data-field"><span>🖥️</span> Host: <button id="lblHostName" class="value-action clickable-value" data-sensitive="true" type="button" title="Click to rename computer · Right-click to copy">—</button></div>
+                <div class="data-field"><span>🌐</span> Domain/WG: <button id="lblWorkgroup" class="value-action clickable-value" data-sensitive="true" type="button" title="Click to change workgroup · Right-click to copy">—</button></div>
             </div>
             <div class="metric-group" data-metric-key="id-os">
                 <div class="data-field"><span>🪟</span> <strong id="lblOsEdition">—</strong></div>
@@ -1551,21 +1551,19 @@
             </div>
         </div>
 
-        <!-- Shared App Center Activity Log Drawer -->
+        <!-- Shared App Center Main Console Log Drawer -->
         <div id="appcenter-log-drawer" class="appcenter-log-drawer" hidden>
             <div class="appcenter-log-head">
                 <div class="panel-actions">
-                    <strong>📋 App Center Activity Log</strong>
+                    <strong>📋 Main Console Log</strong>
                     <span id="appcenter-log-badge" class="diag-pill diag-neutral">Idle</span>
                     <span id="appcenter-log-meta" class="mod-card-sub"></span>
                 </div>
                 <div class="panel-actions">
-                    <button id="appcenter-log-copy" class="console-clear-btn" type="button">Copy</button>
-                    <button id="appcenter-log-clear" class="console-clear-btn" type="button">Clear</button>
                     <button id="appcenter-log-hide" class="console-clear-btn" type="button">Hide</button>
                 </div>
             </div>
-            <pre id="appcenter-log-pre" class="mod-pre appcenter-log-pre"></pre>
+            <div id="appcenter-console-host"></div>
         </div>
     </section>
     </template>

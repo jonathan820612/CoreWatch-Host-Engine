@@ -1686,11 +1686,19 @@ function createModulesHub(invoke, helpers) {
             }
             if (a.uninstallString) {
                 const un = actionButton("Uninstall", async () => {
-                    if (!(await confirmDashboardAction(`Uninstall ${a.name}?`, "Launch this application's native Windows uninstaller?", "Launch Uninstaller"))) return;
+                    if (!(await confirmDashboardAction(`Uninstall ${a.name}?`, `Uninstall ${a.name} (${a.source})?`, "Uninstall"))) return;
                     await withBusy("apps-uninst", un, async () => {
+                        appCenterLog.start(`Uninstalling ${a.name} (${a.source})…`);
                         try {
-                            show("apps-status", await invoke("installed_apps_action", { action: { kind: "uninstall", id: a.id } }));
-                        } catch (e) { show("apps-status", String(e)); }
+                            const out = await invoke("installed_apps_action", { action: { kind: "uninstall", id: a.id } });
+                            appCenterLog.finish(`Uninstalled ${a.name}`, String(out), true);
+                            show("apps-status", String(out));
+                            await loadInstalledApps();
+                        } catch (e) {
+                            const msg = String(e);
+                            appCenterLog.finish(`Uninstall failed: ${a.name}`, msg, false);
+                            show("apps-status", msg);
+                        }
                     });
                 });
                 un.className = "console-clear-btn btn-danger";
@@ -1773,6 +1781,11 @@ function createModulesHub(invoke, helpers) {
             if (drawer) drawer.hidden = !open;
             const toggle = byId("appcenter-log-toggle");
             if (toggle) toggle.classList.toggle("active", open);
+            if (open) {
+                window.cwMountMainConsole?.(byId("appcenter-console-host"));
+            } else {
+                window.cwRestoreMainConsole?.();
+            }
         };
         const setBadge = (text, tone) => {
             const badge = byId("appcenter-log-badge");
@@ -1785,44 +1798,19 @@ function createModulesHub(invoke, helpers) {
             const meta = byId("appcenter-log-meta");
             if (meta) meta.textContent = text || "";
         };
-        const stamp = () => new Date().toLocaleTimeString([], { hour12: false });
-        const append = (text) => {
-            const pre = byId("appcenter-log-pre");
-            if (!pre || !text) return;
+        const logLines = (text, tone = "info") => {
+            if (!text) return;
             const clean = String(text).replace(/\r\n/g, "\n").trimEnd();
             if (!clean) return;
-            const combined = pre.textContent ? `${pre.textContent}\n${clean}` : clean;
-            const lines = combined.split("\n");
-            pre.textContent = lines.length > 800 ? lines.slice(-800).join("\n") : combined;
-            pre.scrollTop = pre.scrollHeight;
+            for (const line of clean.split("\n")) {
+                if (line.trim()) window.cwLog?.(line, tone);
+            }
         };
         byId("appcenter-log-toggle")?.addEventListener("click", () => {
             const drawer = byId("appcenter-log-drawer");
             setDrawer(Boolean(drawer?.hidden));
         });
-        byId("appcenter-log-copy")?.addEventListener("click", async () => {
-            const pre = byId("appcenter-log-pre");
-            const txt = pre?.textContent?.trim() || "";
-            if (!txt) {
-                toast("Activity log is empty.", "info");
-                return;
-            }
-            try {
-                await navigator.clipboard?.writeText(txt);
-                toast("Copied App Center activity log.", "ok");
-            } catch (e) {
-                toast(String(e), "crit");
-            }
-        });
         byId("appcenter-log-hide")?.addEventListener("click", () => setDrawer(false));
-        byId("appcenter-log-clear")?.addEventListener("click", () => {
-            const pre = byId("appcenter-log-pre");
-            if (pre) pre.textContent = "";
-            if (runningCount === 0) {
-                setBadge("Idle", "neutral");
-                setMeta("");
-            }
-        });
         return {
             open: () => setDrawer(true),
             isOpen: () => Boolean(byId("appcenter-log-drawer") && !byId("appcenter-log-drawer").hidden),
@@ -1832,24 +1820,23 @@ function createModulesHub(invoke, helpers) {
                 runningCount++;
                 setDrawer(true);
                 setBadge("⏳ Running…", "warn");
-                append(`[${stamp()}] ▶ ${title}`);
+                window.cwLog?.(String(title), "info");
             },
             info(text) {
-                append(`[${stamp()}] • ${text}`);
+                logLines(text, "info");
             },
             step(text) {
-                append(`[${stamp()}] ▸ ${text}`);
+                logLines(text, "info");
             },
             stream(text) {
-                if (!text || !String(text).trim()) return;
-                append(`    │ ${String(text).trim()}`);
+                logLines(text, "info");
             },
-            append,
+            append: (text) => logLines(text, "info"),
             finish(title, detail = "", ok = true, badgeText = null) {
                 runningCount = Math.max(0, runningCount - 1);
-                append(`[${stamp()}] ${ok ? "✅" : "❌"} ${title}`);
+                window.cwLog?.(String(title), ok ? "ok" : "crit");
                 if (detail && String(detail).trim() && String(detail).trim() !== String(title).trim()) {
-                    append(detail);
+                    logLines(detail, ok ? "ok" : "crit");
                 }
                 if (runningCount > 0) setBadge("⏳ Running…", "warn");
                 else {
@@ -2787,15 +2774,25 @@ function createModulesHub(invoke, helpers) {
                 const addToolAct = (label, key, fn) => {
                     const installed = Boolean(tools[key]);
                     const b = addAct(label, fn, `console-clear-btn ${installed ? "btn-tool-ok" : "btn-tool-missing"}`);
-                    b.title = installed ? `${label} is installed — click to launch` : `${label} is not installed — click to open download or install in App Center`;
+                    b.title = installed
+                        ? `${label} is installed — click to launch`
+                        : `${label} is not installed — click to install automatically via App Center (WinGet / Choco / Scoop)`;
                     return b;
+                };
+                const runCompanionTool = (label, key, btn) => {
+                    const installed = Boolean(tools[key]);
+                    return runMeshAction(
+                        { kind: "launch_tool", node_id: p.nodeId, tool: key },
+                        btn,
+                        installed ? {} : { startMsg: `Installing ${label} via App Center (WinGet / Choco / Scoop)…` }
+                    );
                 };
                 if (p.macAddress) addAct("⚡ Wake", (b) => runMeshAction({ kind: "wake_peer", node_id: p.nodeId }, b));
                 addToolAct("🖥️ RDP", "rdp", (b) => runMeshAction({ kind: "launch_tool", node_id: p.nodeId, tool: "rdp" }, b));
                 addToolAct("⌨️ SSH", "ssh", (b) => runMeshAction({ kind: "launch_tool", node_id: p.nodeId, tool: "ssh" }, b));
-                addToolAct("🖱️ Deskflow", "deskflow", (b) => runMeshAction({ kind: "launch_tool", node_id: p.nodeId, tool: "deskflow" }, b));
-                addToolAct("🖥️ RustDesk", "rustdesk", (b) => runMeshAction({ kind: "launch_tool", node_id: p.nodeId, tool: "rustdesk" }, b));
-                addToolAct("🎮 Moonlight", "moonlight", (b) => runMeshAction({ kind: "launch_tool", node_id: p.nodeId, tool: "moonlight" }, b));
+                addToolAct("🖱️ Deskflow", "deskflow", (b) => runCompanionTool("Deskflow", "deskflow", b));
+                addToolAct("🖥️ RustDesk", "rustdesk", (b) => runCompanionTool("RustDesk", "rustdesk", b));
+                addToolAct("🎮 Moonlight", "moonlight", (b) => runCompanionTool("Moonlight", "moonlight", b));
                 addAct("📋 Clipboard", async (b) => {
                     const text = await askDashboard(`Send Clipboard to ${p.name}`, "Text to copy to peer clipboard:", { label: "Clipboard Text" });
                     if (text) await runMeshAction({ kind: "send_clipboard", node_id: p.nodeId, text }, b, { startMsg: `Sending ${text.length} char(s) to ${p.name}'s clipboard…` });
@@ -3177,7 +3174,8 @@ function createModulesHub(invoke, helpers) {
         },
         leave(viewName) {
             // Release large cached datasets and hidden DOM rows when switching tabs.
-            if (viewName === "apps" || viewName === "updates") {
+            if (viewName === "apps" || viewName === "updates" || viewName === "appstore") {
+                window.cwRestoreMainConsole?.();
                 if (upgradingIds.size === 0 && !batchUpgrading) {
                     installedApps = [];
                     byId("apps-rows")?.replaceChildren();

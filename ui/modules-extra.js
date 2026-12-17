@@ -818,11 +818,43 @@ function createExtraModules(invoke) {
                 unBtn.className = "console-clear-btn btn-danger appstore-launch-btn";
                 unBtn.title = `Uninstall ${app.name}`;
                 foot.append(unBtn);
+            } else {
+                const instBtn = actionButton("⬇ Install", async (ev) => {
+                    ev.preventDefault();
+                    ev.stopPropagation();
+                    if (busyKeys.has("appstore-install")) {
+                        toast("Another package operation is currently running — please wait.", "info");
+                        return;
+                    }
+                    await withBusy("appstore-install", instBtn, async () => {
+                        show("appstore-status", `Installing ${app.name} (${app.id}) via WinGet / Choco / Scoop…`);
+                        window.cwAppCenterLog?.start(`Installing ${app.name} (${app.id}) via App Center smart installer…`);
+                        try {
+                            const logOut = await invoke("app_installer_action", {
+                                action: { kind: "install_batch", ids: [app.id], manager: "auto" },
+                            });
+                            window.cwAppCenterLog?.finish(`Installed ${app.name}`, String(logOut), true);
+                            selectedPkgIds.delete(app.id);
+                            await loadAppStore(true);
+                            window.dispatchEvent(new CustomEvent("cw-apps-changed"));
+                            show("appstore-status", String(logOut));
+                            toast(`Installed ${app.name}`, "ok");
+                        } catch (err) {
+                            const msg = String(err);
+                            window.cwAppCenterLog?.finish(`Install failed: ${app.name}`, msg, false);
+                            show("appstore-status", msg);
+                            toast(msg, "crit", 4500);
+                        }
+                    });
+                });
+                instBtn.className = "console-clear-btn btn-accent-action appstore-launch-btn";
+                instBtn.title = `Install ${app.name} using the newest available package (WinGet / Choco / Scoop)`;
+                foot.append(instBtn);
             }
             card.append(foot);
             grid.append(card);
         }
-        show("appstore-status", `Showing ${matches.length} of ${appCatalog.length} curated WinGet packages · ${installedCount} installed · ${selectedPkgIds.size} selected.`);
+        show("appstore-status", `Showing ${matches.length} of ${appCatalog.length} curated packages (WinGet · Choco · Scoop) · ${installedCount} installed · ${selectedPkgIds.size} selected.`);
         updateBatchBtn();
     }
 
@@ -922,10 +954,10 @@ function createExtraModules(invoke) {
         void withBusy("appstore-install", ev.currentTarget, async () => {
             const ids = [...selectedPkgIds];
             if (!ids.length) return;
-            show("appstore-status", `Installing ${ids.length} package(s) via WinGet…`);
-            window.cwAppCenterLog?.start(`Installing ${ids.length} curated package(s) via WinGet: ${ids.join(", ")}`);
+            show("appstore-status", `Installing ${ids.length} package(s) via WinGet / Choco / Scoop…`);
+            window.cwAppCenterLog?.start(`Installing ${ids.length} curated package(s) via App Center smart installer: ${ids.join(", ")}`);
             try {
-                const logOut = await invoke("app_installer_action", { action: { kind: "install_batch", ids } });
+                const logOut = await invoke("app_installer_action", { action: { kind: "install_batch", ids, manager: "auto" } });
                 window.cwAppCenterLog?.finish("Curated batch install finished", String(logOut), true);
                 selectedPkgIds.clear();
                 await loadAppStore(true);
