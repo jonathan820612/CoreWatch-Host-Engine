@@ -47,4 +47,5 @@ The **Interactive Motherboard Blueprint** renders a customizable, live-telemetry
 
 Layouts are stored per-motherboard as standard JSON files at:
 - **`%LOCALAPPDATA%\CoreWatch\board-layouts\<board-slug>.json`**
-- Click **`📁 Layouts Folder`** in the modal header to open the directory, or use **`📤 Export JSON`** / **`📥 Import JSON`** to back up and share layouts.
+- Every edit auto-saves directly to your board's `.json` file.
+- Click **`📁 Layouts Folder`** in the modal header to open the directory, **`📤 Export JSON`** to save a `.json` file via a native Windows Save dialog (defaulting to `board-layouts/`), or **`📥 Import JSON`** to load any `.json` layout file directly from disk and update your active board layout.

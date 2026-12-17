@@ -1,5 +1,6 @@
 ### 🏠 [Wiki Home](https://github.com/jonathan820612/CoreWatch-Host-Engine/wiki)
 * [Header & Workspace Controls](https://github.com/jonathan820612/CoreWatch-Host-Engine/wiki/Header-and-Workspace)
+* [🧩 Modules Hub & Wizard](https://github.com/jonathan820612/CoreWatch-Host-Engine/wiki/Modules-Hub)
 
 ### Top-Bar Tabs
 * [📟 Dashboard](https://github.com/jonathan820612/CoreWatch-Host-Engine/wiki/Dashboard)
@@ -15,6 +16,7 @@
 * [🐳 Docker & Dev Services](https://github.com/jonathan820612/CoreWatch-Host-Engine/wiki/Docker-and-Dev-Services)
 * [🔐 SSH & Certificates](https://github.com/jonathan820612/CoreWatch-Host-Engine/wiki/SSH-and-Certificates)
 * [🌐 Multi-PC / Homelab](https://github.com/jonathan820612/CoreWatch-Host-Engine/wiki/Multi-PC-Homelab)
+* [🕸️ CoreWatch LAN Mesh](https://github.com/jonathan820612/CoreWatch-Host-Engine/wiki/CoreWatch-LAN-Mesh)
 
 ### 🛡️ Ops & Guard
 * [🔔 Smart Alerts](https://github.com/jonathan820612/CoreWatch-Host-Engine/wiki/Smart-Alerts)
@@ -26,6 +28,8 @@
 
 ### 🎮 Gaming
 * [🎲 Steam Profile & Library](https://github.com/jonathan820612/CoreWatch-Host-Engine/wiki/Steam-Profile-and-Library)
+* [🎮 Game Profiles](https://github.com/jonathan820612/CoreWatch-Host-Engine/wiki/Game-Profiles)
+* [📊 Gaming Capture & Compare](https://github.com/jonathan820612/CoreWatch-Host-Engine/wiki/Gaming-Capture-and-Compare)
 * [🕹️ Input & HID Lab](https://github.com/jonathan820612/CoreWatch-Host-Engine/wiki/Gamepad-and-Controller-Lab)
 * [📡 Bluetooth Devices](https://github.com/jonathan820612/CoreWatch-Host-Engine/wiki/Gaming-and-Wireless-Devices)
 * [🌈 RGB Lighting Studio](https://github.com/jonathan820612/CoreWatch-Host-Engine/wiki/RGB-Lighting-Studio)

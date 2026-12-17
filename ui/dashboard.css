@@ -780,6 +780,7 @@ html[data-color-scheme="light"] .console-live-btn.is-on .console-live-dot {
 .console-src-tag.src-def  { background: rgba(245, 101, 101, 0.2); color: #fc8181; }
 .console-src-tag.src-net  { background: rgba(72, 187, 120, 0.2); color: #68d391; }
 .console-src-tag.src-hw   { background: rgba(237, 137, 54, 0.2); color: #f6ad55; }
+.console-src-tag.src-rcwatch { background: rgba(236, 72, 153, 0.22); color: #f472b6; }
 .track-fill, .activity-fill, .download-dynamic-fill, .upload-dynamic-fill {
     transition: width var(--cw-bar-transition, 0.44s) cubic-bezier(0.22, 1, 0.36, 1), background-color 0.35s ease;
 }

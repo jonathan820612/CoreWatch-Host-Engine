@@ -22,8 +22,9 @@ The adaptive command header adapts cleanly across narrow, standard, 1080p maximi
   - *Left-click*: Cycles telemetry mode (`Live → Paused → Off`).
   - *Right-click*: Pick a polling cadence (`Real-time / Fast`, `Balanced`, `Low Footprint`) directly.
 - **`🛡️ AC Safe` (Anti-Cheat Safe Mode Badge)**: Appears automatically when **Riot Vanguard**, **Easy Anti-Cheat**, **BattlEye**, **EA Javelin**, **FACEIT**, or **ACE** is active — confirming that global Raw Input, `ViGEmBus`, and Game Profiles handle tuning are paused (see **[Anti-Cheat Safety & Guardrails](https://github.com/jonathan820612/CoreWatch-Host-Engine/wiki/Anti-Cheat-Safety)**).
+- **`🔗 Peer` (LAN Mesh Active Indicator)**: Appears when **CoreWatch LAN Mesh** peers are active or exchanging authorized workspace actions.
 - **`🔔` Smart Alerts Bell**: Shows active badge count and opens **Ops & Guard → Smart Alerts**.
-- **`🧩` Module Hub**: Opens the unified in-app **Module Hub** to install, Quick Run, hide/show, or uninstall optional modules, browse hardware-aware `★ Recommended` badges, and import/export **Stack Codes (`RCW1-...`)**.
+- **`🧩` Module Hub**: Opens the unified in-app **[Modules Hub](https://github.com/jonathan820612/CoreWatch-Host-Engine/wiki/Modules-Hub)** to install, Quick Run, hide/show, or uninstall optional modules, browse hardware-aware `★ Recommended` badges, and import/export **Stack Codes (`RCW1-...`)**.
 - **Mode Pill (`🖥️ Normal`)**: Switch **System Profiles** (`Normal`, `Work / Focus`, `Gaming`, `Streaming / Present`, `Night`) or **Automation Scenes** right from the header.
 - **`🖥️ HUD` (Transparent Micro-HUD)**:
   - *Left-click*: Toggle the native Win32 always-on-top Micro-HUD (`FPS`, `CPU`, `GPU`, `RAM`, `NET`). FPS uses zero-injection Win32 ETW (`Microsoft-Windows-DXGI`) + DWM fallback so it never hooks game rendering pipelines.

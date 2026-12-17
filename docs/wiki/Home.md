@@ -11,7 +11,8 @@ This wiki mirrors the **exact navigation bar and module layout inside RustCoreWa
 ## Navigation Directory (Matches App Top Bar)
 
 ### Header & Core Controls
-- **[Header, Quick Controls & Workspace](https://github.com/jonathan820612/CoreWatch-Host-Engine/wiki/Header-and-Workspace)** — `⌘ Ctrl+K`, `🔓 Lock`, `📌 Pin`, Clock, `Live telemetry`, `🔔 Bell`, Mode Pill, `🖥️ HUD`, `🎥 Streamer`, `↻ Refresh`, `⚙️ Settings`, `⋯ Menu`, `⛶ F11 Full Screen`, Layout Profiles & Theme Studio
+- **[Header, Quick Controls & Workspace](https://github.com/jonathan820612/CoreWatch-Host-Engine/wiki/Header-and-Workspace)** — `⌘ Ctrl+K`, `🔓 Lock`, `📌 Pin`, Clock Calendar, `Live telemetry`, `🔔 Bell`, `🧩 Module Hub`, Mode Pill, `🖥️ HUD`, `🎥 Streamer`, `↻ Refresh`, `⚙️ Settings`, `⋯ Menu`, `⛶ F11 Full Screen`, Layout Profiles & Theme Studio
+- **[🧩 Modules Hub & Setup Wizard](https://github.com/jonathan820612/CoreWatch-Host-Engine/wiki/Modules-Hub)** — Hardware-aware `★ Recommended` badges, Role Bundles, Hide vs. Uninstall, `⚡ Quick Run`, and Stack Codes (`RCW1-...`)
 
 ### Top-Bar Tabs
 - **[📟 Dashboard](https://github.com/jonathan820612/CoreWatch-Host-Engine/wiki/Dashboard)** — Hardware Metrics, System Identity, Storage, System Infrastructure, Network Profile, Windows Security, & Log Console
@@ -28,7 +29,8 @@ This wiki mirrors the **exact navigation bar and module layout inside RustCoreWa
 3. **[🐧 WSL Manager](https://github.com/jonathan820612/CoreWatch-Host-Engine/wiki/WSL-Manager)**
 4. **[🐳 Docker & Dev Services](https://github.com/jonathan820612/CoreWatch-Host-Engine/wiki/Docker-and-Dev-Services)**
 5. **[🔐 SSH & Certificates](https://github.com/jonathan820612/CoreWatch-Host-Engine/wiki/SSH-and-Certificates)**
-6. **[🌐 Multi-PC / Homelab](https://github.com/jonathan820612/CoreWatch-Host-Engine/wiki/Multi-PC-Homelab)** *(Proxmox VE, Fleet Agents & CoreWatch LAN Mesh)*
+6. **[🌐 Multi-PC / Homelab](https://github.com/jonathan820612/CoreWatch-Host-Engine/wiki/Multi-PC-Homelab)** *(Proxmox VE, Fleet Agents & Companion Agent `9177`)*
+7. **[🕸️ CoreWatch LAN Mesh](https://github.com/jonathan820612/CoreWatch-Host-Engine/wiki/CoreWatch-LAN-Mesh)** *(Opt-In LAN Discovery, 6-Digit PIN Pairing, Quick-Drop & Remote KVM Launchers)*
 
 ---
 
@@ -44,10 +46,12 @@ This wiki mirrors the **exact navigation bar and module layout inside RustCoreWa
 
 ### 🎮 Gaming *(Dropdown)*
 1. **[🎲 Steam Profile & Library](https://github.com/jonathan820612/CoreWatch-Host-Engine/wiki/Steam-Profile-and-Library)** *(Metrics, Owned vs. Installed, 1-Click Install & Game Roulette)*
-2. **[🕹️ Input & HID Lab](https://github.com/jonathan820612/CoreWatch-Host-Engine/wiki/Gamepad-and-Controller-Lab)** *(PS1–PS5, Xbox, Switch, ANSI Keyboard, Mouse, Generic HID & Latency Bench)*
-3. **[📡 Bluetooth Devices](https://github.com/jonathan820612/CoreWatch-Host-Engine/wiki/Gaming-and-Wireless-Devices)** *(Connect/Disconnect, Scan Nearby to Pair, Radio Adapters & Audio Switch)*
-4. **[🌈 RGB Lighting Studio](https://github.com/jonathan820612/CoreWatch-Host-Engine/wiki/RGB-Lighting-Studio)**
-5. **[🛡️ Anti-Cheat Safety & Guardrails](https://github.com/jonathan820612/CoreWatch-Host-Engine/wiki/Anti-Cheat-Safety)** *(Zero-Injection Architecture, Vanguard/EAC Safe Mode & PawnIO Guidance)*
+2. **[🎮 Game Profiles](https://github.com/jonathan820612/CoreWatch-Host-Engine/wiki/Game-Profiles)** *(Hybrid P/E-Core & X3D CCD Routing, EcoQoS & Process Triggers)*
+3. **[📊 Gaming Capture & Compare](https://github.com/jonathan820612/CoreWatch-Host-Engine/wiki/Gaming-Capture-and-Compare)** *(Zero-Idle 90s ETW Frametime Blackbox & A/B Compare)*
+4. **[🕹️ Input & HID Lab](https://github.com/jonathan820612/CoreWatch-Host-Engine/wiki/Gamepad-and-Controller-Lab)** *(PS1–PS5, Xbox, Switch, ANSI Keyboard, Mouse, Generic HID & Latency Bench)*
+5. **[📡 Bluetooth Devices](https://github.com/jonathan820612/CoreWatch-Host-Engine/wiki/Gaming-and-Wireless-Devices)** *(Connect/Disconnect, Scan Nearby to Pair, Radio Adapters & Audio Switch)*
+6. **[🌈 RGB Lighting Studio](https://github.com/jonathan820612/CoreWatch-Host-Engine/wiki/RGB-Lighting-Studio)**
+7. **[🛡️ Anti-Cheat Safety & Guardrails](https://github.com/jonathan820612/CoreWatch-Host-Engine/wiki/Anti-Cheat-Safety)** *(Zero-Injection Architecture, Vanguard/EAC Safe Mode & PawnIO Guidance)*
 
 ---
 

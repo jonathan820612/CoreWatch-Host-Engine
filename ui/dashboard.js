@@ -1048,7 +1048,13 @@ function log(message, tone = "") {
         : /warn|timeout|throttl|paused|locked/i.test(text) ? "log-warn"
         : /saved|updated|connected|finished|copied|applied|restored|flushed|synced|imported|exported/i.test(text) ? "log-ok" : "";
     const glyph = tone === "ok" ? "✓ " : tone === "warn" ? "⚠ " : (tone === "crit" || tone === "err") ? "✕ " : tone === "info" ? "• " : "";
-    const line = element("div", cls, `[${new Date().toLocaleTimeString()}] ${glyph}${text}`);
+    const line = element("div", cls);
+    const badge = element("span", "console-src-tag src-rcwatch", "RCWatch");
+    line.append(
+        document.createTextNode(`[${new Date().toLocaleTimeString()}] `),
+        badge,
+        document.createTextNode(`${glyph}${text}`)
+    );
     box.append(line);
     const limit = consoleMaxRows();
     while (box.childElementCount > limit) box.firstElementChild.remove();
