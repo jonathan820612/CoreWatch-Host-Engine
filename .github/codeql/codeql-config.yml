@@ -1,0 +1,4 @@
+name: "RustCoreWatch CodeQL Config"
+
+paths-ignore:
+  - "legacy-powershell/**"
