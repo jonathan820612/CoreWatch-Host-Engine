@@ -9,6 +9,7 @@ use std::{
     net::{Ipv4Addr, Ipv6Addr},
     path::PathBuf,
     ptr,
+    sync::{Mutex, OnceLock},
     time::{Duration, Instant},
 };
 use sysinfo::{ProcessesToUpdate, System};
@@ -43,7 +44,7 @@ struct Process {
     token: Option<String>,
 }
 
-#[derive(Deserialize)]
+#[derive(Clone, Deserialize)]
 #[serde(rename_all = "PascalCase")]
 struct Counts {
     process_id: u32,
@@ -250,28 +251,44 @@ pub fn enum_services_native() -> Result<Vec<ServiceRow>, String> {
     Ok(rows)
 }
 
+fn cached_wmi_counts() -> HashMap<u32, Counts> {
+    const COUNTS_CACHE_TTL: Duration = Duration::from_secs(10);
+    type CountsCache = Option<(Instant, HashMap<u32, Counts>)>;
+    static CACHE: OnceLock<Mutex<CountsCache>> = OnceLock::new();
+    let lock = CACHE.get_or_init(|| Mutex::new(None));
+    if let Ok(guard) = lock.lock()
+        && let Some((ts, map)) = guard.as_ref()
+        && ts.elapsed() < COUNTS_CACHE_TTL
+    {
+        return map.clone();
+    }
+    let fresh = WMIConnection::new()
+        .ok()
+        .and_then(|wmi| {
+            wmi.raw_query::<Counts>("SELECT ProcessId,HandleCount,ThreadCount FROM Win32_Process")
+                .ok()
+        })
+        .unwrap_or_default()
+        .into_iter()
+        .map(|row| (row.process_id, row))
+        .collect::<HashMap<_, _>>();
+    if !fresh.is_empty()
+        && let Ok(mut guard) = lock.lock()
+    {
+        *guard = Some((Instant::now(), fresh.clone()));
+    }
+    fresh
+}
+
 pub fn snapshot() -> Snapshot {
     let mut system = System::new();
     system.refresh_processes(ProcessesToUpdate::All, true);
     let start = Instant::now();
 
-    // Collect WMI handle/thread counts, native SCM services, and TCP/UDP sockets concurrently
+    // Collect handle/thread counts, native SCM services, and TCP/UDP sockets concurrently
     // while waiting for sysinfo's CPU sampling interval!
     let (counts, svc_res, (sockets, socket_errors)) = std::thread::scope(|s| {
-        let h_counts = s.spawn(|| {
-            WMIConnection::new()
-                .ok()
-                .and_then(|wmi| {
-                    wmi.raw_query::<Counts>(
-                        "SELECT ProcessId,HandleCount,ThreadCount FROM Win32_Process",
-                    )
-                    .ok()
-                })
-                .unwrap_or_default()
-                .into_iter()
-                .map(|row| (row.process_id, row))
-                .collect::<HashMap<_, _>>()
-        });
+        let h_counts = s.spawn(cached_wmi_counts);
         let h_svc = s.spawn(enum_services_native);
         let h_sock = s.spawn(sockets);
         (

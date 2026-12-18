@@ -977,7 +977,7 @@ function createExtraModules(invoke) {
         ev.preventDefault();
         const query = byId("appstore-search-input").value.trim();
         if (!query) return;
-        const manager = byId("appstore-mgr-select")?.value || "winget";
+        const manager = byId("appstore-mgr-select")?.value || "all";
         const submitBtn = ev.currentTarget.querySelector('button[type="submit"]');
         await withBusy("appstore-search", submitBtn, async () => {
             show("appstore-status", `Searching ${manager} for '${query}'…`);

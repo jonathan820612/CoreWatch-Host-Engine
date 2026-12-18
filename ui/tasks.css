@@ -27,3 +27,9 @@
 .task-sev-crit { color: #fc8181; font-weight: 700; }
 .task-proto-tcp { background: rgba(66, 153, 225, 0.18); color: #63b3ed; border-color: rgba(66, 153, 225, 0.45); }
 .task-proto-udp { background: rgba(159, 122, 234, 0.18); color: #b794f4; border-color: rgba(159, 122, 234, 0.45); }
+.tasks-group-row { cursor: pointer; background: rgba(var(--cw-accent-rgb, 56, 139, 198), 0.05); }
+.tasks-group-chevron { display: inline-flex; align-items: center; justify-content: center; width: 14px; font-weight: 700; color: var(--cw-accent-soft); flex-shrink: 0; }
+.tasks-group-count { display: inline-block; margin-left: 6px; padding: 0 6px; border-radius: 999px; font-size: calc(10px * var(--cw-font-scale, 1)); font-weight: 700; background: rgba(var(--cw-accent-rgb, 56, 139, 198), 0.22); color: var(--cw-accent-soft); }
+.tasks-child-row { background: rgba(0, 0, 0, 0.14); }
+.tasks-child-cell { padding-left: 24px !important; }
+.tasks-tree-branch { color: var(--cw-text-muted); font-family: ui-monospace, Consolas, monospace; margin-right: 4px; flex-shrink: 0; }

@@ -19,7 +19,15 @@ function createTasksView(invoke) {
     let changing = false;
     let notice = "";
     let pane = "process";
-    let filter = "all";
+    let filter = "grouped";
+    const expandedGroups = new Set();
+    const PAGE_SIZE = 150;
+    let visibleLimit = PAGE_SIZE;
+    let totalMatchedRows = 0;
+    let renderRaf = 0;
+    let searchTimer = 0;
+    let lastScrollAt = 0;
+    const scrollBox = table.closest(".tasks-scroll");
     const sortState = {
         process: { key: "ram", dir: -1 },
         service: { key: "auto", dir: -1 },
@@ -28,6 +36,7 @@ function createTasksView(invoke) {
 
     const tabs = [...byId("tasks-panes").querySelectorAll("button")];
     const ruleSets = {
+        process: [["grouped", "🌳 Grouped Families"], ["flat", "☰ Flat List"]],
         service: [["all", "All Services"], ["auto", "⚠ Stopped Auto"], ["running", "Running"], ["stopped", "Stopped"], ["disabled", "Disabled"]],
         socket: [["listen", "TCP Listening"], ["established", "Established TCP"], ["udp", "UDP Endpoints"], ["all", "All Sockets"]]
     };
@@ -43,6 +52,8 @@ function createTasksView(invoke) {
 
     function jumpToPid(pid) {
         if (!pid) return;
+        const owner = owners.get(pid);
+        if (owner?.name) expandedGroups.add(owner.name.toLowerCase());
         search.value = String(pid);
         select("process");
     }
@@ -123,33 +134,146 @@ function createTasksView(invoke) {
         return actions;
     }
 
-    function processRow(process) {
-        const ram = process.ram >= 1024 ** 3 ? `${(process.ram / 1024 ** 3).toFixed(2)} GiB` : `${(process.ram / 1024 ** 2).toFixed(1)} MiB`;
+    function formatRam(bytes) {
+        return bytes >= 1024 ** 3 ? `${(bytes / 1024 ** 3).toFixed(2)} GiB` : `${(bytes / 1024 ** 2).toFixed(1)} MiB`;
+    }
+
+    function attachProcessIcon(procCell, path, prefixNodes = []) {
+        const titleEl = procCell.firstElementChild;
+        if (titleEl && (path || prefixNodes.length)) {
+            const wrap = element("span", "cw-name-with-icon");
+            titleEl.before(wrap);
+            for (const n of prefixNodes) wrap.append(n);
+            if (path) {
+                const ico = document.createElement("img");
+                ico.className = "cw-app-icon";
+                ico.loading = "lazy";
+                ico.alt = "";
+                ico.src = `http://corewatch-icon.localhost/?path=${encodeURIComponent(path)}`;
+                ico.addEventListener("error", () => { ico.hidden = true; });
+                wrap.append(ico);
+            }
+            wrap.append(titleEl);
+        }
+    }
+
+    async function terminateFamily(group) {
+        const terminable = group.children.filter((p) => p.token);
+        if (!terminable.length || changing) return;
+        if (!await confirmDashboardAction(
+            `End all ${terminable.length} ${group.name} processes?`,
+            `Terminate all ${terminable.length} running instances of ${group.name}?`
+        )) return;
+        changing = true;
+        try {
+            let ended = 0;
+            for (const p of terminable) {
+                try {
+                    await invoke("tasks_action", { action: { kind: "terminate", pid: p.pid, token: p.token } });
+                    ended++;
+                } catch { /* continue remaining PIDs */ }
+            }
+            notice = `Ended ${ended}/${terminable.length} ${group.name} process(es).`;
+            window.showToast?.(notice, ended ? "ok" : "warn");
+            if (refreshing) await refreshing;
+            await reload();
+        } finally {
+            changing = false;
+            schedule();
+        }
+    }
+
+    function processRow(process, treeBranch = "") {
+        const ram = formatRam(process.ram);
         const actions = element("td", ""); actions.append(ownerActions(process));
-        const row = element("tr", "");
+        const row = element("tr", treeBranch ? "tasks-child-row" : "");
         const cpuTd = element("td", "tasks-number" + (process.cpu >= 25 ? " task-sev-crit" : process.cpu >= 10 ? " task-sev-warn" : ""), process.cpu.toFixed(1) + "%");
         const ramTd = element("td", "tasks-number" + (process.ram >= 4 * 1024 ** 3 ? " task-sev-crit" : process.ram >= 1024 ** 3 ? " task-sev-warn" : ""), ram);
         const hdlTd = element("td", "tasks-number" + ((process.handles ?? 0) >= 15000 ? " task-sev-crit" : (process.handles ?? 0) >= 5000 ? " task-sev-warn" : ""), process.handles != null ? locale.format(process.handles) : "—");
         const thrTd = element("td", "tasks-number", process.threads != null ? locale.format(process.threads) : "—");
-        const procCell = line(process.name, process.path);
-        if (process.path) {
-            const ico = document.createElement("img");
-            ico.className = "cw-app-icon";
-            ico.loading = "lazy";
-            ico.alt = "";
-            ico.src = `http://corewatch-icon.localhost/?path=${encodeURIComponent(process.path)}`;
-            ico.addEventListener("error", () => { ico.hidden = true; });
-            const titleEl = procCell.firstElementChild;
-            if (titleEl) {
-                const wrap = element("span", "cw-name-with-icon");
-                titleEl.before(wrap);
-                wrap.append(ico, titleEl);
-            } else {
-                procCell.prepend(ico);
-            }
-        }
+        const procCell = line(process.name, treeBranch ? `PID ${locale.format(process.pid)}` : process.path);
+        if (treeBranch) procCell.classList.add("tasks-child-cell");
+        const prefix = treeBranch ? [element("span", "tasks-tree-branch", treeBranch)] : [];
+        attachProcessIcon(procCell, process.path, prefix);
         row.append(procCell, element("td", "tasks-number", locale.format(process.pid)), cpuTd, ramTd, hdlTd, thrTd, actions);
         return row;
+    }
+
+    function processGroupRow(group) {
+        const expanded = expandedGroups.has(group.key);
+        const row = element("tr", "tasks-group-row");
+        row.addEventListener("click", (ev) => {
+            if (ev.target.closest("button")) return;
+            if (expandedGroups.has(group.key)) expandedGroups.delete(group.key);
+            else expandedGroups.add(group.key);
+            render();
+        });
+        const procCell = line(group.name, group.path);
+        const chev = element("span", "tasks-group-chevron", expanded ? "▾" : "▸");
+        attachProcessIcon(procCell, group.path, [chev]);
+        const titleEl = procCell.querySelector("strong");
+        if (titleEl) {
+            titleEl.append(element("span", "tasks-group-count", `${group.children.length}`));
+        }
+        const cpuTd = element("td", "tasks-number" + (group.cpu >= 25 ? " task-sev-crit" : group.cpu >= 10 ? " task-sev-warn" : ""), group.cpu.toFixed(1) + "%");
+        const ramTd = element("td", "tasks-number" + (group.ram >= 4 * 1024 ** 3 ? " task-sev-crit" : group.ram >= 1024 ** 3 ? " task-sev-warn" : ""), formatRam(group.ram));
+        const hdlTd = element("td", "tasks-number" + (group.handles >= 15000 ? " task-sev-crit" : group.handles >= 5000 ? " task-sev-warn" : ""), locale.format(group.handles));
+        const thrTd = element("td", "tasks-number", locale.format(group.threads));
+        const actsCell = element("td", "");
+        const bar = element("div", "panel-actions tasks-row-actions");
+        const lead = group.children[0];
+        if (lead?.path) bar.append(button("Folder", () => act({ kind: "folder", pid: lead.pid }, "Reveal process executable")));
+        if (group.children.some((p) => p.token)) {
+            bar.append(button("End All", () => void terminateFamily(group), true));
+        }
+        actsCell.append(bar);
+        row.append(procCell, element("td", "tasks-number", `${group.children.length} procs`), cpuTd, ramTd, hdlTd, thrTd, actsCell);
+        return row;
+    }
+
+    function compareProcesses(a, b, key, dir) {
+        if (key === "name") return dir * a.name.localeCompare(b.name) || a.pid - b.pid;
+        return dir * ((a[key] ?? -1) - (b[key] ?? -1)) || a.pid - b.pid;
+    }
+
+    function groupProcessRows(rows, key, dir) {
+        const byName = new Map();
+        for (const p of rows) {
+            const k = (p.name || "").toLowerCase();
+            if (!byName.has(k)) byName.set(k, []);
+            byName.get(k).push(p);
+        }
+        const entries = [];
+        for (const [k, children] of byName.entries()) {
+            children.sort((a, b) => compareProcesses(a, b, key, dir));
+            if (children.length === 1) {
+                entries.push({ isGroup: false, item: children[0] });
+            } else {
+                const cpu = children.reduce((s, p) => s + (p.cpu ?? 0), 0);
+                const ram = children.reduce((s, p) => s + (p.ram ?? 0), 0);
+                const handles = children.reduce((s, p) => s + (p.handles ?? 0), 0);
+                const threads = children.reduce((s, p) => s + (p.threads ?? 0), 0);
+                const path = children.find((p) => p.path)?.path || "";
+                entries.push({
+                    isGroup: true,
+                    key: k,
+                    name: children[0].name,
+                    path,
+                    pid: children[0].pid,
+                    cpu,
+                    ram,
+                    handles,
+                    threads,
+                    children
+                });
+            }
+        }
+        entries.sort((ea, eb) => {
+            const a = ea.isGroup ? ea : ea.item;
+            const b = eb.isGroup ? eb : eb.item;
+            return compareProcesses(a, b, key, dir);
+        });
+        return entries;
     }
 
     function serviceRow(service) {
@@ -246,25 +370,88 @@ function createTasksView(invoke) {
         }));
     }
 
+    function appendMoreRow(content, shown, totalCount, colCount) {
+        if (shown >= totalCount) return;
+        const remaining = totalCount - shown;
+        const tr = element("tr", "");
+        const td = document.createElement("td");
+        td.colSpan = colCount;
+        td.style.textAlign = "center";
+        const bar = element("div", "panel-actions");
+        bar.style.justifyContent = "center";
+        const nextBtn = button(`Show +${Math.min(PAGE_SIZE, remaining)} more (${remaining} left)`, () => {
+            visibleLimit += PAGE_SIZE;
+            render();
+        });
+        const allBtn = button(`Show All (${locale.format(totalCount)})`, () => {
+            visibleLimit = totalCount;
+            render();
+        });
+        bar.append(nextBtn, allBtn);
+        td.append(bar);
+        tr.append(td);
+        content.append(tr);
+    }
+
+    function requestRender(resetLimit = false) {
+        if (resetLimit) visibleLimit = PAGE_SIZE;
+        for (const tab of tabs) boolButton(tab, tab.dataset.taskPane === pane);
+        for (const btn of filters.children) boolButton(btn, btn.dataset.taskFilter === filter);
+        if (renderRaf) cancelAnimationFrame(renderRaf);
+        renderRaf = requestAnimationFrame(() => {
+            renderRaf = 0;
+            render();
+        });
+    }
+
     function render() {
         for (const tab of tabs) boolButton(tab, tab.dataset.taskPane === pane);
         sort.hidden = pane !== "process";
-        filters.hidden = pane === "process";
+        filters.hidden = false;
         for (const button of filters.children) boolButton(button, button.dataset.taskFilter === filter);
         if (!snapshot) return;
-        const scroll = table.closest(".tasks-scroll");
+        const scroll = scrollBox;
         const rowHeight = scroll.scrollTop;
         let rows, columns, makeRow, total, name;
         const curSort = sortState[pane];
         if (pane === "process") {
-            rows = snapshot.processes.filter((p) => searchMatch(p.name, p.pid, p.path));
+            const matched = snapshot.processes.filter((p) => searchMatch(p.name, p.pid, p.path));
             const key = curSort.key;
             const dir = curSort.dir;
-            rows.sort((a, b) => {
-                if (key === "name") return dir * a.name.localeCompare(b.name);
-                return dir * ((a[key] ?? -1) - (b[key] ?? -1)) || a.pid - b.pid;
-            });
             columns = [["name", "Process / Path"], ["pid", "PID"], ["cpu", "CPU"], ["ram", "RAM"], ["handles", "Handles"], ["threads", "Threads"], [null, "Actions"]];
+            if (filter !== "flat") {
+                const grouped = groupProcessRows(matched, key, dir);
+                totalMatchedRows = grouped.length;
+                const slice = grouped.slice(0, visibleLimit);
+                const content = document.createDocumentFragment();
+                for (const entry of slice) {
+                    if (!entry.isGroup) {
+                        content.append(processRow(entry.item));
+                    } else {
+                        content.append(processGroupRow(entry));
+                        if (expandedGroups.has(entry.key)) {
+                            entry.children.forEach((child, i) => {
+                                content.append(processRow(child, i === entry.children.length - 1 ? "└─" : "├─"));
+                            });
+                        }
+                    }
+                }
+                appendMoreRow(content, slice.length, grouped.length, columns.length);
+                const header = element("tr", "");
+                for (const [colKey, caption] of columns) {
+                    const arrow = colKey && colKey === curSort.key ? (curSort.dir < 0 ? " ▼" : " ▲") : "";
+                    const th = element("th", colKey ? "tasks-sortable-th" : "", caption + arrow);
+                    if (colKey) th.dataset.sortKey = colKey;
+                    header.append(th);
+                }
+                columnsEl.replaceChildren(header);
+                table.replaceChildren(content);
+                scroll.scrollTop = rowHeight;
+                const customStatus = `Showing ${locale.format(slice.length)} of ${locale.format(grouped.length)} families (${locale.format(matched.length)} of ${locale.format(snapshot.processes.length)} processes).`;
+                status.textContent = [notice, customStatus, ...snapshot.errors].filter(Boolean).join(" ");
+                return;
+            }
+            rows = matched.sort((a, b) => compareProcesses(a, b, key, dir));
             [makeRow, total, name] = [processRow, snapshot.processes.length, "processes"];
         } else if (pane === "service") {
             rows = snapshot.services.filter((s) => serviceMatches(s) && searchMatch(s.name, s.display_name, s.start_name, s.binary_path, s.process_id));
@@ -293,6 +480,8 @@ function createTasksView(invoke) {
             columns = [["proto", "Proto"], ["port", "Local Port / Addr"], ["remote", "Remote Endpoint"], ["state", "State"], ["owner", "Owning Process (PID)"], [null, "Actions"]];
             [makeRow, total, name] = [socketRow, snapshot.sockets.length, "TCP/UDP sockets"];
         }
+        totalMatchedRows = rows.length;
+        const slice = rows.slice(0, visibleLimit);
         const header = element("tr", "");
         for (const [colKey, caption] of columns) {
             const arrow = colKey && colKey === curSort.key ? (curSort.dir < 0 ? " ▼" : " ▲") : "";
@@ -302,10 +491,11 @@ function createTasksView(invoke) {
         }
         columnsEl.replaceChildren(header);
         const content = document.createDocumentFragment();
-        for (const row of rows) content.append(makeRow(row));
+        for (const row of slice) content.append(makeRow(row));
+        appendMoreRow(content, slice.length, rows.length, columns.length);
         table.replaceChildren(content);
         scroll.scrollTop = rowHeight;
-        status.textContent = [notice, `Showing ${locale.format(rows.length)} of ${locale.format(total)} ${name}.`, ...snapshot.errors].filter(Boolean).join(" ");
+        status.textContent = [notice, `Showing ${locale.format(slice.length)} of ${locale.format(rows.length)} matched (${locale.format(total)} ${name}).`, ...snapshot.errors].filter(Boolean).join(" ");
     }
 
     columnsEl.addEventListener("click", (ev) => {
@@ -319,23 +509,33 @@ function createTasksView(invoke) {
             cur.dir = ["name", "proto", "port", "owner", "remote", "state", "start", "pid"].includes(key) ? 1 : -1;
         }
         if (pane === "process" && [...sort.options].some((o) => o.value === key)) sort.value = key;
-        render();
+        requestRender(true);
     });
 
     function select(next) {
         pane = next;
         filter = ruleSets[pane]?.[0][0] ?? "all";
         filters.replaceChildren(...(ruleSets[pane] ?? []).map(([id, label]) => {
-            const node = actionButton(label, () => { filter = id; render(); });
+            const node = actionButton(label, () => {
+                filter = id;
+                visibleLimit = PAGE_SIZE;
+                render();
+            });
             node.className = "filter-pill";
             node.dataset.taskFilter = id;
             return node;
         }));
+        visibleLimit = PAGE_SIZE;
+        if (scrollBox) scrollBox.scrollTop = 0;
         render();
     }
 
     function isInteracting() {
-        return Boolean(document.querySelector("dialog[open]") || (table.contains(document.activeElement) && document.activeElement?.tagName === "SELECT"));
+        return Boolean(
+            Date.now() - lastScrollAt < 1500
+            || document.querySelector("dialog[open]")
+            || (table.contains(document.activeElement) && document.activeElement?.tagName === "SELECT")
+        );
     }
 
     function schedule() {
@@ -371,11 +571,21 @@ function createTasksView(invoke) {
     }
 
     tabs.forEach((tab) => tab.addEventListener("click", () => select(tab.dataset.taskPane)));
-    search.addEventListener("input", render);
+    search.addEventListener("input", () => {
+        clearTimeout(searchTimer);
+        searchTimer = setTimeout(() => requestRender(true), 120);
+    });
+    scrollBox?.addEventListener("scroll", () => {
+        lastScrollAt = Date.now();
+        if (visibleLimit < totalMatchedRows && scrollBox.scrollHeight - scrollBox.scrollTop - scrollBox.clientHeight < 180) {
+            visibleLimit = Math.min(totalMatchedRows, visibleLimit + PAGE_SIZE);
+            requestRender(false);
+        }
+    });
     sort.addEventListener("change", () => {
         sortState.process.key = sort.value;
         sortState.process.dir = ["name", "pid"].includes(sort.value) ? 1 : -1;
-        render();
+        requestRender(true);
     });
     refreshButton.addEventListener("click", reload);
     liveButton.addEventListener("click", () => {

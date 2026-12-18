@@ -1427,12 +1427,8 @@ pub fn install_manager(manager: &str) -> Result<String, String> {
     }
 }
 
-pub fn search(query: &str, manager: Option<&str>) -> Result<Vec<SearchResult>, String> {
-    let q = query.trim();
-    if q.is_empty() || q.starts_with('-') {
-        return Err("Enter a valid package name to search.".into());
-    }
-    match manager.unwrap_or("winget") {
+fn search_single_manager(q: &str, mgr: &str) -> Result<Vec<SearchResult>, String> {
+    match mgr {
         "choco" => {
             let out = Command::new(choco_executable())
                 .args(["search", q, "--limit-output"])
@@ -1507,50 +1503,162 @@ pub fn search(query: &str, manager: Option<&str>) -> Result<Vec<SearchResult>, S
     }
 }
 
+pub fn search(query: &str, manager: Option<&str>) -> Result<Vec<SearchResult>, String> {
+    let q = query.trim();
+    if q.is_empty() || q.starts_with('-') {
+        return Err("Enter a valid package name to search.".into());
+    }
+    let mgr = manager.unwrap_or("all");
+    if mgr != "all" {
+        return search_single_manager(q, mgr);
+    }
+    let managers = package_managers();
+    let mut merged = Vec::new();
+    let mut last_err = None;
+    for m in ["winget", "choco", "scoop"] {
+        if !managers.iter().any(|info| info.id == m && info.available) {
+            continue;
+        }
+        match search_single_manager(q, m) {
+            Ok(mut rows) => merged.append(&mut rows),
+            Err(e) => last_err = Some(e),
+        }
+    }
+    if merged.is_empty()
+        && let Some(err) = last_err
+    {
+        return Err(err);
+    }
+    Ok(merged)
+}
+
 fn manager_candidates(id: &str) -> (&str, Option<&'static str>, Option<&'static str>) {
     match id {
-        "RustDesk.RustDesk" => (id, Some("rustdesk"), Some("extras/rustdesk")),
-        "Deskflow.Deskflow" => (id, Some("deskflow"), Some("extras/deskflow")),
-        "MoonlightGameStreamingProject.Moonlight" => {
-            (id, Some("moonlight-qt"), Some("extras/moonlight"))
-        }
-        "LizardByte.Sunshine" => (id, Some("sunshine"), Some("extras/sunshine")),
-        "7zip.7zip" => (id, Some("7zip"), Some("7zip")),
-        "OBSProject.OBSStudio" => (id, Some("obs-studio"), Some("extras/obs-studio")),
-        "Microsoft.PowerShell" => (id, Some("powershell-core"), Some("pwsh")),
-        "Git.Git" => (id, Some("git"), Some("git")),
-        "GitHub.cli" => (id, Some("gh"), Some("gh")),
+        // Dev & Terminals
         "Microsoft.VisualStudioCode" => (id, Some("vscode"), Some("extras/vscode")),
-        "Mozilla.Firefox" => (id, Some("firefox"), Some("extras/firefox")),
-        "VideoLAN.VLC" => (id, Some("vlc"), Some("extras/vlc")),
+        "Git.Git" => (id, Some("git"), Some("git")),
+        "Microsoft.WindowsTerminal" => (
+            id,
+            Some("microsoft-windows-terminal"),
+            Some("extras/windows-terminal"),
+        ),
+        "Microsoft.PowerShell" => (id, Some("powershell-core"), Some("pwsh")),
+        "GitHub.cli" => (id, Some("gh"), Some("gh")),
+        "GitHub.GitLFS" => (id, Some("git-lfs"), Some("git-lfs")),
+        "GitHub.GitHubDesktop" => (id, Some("github-desktop"), Some("extras/github-desktop")),
+        "Kitware.CMake" => (id, Some("cmake"), Some("cmake")),
+        "Microsoft.VisualStudio.2022.Community" => (id, Some("visualstudio2022community"), None),
+        "JetBrains.Toolbox" => (
+            id,
+            Some("jetbrainstoolbox"),
+            Some("extras/jetbrains-toolbox"),
+        ),
+        "Docker.DockerDesktop" => (id, Some("docker-desktop"), None),
+        "Postman.Postman" => (id, Some("postman"), Some("extras/postman")),
+        "DBeaver.DBeaver.Community" => (id, Some("dbeaver"), Some("extras/dbeaver")),
+        "Neovim.Neovim" => (id, Some("neovim"), Some("neovim")),
+        "BurntSushi.ripgrep.MSVC" => (id, Some("ripgrep"), Some("ripgrep")),
+        "ajeetdsouza.zoxide" => (id, Some("zoxide"), Some("zoxide")),
+        // Game Dev
+        "GodotEngine.GodotEngine" => (id, Some("godot"), Some("extras/godot")),
+        "GodotEngine.GodotEngine.Mono" => (id, Some("godot-mono"), Some("extras/godot-mono")),
+        "GodotLauncher.Launcher" => (id, None, None),
+        "OramaInteractive.Pixelorama" => (id, None, Some("extras/pixelorama")),
+        "RodZill4.MaterialMaker" => (id, None, Some("extras/material-maker")),
+        "Unity.UnityHub" => (id, Some("unity-hub"), Some("extras/unity-hub")),
+        "Love2d.Love2d" => (id, Some("love"), Some("extras/love")),
+        "GDevelop.GDevelop" => (id, Some("gdevelop"), None),
+        "BlenderFoundation.Blender" => (id, Some("blender"), Some("extras/blender")),
+        "JannisX11.Blockbench" => (id, Some("blockbench"), Some("extras/blockbench")),
+        "KDE.Krita" => (id, Some("krita"), Some("extras/krita")),
+        "Inkscape.Inkscape" => (id, Some("inkscape"), Some("extras/inkscape")),
+        "Tiled.Tiled" => (id, Some("tiled"), Some("extras/tiled")),
+        "deepnight.LDtk" => (id, None, Some("extras/ldtk")),
+        "BaldurKarlsson.RenderDoc" => (id, Some("renderdoc"), Some("extras/renderdoc")),
+        "LMMS.LMMS" => (id, Some("lmms"), Some("extras/lmms")),
+        "ItchIo.Itch" => (id, Some("itch"), Some("games/itch")),
+        // Runtimes
+        "Rustlang.Rustup" => (id, Some("rustup.install"), Some("rustup")),
+        "OpenJS.NodeJS.LTS" => (id, Some("nodejs-lts"), Some("nodejs-lts")),
+        "Python.Python.3.13" => (id, Some("python313"), Some("python")),
+        "Python.Python.3.12" => (id, Some("python312"), Some("versions/python312")),
+        "EclipseAdoptium.Temurin.21.JDK" => (id, Some("temurin21"), Some("java/temurin21-jdk")),
+        "GoLang.Go" => (id, Some("golang"), Some("go")),
+        "Microsoft.DotNet.SDK.9" => (id, Some("dotnet-9.0-sdk"), Some("versions/dotnet9-sdk")),
+        "Microsoft.DotNet.SDK.8" => (id, Some("dotnet-8.0-sdk"), Some("versions/dotnet8-sdk")),
+        "Microsoft.VCRedist.2015+.x64" => (id, Some("vcredist140"), Some("extras/vcredist2022")),
+        "Microsoft.VCRedist.2015+.x86" => (id, Some("vcredist140"), None),
+        // Utilities & Drivers
+        "7zip.7zip" => (id, Some("7zip"), Some("7zip")),
         "voidtools.Everything" => (id, Some("everything"), Some("extras/everything")),
         "Notepad++.Notepad++" => (id, Some("notepadplusplus"), Some("extras/notepadplusplus")),
         "ShareX.ShareX" => (id, Some("sharex"), Some("extras/sharex")),
-        "Valve.Steam" => (id, Some("steam"), Some("games/steam")),
-        "Discord.Discord" => (id, Some("discord"), Some("extras/discord")),
+        "Rufus.Rufus" => (id, Some("rufus"), Some("extras/rufus")),
+        "namazso.PawnIO" => (id, None, None),
+        "ViGEm.ViGEmBus" => (id, Some("vigembus"), None),
+        // Security & Networking / LAN Mesh
         "Bitwarden.Bitwarden" => (id, Some("bitwarden"), Some("extras/bitwarden")),
         "KeePassXCTeam.KeePassXC" => (id, Some("keepassxc"), Some("extras/keepassxc")),
         "Tailscale.Tailscale" => (id, Some("tailscale"), Some("extras/tailscale")),
         "WireGuard.WireGuard" => (id, Some("wireguard"), None),
         "WiresharkFoundation.Wireshark" => (id, Some("wireshark"), Some("extras/wireshark")),
-        "Docker.DockerDesktop" => (id, Some("docker-desktop"), None),
-        "BlenderFoundation.Blender" => (id, Some("blender"), Some("extras/blender")),
-        "KDE.Krita" => (id, Some("krita"), Some("extras/krita")),
-        "GIMP.GIMP" => (id, Some("gimp"), Some("extras/gimp")),
-        "Inkscape.Inkscape" => (id, Some("inkscape"), Some("extras/inkscape")),
-        "Audacity.Audacity" => (id, Some("audacity"), Some("extras/audacity")),
-        "GodotEngine.GodotEngine" => (id, Some("godot"), Some("extras/godot")),
-        "GodotEngine.GodotEngine.Mono" => (id, Some("godot-mono"), Some("extras/godot-mono")),
-        "Rustlang.Rustup" => (id, Some("rustup.install"), Some("rustup")),
-        "GoLang.Go" => (id, Some("golang"), Some("go")),
-        "Kitware.CMake" => (id, Some("cmake"), Some("cmake")),
-        "Rufus.Rufus" => (id, Some("rufus"), Some("extras/rufus")),
         "WinSCP.WinSCP" => (id, Some("winscp"), Some("extras/winscp")),
         "PuTTY.PuTTY" => (id, Some("putty"), Some("extras/putty")),
-        "Neovim.Neovim" => (id, Some("neovim"), Some("neovim")),
-        "Postman.Postman" => (id, Some("postman"), Some("extras/postman")),
+        "Deskflow.Deskflow" => (id, Some("deskflow"), Some("extras/deskflow")),
+        "RustDesk.RustDesk" => (id, Some("rustdesk"), Some("extras/rustdesk")),
+        "MoonlightGameStreamingProject.Moonlight" => {
+            (id, Some("moonlight-qt"), Some("extras/moonlight"))
+        }
+        "LizardByte.Sunshine" => (id, Some("sunshine"), Some("extras/sunshine")),
+        // Browsers, Media, Comms, Gaming
+        "Mozilla.Firefox" => (id, Some("firefox"), Some("extras/firefox")),
+        "Brave.Brave" => (id, Some("brave"), Some("extras/brave")),
+        "Google.Chrome" => (id, Some("googlechrome"), Some("extras/googlechrome")),
+        "Zen-Team.Zen-Browser" => (id, Some("zen-browser"), Some("extras/zen-browser")),
+        "VideoLAN.VLC" => (id, Some("vlc"), Some("extras/vlc")),
+        "OBSProject.OBSStudio" => (id, Some("obs-studio"), Some("extras/obs-studio")),
+        "GIMP.GIMP" => (id, Some("gimp"), Some("extras/gimp")),
+        "Audacity.Audacity" => (id, Some("audacity"), Some("extras/audacity")),
+        "HandBrake.HandBrake" => (id, Some("handbrake"), Some("extras/handbrake")),
+        "dotPDN.PaintDotNet" => (id, Some("paint.net"), Some("extras/paint.net")),
+        "Discord.Discord" => (id, Some("discord"), Some("extras/discord")),
+        "SlackTechnologies.Slack" => (id, Some("slack"), Some("extras/slack")),
+        "Valve.Steam" => (id, Some("steam"), Some("games/steam")),
+        "EpicGames.EpicGamesLauncher" => (
+            id,
+            Some("epicgameslauncher"),
+            Some("games/epic-games-launcher"),
+        ),
+        "Playnite.Playnite" => (id, Some("playnite"), Some("games/playnite")),
         _ => (id, None, None),
     }
+}
+
+fn scoop_bucket_installed(pkg: &str) -> bool {
+    let Some((bucket, _)) = pkg.split_once('/') else {
+        return true;
+    };
+    let user_has = std::env::var("USERPROFILE")
+        .ok()
+        .map(|u| PathBuf::from(u).join("scoop").join("buckets").join(bucket))
+        .is_some_and(|p| p.is_dir());
+    let global_has = std::env::var("ProgramData")
+        .ok()
+        .map(|g| PathBuf::from(g).join("scoop").join("buckets").join(bucket))
+        .is_some_and(|p| p.is_dir());
+    user_has || global_has
+}
+
+fn scoop_app_dir_exists(short: &str) -> bool {
+    let user_has = std::env::var("USERPROFILE")
+        .ok()
+        .map(|u| PathBuf::from(u).join("scoop").join("apps").join(short))
+        .is_some_and(|p| p.exists());
+    let global_has = std::env::var("ProgramData")
+        .ok()
+        .map(|g| PathBuf::from(g).join("scoop").join("apps").join(short))
+        .is_some_and(|p| p.exists());
+    user_has || global_has
 }
 
 fn parse_version_parts(raw: &str) -> Vec<u64> {
@@ -1677,6 +1785,50 @@ fn run_single_manager_install(mgr: &str, pkg_id: &str) -> std::io::Result<std::p
     }
 }
 
+pub(crate) fn scoop_output_failed(combined: &str) -> bool {
+    let low = combined.to_ascii_lowercase();
+    low.contains("couldn't find manifest")
+        || low.contains("could not find manifest")
+        || low.contains("no manifest")
+        || low.contains("not installed")
+        || low.contains("doesn't exist")
+        || low.contains("cannot find")
+        || low.contains("still running")
+        || low.contains("aborting")
+        || low.contains("failed")
+        || low.contains("error")
+}
+
+fn manager_rank(mgr: &str) -> u8 {
+    match mgr {
+        "winget" => 0,
+        "choco" => 1,
+        "scoop" => 2,
+        _ => 3,
+    }
+}
+
+fn verify_manager_install(mgr: &str, pkg_id: &str, code: Option<i32>, combined: &str) -> bool {
+    let low = combined.to_ascii_lowercase();
+    match mgr {
+        "scoop" => {
+            let short = pkg_id.rsplit('/').next().unwrap_or(pkg_id);
+            code == Some(0) && !scoop_output_failed(combined) && scoop_app_dir_exists(short)
+        }
+        "choco" => {
+            matches!(code, Some(0) | Some(3010) | Some(1641))
+                && !low.contains("0/1 packages")
+                && !low.contains("not installed")
+        }
+        _ => {
+            // 0 = OK, 3010 = reboot required, -1978335189 (0x8A15002B) = already installed
+            matches!(code, Some(0) | Some(3010) | Some(-1_978_335_189))
+                && !low.contains("no package found")
+                && !low.contains("no applicable installer")
+        }
+    }
+}
+
 fn smart_install_one(raw_id: &str, log_lines: &mut Vec<String>) -> bool {
     let (wg_id, choco_opt, scoop_opt) = manager_candidates(raw_id);
     let managers = package_managers();
@@ -1691,54 +1843,70 @@ fn smart_install_one(raw_id: &str, log_lines: &mut Vec<String>) -> bool {
         .to_ascii_lowercase();
 
     let mut candidates: Vec<(&'static str, String, Option<String>)> = Vec::new();
-    if has_wg {
-        candidates.push(("winget", wg_id.to_owned(), probe_winget_version(wg_id)));
+    if has_wg && let Some(ver) = probe_winget_version(wg_id) {
+        candidates.push(("winget", wg_id.to_owned(), Some(ver)));
     }
     if has_choco {
         let cid = choco_opt.unwrap_or(short_fallback.as_str());
-        let ver = probe_choco_version(cid);
-        if choco_opt.is_some() || ver.is_some() {
-            candidates.push(("choco", cid.to_owned(), ver));
+        if let Some(ver) = probe_choco_version(cid) {
+            candidates.push(("choco", cid.to_owned(), Some(ver)));
         }
     }
     if has_scoop {
         let sid = scoop_opt.unwrap_or(short_fallback.as_str());
-        let ver = probe_scoop_version(sid);
-        if scoop_opt.is_some() || ver.is_some() {
-            candidates.push(("scoop", sid.to_owned(), ver));
+        if scoop_bucket_installed(sid)
+            && let Some(ver) = probe_scoop_version(sid)
+        {
+            candidates.push(("scoop", sid.to_owned(), Some(ver)));
         }
     }
 
     if candidates.is_empty() {
-        candidates.push(("winget", wg_id.to_owned(), None));
+        if has_wg {
+            candidates.push(("winget", wg_id.to_owned(), None));
+        }
+        if has_choco && let Some(cid) = choco_opt {
+            candidates.push(("choco", cid.to_owned(), None));
+        }
+        if has_scoop
+            && let Some(sid) = scoop_opt
+            && scoop_bucket_installed(sid)
+        {
+            candidates.push(("scoop", sid.to_owned(), None));
+        }
+        if candidates.is_empty() {
+            candidates.push(("winget", wg_id.to_owned(), None));
+        }
     }
 
     candidates.sort_by(|a, b| match (&b.2, &a.2) {
-        (Some(vb), Some(va)) => compare_version_str(vb, va),
+        (Some(vb), Some(va)) => {
+            compare_version_str(vb, va).then_with(|| manager_rank(a.0).cmp(&manager_rank(b.0)))
+        }
         (Some(_), None) => std::cmp::Ordering::Less,
         (None, Some(_)) => std::cmp::Ordering::Greater,
-        (None, None) => std::cmp::Ordering::Equal,
+        (None, None) => manager_rank(a.0).cmp(&manager_rank(b.0)),
     });
 
     for (mgr, pkg_id, ver) in candidates {
         let ver_note = ver.as_deref().map(|v| format!(" v{v}")).unwrap_or_default();
         match run_single_manager_install(mgr, &pkg_id) {
-            Ok(res) if res.status.success() => {
-                let stdout_clean = strip_ansi_and_progress(&String::from_utf8_lossy(&res.stdout));
-                let tail = stdout_clean
-                    .lines()
-                    .map(str::trim)
-                    .rfind(|l| !l.is_empty())
-                    .unwrap_or("Done");
-                log_lines.push(format!(
-                    "[OK] Installed {pkg_id}{ver_note} via {mgr}: {tail}"
-                ));
-                return true;
-            }
             Ok(res) => {
                 let stdout_clean = strip_ansi_and_progress(&String::from_utf8_lossy(&res.stdout));
                 let stderr_clean = strip_ansi_and_progress(&String::from_utf8_lossy(&res.stderr));
-                let detail = format!("{stdout_clean}\n{stderr_clean}")
+                let combined = format!("{stdout_clean}\n{stderr_clean}");
+                if verify_manager_install(mgr, &pkg_id, res.status.code(), &combined) {
+                    let tail = stdout_clean
+                        .lines()
+                        .map(str::trim)
+                        .rfind(|l| !l.is_empty())
+                        .unwrap_or("Done");
+                    log_lines.push(format!(
+                        "[OK] Installed {pkg_id}{ver_note} via {mgr}: {tail}"
+                    ));
+                    return true;
+                }
+                let detail = combined
                     .lines()
                     .map(str::trim)
                     .rfind(|l| !l.is_empty())
@@ -1833,6 +2001,14 @@ pub fn uninstall_app(id: &str, installed_app_id: Option<&str>) -> Result<String,
     if !valid_pkg_id(clean) {
         return Err("Invalid package ID.".into());
     }
+    if let Some(app_id) = installed_app_id.map(str::trim).filter(|s| !s.is_empty())
+        && let Some(entry) = installed_apps::list().into_iter().find(|a| a.id == app_id)
+        && matches!(entry.source.as_str(), "Scoop" | "Chocolatey")
+    {
+        return installed_apps::execute(installed_apps::AppAction::Uninstall {
+            id: app_id.to_owned(),
+        });
+    }
     let out = Command::new(winget_executable())
         .args([
             "uninstall",
@@ -1848,7 +2024,12 @@ pub fn uninstall_app(id: &str, installed_app_id: Option<&str>) -> Result<String,
     if let Ok(res) = out {
         let stdout_clean = strip_ansi_and_progress(&String::from_utf8_lossy(&res.stdout));
         let stderr_clean = strip_ansi_and_progress(&String::from_utf8_lossy(&res.stderr));
-        if res.status.success() {
+        let wg_combined = format!("{stdout_clean}\n{stderr_clean}");
+        if matches!(res.status.code(), Some(0) | Some(3010))
+            && !wg_combined
+                .to_ascii_lowercase()
+                .contains("no installed package found")
+        {
             let tail = stdout_clean
                 .lines()
                 .map(str::trim)
@@ -1860,7 +2041,7 @@ pub fn uninstall_app(id: &str, installed_app_id: Option<&str>) -> Result<String,
         if let Some(cid) = choco_opt
             && choco_executable().is_file()
             && let Ok(ch_out) = Command::new(choco_executable())
-                .args(["uninstall", cid, "-y", "--no-progress"])
+                .args(["uninstall", cid, "-y", "-x", "--no-progress"])
                 .creation_flags(CREATE_NO_WINDOW)
                 .output()
             && ch_out.status.success()
@@ -1871,13 +2052,21 @@ pub fn uninstall_app(id: &str, installed_app_id: Option<&str>) -> Result<String,
             && scoop_executable().is_file()
         {
             let short = sid.rsplit('/').next().unwrap_or(sid);
-            if let Ok(sc_out) = Command::new(scoop_executable())
-                .args(["uninstall", short])
-                .creation_flags(CREATE_NO_WINDOW)
-                .output()
-                && sc_out.status.success()
+            if scoop_app_dir_exists(short)
+                && let Ok(sc_out) =
+                    installed_apps::run_scoop_via_win_powershell(&["uninstall", short])
             {
-                return Ok(format!("[OK] Uninstalled {clean} via Scoop ({short})."));
+                let sc_combined = format!(
+                    "{}\n{}",
+                    strip_ansi_and_progress(&String::from_utf8_lossy(&sc_out.stdout)),
+                    strip_ansi_and_progress(&String::from_utf8_lossy(&sc_out.stderr))
+                );
+                if sc_out.status.success()
+                    && !scoop_output_failed(&sc_combined)
+                    && !scoop_app_dir_exists(short)
+                {
+                    return Ok(format!("[OK] Uninstalled {clean} via Scoop ({short})."));
+                }
             }
         }
         if let Some(app_id) = installed_app_id.map(str::trim).filter(|s| !s.is_empty())
@@ -1887,7 +2076,7 @@ pub fn uninstall_app(id: &str, installed_app_id: Option<&str>) -> Result<String,
         {
             return Ok(msg);
         }
-        let detail = format!("{stdout_clean}\n{stderr_clean}")
+        let detail = wg_combined
             .lines()
             .map(str::trim)
             .rfind(|l| !l.is_empty())
@@ -1967,5 +2156,31 @@ mod tests {
         let (_, choco, scoop) = manager_candidates("RustDesk.RustDesk");
         assert_eq!(choco, Some("rustdesk"));
         assert_eq!(scoop, Some("extras/rustdesk"));
+    }
+
+    #[test]
+    fn detects_scoop_false_zero_errors() {
+        assert!(scoop_output_failed(
+            "Couldn't find manifest for 'deskflow' from 'extras' bucket."
+        ));
+        assert!(scoop_output_failed(
+            "ERROR The following instances of \"pwsh\" are still running."
+        ));
+        assert!(!scoop_output_failed(
+            "'deskflow' (1.21.0) was installed successfully!"
+        ));
+        assert!(verify_manager_install(
+            "choco",
+            "rustdesk",
+            Some(0),
+            "rustdesk v1.4.0 installed"
+        ));
+        assert!(!verify_manager_install(
+            "winget",
+            "Foo.Bar",
+            Some(0),
+            "No package found matching input criteria."
+        ));
+        assert!(scoop_bucket_installed("pwsh"));
     }
 }

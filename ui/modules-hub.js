@@ -1703,6 +1703,21 @@ function createModulesHub(invoke, helpers) {
                 });
                 un.className = "console-clear-btn btn-danger";
                 acts.append(un);
+                const termUn = actionButton(">_", async () => {
+                    appCenterLog.start(`Opening interactive ${a.source} uninstall terminal for ${a.name}…`);
+                    try {
+                        const out = await invoke("installed_apps_action", { action: { kind: "uninstall_terminal", id: a.id } });
+                        appCenterLog.finish(`Opened fallback uninstaller for ${a.name}`, String(out), true);
+                        show("apps-status", String(out));
+                    } catch (e) {
+                        const msg = String(e);
+                        appCenterLog.finish(`Fallback terminal failed: ${a.name}`, msg, false);
+                        show("apps-status", msg);
+                    }
+                });
+                termUn.className = "console-clear-btn";
+                termUn.title = `Open interactive ${a.source} fallback uninstall terminal`;
+                acts.append(termUn);
             }
             const nameTd = document.createElement("td");
             nameTd.append(document.createTextNode(a.name + " "));
