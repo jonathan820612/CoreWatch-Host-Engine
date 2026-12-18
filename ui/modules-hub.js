@@ -2081,22 +2081,26 @@ function createModulesHub(invoke, helpers) {
         const data = lastUpdateScan;
         const q = (byId("updates-search")?.value || "").trim().toLowerCase();
         const hidePinned = Boolean(byId("updates-hide-pinned")?.checked);
+        const showSkipped = Boolean(byId("updates-show-skipped")?.checked);
         const actionableCount = data.upgrades.filter(isActionableUpgrade).length;
         const mismatchCount = data.upgrades.filter((u) => !u.ignored && !u.skipped && u.likelyFalsePositive).length;
-        const hiddenCount = data.upgrades.filter((u) => u.ignored || u.skipped).length;
+        const skippedCount = data.upgrades.filter((u) => u.skipped && !u.ignored).length;
+        const pinnedCount = data.upgrades.filter((u) => u.ignored).length;
         const kpi = byId("updates-kpi");
         if (kpi) {
             const chips = [kpiChip("Upgrades", actionableCount, actionableCount ? "warn" : "ok")];
             if (mismatchCount) chips.push(kpiChip("Track Mismatch", mismatchCount, "neutral"));
             chips.push(
-                kpiChip("Skipped / Pinned", hiddenCount),
+                kpiChip("Skipped", skippedCount),
+                kpiChip("Pinned", pinnedCount),
                 kpiChip("Selected", selectedUpgradeIds.size, selectedUpgradeIds.size ? "ok" : "")
             );
             kpi.replaceChildren(...chips);
         }
         const filtered = data.upgrades
             .filter((u) =>
-                (!hidePinned || (!u.ignored && !u.skipped))
+                (!hidePinned || !u.ignored)
+                && (showSkipped || !u.skipped)
                 && (!q || u.name.toLowerCase().includes(q) || u.id.toLowerCase().includes(q))
             )
             .sort((a, b) => {
@@ -2313,15 +2317,18 @@ function createModulesHub(invoke, helpers) {
 
     byId("updates-scan-btn")?.addEventListener("click", () => void loadUpdates(true));
     byId("updates-search")?.addEventListener("input", renderUpdatesTable);
+    byId("updates-show-skipped")?.addEventListener("change", renderUpdatesTable);
     byId("updates-hide-pinned")?.addEventListener("change", renderUpdatesTable);
     byId("updates-select-all")?.addEventListener("change", (ev) => {
         if (!lastUpdateScan) return;
         const checked = ev.currentTarget.checked;
         const q = (byId("updates-search")?.value || "").trim().toLowerCase();
         const hidePinned = byId("updates-hide-pinned")?.checked ?? false;
+        const showSkipped = byId("updates-show-skipped")?.checked ?? false;
         for (const u of lastUpdateScan.upgrades) {
             if (!isActionableUpgrade(u)) continue;
-            if (hidePinned && (u.ignored || u.skipped)) continue;
+            if (hidePinned && u.ignored) continue;
+            if (!showSkipped && u.skipped) continue;
             if (q && !u.name.toLowerCase().includes(q) && !u.id.toLowerCase().includes(q)) continue;
             if (checked) selectedUpgradeIds.add(u.id);
             else selectedUpgradeIds.delete(u.id);
@@ -2927,8 +2934,12 @@ function createModulesHub(invoke, helpers) {
         if (badge) { badge.textContent = "READY"; badge.className = "diag-pill diag-neutral"; }
     });
     byId("mesh-open-appcenter")?.addEventListener("click", () => {
-        document.querySelector('[data-view="apps"]')?.click();
-        byId("appmgr-tab-install")?.click();
+        if (window.cwApp?.selectView) {
+            void window.cwApp.selectView("appstore");
+        } else {
+            document.querySelector('[data-view="apps"]')?.click();
+            setTimeout(() => byId("appmgr-tab-install")?.click(), 50);
+        }
     });
 
     async function startPairFlow(host, port, label, btn = null) {

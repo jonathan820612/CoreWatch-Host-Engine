@@ -1993,6 +1993,9 @@ async function start() {
         showToast(lastAntiCheatSummary, "ok");
     });
     let currentView = "dashboard";
+    const viewHistory = [{ name: "dashboard", subview: undefined, quickRun: false }];
+    let viewHistoryIndex = 0;
+    let navigatingHistory = false;
     let hiddenModules = [];
     const views = [
         ["dashboard", "tabDashboard", "viewDashboardGrid", null, null],
@@ -2585,6 +2588,17 @@ async function start() {
             }
         }
         currentView = name;
+        if (!navigatingHistory && !panels.kind) {
+            const subKey = subview == null ? "" : typeof subview === "string" ? subview : JSON.stringify(subview);
+            const cur = viewHistory[viewHistoryIndex];
+            const curKey = cur?.subview == null ? "" : typeof cur.subview === "string" ? cur.subview : JSON.stringify(cur.subview);
+            if (!cur || cur.name !== name || curKey !== subKey) {
+                viewHistory.length = viewHistoryIndex + 1;
+                viewHistory.push({ name, subview, quickRun });
+                if (viewHistory.length > 50) viewHistory.shift();
+                viewHistoryIndex = viewHistory.length - 1;
+            }
+        }
         updateQuickRunBanner();
         const attBar = byId("dashboard-attention-bar");
         if (attBar) attBar.hidden = name !== "dashboard" || (lastAttentionCount === 0 && !isQuickHealthPresetActive());
@@ -2706,6 +2720,56 @@ async function start() {
             log(`View switch (${name}): ${String(error)}`);
         }
     }
+
+    async function navigateViewHistory(delta) {
+        if (panels.kind || document.querySelector("dialog[open]")) return false;
+        const nextIdx = viewHistoryIndex + delta;
+        if (nextIdx < 0 || nextIdx >= viewHistory.length) return false;
+        const target = viewHistory[nextIdx];
+        if (!target) return false;
+        viewHistoryIndex = nextIdx;
+        navigatingHistory = true;
+        try {
+            await selectView(target.name, target.subview, false, target.quickRun);
+        } finally {
+            navigatingHistory = false;
+        }
+        return true;
+    }
+
+    // Browser-style Mouse4/Mouse5 (Back/Forward) and Alt+Arrow / media key navigation
+    window.addEventListener("mousedown", (ev) => {
+        if (ev.button !== 3 && ev.button !== 4) return;
+        if (currentView === "gamepad" && ev.target?.closest?.("#il-mouse-svg-host, #il-mouse-trail, #il-mouse-pane")) return;
+        ev.preventDefault();
+    }, true);
+
+    window.addEventListener("mouseup", (ev) => {
+        if (ev.button !== 3 && ev.button !== 4) return;
+        if (currentView === "gamepad" && ev.target?.closest?.("#il-mouse-svg-host, #il-mouse-trail, #il-mouse-pane")) return;
+        ev.preventDefault();
+        ev.stopPropagation();
+        void navigateViewHistory(ev.button === 3 ? -1 : 1);
+    }, true);
+
+    window.addEventListener("auxclick", (ev) => {
+        if (ev.button === 3 || ev.button === 4) {
+            if (currentView === "gamepad" && ev.target?.closest?.("#il-mouse-svg-host, #il-mouse-trail, #il-mouse-pane")) return;
+            ev.preventDefault();
+        }
+    }, true);
+
+    window.addEventListener("keydown", (ev) => {
+        if (ev.key === "BrowserBack" || (ev.altKey && !ev.ctrlKey && !ev.shiftKey && ev.key === "ArrowLeft")) {
+            if (ev.key !== "BrowserBack" && ev.target?.closest?.("input, textarea, select, [contenteditable='true']")) return;
+            ev.preventDefault();
+            void navigateViewHistory(-1);
+        } else if (ev.key === "BrowserForward" || (ev.altKey && !ev.ctrlKey && !ev.shiftKey && ev.key === "ArrowRight")) {
+            if (ev.key !== "BrowserForward" && ev.target?.closest?.("input, textarea, select, [contenteditable='true']")) return;
+            ev.preventDefault();
+            void navigateViewHistory(1);
+        }
+    }, true);
 
     function refreshTabView(name) {
         if (name === "dashboard") {

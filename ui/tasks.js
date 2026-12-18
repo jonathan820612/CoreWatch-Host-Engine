@@ -21,7 +21,8 @@ function createTasksView(invoke) {
     let pane = "process";
     let filter = "grouped";
     const expandedGroups = new Set();
-    const PAGE_SIZE = 150;
+    let inspectedPid = null;
+    const PAGE_SIZE = 500;
     let visibleLimit = PAGE_SIZE;
     let totalMatchedRows = 0;
     let renderRaf = 0;
@@ -183,10 +184,156 @@ function createTasksView(invoke) {
         }
     }
 
+    function formatUptime(startSec) {
+        if (!startSec) return "—";
+        const secs = Math.max(0, Math.floor(Date.now() / 1000) - startSec);
+        const h = Math.floor(secs / 3600);
+        const m = Math.floor((secs % 3600) / 60);
+        const s = secs % 60;
+        return h > 0 ? `${h}h ${m}m` : m > 0 ? `${m}m ${s}s` : `${s}s`;
+    }
+
+    function renderProcessDetail(proc) {
+        const panel = byId("tasks-detail-panel");
+        if (!panel) return;
+        if (!proc) {
+            inspectedPid = null;
+            panel.hidden = true;
+            panel.replaceChildren();
+            return;
+        }
+        inspectedPid = proc.pid;
+        panel.hidden = false;
+        panel.replaceChildren();
+
+        const hostedServices = (snapshot?.services || []).filter((s) => s.process_id === proc.pid);
+        const ownedSockets = (snapshot?.sockets || []).filter((s) => s.pid === proc.pid);
+
+        const head = element("div", "tasks-detail-head");
+        const titleWrap = element("div", "tasks-detail-title");
+        if (proc.path) {
+            const ico = document.createElement("img");
+            ico.className = "cw-app-icon";
+            ico.alt = "";
+            ico.src = `http://corewatch-icon.localhost/?path=${encodeURIComponent(proc.path)}`;
+            ico.addEventListener("error", () => { ico.hidden = true; });
+            titleWrap.append(ico);
+        }
+        titleWrap.append(
+            element("strong", "", proc.name),
+            element("span", "diag-pill diag-neutral", `PID ${proc.pid}`),
+            element("span", "diag-pill " + (/sleep|stop|zombie/i.test(proc.status || "") ? "diag-warn" : "diag-ok"), proc.status || "Running")
+        );
+
+        const headActs = element("div", "panel-actions");
+        if (proc.path) {
+            headActs.append(button("📂 Open Folder", () => act({ kind: "folder", pid: proc.pid }, "Reveal process executable")));
+        }
+        if (ownedSockets.length) {
+            headActs.append(button(`🔌 Sockets (${ownedSockets.length})`, () => {
+                search.value = String(proc.pid);
+                select("socket");
+            }));
+        }
+        if (hostedServices.length) {
+            headActs.append(button(`🛠 Services (${hostedServices.length})`, () => {
+                search.value = String(proc.pid);
+                select("service");
+            }));
+        }
+        if (proc.token) {
+            headActs.append(button("🛑 End Process", () => act({ kind: "terminate", pid: proc.pid, token: proc.token }, `End ${proc.name} (PID ${proc.pid})`, true), true));
+        }
+        headActs.append(button("✕ Close", () => {
+            renderProcessDetail(null);
+            for (const tr of table.querySelectorAll("tr.tasks-row-selected")) tr.classList.remove("tasks-row-selected");
+        }));
+        head.append(titleWrap, headActs);
+
+        const kpi = element("div", "tasks-detail-metrics");
+        const addChip = (label, val, tone = "") => {
+            const chip = element("span", "tasks-detail-chip" + (tone ? ` tone-${tone}` : ""));
+            chip.append(element("span", "tasks-chip-label", label), element("strong", "", String(val)));
+            return chip;
+        };
+        const parentProc = proc.parent_pid ? owners.get(proc.parent_pid) : null;
+        const parentChip = element("span", "tasks-detail-chip");
+        parentChip.append(element("span", "tasks-chip-label", "Parent"));
+        if (proc.parent_pid && parentProc) {
+            const pBtn = actionButton(`${parentProc.name} (${proc.parent_pid})`, () => renderProcessDetail(parentProc));
+            pBtn.className = "diag-event-link clickable-value";
+            parentChip.append(pBtn);
+        } else {
+            parentChip.append(element("strong", "", proc.parent_pid ? `PID ${proc.parent_pid}` : "—"));
+        }
+        kpi.append(
+            parentChip,
+            addChip("CPU", `${proc.cpu.toFixed(1)}%`, proc.cpu >= 25 ? "crit" : proc.cpu >= 10 ? "warn" : ""),
+            addChip("RAM", formatRam(proc.ram), proc.ram >= 4 * 1024 ** 3 ? "crit" : proc.ram >= 1024 ** 3 ? "warn" : ""),
+            addChip("Handles", proc.handles != null ? locale.format(proc.handles) : "—"),
+            addChip("Threads", proc.threads != null ? locale.format(proc.threads) : "—"),
+            addChip("Uptime", formatUptime(proc.start_time)),
+            addChip("Disk R/W", `${formatRam(proc.disk_read || 0)} / ${formatRam(proc.disk_written || 0)}`)
+        );
+
+        const infoGrid = element("div", "tasks-detail-grid");
+        const pathBox = element("div", "tasks-detail-box");
+        const pathHead = element("div", "tasks-detail-box-head");
+        pathHead.append(element("span", "tasks-detail-box-label", "Executable Path"));
+        if (proc.path) {
+            pathHead.append(button("📋 Copy", () => {
+                navigator.clipboard?.writeText(proc.path).then(() => window.showToast?.("Copied executable path", "ok", 2000)).catch(() => {});
+            }));
+        }
+        pathBox.append(pathHead, element("div", "tasks-detail-code", proc.path || "(Protected / System process path unavailable)"));
+
+        const cmdBox = element("div", "tasks-detail-box");
+        const cmdHead = element("div", "tasks-detail-box-head");
+        cmdHead.append(element("span", "tasks-detail-box-label", "Command Line"));
+        if (proc.cmd_line) {
+            cmdHead.append(button("📋 Copy", () => {
+                navigator.clipboard?.writeText(proc.cmd_line).then(() => window.showToast?.("Copied command line", "ok", 2000)).catch(() => {});
+            }));
+        }
+        cmdBox.append(cmdHead, element("div", "tasks-detail-code", proc.cmd_line || "—"));
+        infoGrid.append(pathBox, cmdBox);
+
+        panel.append(head, kpi, infoGrid);
+
+        if (hostedServices.length) {
+            const svcCard = element("div", "tasks-detail-box");
+            svcCard.append(element("span", "tasks-detail-box-label", `Hosted Services (${hostedServices.length})`));
+            const list = element("div", "tasks-detail-pills");
+            for (const s of hostedServices.slice(0, 20)) {
+                list.append(element("span", "diag-pill diag-ok", `${s.display_name || s.name} (${s.name})`));
+            }
+            svcCard.append(list);
+            panel.append(svcCard);
+        }
+        if (ownedSockets.length) {
+            const sockCard = element("div", "tasks-detail-box");
+            sockCard.append(element("span", "tasks-detail-box-label", `Open Ports & Sockets (${ownedSockets.length})`));
+            const list = element("div", "tasks-detail-pills");
+            for (const s of ownedSockets.slice(0, 16)) {
+                list.append(element("span", "diag-pill diag-neutral", `${s.protocol} ${s.address}:${s.port}${s.remote ? ` → ${s.remote}` : ""} (${s.state})`));
+            }
+            sockCard.append(list);
+            panel.append(sockCard);
+        }
+    }
+
     function processRow(process, treeBranch = "") {
         const ram = formatRam(process.ram);
         const actions = element("td", ""); actions.append(ownerActions(process));
-        const row = element("tr", treeBranch ? "tasks-child-row" : "");
+        const row = element("tr", (treeBranch ? "tasks-child-row" : "") + (inspectedPid === process.pid ? " tasks-row-selected" : ""));
+        row.style.cursor = "pointer";
+        row.title = `Click to inspect ${process.name} (PID ${process.pid})`;
+        row.addEventListener("click", (ev) => {
+            if (ev.target.closest("button")) return;
+            for (const tr of table.querySelectorAll("tr.tasks-row-selected")) tr.classList.remove("tasks-row-selected");
+            row.classList.add("tasks-row-selected");
+            renderProcessDetail(process);
+        });
         const cpuTd = element("td", "tasks-number" + (process.cpu >= 25 ? " task-sev-crit" : process.cpu >= 10 ? " task-sev-warn" : ""), process.cpu.toFixed(1) + "%");
         const ramTd = element("td", "tasks-number" + (process.ram >= 4 * 1024 ** 3 ? " task-sev-crit" : process.ram >= 1024 ** 3 ? " task-sev-warn" : ""), ram);
         const hdlTd = element("td", "tasks-number" + ((process.handles ?? 0) >= 15000 ? " task-sev-crit" : (process.handles ?? 0) >= 5000 ? " task-sev-warn" : ""), process.handles != null ? locale.format(process.handles) : "—");
@@ -222,6 +369,7 @@ function createTasksView(invoke) {
         const actsCell = element("td", "");
         const bar = element("div", "panel-actions tasks-row-actions");
         const lead = group.children[0];
+        if (lead) bar.append(button("Info", () => renderProcessDetail(lead)));
         if (lead?.path) bar.append(button("Folder", () => act({ kind: "folder", pid: lead.pid }, "Reveal process executable")));
         if (group.children.some((p) => p.token)) {
             bar.append(button("End All", () => void terminateFamily(group), true));
@@ -410,6 +558,10 @@ function createTasksView(invoke) {
         filters.hidden = false;
         for (const button of filters.children) boolButton(button, button.dataset.taskFilter === filter);
         if (!snapshot) return;
+        if (inspectedPid != null) {
+            const currentProc = owners.get(inspectedPid) || null;
+            renderProcessDetail(currentProc);
+        }
         const scroll = scrollBox;
         const rowHeight = scroll.scrollTop;
         let rows, columns, makeRow, total, name;
