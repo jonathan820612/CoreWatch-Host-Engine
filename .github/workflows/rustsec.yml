@@ -43,7 +43,7 @@ jobs:
             echo "- Source commit: $(git rev-parse HEAD)"
             echo "- Lockfile SHA-256: $(sha256sum Cargo.lock | cut -d ' ' -f 1)"
             echo '- Tool: cargo-audit 0.23.0'
-            echo '- Exceptions: none'
+            echo '- Exceptions: RUSTSEC-2024-0429, RUSTSEC-2024-0370 (Linux-only Tauri/GTK3), RUSTSEC-2026-0543 (disabled optional serde_with/chrono) via .cargo/audit.toml'
             if [[ ${scan_complete:-false} == true ]]; then
               jq -r '
                 "- Advisory database commit: \(.database["last-commit"])",

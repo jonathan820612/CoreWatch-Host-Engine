@@ -142,6 +142,56 @@
 .ww-proc-row.is-warn {
     background: rgba(236, 201, 75, 0.07);
 }
+.ww-proc-row.is-watched {
+    background: rgba(56, 178, 172, 0.14);
+}
+.ww-watch-card {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    margin-bottom: 8px;
+    padding: 9px 11px;
+    border: 1px solid var(--cw-accent);
+    border-radius: 4px;
+    background: rgba(var(--cw-bg-inset-rgb), var(--cw-inset-alpha));
+}
+.ww-watch-card[hidden] {
+    display: none;
+}
+.ww-watch-head {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+}
+.ww-watch-kpis {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+}
+.ww-watch-grid {
+    display: grid;
+    grid-template-columns: minmax(220px, 0.9fr) minmax(0, 1.6fr);
+    gap: 8px;
+    align-items: stretch;
+}
+.ww-watch-spark-wrap {
+    display: flex;
+    flex-direction: column;
+    justify-content: center;
+    gap: 4px;
+    padding: 6px 8px;
+    border: 1px solid var(--cw-border);
+    border-radius: 3px;
+    background: rgba(var(--cw-bg-app-rgb, 13, 17, 23), 0.55);
+}
+.ww-watch-events-wrap {
+    max-height: 145px;
+    overflow: auto;
+    border: 1px solid var(--cw-border);
+    border-radius: 3px;
+}
 .ww-subpath {
     display: block;
     color: var(--cw-text-muted);
@@ -154,5 +204,5 @@
 @media (max-width: 1080px) {
     .ww-overview-row { grid-template-columns: repeat(2, minmax(0, 1fr)); }
     .ww-spark-card { grid-column: 1 / -1; }
-    .ww-split { grid-template-columns: minmax(0, 1fr); }
+    .ww-split, .ww-watch-grid { grid-template-columns: minmax(0, 1fr); }
 }

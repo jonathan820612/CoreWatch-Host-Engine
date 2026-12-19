@@ -56,7 +56,10 @@ const ANTICHEAT_PROCESSES: &[(&str, &str)] = &[
     ("easyanticheat_eos.exe", "Easy Anti-Cheat (EOS)"),
     ("beservice.exe", "BattlEye"),
     ("eaanticheat.gameservice.exe", "EA Javelin Anti-Cheat"),
-    ("eaanticheat.gameservicelauncher.exe", "EA Javelin Anti-Cheat"),
+    (
+        "eaanticheat.gameservicelauncher.exe",
+        "EA Javelin Anti-Cheat",
+    ),
     ("faceitservice.exe", "FACEIT Anti-Cheat"),
     ("faceitclient.exe", "FACEIT Anti-Cheat"),
     ("ace-service64.exe", "Anti-Cheat Expert (ACE)"),
@@ -74,7 +77,9 @@ fn detect_active_anticheat(sys: &System) -> Option<&'static str> {
 }
 
 fn is_anticheat_process(lower_name: &str) -> bool {
-    ANTICHEAT_PROCESSES.iter().any(|(exe, _)| *exe == lower_name)
+    ANTICHEAT_PROCESSES
+        .iter()
+        .any(|(exe, _)| *exe == lower_name)
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -951,8 +956,7 @@ impl GameProfilesEngine {
                             "Anti-Cheat Safe Mode ({ac_name} active): skipped OpenProcess(PROCESS_SET_INFORMATION) on game PID {pid}; OS power plan & cooling still applied"
                         ),
                     });
-                } else if let Some(saved) = apply_process_tuning(pid, game_prio, game_mask, false)
-                {
+                } else if let Some(saved) = apply_process_tuning(pid, game_prio, game_mask, false) {
                     saved_procs.push(saved);
                     let desc = format!(
                         "Game PID {pid}: {:?} + {}",

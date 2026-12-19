@@ -23,7 +23,7 @@ UltimaDiagX scans **10 Windows Event Log channels in parallel** via native `wevt
 
 ### 2. System Diagnostic Synopsis (`0–100` Score)
 - Calculates a live health score starting from `100` (`−15` Criticals up to 45, `−2` Errors up to 30, `−1` per 4 Warnings up to 12, `−12` Hardware/WHEA, `−12` Storage/Disk, and Reliability penalty below `7.0`).
-- **24-Bucket Histogram**: Shows event density over the selected window color-coded by Critical, Error, and Warning.
+- **24-Bucket Histogram**: Shows event density over the selected window color-coded by Critical, Error, and Warning. **Click any bar** to filter the timeline to that time bucket and automatically inspect the top event.
 
 ### 3. 💥 Crash Brief ("Why Did My PC Restart?")
 - Appears automatically when `Kernel-Power 41`, `BugCheck 1001`, WHEA hardware errors, or recent `.dmp` dumps exist—providing evidence confidence, suspected subsystem/culprit, and ordered troubleshooting steps.

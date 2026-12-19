@@ -1,7 +1,6 @@
 # 📡 Network Manager & Diagnostics
 
-<!-- SCREENSHOT: network.png -->
-*![Network Manager Screenshot Placeholder](assets/network.png)*
+![Network Manager & Diagnostics](assets/network.png)
 
 Button location: Top Navigation Bar → **`📡 Network`**.
 
@@ -30,3 +29,9 @@ Inside the **`Diagnostics`** sub-tab:
 - **TCP Port Tester**: Probes single or multiple ports (`22`, `80`, `443`, `3389`, etc.) with millisecond connect timings.
 - **Wi-Fi Inspector**: SSID/BSSID, RSSI signal %, channel, band, and Wi-Fi standard (`Wi-Fi 5 / 6 / 6E / 7`).
 - **Routing Table**: Full native IPv4/IPv6 Windows route metrics (`GetIpForwardTable2`).
+
+### 4. App Traffic & Connections
+Inside the **`App Traffic`** sub-tab:
+- **Live Per-App Rx / Tx Throughput**: Tracks real-time download/upload `Mbps`, active remote IP/port endpoints, and protocol per process.
+- **Per-Process Watch Stream**: Arm **Watch** on any executable to log new outbound/inbound connection bursts.
+- **1-Click Windows Firewall Block / Unblock** *(Admin)*: Instantly block or restore outbound network access for any listed application directly through Windows Firewall.

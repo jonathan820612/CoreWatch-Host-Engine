@@ -544,15 +544,15 @@ pub fn control_service(name: &str, action: ServiceAction) -> Result<(), String> 
     Ok(())
 }
 
-#[derive(Serialize)]
-struct Socket {
-    protocol: &'static str,
-    address: String,
-    port: u16,
-    service: &'static str,
-    remote: Option<String>,
-    state: &'static str,
-    pid: u32,
+#[derive(Serialize, Clone)]
+pub(crate) struct Socket {
+    pub protocol: &'static str,
+    pub address: String,
+    pub port: u16,
+    pub service: &'static str,
+    pub remote: Option<String>,
+    pub state: &'static str,
+    pub pid: u32,
 }
 
 fn table<T: Copy>(load: impl Fn(*mut std::ffi::c_void, *mut u32) -> u32) -> Result<Vec<T>, u32> {
@@ -618,7 +618,7 @@ fn v6(address: [u8; 16], scope: u32) -> String {
     }
 }
 
-fn sockets() -> (Vec<Socket>, Vec<String>) {
+pub(crate) fn sockets() -> (Vec<Socket>, Vec<String>) {
     let mut rows = Vec::new();
     let mut errors = Vec::new();
     let port = |value| u16::from_be(value as u16);

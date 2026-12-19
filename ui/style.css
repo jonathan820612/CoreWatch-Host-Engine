@@ -1932,17 +1932,28 @@ html[data-popout-kind="card"] .card-edit-controls {
     border-color: #fc8181;
 }
 .card-ctrl-btn.ctrl-collapse {
-    min-width: 14px;
-    height: 15px;
-    padding: 0 3px;
+    width: 18px !important;
+    min-width: 18px !important;
+    max-width: 18px !important;
+    height: 18px !important;
+    min-height: 18px !important;
+    max-height: 18px !important;
+    padding: 0 !important;
+    margin: 0 !important;
+    box-sizing: border-box !important;
+    flex: 0 0 18px !important;
     display: inline-flex;
     align-items: center;
     justify-content: center;
-    font-family: 'Consolas', monospace;
-    font-size: calc(9.5px * var(--cw-font-scale, 1));
-    font-weight: 800;
-    line-height: 1;
+    font-family: 'Consolas', monospace !important;
+    font-size: 11px !important;
+    font-weight: 800 !important;
+    font-style: normal !important;
+    font-stretch: normal !important;
+    letter-spacing: 0 !important;
+    line-height: 1 !important;
     text-align: center;
+    border-radius: 3px;
     transition: background-color 0.14s ease, border-color 0.14s ease, color 0.14s ease;
 }
 .card-ctrl-btn.ctrl-collapse.is-collapse {

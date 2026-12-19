@@ -1,10 +1,15 @@
 <#
 .SYNOPSIS
     Modern Beta release & modular installer build pipeline for RustCoreWatch.
-    Verifies Clippy + unit tests, builds optimized Release binary (locked deps),
-    stages optional Hardware Sensor Helper, renders high-DPI Dark/Light installer artwork,
-    compiles the Inno Setup 6.7+ modular installer (Setup.exe), packages Portable.zip,
-    and writes SHA-256 checksums.
+    Runs the full 8-step verification & build pipeline:
+      1. Renders high-DPI Dark/Light installer artwork
+      2. Runs Anti-Cheat static audit, rustfmt --check, bundled UI JS check, and RustSec (cargo-audit)
+      3. Runs Clippy (-D warnings) and Rust unit tests (--locked)
+      4. Builds optimized Release binaries (locked deps)
+      5. Runs live GUI smoke tests (--smoke-test default, --narrow, --maximized)
+      6. Stages release directory (exe + optional agent/sensors + PawnIO)
+      7. Packages Portable.zip, compiles Inno Setup 6.7+ installer, and writes SHA-256 checksums
+      8. Runs Windows Defender behavioral + unexcluded MpCmdRun.exe scan & Event Log audit
 
 .EXAMPLE
     .\build\Build-Beta.ps1
@@ -12,6 +17,7 @@
     .\build\Build-Beta.ps1 -Bump patch
     .\build\Build-Beta.ps1 -SkipTests
     .\build\Build-Beta.ps1 -SkipInstaller
+    .\build\Build-Beta.ps1 -SkipRustSec -SkipSmokeTests
 #>
 [CmdletBinding()]
 param(
@@ -26,6 +32,8 @@ param(
     [switch]$SignRelease,
     [switch]$UpdateWinGet,
     [switch]$SkipDefenderAudit,
+    [switch]$SkipRustSec,
+    [switch]$SkipSmokeTests,
     [string]$IsccPath
 )
 
@@ -49,8 +57,8 @@ if ($UpdateWinGet -and (-not $SignRelease -or $SkipInstaller)) {
     throw "-UpdateWinGet requires a signed installer build."
 }
 if ($SignRelease) {
-    if ($SkipBuild -or $SkipTests -or $SkipInstaller -or $SkipDefenderAudit) {
-        throw "Signed releases require a fresh build, release checks, installer, and Windows Defender audit."
+    if ($SkipBuild -or $SkipTests -or $SkipSmokeTests -or $SkipRustSec -or $SkipInstaller -or $SkipDefenderAudit) {
+        throw "Signed releases require a fresh build, RustSec audit, Clippy/unit tests, smoke tests, installer, and Windows Defender audit."
     }
     & $signScript -CheckConfiguration
 } else {
@@ -283,32 +291,112 @@ function New-WizardSmallIcon {
     }
 }
 
-Write-Host "[1/6] Rendering high-DPI Dark & Light installer artwork..." -ForegroundColor Gray
+function Invoke-SmokeTest {
+    param(
+        [Parameter(Mandatory)][string]$ExePath,
+        [Parameter(Mandatory)][string]$Label,
+        [string[]]$Arguments = @('--smoke-test'),
+        [int]$TimeoutSeconds = 90
+    )
+
+    $outFile = Join-Path $env:TEMP ("cw-smoke-out-" + [guid]::NewGuid().ToString("N").Substring(0, 8) + ".log")
+    $errFile = Join-Path $env:TEMP ("cw-smoke-err-" + [guid]::NewGuid().ToString("N").Substring(0, 8) + ".log")
+    $proc = $null
+    try {
+        Write-Host ("  -> Running Smoke Test ({0}): {1} {2}" -f $Label, (Split-Path -Leaf $ExePath), ($Arguments -join ' ')) -ForegroundColor DarkCyan
+        $proc = Start-Process -FilePath $ExePath -ArgumentList $Arguments -RedirectStandardOutput $outFile -RedirectStandardError $errFile -PassThru
+        # Cache native Handle upfront so .ExitCode is never $null on Windows PowerShell 5.1 after WaitForExit
+        $null = $proc.Handle
+        if (-not $proc.WaitForExit($TimeoutSeconds * 1000)) {
+            try { $proc.Kill() } catch {}
+            throw "Smoke Test ($Label) timed out after ${TimeoutSeconds}s."
+        }
+        $proc.WaitForExit()
+
+        $stdout = if (Test-Path -LiteralPath $outFile) { (Get-Content -LiteralPath $outFile -Raw -ErrorAction SilentlyContinue) } else { "" }
+        $stderr = if (Test-Path -LiteralPath $errFile) { (Get-Content -LiteralPath $errFile -Raw -ErrorAction SilentlyContinue) } else { "" }
+        if ($stdout -and $stdout.Trim()) { Write-Host ("     [stdout] {0}" -f $stdout.Trim()) -ForegroundColor Gray }
+        if ($stderr -and $stderr.Trim()) { Write-Host ("     [stderr] {0}" -f $stderr.Trim()) -ForegroundColor Yellow }
+
+        if ($proc.ExitCode -ne 0) {
+            throw "Smoke Test ($Label) failed with exit code $($proc.ExitCode)."
+        }
+        Write-Host ("  [OK] Smoke Test ({0}) passed." -f $Label) -ForegroundColor Green
+    } finally {
+        if ($proc) { $proc.Dispose() }
+        Remove-Item -LiteralPath $outFile, $errFile -Force -ErrorAction SilentlyContinue
+    }
+}
+
+Write-Host "[1/8] Rendering high-DPI Dark & Light installer artwork..." -ForegroundColor Gray
 New-WizardSideBanner -OutPath (Join-Path $BuildDir "wizard-side-dark.png")    -IconPath $SourcePng -VersionText $AppVersion -DarkMode $true
 New-WizardSideBanner -OutPath (Join-Path $BuildDir "wizard-side-light.png")   -IconPath $SourcePng -VersionText $AppVersion -DarkMode $false
 New-WizardSmallIcon  -OutPath (Join-Path $BuildDir "wizard-header-dark.png")  -IconPath $SourcePng -DarkMode $true
 New-WizardSmallIcon  -OutPath (Join-Path $BuildDir "wizard-header-light.png") -IconPath $SourcePng -DarkMode $false
 
-# 3. Verify Clippy & Unit Tests
+# 3. Static & Security Audits, Clippy, Unit Tests, Release Build & Smoke Tests
 Push-Location $ProjectRoot
 try {
+    Write-Host "[2/8] Running Anti-Cheat, formatting, JS, and RustSec audits..." -ForegroundColor Gray
+
+    # Anti-Cheat Static Audit (always runs — zero-injection & Safe Mode verification)
+    & (Join-Path $BuildDir "Test-AntiCheatAudit.ps1") -ProjectRoot $ProjectRoot
+
     if (-not $SkipTests) {
-        Write-Host "[2/6] Running cargo clippy & cargo test (--locked)..." -ForegroundColor Gray
+        $rsFiles = @(Get-ChildItem -LiteralPath (Join-Path $ProjectRoot "src") -Filter "*.rs" -File -Recurse | ForEach-Object { $_.FullName })
+        if ($rsFiles.Count -gt 0) {
+            Write-Host ("  -> Checking rustfmt (--edition 2024) across {0} Rust file(s)..." -f $rsFiles.Count) -ForegroundColor DarkCyan
+            & rustfmt --edition 2024 --check @rsFiles
+            if ($LASTEXITCODE -ne 0) { throw "rustfmt --check failed with exit code $LASTEXITCODE" }
+            Write-Host "  [OK] rustfmt check clean." -ForegroundColor Green
+        }
+
+        if (Get-Command node -ErrorAction SilentlyContinue) {
+            $jsFiles = @(Get-ChildItem -LiteralPath (Join-Path $ProjectRoot "ui") -Filter "*.js" -File)
+            Write-Host ("  -> Checking syntax of {0} bundled UI JavaScript file(s)..." -f $jsFiles.Count) -ForegroundColor DarkCyan
+            foreach ($script in $jsFiles) {
+                & node --check $script.FullName
+                if ($LASTEXITCODE -ne 0) { throw "node --check failed on $($script.Name) (exit $LASTEXITCODE)" }
+            }
+            Write-Host "  [OK] Bundled UI JavaScript syntax clean." -ForegroundColor Green
+        } else {
+            Write-Host "  [WARN] node not found on PATH — skipping bundled UI JavaScript syntax check." -ForegroundColor Yellow
+        }
+    } else {
+        Write-Host "  -> Skipping rustfmt & UI JavaScript syntax checks (-SkipTests)." -ForegroundColor Yellow
+    }
+
+    if (-not $SkipRustSec) {
+        if (-not (Get-Command cargo-audit -ErrorAction SilentlyContinue)) {
+            Write-Host "  -> cargo-audit not found; installing cargo-audit 0.23.0 (--locked)..." -ForegroundColor Yellow
+            & cargo install cargo-audit --version 0.23.0 --locked
+            if ($LASTEXITCODE -ne 0) { throw "Failed to install cargo-audit (exit code $LASTEXITCODE)" }
+        }
+        Write-Host "  -> Running RustSec dependency audit (cargo audit --file Cargo.lock)..." -ForegroundColor DarkCyan
+        & cargo audit --file (Join-Path $ProjectRoot "Cargo.lock")
+        if ($LASTEXITCODE -ne 0) { throw "RustSec dependency audit (cargo audit) failed with exit code $LASTEXITCODE" }
+        Write-Host "  [OK] RustSec dependency audit clean." -ForegroundColor Green
+    } else {
+        Write-Host "  -> Skipping RustSec dependency audit (-SkipRustSec)." -ForegroundColor Yellow
+    }
+
+    if (-not $SkipTests) {
+        Write-Host "[3/8] Running cargo clippy & cargo test (--locked)..." -ForegroundColor Gray
         & cargo clippy --all-targets --locked @featureArgs -- -D warnings
         if ($LASTEXITCODE -ne 0) { throw "cargo clippy failed with exit code $LASTEXITCODE" }
         & cargo test --locked @featureArgs
         if ($LASTEXITCODE -ne 0) { throw "cargo test failed with exit code $LASTEXITCODE" }
     } else {
-        Write-Host "[2/6] Skipping clippy & unit tests (-SkipTests)." -ForegroundColor Yellow
+        Write-Host "[3/8] Skipping clippy & unit tests (-SkipTests)." -ForegroundColor Yellow
     }
 
     # 4. Build optimized Release binaries (RustCoreWatch + corewatch-agent)
     if (-not $SkipBuild) {
-        Write-Host "[3/6] Building optimized release binaries..." -ForegroundColor Gray
+        Write-Host "[4/8] Building optimized release binaries..." -ForegroundColor Gray
         & cargo build --locked --release @featureArgs @buildBins
         if ($LASTEXITCODE -ne 0) { throw "cargo build --release failed with exit code $LASTEXITCODE" }
     } else {
-        Write-Host "[3/6] Skipping cargo build --release (-SkipBuild)." -ForegroundColor Yellow
+        Write-Host "[4/8] Skipping cargo build --release (-SkipBuild)." -ForegroundColor Yellow
     }
 } finally {
     Pop-Location
@@ -320,8 +408,17 @@ if (-not (Test-Path -LiteralPath $ReleaseExe)) {
     throw "Release binary not found at $ReleaseExe"
 }
 
+if (-not $SkipSmokeTests -and -not $SkipTests) {
+    Write-Host "[5/8] Running live GUI smoke tests (--smoke-test)..." -ForegroundColor Gray
+    Invoke-SmokeTest -ExePath $ReleaseExe -Label "Default" -Arguments @('--smoke-test')
+    Invoke-SmokeTest -ExePath $ReleaseExe -Label "Narrow 480x720" -Arguments @('--smoke-test', '--narrow')
+    Invoke-SmokeTest -ExePath $ReleaseExe -Label "Maximized" -Arguments @('--smoke-test', '--maximized')
+} else {
+    Write-Host "[5/8] Skipping live GUI smoke tests ($(if ($SkipSmokeTests) { '-SkipSmokeTests' } else { '-SkipTests' }))." -ForegroundColor Yellow
+}
+
 # 5. Stage Release Directory (RustCoreWatch + corewatch-agent + proven LHM Hardware Sensor Helper)
-Write-Host "[4/6] Staging release directory: $StageDir" -ForegroundColor Gray
+Write-Host "[6/8] Staging release directory: $StageDir" -ForegroundColor Gray
 if (Test-Path -LiteralPath $StageDir) {
     Remove-Item -LiteralPath $StageDir -Recurse -Force
 }
@@ -395,7 +492,7 @@ if ($SignRelease) {
 }
 
 if (-not $SkipZip) {
-    Write-Host "[5/6] Packaging Portable ZIP: $ZipPath" -ForegroundColor Gray
+    Write-Host "[7/8] Packaging Portable ZIP: $ZipPath" -ForegroundColor Gray
     if (Test-Path -LiteralPath $ZipPath) { Remove-Item -LiteralPath $ZipPath -Force }
     Compress-Archive -Path (Join-Path $StageDir "*") -DestinationPath $ZipPath -CompressionLevel Optimal -Force
     $artifacts.Add($ZipPath)
@@ -412,7 +509,7 @@ if (-not $SkipInstaller) {
         throw "Inno Setup 6 (ISCC.exe) was not found. Install Inno Setup 6.7+ or pass -SkipInstaller."
     }
 
-    Write-Host "[6/6] Compiling modular installer via Inno Setup ($iscc)..." -ForegroundColor Gray
+    Write-Host "[7/8] Compiling modular installer via Inno Setup ($iscc)..." -ForegroundColor Gray
     $issPath = Join-Path $BuildDir "RustCoreWatch.iss"
     $setupArgs = @("/O$DistRoot", "/DMyAppVersion=$AppVersion", "/DMyVersionInfo=$VersionInfo", "/DStageDir=$StageDir")
     if ($HasAgent) { $setupArgs += "/DHasFleetAgent" }
@@ -461,12 +558,14 @@ foreach ($wgFile in @("CoreWatch.RustCoreWatch.yaml", "CoreWatch.RustCoreWatch.l
 }
 
 if (-not $SkipDefenderAudit) {
-    & (Join-Path $BuildDir "Test-AntiCheatAudit.ps1") -ProjectRoot $ProjectRoot
+    Write-Host "[8/8] Running Windows Defender & behavioral trigger audit..." -ForegroundColor Gray
     $auditTargets = New-Object System.Collections.Generic.List[string]
     $stagedExe = Join-Path $StageDir "RustCoreWatch.exe"
     if (Test-Path -LiteralPath $stagedExe) { $auditTargets.Add($stagedExe) }
     foreach ($file in $artifacts) { $auditTargets.Add($file) }
     & (Join-Path $BuildDir "Test-DefenderAudit.ps1") -Paths $auditTargets.ToArray() -ProjectRoot $ProjectRoot -Since $BuildStartedAt
+} else {
+    Write-Host "[8/8] Skipping Windows Defender audit (-SkipDefenderAudit)." -ForegroundColor Yellow
 }
 
 Write-Host "`n=================================================================" -ForegroundColor Green

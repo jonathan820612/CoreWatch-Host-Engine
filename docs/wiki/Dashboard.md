@@ -32,7 +32,7 @@ The **Dashboard** is the primary landing view (`tabDashboard`), presenting 7 mod
 - Lists mounted local volumes, optical drives, and removable media with capacity bars, filesystem type, live **% Active Time & Latency (`ms`)**, **Health / SMART Temperature** badges, **`🗺️ Map`** button (launches **Disk Map** directly on that drive), and **Browse** shortcut.
 
 ### 4. 🛠️ System Infrastructure
-- **Motherboard & BIOS Version** (clickable into Devices), live **Power Plan Dropdown** (change Windows power plan inline), **System Uptime**, active **Audio Output / Input** switchers, and **Display Refresh / Resolution** summary.
+- **Motherboard & BIOS Version** (clickable into Devices, with **`🗺️ Map`** button to open the optional **Interactive Motherboard Blueprint**), live **Power Plan Dropdown** (change Windows power plan inline), **System Uptime**, active **Audio Output / Input** switchers, and **Display Refresh / Resolution** summary.
 
 ### 5. 📡 Network Profile
 - Active adapter summary, **DNS / Gateway / ARP** reachability badges, optional **Public IP** lookup, adapter **Driver & Link Speed**, inline **Gateway Ping / Speed Test**, and **Live RX/TX Mirrored Throughput Graph**.
@@ -41,4 +41,5 @@ The **Dashboard** is the primary landing view (`tabDashboard`), presenting 7 mod
 - Live status of **Windows Defender** real-time/tamper protection, **Firewall** profiles, **UAC**, and **BitLocker**, with quick navigation into **Security & Repair**.
 
 ### 7. 📑 Log Console
-- Unified live activity & event stream with filter tabs (`All`, `System`, `Sources`, `Errors`), **Live System: ON/OFF** toggle (streams Windows Event Log updates on demand), **Clear**, and **Copy**. Switches to a compact dropdown toolbar automatically when docked.
+- Unified live activity & event stream with filter tabs (`All`, `System`, `Sources`, `Errors`), **Live System: ON/OFF** toggle (streams Windows Event Log updates on demand with `SYS`, `APP`, `PROC`, `SVC`, `DEF`, `NET`, and `HW` source badges), **Clear**, and **Copy**.
+- All in-app feedback, status receipts, and error messages from RustCoreWatch are logged permanently here with timestamps and a dedicated magenta **`RCWatch`** badge (never disappearing corner popups). Switches to a compact dropdown toolbar automatically when docked.

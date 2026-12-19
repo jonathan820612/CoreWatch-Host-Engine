@@ -32,8 +32,10 @@ mod hw_sensors;
 mod input_lab;
 mod installed_apps;
 mod jira;
+mod lan_mesh;
 mod module_access;
 mod native;
+mod net_traffic;
 mod network;
 mod network_test;
 mod night_light;
@@ -65,6 +67,7 @@ mod storage;
 mod system_controls;
 mod system_log;
 mod tasks;
+mod telemetry_hub;
 mod thermal;
 mod thermal_providers;
 mod update_center;
@@ -240,6 +243,7 @@ struct Dashboard {
     disk_scan: Arc<disk_map::State>,
     write_watch: Arc<write_watch::WriteWatchState>,
     dropout_recorder: Arc<network_test::DropoutRecorder>,
+    net_traffic: Arc<net_traffic::NetTrafficMonitor>,
     diagnostics_report: Mutex<Option<Arc<diagnostics::Report>>>,
     window_lock_mode: Mutex<preferences::WindowLockMode>,
     locked_position: Mutex<Option<tauri::PhysicalPosition<i32>>>,
@@ -2006,6 +2010,9 @@ pub(crate) fn perform_safe_shutdown(app: &tauri::AppHandle) {
     let power_watcher = app
         .try_state::<Arc<power_resume::PowerResumeWatcher>>()
         .map(|s| s.inner().clone());
+    let lan_mesh = app
+        .try_state::<Arc<lan_mesh::LanMeshEngine>>()
+        .map(|s| s.inner().clone());
 
     let (done_tx, done_rx) = std::sync::mpsc::channel::<()>();
     let _ = thread::Builder::new()
@@ -2027,6 +2034,10 @@ pub(crate) fn perform_safe_shutdown(app: &tauri::AppHandle) {
                 d.sensors.stop();
                 d.write_watch.stop_watcher();
                 d.dropout_recorder.stop();
+                d.net_traffic.stop();
+            }
+            if let Some(mesh) = lan_mesh {
+                mesh.stop();
             }
             crate::gamepad::stop_all_rumble();
             crate::input_lab::stop_if_running();
@@ -2212,6 +2223,135 @@ fn network_dropout_export(state: State<'_, Arc<Dashboard>>, redacted: Option<boo
     state
         .dropout_recorder
         .export_report(redacted.unwrap_or(true))
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct NetTrafficActionResult {
+    snapshot: Option<net_traffic::NetTrafficSnapshot>,
+    message: String,
+    report: Option<String>,
+}
+
+#[tauri::command]
+async fn network_traffic_sample(
+    state: State<'_, Arc<Dashboard>>,
+) -> Result<net_traffic::NetTrafficSnapshot, String> {
+    let mon = state.net_traffic.clone();
+    tauri::async_runtime::spawn_blocking(move || mon.sample())
+        .await
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+async fn network_traffic_action(
+    state: State<'_, Arc<Dashboard>>,
+    action: net_traffic::NetTrafficAction,
+) -> Result<NetTrafficActionResult, String> {
+    if state.smoke_test {
+        let mon = state.net_traffic.clone();
+        return tauri::async_runtime::spawn_blocking(move || NetTrafficActionResult {
+            snapshot: Some(mon.sample()),
+            message: "Skipped action in smoke test mode.".into(),
+            report: None,
+        })
+        .await
+        .map_err(|e| e.to_string());
+    }
+    let mon = state.net_traffic.clone();
+    tauri::async_runtime::spawn_blocking(move || match action {
+        net_traffic::NetTrafficAction::Start => {
+            mon.start()?;
+            let snap = mon.sample();
+            Ok(NetTrafficActionResult {
+                message: if snap.etw_active {
+                    "App Traffic Monitor started (Admin ETW Kernel-Network live bytes).".into()
+                } else {
+                    "App Traffic Monitor started (Standard User endpoint mode).".into()
+                },
+                snapshot: Some(snap),
+                report: None,
+            })
+        }
+        net_traffic::NetTrafficAction::Stop => {
+            mon.stop();
+            Ok(NetTrafficActionResult {
+                snapshot: Some(mon.sample()),
+                message: "App Traffic Monitor stopped (zero idle overhead).".into(),
+                report: None,
+            })
+        }
+        net_traffic::NetTrafficAction::Reset => {
+            mon.reset();
+            Ok(NetTrafficActionResult {
+                snapshot: Some(mon.sample()),
+                message: "Cleared session traffic counters & endpoint history.".into(),
+                report: None,
+            })
+        }
+        net_traffic::NetTrafficAction::WatchPid { pid } => {
+            if pid.is_some() && !mon.is_running() {
+                let _ = mon.start();
+            }
+            mon.set_watched_pid(pid);
+            let msg = match pid {
+                Some(p) => format!("Watching process PID {p} (live monitor active)."),
+                None => "Cleared focused process watch.".into(),
+            };
+            Ok(NetTrafficActionResult {
+                snapshot: Some(mon.sample()),
+                message: msg,
+                report: None,
+            })
+        }
+        net_traffic::NetTrafficAction::SetResolveDns { enabled } => {
+            mon.set_resolve_dns(enabled);
+            Ok(NetTrafficActionResult {
+                snapshot: Some(mon.sample()),
+                message: if enabled {
+                    "Async hostname resolution (PTR) enabled.".into()
+                } else {
+                    "Async hostname resolution disabled.".into()
+                },
+                report: None,
+            })
+        }
+        net_traffic::NetTrafficAction::BlockApp { exe_path, block } => {
+            let msg = net_traffic::set_app_firewall_block(&exe_path, block)?;
+            mon.invalidate_firewall_cache();
+            Ok(NetTrafficActionResult {
+                snapshot: Some(mon.sample()),
+                message: msg,
+                report: None,
+            })
+        }
+        net_traffic::NetTrafficAction::RevealExe { path } => {
+            dashboard_actions::reveal_in_explorer(std::path::Path::new(&path))?;
+            Ok(NetTrafficActionResult {
+                snapshot: None,
+                message: format!("Revealed {path}"),
+                report: None,
+            })
+        }
+        net_traffic::NetTrafficAction::EndProcess { pid } => {
+            let msg = write_watch::terminate_process(pid)?;
+            Ok(NetTrafficActionResult {
+                snapshot: Some(mon.sample()),
+                message: msg,
+                report: None,
+            })
+        }
+        net_traffic::NetTrafficAction::ExportReport { redacted } => {
+            let report = mon.export_markdown(redacted);
+            Ok(NetTrafficActionResult {
+                snapshot: None,
+                message: "Copied App Traffic report.".into(),
+                report: Some(report),
+            })
+        }
+    })
+    .await
+    .map_err(|e| e.to_string())?
 }
 
 #[tauri::command]
@@ -3305,6 +3445,185 @@ fn revert_game_profile_effects(
     let _ = tauri::Emitter::emit_to(app, "main", "game-profiles-changed", ());
 }
 
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ModuleRecommendation {
+    pub recommended_modules: Vec<String>,
+    pub reasons: std::collections::HashMap<String, String>,
+}
+
+#[tauri::command]
+fn set_quick_run_module(dashboard: State<'_, Arc<Dashboard>>, module: Option<String>) {
+    dashboard.hardware_modules.set_quick_run(module);
+}
+
+#[tauri::command]
+async fn detect_recommended_modules(
+    app: tauri::AppHandle,
+    dashboard: State<'_, Arc<Dashboard>>,
+) -> Result<ModuleRecommendation, String> {
+    if dashboard.smoke_test {
+        let mut reasons = std::collections::HashMap::new();
+        for (id, why) in [
+            (
+                "thermal",
+                "Monitor CPU/GPU/storage temperatures and fan curves",
+            ),
+            ("netmanager", "Verify adapters, DNS, and connection latency"),
+            (
+                "tasksports",
+                "Inspect running processes, services, and open ports",
+            ),
+            ("diagx", "Diagnose crashes, event logs, and stop codes"),
+        ] {
+            reasons.insert(id.to_owned(), why.to_owned());
+        }
+        return Ok(ModuleRecommendation {
+            recommended_modules: reasons.keys().cloned().collect(),
+            reasons,
+        });
+    }
+    tauri::async_runtime::spawn_blocking(move || {
+        let mut reasons = std::collections::HashMap::<String, String>::new();
+        let mut add = |id: &str, reason: String| {
+            reasons.entry(id.to_owned()).or_insert(reason);
+        };
+
+        // Universal PC modules useful on nearly every Windows desktop/laptop
+        add(
+            "thermal",
+            "Monitor CPU, GPU, and SSD temperatures + fan health".into(),
+        );
+        add(
+            "netmanager",
+            "Check adapter link speed, DNS, and intermittent dropouts".into(),
+        );
+        add(
+            "tasksports",
+            "Inspect heavy processes, Windows services, and open ports".into(),
+        );
+        add(
+            "diagx",
+            "Analyze Windows Event Logs, crashes, and stop codes".into(),
+        );
+        add(
+            "apps",
+            "Track installed apps, WinGet/Choco/Scoop updates, and catalogs".into(),
+        );
+        add(
+            "diskmap",
+            "Find large local storage offenders and OneDrive stubs".into(),
+        );
+        add(
+            "security",
+            "Verify Defender, Secure Boot, TPM, and Anti-Cheat readiness".into(),
+        );
+        add(
+            "profiles",
+            "Switch power plans, Focus Assist, and automation scenes".into(),
+        );
+
+        if battery::snapshot().has_battery {
+            add(
+                "battery",
+                "Laptop / portable battery detected on this system".into(),
+            );
+        }
+
+        let rgb_count = app
+            .try_state::<Arc<rgb_studio::RgbEngine>>()
+            .map(|eng| {
+                let st = eng.snapshot();
+                st.direct_hid_count + st.direct_nvapi_count + st.direct_smbus_count
+            })
+            .filter(|&n| n > 0)
+            .unwrap_or_else(|| rgb_hid::scan_direct_hid_controllers().0.len());
+        if rgb_count > 0 {
+            add(
+                "rgbstudio",
+                format!("Detected {rgb_count} RGB hardware controller(s) on your system"),
+            );
+        }
+
+        if steam_profile::detect_steam_path().is_some() {
+            add(
+                "steamprofile",
+                "Steam installation detected on this PC".into(),
+            );
+            add(
+                "gameprofiles",
+                "Steam detected — auto-route CPU cores & Anti-Cheat Safe Mode".into(),
+            );
+            add(
+                "gameblackbox",
+                "Steam detected — capture 90s frametimes & stutter causes".into(),
+            );
+        }
+
+        let bt = gamepad::gaming_devices_snapshot();
+        if bt.controllers_count > 0 {
+            add("gamepad", "Connected game controller detected".into());
+        }
+        if bt.bluetooth_adapters.iter().any(|a| a.enabled) {
+            add(
+                "gamingdevices",
+                "Active Bluetooth radio detected for pairing & 1-click audio switching".into(),
+            );
+        }
+
+        let user_profile = std::env::var_os("USERPROFILE").map(std::path::PathBuf::from);
+        let local_app = std::env::var_os("LOCALAPPDATA").map(std::path::PathBuf::from);
+
+        if local_app.as_ref().is_some_and(|l| {
+            l.join(r"com.corewatch.rust.dashboard\tools\platform-tools\adb.exe")
+                .is_file()
+        }) {
+            add(
+                "phonelink",
+                "Android ADB tools detected on this system".into(),
+            );
+        }
+
+        if std::path::Path::new(r"C:\Windows\System32\wsl.exe").is_file()
+            && user_profile
+                .as_ref()
+                .is_some_and(|u| u.join(".wslconfig").is_file())
+        {
+            add("wsl", "WSL and .wslconfig detected".into());
+        }
+
+        if std::path::Path::new(r"C:\Program Files\Docker\Docker\Docker Desktop.exe").is_file() {
+            add("docker", "Docker Desktop installation detected".into());
+        }
+
+        if user_profile
+            .as_ref()
+            .is_some_and(|u| u.join(".ssh").join("config").is_file())
+        {
+            add("sshcerts", "~/.ssh/config hosts detected".into());
+            add(
+                "homelab",
+                "~/.ssh/config detected — monitor LAN/Proxmox nodes".into(),
+            );
+        }
+
+        if user_profile.as_ref().is_some_and(|u| {
+            u.join("GitHub").is_dir() || u.join("Documents").join("GitHub").is_dir()
+        }) {
+            add("github", "Local GitHub workspace folder detected".into());
+        }
+
+        let mut recommended_modules: Vec<String> = reasons.keys().cloned().collect();
+        recommended_modules.sort();
+        ModuleRecommendation {
+            recommended_modules,
+            reasons,
+        }
+    })
+    .await
+    .map_err(|e| format!("Recommender failed: {e}"))
+}
+
 #[tauri::command]
 async fn anticheat_status(
     dashboard: State<'_, Arc<Dashboard>>,
@@ -3699,9 +4018,11 @@ async fn steam_profile_load(
         });
     }
     let dir = store.directory().map(std::path::Path::to_path_buf);
-    tauri::async_runtime::spawn_blocking(move || steam_profile::load_snapshot(dir.as_deref(), query.as_deref()))
-        .await
-        .map_err(|e| e.to_string())
+    tauri::async_runtime::spawn_blocking(move || {
+        steam_profile::load_snapshot(dir.as_deref(), query.as_deref())
+    })
+    .await
+    .map_err(|e| e.to_string())
 }
 
 #[tauri::command]
@@ -3736,6 +4057,165 @@ async fn open_gpu_driver_url(url: String) -> Result<String, String> {
     tauri::async_runtime::spawn_blocking(move || devices::open_gpu_driver_url(&url))
         .await
         .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+async fn open_board_manual_search(model: String) -> Result<String, String> {
+    let trimmed = model.trim();
+    if trimmed.is_empty() {
+        return Err("Enter a motherboard model name first.".into());
+    }
+    let mut encoded = String::with_capacity(trimmed.len() + 16);
+    for b in trimmed.bytes() {
+        if b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.') {
+            encoded.push(b as char);
+        } else if b == b' ' {
+            encoded.push('+');
+        } else {
+            encoded.push_str(&format!("%{b:02X}"));
+        }
+    }
+    let url =
+        format!("https://www.google.com/search?q={encoded}+motherboard+specifications+manual");
+    tauri::async_runtime::spawn_blocking(move || {
+        dashboard_actions::shell_open(&url, None, false)?;
+        Ok(format!("Opened specs & manual search for '{model}'."))
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+fn sanitize_board_key(raw: &str) -> Result<String, String> {
+    let clean: String = raw
+        .trim()
+        .chars()
+        .filter(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_'))
+        .take(64)
+        .collect();
+    if clean.is_empty() {
+        return Err("Invalid motherboard layout key.".into());
+    }
+    Ok(clean)
+}
+
+fn board_layouts_dir(store: &preferences::Store) -> Result<std::path::PathBuf, String> {
+    let base = store
+        .directory()
+        .ok_or_else(|| "App data directory unavailable.".to_string())?;
+    Ok(base.join("board-layouts"))
+}
+
+#[tauri::command]
+async fn board_map_load(
+    store: State<'_, Arc<preferences::Store>>,
+    board_key: String,
+) -> Result<Option<String>, String> {
+    let clean = sanitize_board_key(&board_key)?;
+    let path = board_layouts_dir(&store)?.join(format!("{clean}.json"));
+    if !path.is_file() {
+        return Ok(None);
+    }
+    let text = std::fs::read_to_string(&path)
+        .map_err(|e| format!("Failed reading board layout '{}': {e}", path.display()))?;
+    Ok(Some(text))
+}
+
+#[tauri::command]
+async fn board_map_save(
+    store: State<'_, Arc<preferences::Store>>,
+    board_key: String,
+    json: String,
+) -> Result<String, String> {
+    let clean = sanitize_board_key(&board_key)?;
+    if json.len() > 262_144 {
+        return Err("Board layout JSON exceeds 256 KB limit.".into());
+    }
+    serde_json::from_str::<serde_json::Value>(&json)
+        .map_err(|e| format!("Invalid board layout JSON: {e}"))?;
+    let dir = board_layouts_dir(&store)?;
+    std::fs::create_dir_all(&dir)
+        .map_err(|e| format!("Failed creating '{}': {e}", dir.display()))?;
+    let path = dir.join(format!("{clean}.json"));
+    secrets::write_bytes_atomic(&path, json.as_bytes());
+    Ok(path.display().to_string())
+}
+
+#[tauri::command]
+async fn board_map_open_folder(
+    store: State<'_, Arc<preferences::Store>>,
+) -> Result<String, String> {
+    let dir = board_layouts_dir(&store)?;
+    std::fs::create_dir_all(&dir)
+        .map_err(|e| format!("Failed creating '{}': {e}", dir.display()))?;
+    dashboard_actions::open_directory(&dir)?;
+    Ok(dir.display().to_string())
+}
+
+#[tauri::command]
+async fn board_map_export_file(
+    window: tauri::WebviewWindow,
+    dashboard: State<'_, Arc<Dashboard>>,
+    store: State<'_, Arc<preferences::Store>>,
+    board_key: String,
+    json: String,
+) -> Result<Option<String>, String> {
+    if dashboard.smoke_test {
+        return Ok(None);
+    }
+    let clean = sanitize_board_key(&board_key)?;
+    if json.len() > 262_144 {
+        return Err("Board layout JSON exceeds 256 KB limit.".into());
+    }
+    serde_json::from_str::<serde_json::Value>(&json)
+        .map_err(|e| format!("Invalid board layout JSON: {e}"))?;
+    let dir = board_layouts_dir(&store)?;
+    std::fs::create_dir_all(&dir)
+        .map_err(|e| format!("Failed creating '{}': {e}", dir.display()))?;
+    let owner = window.hwnd().map_err(|e| e.to_string())?.0 as isize;
+    let initial = dir.join(format!("{clean}.json"));
+    tauri::async_runtime::spawn_blocking(move || {
+        let Some(path) = app_settings::pick(owner, initial, app_settings::Picker::BoardLayoutSave)?
+        else {
+            return Ok(None);
+        };
+        secrets::write_bytes_atomic(&path, json.as_bytes());
+        Ok(Some(path.display().to_string()))
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+async fn board_map_import_file(
+    window: tauri::WebviewWindow,
+    dashboard: State<'_, Arc<Dashboard>>,
+    store: State<'_, Arc<preferences::Store>>,
+) -> Result<Option<String>, String> {
+    if dashboard.smoke_test {
+        return Ok(None);
+    }
+    let dir = board_layouts_dir(&store)?;
+    std::fs::create_dir_all(&dir)
+        .map_err(|e| format!("Failed creating '{}': {e}", dir.display()))?;
+    let owner = window.hwnd().map_err(|e| e.to_string())?.0 as isize;
+    tauri::async_runtime::spawn_blocking(move || {
+        let Some(path) = app_settings::pick(owner, dir, app_settings::Picker::BoardLayoutOpen)?
+        else {
+            return Ok(None);
+        };
+        let meta = std::fs::metadata(&path)
+            .map_err(|e| format!("Failed inspecting '{}': {e}", path.display()))?;
+        if meta.len() > 262_144 {
+            return Err("Selected layout JSON exceeds 256 KB limit.".into());
+        }
+        let text = std::fs::read_to_string(&path)
+            .map_err(|e| format!("Failed reading '{}': {e}", path.display()))?;
+        serde_json::from_str::<serde_json::Value>(&text)
+            .map_err(|e| format!("Invalid board layout JSON: {e}"))?;
+        Ok(Some(text))
+    })
+    .await
+    .map_err(|e| e.to_string())?
 }
 
 #[tauri::command]
@@ -3789,13 +4269,18 @@ async fn update_center_scan(
 
 #[tauri::command]
 async fn update_center_action(
+    app: tauri::AppHandle,
     store: State<'_, Arc<preferences::Store>>,
     action: update_center::UpdateAction,
 ) -> Result<String, String> {
     let dir = store.directory().map(std::path::Path::to_path_buf);
-    tauri::async_runtime::spawn_blocking(move || update_center::execute(dir.as_deref(), action))
-        .await
-        .map_err(|e| e.to_string())?
+    tauri::async_runtime::spawn_blocking(move || {
+        update_center::execute_with_progress(dir.as_deref(), action, &move |ev| {
+            let _ = tauri::Emitter::emit(&app, "update-center-progress", &ev);
+        })
+    })
+    .await
+    .map_err(|e| e.to_string())?
 }
 
 #[tauri::command]
@@ -3810,6 +4295,150 @@ async fn homelab_action(
 ) -> Result<(Vec<homelab::HomelabNode>, String), String> {
     let mgr = mgr.inner().clone();
     tauri::async_runtime::spawn_blocking(move || mgr.execute(action))
+        .await
+        .map_err(|e| e.to_string())?
+}
+
+struct MainMeshHost {
+    app: tauri::AppHandle,
+    state: Arc<Dashboard>,
+    hub: Arc<telemetry_hub::TelemetryHub>,
+    alerts: Arc<smart_alerts::AlertsEngine>,
+    profiles: Arc<profiles::ProfileManager>,
+    rgb: Arc<rgb_studio::RgbEngine>,
+}
+
+impl lan_mesh::MeshHostCallbacks for MainMeshHost {
+    fn local_telemetry(&self) -> lan_mesh::PeerTelemetrySnapshot {
+        let f = self.hub.latest();
+        let active_profile = self.profiles.snapshot().active_id;
+        lan_mesh::PeerTelemetrySnapshot {
+            cpu_pct: f.cpu_pct,
+            cpu_temp_c: f.cpu_temp_c,
+            gpu_temp_c: f.gpu_temp_c,
+            gpu_power_w: f.gpu_power_w,
+            ram_pct: f.ram_pct,
+            rx_bps: f.rx_bps,
+            tx_bps: f.tx_bps,
+            min_drive_free_pct: f.min_drive_free_pct,
+            uptime_hours: windows_uptime_hours(),
+            pending_reboot: false,
+            active_profile,
+            version: env!("CARGO_PKG_VERSION").to_owned(),
+            active_alerts_count: self.alerts.unread_count(),
+        }
+    }
+
+    fn local_diagx_brief(&self) -> lan_mesh::RemoteDiagxBrief {
+        let guard = lock_or_recover(&self.state.diagnostics_report);
+        let Some(rep) = guard.as_ref() else {
+            return lan_mesh::RemoteDiagxBrief {
+                score: None,
+                grade: "Not scanned yet".into(),
+                ..Default::default()
+            };
+        };
+        let critical_count = rep.events.iter().filter(|e| e.record.level == 1).count();
+        let error_count = rep.events.iter().filter(|e| e.record.level == 2).count();
+        let score = 100u32
+            .saturating_sub((critical_count as u32).saturating_mul(15).min(45))
+            .saturating_sub((error_count as u32).saturating_mul(2).min(30));
+        let grade = if score >= 85 {
+            "Healthy"
+        } else if score >= 65 {
+            "Advisory"
+        } else {
+            "Degraded"
+        };
+        let recent_events = rep
+            .events
+            .iter()
+            .filter(|e| e.record.level <= 2)
+            .take(6)
+            .map(|e| {
+                format!(
+                    "{} ({}): {}",
+                    e.record.provider, e.record.event_id, e.summary
+                )
+            })
+            .collect();
+        lan_mesh::RemoteDiagxBrief {
+            score: Some(score),
+            grade: grade.to_owned(),
+            critical_count,
+            error_count,
+            crash_headline: rep
+                .last_crash
+                .as_ref()
+                .map(|c| format!("{} (Event {})", c.provider, c.event_id)),
+            recent_events,
+        }
+    }
+
+    fn on_forwarded_alert(&self, peer_name: &str, rule_name: &str, severity: &str, message: &str) {
+        self.alerts
+            .record_external_alert(&format!("[{peer_name}] {rule_name}"), severity, message);
+    }
+
+    fn on_sync_request(
+        &self,
+        _peer_name: &str,
+        rgb_preset: Option<&str>,
+        profile_id: Option<&str>,
+    ) -> Result<String, String> {
+        let mut parts = Vec::new();
+        if let Some(id) = profile_id.map(str::trim).filter(|s| !s.is_empty()) {
+            let (_, msg) = self
+                .profiles
+                .execute(profiles::ProfileAction::Activate { id: id.to_owned() })?;
+            parts.push(msg);
+        }
+        if let Some(preset) = rgb_preset.map(str::trim).filter(|s| !s.is_empty()) {
+            let _ = self.rgb.execute(rgb_studio::RgbAction::ApplyPreset {
+                id: preset.to_owned(),
+            })?;
+            parts.push(format!("RGB preset '{preset}'"));
+        }
+        if parts.is_empty() {
+            Ok("Sync acknowledged".into())
+        } else {
+            Ok(parts.join(" + "))
+        }
+    }
+
+    fn on_clipboard_received(&self, _peer_name: &str, text: &str) -> Result<(), String> {
+        lan_mesh::write_windows_clipboard_text(text)
+    }
+
+    fn on_file_received(&self, peer_name: &str, saved_path: &std::path::Path) {
+        let _ = &self.app;
+        self.alerts.record_external_alert(
+            &format!("LAN File Drop from {peer_name}"),
+            "info",
+            &format!("Saved to {}", saved_path.display()),
+        );
+    }
+}
+
+#[tauri::command]
+fn lan_mesh_state(mesh: State<'_, Arc<lan_mesh::LanMeshEngine>>) -> lan_mesh::LanMeshState {
+    mesh.snapshot()
+}
+
+#[tauri::command]
+fn lan_mesh_active_peer(
+    mesh: State<'_, Arc<lan_mesh::LanMeshEngine>>,
+) -> Option<lan_mesh::ActivePeerNotice> {
+    mesh.active_peer_banner()
+}
+
+#[tauri::command]
+async fn lan_mesh_action(
+    mesh: State<'_, Arc<lan_mesh::LanMeshEngine>>,
+    action: lan_mesh::LanMeshAction,
+) -> Result<(lan_mesh::LanMeshState, String), String> {
+    let mesh = mesh.inner().clone();
+    tauri::async_runtime::spawn_blocking(move || mesh.execute(action))
         .await
         .map_err(|e| e.to_string())?
 }
@@ -3926,7 +4555,8 @@ async fn github_state(
     store: State<'_, Arc<preferences::Store>>,
 ) -> Result<github::GitHubState, String> {
     let root = store.state().settings.directories.projects_root;
-    tauri::async_runtime::spawn_blocking(move || github::scan_repos(&root))
+    let data_dir = store.directory().map(std::path::Path::to_path_buf);
+    tauri::async_runtime::spawn_blocking(move || github::scan_repos(&root, data_dir.as_deref()))
         .await
         .map_err(|e| e.to_string())
 }
@@ -3937,8 +4567,14 @@ async fn github_action(
     action: github::GitHubAction,
 ) -> Result<String, String> {
     let dirs = store.state().settings.directories;
+    let data_dir = store.directory().map(std::path::Path::to_path_buf);
     tauri::async_runtime::spawn_blocking(move || {
-        github::execute(action, &dirs.projects_root, &dirs.editor_path)
+        github::execute(
+            action,
+            &dirs.projects_root,
+            &dirs.editor_path,
+            data_dir.as_deref(),
+        )
     })
     .await
     .map_err(|e| e.to_string())?
@@ -3981,6 +4617,34 @@ async fn pick_folder(
     tauri::async_runtime::spawn_blocking(move || {
         Ok(
             app_settings::pick(owner, start, app_settings::Picker::Directory)?
+                .map(|p| p.to_string_lossy().into_owned()),
+        )
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+async fn pick_file(
+    window: tauri::WebviewWindow,
+    dashboard: State<'_, Arc<Dashboard>>,
+    initial: Option<String>,
+) -> Result<Option<String>, String> {
+    if dashboard.smoke_test {
+        return Ok(None);
+    }
+    let owner = window.hwnd().map_err(|e| e.to_string())?.0 as isize;
+    let start = initial
+        .filter(|s| !s.trim().is_empty())
+        .map(std::path::PathBuf::from)
+        .unwrap_or_else(|| {
+            std::env::var_os("USERPROFILE")
+                .map(std::path::PathBuf::from)
+                .unwrap_or_default()
+        });
+    tauri::async_runtime::spawn_blocking(move || {
+        Ok(
+            app_settings::pick(owner, start, app_settings::Picker::AnyFile)?
                 .map(|p| p.to_string_lossy().into_owned()),
         )
     })
@@ -4284,6 +4948,7 @@ fn start_fast_worker(
     app: tauri::AppHandle,
     state: Arc<Dashboard>,
     blackbox: Arc<game_blackbox::BlackboxEngine>,
+    hub: Arc<telemetry_hub::TelemetryHub>,
 ) {
     thread::spawn(move || {
         let mut collector = fast::Collector::default();
@@ -4308,6 +4973,16 @@ fn start_fast_worker(
                 .unwrap_or_default();
             let refresh_process = start >= next_process || handled.requested != schedule.requested;
             collector.sample(refresh_process, &mut frame);
+            let (ram_used, ram_total) = frame.ram.as_ref().map_or((0, 0), |r| (r.used, r.total));
+            let (rx_bps, tx_bps) = frame.traffic.as_ref().map_or((0.0, 0.0), |t| t.rx_tx());
+            hub.publish_fast(
+                frame.cpu_percent,
+                frame.cpu_mhz,
+                ram_used,
+                ram_total,
+                rx_bps,
+                tx_bps,
+            );
             if refresh_process {
                 next_process = start + PROCESS_INTERVAL;
             }
@@ -4325,6 +5000,246 @@ fn start_fast_worker(
     });
 }
 
+struct WatchdogProbeCache {
+    last_ww: Option<Instant>,
+    disk_write_mbps: Option<f64>,
+    writewatch_burn_gb_day: Option<f64>,
+    process_write_mbps: Vec<(String, f64)>,
+
+    last_net: Option<Instant>,
+    app_traffic_mbps: Vec<(String, f64)>,
+
+    last_bat: Option<Instant>,
+    battery_pct: Option<f64>,
+    on_battery: Option<bool>,
+
+    last_pad: Option<Instant>,
+    min_gamepad_battery_pct: Option<(String, f64)>,
+
+    last_ping: Option<Instant>,
+    ping_results_ms: std::collections::HashMap<String, f64>,
+
+    last_homelab: Option<Instant>,
+    offline_homelab_nodes: Vec<String>,
+}
+
+impl WatchdogProbeCache {
+    fn new() -> Self {
+        Self {
+            last_ww: None,
+            disk_write_mbps: None,
+            writewatch_burn_gb_day: None,
+            process_write_mbps: Vec::new(),
+            last_net: None,
+            app_traffic_mbps: Vec::new(),
+            last_bat: None,
+            battery_pct: None,
+            on_battery: None,
+            last_pad: None,
+            min_gamepad_battery_pct: None,
+            last_ping: None,
+            ping_results_ms: std::collections::HashMap::new(),
+            last_homelab: None,
+            offline_homelab_nodes: Vec::new(),
+        }
+    }
+
+    fn refresh_needed(
+        &mut self,
+        needs: &smart_alerts::MetricNeeds,
+        app: &tauri::AppHandle,
+        state: &Arc<Dashboard>,
+    ) {
+        let now = Instant::now();
+        if needs.write_watch
+            && self
+                .last_ww
+                .is_none_or(|t| now.duration_since(t) >= Duration::from_secs(5))
+        {
+            self.last_ww = Some(now);
+            let ww = state.write_watch.sample(Vec::new());
+            self.disk_write_mbps = Some(ww.total_write_bps as f64 / (1024.0 * 1024.0));
+            self.writewatch_burn_gb_day = Some(ww.total_projected_gb_day);
+            self.process_write_mbps = ww
+                .processes
+                .into_iter()
+                .take(40)
+                .map(|p| (p.name, p.write_bps as f64 / (1024.0 * 1024.0)))
+                .collect();
+        }
+        if needs.app_traffic
+            && self
+                .last_net
+                .is_none_or(|t| now.duration_since(t) >= Duration::from_secs(5))
+        {
+            self.last_net = Some(now);
+            let nt = state.net_traffic.sample();
+            self.app_traffic_mbps = nt
+                .apps
+                .into_iter()
+                .take(40)
+                .map(|a| (a.name, (a.rx_bps + a.tx_bps) * 8.0 / 1_000_000.0))
+                .collect();
+        }
+        if needs.battery
+            && self
+                .last_bat
+                .is_none_or(|t| now.duration_since(t) >= Duration::from_secs(15))
+        {
+            self.last_bat = Some(now);
+            let snap = battery::snapshot();
+            self.battery_pct = snap
+                .batteries
+                .iter()
+                .filter_map(|b| b.charge_percent.map(|p| p as f64))
+                .min_by(f64::total_cmp);
+            self.on_battery = if snap.has_battery {
+                Some(snap.batteries.iter().any(|b| b.ac_online == Some(false)))
+            } else {
+                None
+            };
+        }
+        if needs.gamepad_battery
+            && self
+                .last_pad
+                .is_none_or(|t| now.duration_since(t) >= Duration::from_secs(30))
+        {
+            self.last_pad = Some(now);
+            let mut min_pad: Option<(String, f64)> = None;
+            for p in battery::bluetooth_peripherals_cached() {
+                if p.category.to_ascii_lowercase().contains("controller")
+                    || p.category.to_ascii_lowercase().contains("gamepad")
+                {
+                    let pct = f64::from(p.battery_percent);
+                    if min_pad.as_ref().is_none_or(|(_, cur)| pct < *cur) {
+                        min_pad = Some((p.name, pct));
+                    }
+                }
+            }
+            let (_, slots) = gamepad::poll_xinput_slots();
+            for s in slots {
+                if !s.connected || s.battery_type.eq_ignore_ascii_case("Wired") {
+                    continue;
+                }
+                let pct = match s.battery_level.as_str() {
+                    "Empty" => Some(5.0),
+                    "Low" => Some(20.0),
+                    "Medium" => Some(55.0),
+                    "Full" => Some(95.0),
+                    _ => None,
+                };
+                if let Some(pct) = pct
+                    && min_pad.as_ref().is_none_or(|(_, cur)| pct < *cur)
+                {
+                    min_pad = Some((format!("XInput Pad #{}", s.slot + 1), pct));
+                }
+            }
+            self.min_gamepad_battery_pct = min_pad;
+        }
+        if !needs.ping_targets.is_empty()
+            && self
+                .last_ping
+                .is_none_or(|t| now.duration_since(t) >= Duration::from_secs(15))
+        {
+            self.last_ping = Some(now);
+            self.ping_results_ms.clear();
+            for target in &needs.ping_targets {
+                if let Some(ms) = tcp_ping_ms(target) {
+                    self.ping_results_ms.insert(target.clone(), ms);
+                }
+            }
+        }
+        if needs.homelab
+            && self
+                .last_homelab
+                .is_none_or(|t| now.duration_since(t) >= Duration::from_secs(30))
+        {
+            self.last_homelab = Some(now);
+            self.offline_homelab_nodes.clear();
+            if let Some(hl) = app.try_state::<Arc<homelab::HomelabManager>>() {
+                for node in hl.list() {
+                    let addr = format!("{}:{}", node.host.trim(), node.port);
+                    let reachable = std::net::ToSocketAddrs::to_socket_addrs(&addr.as_str())
+                        .ok()
+                        .and_then(|mut it| it.next())
+                        .is_some_and(|sock| {
+                            std::net::TcpStream::connect_timeout(&sock, Duration::from_millis(1200))
+                                .is_ok()
+                        });
+                    if !reachable {
+                        self.offline_homelab_nodes.push(node.name);
+                    }
+                }
+            }
+        }
+    }
+}
+
+fn tcp_ping_ms(target: &str) -> Option<f64> {
+    let trimmed = target.trim();
+    if trimmed.is_empty() {
+        return None;
+    }
+    let addr_str = if trimmed.contains(':') {
+        trimmed.to_owned()
+    } else {
+        format!("{trimmed}:443")
+    };
+    let sock = std::net::ToSocketAddrs::to_socket_addrs(&addr_str.as_str())
+        .ok()
+        .and_then(|mut it| it.next())?;
+    let t0 = Instant::now();
+    if std::net::TcpStream::connect_timeout(&sock, Duration::from_millis(1500)).is_ok() {
+        Some(t0.elapsed().as_secs_f64() * 1000.0)
+    } else {
+        Some(1500.0)
+    }
+}
+
+fn windows_uptime_hours() -> Option<f64> {
+    let ms = unsafe { windows_sys::Win32::System::SystemInformation::GetTickCount64() };
+    Some((ms as f64) / 3_600_000.0)
+}
+
+fn collect_running_process_names(proc_sys: &mut sysinfo::System) -> Vec<String> {
+    proc_sys.refresh_processes_specifics(
+        sysinfo::ProcessesToUpdate::All,
+        true,
+        sysinfo::ProcessRefreshKind::nothing(),
+    );
+    proc_sys
+        .processes()
+        .values()
+        .map(|p| p.name().to_string_lossy().to_ascii_lowercase())
+        .collect()
+}
+
+fn thermal_watchdog_metrics(
+    app: &tauri::AppHandle,
+    store: &preferences::Store,
+    state: &Dashboard,
+) -> (Option<(String, u32)>, Option<f64>) {
+    app.try_state::<Arc<thermal::ThermalEngine>>()
+        .filter(|_| store.module_available("thermal") && state.hardware_modules.usable("thermal"))
+        .map(|th| {
+            let ts = th.snapshot();
+            let min_fan = ts
+                .fans
+                .iter()
+                .filter(|f| !f.hidden)
+                .filter_map(|f| f.rpm.map(|rpm| (f.name.clone(), rpm)))
+                .min_by_key(|(_, rpm)| *rpm);
+            let nvme_max = ts
+                .temperatures
+                .iter()
+                .filter(|t| !t.hidden && t.category == "storage")
+                .map(|t| t.value_c)
+                .reduce(f64::max);
+            (min_fan, nvme_max)
+        })
+        .unwrap_or((None, None))
+}
+
 fn start_details_worker(
     app: tauri::AppHandle,
     state: Arc<Dashboard>,
@@ -4332,6 +5247,7 @@ fn start_details_worker(
     rgb: Arc<rgb_studio::RgbEngine>,
     historian: Arc<historian::HistorianEngine>,
     scenes: Arc<scenes::ScenesEngine>,
+    hub: Arc<telemetry_hub::TelemetryHub>,
 ) {
     thread::spawn(move || {
         let _com = devices::ComApartment::enter();
@@ -4341,6 +5257,7 @@ fn start_details_worker(
         let mut revision = 0;
         let mut last_scene_check = Instant::now();
         let mut proc_sys = sysinfo::System::new();
+        let mut probe_cache = WatchdogProbeCache::new();
         let store = app.state::<Arc<preferences::Store>>();
         loop {
             if state.is_shutting_down() {
@@ -4368,17 +5285,64 @@ fn start_details_worker(
                 let ram_pct = native::memory_usage()
                     .filter(|&(_, total)| total > 0)
                     .map(|(used, total)| (used as f64 / total as f64) * 100.0);
-                let fired_any = alerts_active
-                    && alerts.evaluate(&smart_alerts::LiveTelemetryInput {
+                hub.publish_details(cpu_temp, gpu_temp, None, None, true);
+                let fired_any = if alerts_active && alerts.has_enabled_rules() {
+                    let needs = alerts.active_metric_needs();
+                    probe_cache.refresh_needed(&needs, &app, &state);
+                    let running_processes = if needs.processes {
+                        collect_running_process_names(&mut proc_sys)
+                    } else {
+                        Vec::new()
+                    };
+                    let (min_fan_rpm, nvme_max_temp) = if needs.thermal {
+                        thermal_watchdog_metrics(&app, store.inner(), &state)
+                    } else {
+                        (None, None)
+                    };
+                    let anticheat_active = needs
+                        .anticheat
+                        .then(game_profiles::detect_active_anticheat_now)
+                        .flatten()
+                        .map(str::to_owned);
+                    let shared = hub.latest();
+                    alerts.evaluate(&smart_alerts::LiveTelemetryInput {
                         cpu_temp,
                         gpu_temp,
                         ram_pct,
-                        cpu_load: None,
+                        cpu_load: shared.cpu_pct.map(f64::from),
                         min_drive_free_pct: None,
                         has_default_route: true,
-                    });
-                if fired_any && rgb_active {
-                    rgb.trigger_alert_flash();
+                        net_rx_mbps: Some(shared.rx_bps * 8.0 / 1_000_000.0),
+                        net_tx_mbps: Some(shared.tx_bps * 8.0 / 1_000_000.0),
+                        min_fan_rpm,
+                        nvme_max_temp,
+                        disk_write_mbps: probe_cache.disk_write_mbps,
+                        writewatch_burn_gb_day: probe_cache.writewatch_burn_gb_day,
+                        process_write_mbps: probe_cache.process_write_mbps.clone(),
+                        app_traffic_mbps: probe_cache.app_traffic_mbps.clone(),
+                        running_processes,
+                        uptime_hours: windows_uptime_hours(),
+                        battery_pct: probe_cache.battery_pct,
+                        on_battery: probe_cache.on_battery,
+                        anticheat_active,
+                        min_gamepad_battery_pct: probe_cache.min_gamepad_battery_pct.clone(),
+                        ping_results_ms: probe_cache.ping_results_ms.clone(),
+                        offline_homelab_nodes: probe_cache.offline_homelab_nodes.clone(),
+                        ..Default::default()
+                    })
+                } else {
+                    false
+                };
+                if fired_any {
+                    if rgb_active {
+                        rgb.trigger_alert_flash();
+                    }
+                    if let Some(mesh) = app.try_state::<Arc<lan_mesh::LanMeshEngine>>()
+                        && mesh.is_enabled()
+                        && let Some(ev) = alerts.latest_events(1).into_iter().next()
+                    {
+                        mesh.forward_alert(&ev.rule_name, &ev.severity, &ev.message);
+                    }
                 }
                 continue;
             }
@@ -4393,17 +5357,10 @@ fn start_details_worker(
                 if rgb_active {
                     rgb.update_telemetry(cpu_temp, gpu_temp);
                 }
-                let fast_snap = lock_or_recover(&state.fast).clone();
-                let ram_pct = fast_snap
-                    .as_ref()
-                    .and_then(|f| f.ram.as_ref())
-                    .filter(|r| r.total > 0)
-                    .map(|r| (r.used as f64 / r.total as f64) * 100.0);
-                let cpu_load = fast_snap
-                    .as_ref()
-                    .and_then(|f| f.cpu_percent)
-                    .map(f64::from);
-                let min_drive_free_pct = details
+                let shared = hub.latest();
+                let ram_pct = shared.ram_pct;
+                let cpu_load = shared.cpu_pct.map(f64::from);
+                let drives_free_pct: Vec<(String, f64)> = details
                     .volumes
                     .iter()
                     .filter(|v| v.drive_type == "Local Volume" && v.total > 0)
@@ -4412,23 +5369,97 @@ fn start_details_worker(
                             (v.total.saturating_sub(v.used) as f64 / v.total as f64) * 100.0;
                         (v.mount.clone(), free_pct)
                     })
-                    .min_by(|a, b| a.1.total_cmp(&b.1));
-                let fired_any = alerts_active
-                    && alerts.evaluate(&smart_alerts::LiveTelemetryInput {
+                    .collect();
+                let min_drive_free_pct = drives_free_pct
+                    .iter()
+                    .min_by(|a, b| a.1.total_cmp(&b.1))
+                    .cloned();
+                let gpu_power_w = details
+                    .field("gpuPower")
+                    .and_then(|s| s.parse::<f32>().ok());
+                let gpu_vram_pct = details
+                    .field("vramUsed")
+                    .and_then(|u| u.parse::<f64>().ok())
+                    .zip(
+                        details
+                            .field("vramTotal")
+                            .and_then(|t| t.parse::<f64>().ok()),
+                    )
+                    .filter(|(_, t)| *t > 0.0)
+                    .map(|(u, t)| (u / t) * 100.0);
+                let pending_reboot = details.field("pendingReboot") == Some("Yes");
+                let diagx_error_count = lock_or_recover(&state.diagnostics_report)
+                    .as_ref()
+                    .map(|rep| rep.events.iter().filter(|e| e.record.level <= 2).count());
+                hub.publish_details(
+                    cpu_temp,
+                    gpu_temp,
+                    gpu_power_w,
+                    min_drive_free_pct.clone(),
+                    details.dns_uplink.is_some(),
+                );
+                let fired_any = if alerts_active && alerts.has_enabled_rules() {
+                    let needs = alerts.active_metric_needs();
+                    probe_cache.refresh_needed(&needs, &app, &state);
+                    let running_processes = if needs.processes {
+                        collect_running_process_names(&mut proc_sys)
+                    } else {
+                        Vec::new()
+                    };
+                    let (min_fan_rpm, nvme_max_temp) = if needs.thermal {
+                        thermal_watchdog_metrics(&app, store.inner(), &state)
+                    } else {
+                        (None, None)
+                    };
+                    let anticheat_active = needs
+                        .anticheat
+                        .then(game_profiles::detect_active_anticheat_now)
+                        .flatten()
+                        .map(str::to_owned);
+                    alerts.evaluate(&smart_alerts::LiveTelemetryInput {
                         cpu_temp,
                         gpu_temp,
                         ram_pct,
                         cpu_load,
                         min_drive_free_pct,
+                        drives_free_pct,
                         has_default_route: details.dns_uplink.is_some(),
-                    });
-                if fired_any && rgb_active {
-                    rgb.trigger_alert_flash();
+                        gpu_power_w: gpu_power_w.map(f64::from),
+                        gpu_vram_pct,
+                        min_fan_rpm,
+                        nvme_max_temp,
+                        net_rx_mbps: Some(shared.rx_bps * 8.0 / 1_000_000.0),
+                        net_tx_mbps: Some(shared.tx_bps * 8.0 / 1_000_000.0),
+                        disk_write_mbps: probe_cache.disk_write_mbps,
+                        writewatch_burn_gb_day: probe_cache.writewatch_burn_gb_day,
+                        process_write_mbps: probe_cache.process_write_mbps.clone(),
+                        app_traffic_mbps: probe_cache.app_traffic_mbps.clone(),
+                        running_processes,
+                        uptime_hours: windows_uptime_hours(),
+                        battery_pct: probe_cache.battery_pct,
+                        on_battery: probe_cache.on_battery,
+                        pending_reboot,
+                        diagx_error_count,
+                        anticheat_active,
+                        min_gamepad_battery_pct: probe_cache.min_gamepad_battery_pct.clone(),
+                        ping_results_ms: probe_cache.ping_results_ms.clone(),
+                        offline_homelab_nodes: probe_cache.offline_homelab_nodes.clone(),
+                    })
+                } else {
+                    false
+                };
+                if fired_any {
+                    if rgb_active {
+                        rgb.trigger_alert_flash();
+                    }
+                    if let Some(mesh) = app.try_state::<Arc<lan_mesh::LanMeshEngine>>()
+                        && mesh.is_enabled()
+                        && let Some(ev) = alerts.latest_events(1).into_iter().next()
+                    {
+                        mesh.forward_alert(&ev.rule_name, &ev.severity, &ev.message);
+                    }
                 }
                 // Feed Long-Term Telemetry Historian (auto-throttled to 30s buckets)
-                let gpu_power_w = details
-                    .field("gpuPower")
-                    .and_then(|s| s.parse::<f32>().ok());
                 let (pump_rpm, top_fan_rpm, cooling_health, storage_max_c) = app
                     .try_state::<Arc<thermal::ThermalEngine>>()
                     .filter(|_| {
@@ -5116,6 +6147,8 @@ fn main() {
             blackbox_compare_sessions,
             blackbox_delete_incident,
             blackbox_export_markdown,
+            set_quick_run_module,
+            detect_recommended_modules,
             anticheat_status,
             game_profiles_state,
             game_profiles_set_auto_watch,
@@ -5181,11 +6214,20 @@ fn main() {
             steam_profile_action,
             check_gpu_driver_update,
             open_gpu_driver_url,
+            open_board_manual_search,
+            board_map_load,
+            board_map_save,
+            board_map_open_folder,
+            board_map_export_file,
+            board_map_import_file,
             install_gpu_driver,
             phone_link_snapshot,
             phone_link_action,
             homelab_list,
             homelab_action,
+            lan_mesh_state,
+            lan_mesh_active_peer,
+            lan_mesh_action,
             wsl_state,
             wsl_action,
             sharing_list,
@@ -5202,6 +6244,7 @@ fn main() {
             jira_config,
             jira_action,
             pick_folder,
+            pick_file,
             snapshots_export,
             import_dashboard_preferences,
             set_dashboard_wallpaper,
@@ -5212,6 +6255,8 @@ fn main() {
             network_dropout_stop,
             network_dropout_status,
             network_dropout_export,
+            network_traffic_sample,
+            network_traffic_action,
             network_adapters,
             network_tables,
             run_network_diagnostic,
@@ -5456,7 +6501,7 @@ fn main() {
             let initial = store.state().settings;
             *lock_or_recover(&state.window_lock_mode) = initial.window_lock_mode;
             app.manage(store);
-            app.manage(profiles_mgr);
+            app.manage(profiles_mgr.clone());
             app.manage(rgb_engine.clone());
             app.manage(thermal_engine.clone());
             if !state.smoke_test {
@@ -5546,7 +6591,29 @@ fn main() {
                 initial.theme.accent_light.clone(),
                 initial.telemetry.temperature_unit,
             );
-            start_fast_worker(app.handle().clone(), state.clone(), blackbox_engine);
+            let telemetry_hub = telemetry_hub::TelemetryHub::new();
+            app.manage(telemetry_hub.clone());
+            let mesh_host = Arc::new(MainMeshHost {
+                app: app.handle().clone(),
+                state: state.clone(),
+                hub: telemetry_hub.clone(),
+                alerts: alerts_engine.clone(),
+                profiles: profiles_mgr,
+                rgb: rgb_engine.clone(),
+            });
+            let lan_mesh_engine = lan_mesh::LanMeshEngine::open(data_dir.as_deref(), mesh_host);
+            lan_mesh_engine.start_if_opted_in(
+                state.smoke_test,
+                app.state::<Arc<preferences::Store>>()
+                    .module_available("homelab"),
+            );
+            app.manage(lan_mesh_engine);
+            start_fast_worker(
+                app.handle().clone(),
+                state.clone(),
+                blackbox_engine,
+                telemetry_hub.clone(),
+            );
             start_details_worker(
                 app.handle().clone(),
                 state.clone(),
@@ -5554,6 +6621,7 @@ fn main() {
                 rgb_engine,
                 historian_engine,
                 scenes_engine,
+                telemetry_hub,
             );
             if state.smoke_test || state.benchmark_idle {
                 let app = app.handle().clone();

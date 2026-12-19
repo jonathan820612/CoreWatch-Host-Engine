@@ -44,7 +44,10 @@
     display: grid; grid-template-columns: repeat(24, minmax(0, 1fr)); align-items: end; gap: 2px;
     height: 28px; padding: 3px 4px; background: var(--cw-bg-app); border: 1px solid var(--cw-border); border-radius: 2px;
 }
-.diag-hist-bar { display: flex; flex-direction: column; justify-content: flex-end; height: 100%; min-width: 0; }
+.diag-hist-bar { display: flex; flex-direction: column; justify-content: flex-end; height: 100%; min-width: 0; border-radius: 2px; transition: background 120ms ease, outline 120ms ease; }
+.diag-hist-bar.has-events { cursor: pointer; }
+.diag-hist-bar.has-events:hover { background: rgba(var(--cw-accent-rgb, 59, 130, 246), 0.18); }
+.diag-hist-bar.is-active { background: rgba(var(--cw-accent-rgb, 59, 130, 246), 0.24); outline: 1px solid var(--cw-accent-light, #60a5fa); }
 .diag-hist-seg-c { background: #e53e3e; }
 .diag-hist-seg-e { background: #ed8936; }
 .diag-hist-seg-w { background: #ecc94b; }

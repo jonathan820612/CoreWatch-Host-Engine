@@ -28,7 +28,7 @@ Menu location: **`🧰 System`** → **`📦 App Center`**.
   2. **PowerShell & Runtimes** (PowerShell, .NET, Java, Node, Python)
   3. **RustCoreWatch Self-Updater** (downloads releases with publisher/Authenticode `CoreWatch` and SHA-256 verification before launch)
 - **Batch & Single-Row Upgrade Controls**:
-  - **Upgrade Selected** or **Upgrade All** for bulk updates, or per-row **`Upgrade`**, **`>_`** interactive terminal fallback (with tailored WinGet exit-code diagnostics when an in-app silent upgrade fails), and **`▶ Launch`**.
+  - **Upgrade Selected** or **Upgrade All** with **Real-Time Per-Package Batch Upgrade Progress**, per-row **`Upgrade`**, **`>_`** interactive terminal fallback (with tailored WinGet exit-code diagnostics when an in-app silent upgrade fails), and **`▶ Launch`**.
   - **`Skip v<version>`** — Version-aware skip persisted to `skipped-update-versions.json`; suppresses alerts for that specific version while automatically re-alerting when a newer version is published.
   - **`Pin / Ignore`** — Permanently excludes a package from upgrade prompts.
 
@@ -41,5 +41,5 @@ To prevent misleading upgrade prompts (for example, when an app switches install
 
 ### 3. `📦 Install Center` *(Package Managers + Curated Catalog)*
 - **Click-Installable Package Manager Pills**: Live availability and version detection for **WinGet**, **Chocolatey**, and **Scoop** — clicking a red `OFF` manager pill installs it directly.
-- **Curated Catalog & Live WinGet Search**: Browse curated utility, developer, and Game Dev categories with installed status detection, **`▶ Launch`**, 1-click/batch installs, and **`🗑 Uninstall`** buttons on installed catalog entries.
+- **Curated Catalog & Live WinGet Search**: Browse curated utility, developer, **Game Dev**, and **LAN Mesh Remote Tools** (**Deskflow**, **RustDesk**, **Moonlight**, **Sunshine**) categories with installed status detection, **`▶ Launch`**, 1-click/batch installs, and **`🗑 Uninstall`** buttons on installed catalog entries.
 - **Shared Activity Log Drawer**: Displays real-time output, completion receipts, and error diagnostics whenever an install, upgrade, or uninstall runs.
