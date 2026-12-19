@@ -113,3 +113,29 @@ Every module in RustCoreWatch has a dedicated guide in the **[Official Wiki](htt
 - **[Building, Signing & Verification](https://github.com/jonathan820612/RustCoreWatch-Host-Engine/wiki/Building-and-Verification)** — Prerequisites, manual `cargo` commands, CLI flags & SHA-256 verification
 - **[Plugin SDK Guide](docs/PLUGIN-SDK.md)** — Build custom PowerShell, Python, Node, or auto-compiled Rust `.rs` plugins
 - **[Roadmap](ROADMAP.md)** · **[Security Policy](SECURITY.md)** · **[Privacy Policy](PRIVACY.md)** · **[Windows CI](https://github.com/jonathan820612/CoreWatch-Host-Engine/actions/workflows/windows.yml)**
+
+---
+
+## Support & Funding Goals
+
+**RustCoreWatch** is free, open-source, and 100% local-first — no subscriptions, no paywalled features, no accounts, and no telemetry. Every user gets the same level of help and bug fixes regardless of whether they donate.
+
+If RustCoreWatch replaced a stack of heavy vendor utilities or helped you track down a PC issue, you can support ongoing development on Ko-fi:
+
+[![Support RustCoreWatch on Ko-fi](https://img.shields.io/badge/Support%20on-Ko--fi-FF5E5B?style=for-the-badge&logo=ko-fi&logoColor=white)](https://ko-fi.com/rustcorewatch)
+
+### Current Funding Milestones
+
+| Goal | Target | What It Unlocks |
+| --- | --- | --- |
+| **1. Trusted Code Signing Certificate** | `$350 / yr` | Digitally sign `RustCoreWatch.exe` and the Setup installer with a trusted Windows Authenticode certificate to eliminate Windows SmartScreen "Unknown Publisher" warnings. |
+| **2. Hardware & Bus Test Bench** | `$500` | Dedicated test hardware (SuperIO motherboards, AIO coolers, USB HID RGB controllers, and RAM kits) to expand native hardware support without requiring vendor suites or OpenRGB. |
+| **3. Build & Release Infrastructure** | `$15 / mo` | Faster automated Windows CI builds, signed release pipelines, and standalone module editions for `v3.0`. |
+
+### Supporter Levels
+*TBD — Any contribution (one-time or monthly) goes directly toward the milestones above, and supporters can optionally be thanked by name in the repository credits.*
+
+### Other Ways to Help (Free!)
+- ⭐ **Star the repository** so more Windows & Rust users discover it.
+- 🐛 **Report bugs & hardware sensor layouts** (SuperIO chips, RGB VID/PIDs, AIO controllers) via [GitHub Issues](https://github.com/jonathan820612/CoreWatch-Host-Engine/issues).
+- 🔀 **Share it** with friends who are tired of heavy RGB, fan, and monitoring suites.
